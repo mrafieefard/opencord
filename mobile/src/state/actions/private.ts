@@ -212,6 +212,15 @@ export async function rejectDevice(deviceId: string): Promise<void> {
   return getCore().privateRejectDevice(deviceId);
 }
 
+/**
+ * Keep new keys: this device keeps its own chat key and stops waiting for
+ * approval, until the app starts again. The desktop's: no core call (the
+ * core takes `privateAcceptKeysFrom` only from a device that offered keys).
+ */
+export function keepNewKeys(): void {
+  useAppStore.setState((state) => ({ private: { ...state.private, keepingNewKeys: true } }));
+}
+
 // Aliases matching core function names
 export {
   approveDevice as privateApproveDevice,

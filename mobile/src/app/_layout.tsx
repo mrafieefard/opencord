@@ -151,6 +151,16 @@ function Routes() {
             }}
           />
           <Stack.Screen
+            name="private/keys"
+            options={{
+              presentation: 'formSheet',
+              sheetAllowedDetents: 'fitToContents',
+              sheetGrabberVisible: true,
+              sheetCornerRadius: sheetLook.cornerRadius,
+              contentStyle: { backgroundColor: sheetLook.background(colors) },
+            }}
+          />
+          <Stack.Screen
             name="server/[serverKey]/identity-changed"
             options={{
               presentation: 'modal',

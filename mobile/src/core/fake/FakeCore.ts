@@ -140,7 +140,12 @@ export interface FakeOptions {
   uploadStepMs?: number;
   /** Speaking that changes by itself, for the running app. */
   live?: boolean;
+  /** This person's other devices; the fake world's one offering device by default. */
+  ownDevices?: OwnDevicesRecord;
 }
+
+/** How long a device approved here takes to show up with this device's key. */
+const APPROVED_LISTED_MS = 1_000;
 
 interface Waiter {
   generation: bigint;
@@ -232,6 +237,7 @@ export class FakeCore implements CoreApi {
     this.scenario = options.scenario ?? 'default';
     this.files = options.files;
     this.uploadStepMs = options.uploadStepMs ?? 400;
+    if (options.ownDevices) this.privateOwnDevicesData = options.ownDevices;
     this.servers = this.scenario === 'empty' ? [] : entries();
     if (this.scenario !== 'empty') {
       const now = this.now();
@@ -259,6 +265,12 @@ export class FakeCore implements CoreApi {
   /** The next call of `method` fails with `error`. */
   failNext(method: keyof CoreApi, error: unknown): void {
     this.failures.set(method, error);
+  }
+
+  /** This person's other devices change, as a server's listing changes them. */
+  setOwnDevices(own: OwnDevicesRecord): void {
+    this.privateOwnDevicesData = own;
+    this.emitOwnDevices();
   }
 
   /** The identity a fake start uses (design: deep links open at once). */
@@ -736,24 +748,50 @@ export class FakeCore implements CoreApi {
     return wordsForSeed(deviceId);
   }
 
+  // As the core: the device must be listed, and the keys handed back must be
+  // the ones its words were made from.
+  private ownDevice(deviceId: string, keys: string): OwnDeviceState {
+    const device = this.privateOwnDevicesData.devices.find((d) => d.deviceId === deviceId);
+    if (!device) invalid("That device isn't one of yours.");
+    if (wordsForSeed(deviceId).keys !== keys.toLowerCase()) invalid("That device's keys changed. Compare the words again.");
+    return device.state;
+  }
+
+  private emitOwnDevices(): void {
+    this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.OwnDevicesChanged.new(this.privateOwnDevicesData) }));
+  }
+
+  private dropOwnDevice(deviceId: string): void {
+    const devices = this.privateOwnDevicesData.devices.filter((d) => d.deviceId !== deviceId);
+    this.privateOwnDevicesData = { ...this.privateOwnDevicesData, devices };
+    this.emitOwnDevices();
+  }
+
   async privateApproveDevice(deviceId: string, keys: string): Promise<void> {
     this.enter('privateApproveDevice', [deviceId, keys]);
-    const devices = this.privateOwnDevicesData.devices.map((d) =>
-      d.deviceId === deviceId ? { ...d, state: OwnDeviceState.Other } : d,
-    );
-    this.privateOwnDevicesData = { ...this.privateOwnDevicesData, devices };
-    this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.OwnDevicesChanged.new(this.privateOwnDevicesData) }));
+    this.ownDevice(deviceId, keys);
+    // The share is sent; the device leaves the list once a server lists it
+    // with this device's chat key, after it took the share.
+    setTimeout(() => this.dropOwnDevice(deviceId), APPROVED_LISTED_MS);
   }
 
   async privateAcceptKeysFrom(deviceId: string, matched: boolean, keys: string): Promise<void> {
     this.enter('privateAcceptKeysFrom', [deviceId, matched, keys]);
-    if (matched) {
+    const device = this.privateOwnDevicesData.devices.find((d) => d.deviceId === deviceId);
+    // The core refuses a device that offered nothing, matched or not.
+    if (device?.state !== OwnDeviceState.Offering) invalid("That device isn't one of yours.");
+    if (!matched) {
+      // The share is thrown away; the device stays listed with other keys.
       const devices = this.privateOwnDevicesData.devices.map((d) =>
         d.deviceId === deviceId ? { ...d, state: OwnDeviceState.Other } : d,
       );
-      this.privateOwnDevicesData = { ...this.privateOwnDevicesData, devices, hasChats: true };
-      this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.OwnDevicesChanged.new(this.privateOwnDevicesData) }));
+      this.privateOwnDevicesData = { ...this.privateOwnDevicesData, devices };
+      this.emitOwnDevices();
+      return;
     }
+    this.ownDevice(deviceId, keys);
+    // This device takes the shared key: both now have it, so it's no longer listed.
+    this.dropOwnDevice(deviceId);
   }
 
   async privateWords(peer: string, newKeys: boolean): Promise<KeyWordsRecord> {
@@ -764,32 +802,39 @@ export class FakeCore implements CoreApi {
   async privateVerify(peer: string, newKeys: boolean, matched: boolean, keys: string): Promise<void> {
     this.enter('privateVerify', [peer, newKeys, matched, keys]);
     const contact = this.privateContactsMap.get(peer);
-    if (contact) {
-      const updated = {
-        ...contact,
-        verification: matched ? PrivateVerification.Verified : PrivateVerification.Mismatch,
-        newKeys: false,
-      };
-      this.privateContactsMap.set(peer, updated);
-      this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.ContactChanged.new({ contact: updated }) }));
+    if (!contact) invalid("You haven't exchanged keys with them yet.");
+    if (newKeys && !contact.newKeys) invalid("Their keys haven't changed.");
+    if (wordsForSeed(`${peer}${newKeys ? 'new' : ''}`).keys !== keys.toLowerCase()) {
+      invalid('The keys changed while you compared. Compare the words again.');
     }
+    // As the core's trust::verify: a match on the new keys pins them; no
+    // match leaves them offered.
+    const pinNew = matched && newKeys;
+    const updated = {
+      ...contact,
+      verification: matched ? PrivateVerification.Verified : PrivateVerification.Mismatch,
+      newKeys: pinNew ? false : contact.newKeys,
+      reachable: contact.reachable || pinNew,
+    };
+    this.privateContactsMap.set(peer, updated);
+    this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.ContactChanged.new({ contact: updated }) }));
   }
 
   async privateAcceptNewKeys(peer: string): Promise<void> {
     this.enter('privateAcceptNewKeys', [peer]);
     const contact = this.privateContactsMap.get(peer);
-    if (contact) {
-      const updated = { ...contact, newKeys: false };
-      this.privateContactsMap.set(peer, updated);
-      this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.ContactChanged.new({ contact: updated }) }));
-    }
+    if (!contact) invalid("You haven't exchanged keys with them yet.");
+    if (!contact.newKeys) invalid("Their keys haven't changed.");
+    // Pinned, unverified.
+    const updated = { ...contact, newKeys: false, reachable: true, verification: PrivateVerification.Unverified };
+    this.privateContactsMap.set(peer, updated);
+    this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.ContactChanged.new({ contact: updated }) }));
   }
 
   async privateRejectDevice(deviceId: string): Promise<void> {
     this.enter('privateRejectDevice', [deviceId]);
-    const devices = this.privateOwnDevicesData.devices.filter((d) => d.deviceId !== deviceId);
-    this.privateOwnDevicesData = { ...this.privateOwnDevicesData, devices };
-    this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.OwnDevicesChanged.new(this.privateOwnDevicesData) }));
+    if (!this.privateOwnDevicesData.devices.some((d) => d.deviceId === deviceId)) invalid("That device isn't one of yours.");
+    this.dropOwnDevice(deviceId);
   }
 
   private info(secret: Uint8Array): IdentityInfo {

@@ -13,6 +13,7 @@ import { useAppStore } from '@/state/store';
 import { Badge, EmptyState, Icon, PaneHeader, Text, space, useTheme } from '@/ui';
 
 import { ChatRow } from './ChatRow';
+import { OwnDeviceNotice } from './OwnDeviceNotice';
 import { PrivateChat } from './PrivateChat';
 
 export const TABLET_MIN_WIDTH = 768;
@@ -65,9 +66,6 @@ export const ChatList = memo(function ChatList({ onSelectChat, activePeer }: Cha
 
   const renderHeader = () => (
     <View>
-      {/* Slot for own device notice (Task 8) */}
-      <View testID="own-device-notice-slot" />
-
       {requests.length > 0 && (
         <Touchable
           testID="message-requests-row"
@@ -109,6 +107,8 @@ export const ChatList = memo(function ChatList({ onSelectChat, activePeer }: Cha
           },
         ]}
       />
+      {/* Above the list, not in it: an unapproved device has no chats yet. */}
+      <OwnDeviceNotice />
       {chats.length === 0 && requests.length === 0 ? (
         <EmptyState title="No conversations yet" body="Start a private chat with a friend." />
       ) : (

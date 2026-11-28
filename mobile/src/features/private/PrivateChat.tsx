@@ -5,6 +5,7 @@
 import {
   ConnectionRecord_Tags,
   ConversationStatus,
+  PrivateVerification,
   type MessageRecord,
   type SharedServerRecord,
 } from '@opencord/core-native';
@@ -33,11 +34,14 @@ import {
   unblockPeer,
 } from '@/state/actions/private';
 import { toast } from '@/state/actions/ui';
-import { usePrivateMessages, usePrivateTyping } from '@/state/selectors';
+import { usePrivateMessages, usePrivateTyping, useThisDeviceUnapproved } from '@/state/selectors';
 import { useAppStore } from '@/state/store';
 import { Button, GlassSurface, Icon, Menu, Text, confirm, space, useTheme, type IconName, type MenuAction } from '@/ui';
 
+import { openKeysSheet } from './EncryptionSheet';
+import { MismatchBanner, NewKeysBanner } from './KeyBanner';
 import { MoveCard } from './MoveCard';
+import { ThisDeviceNotice } from './OwnDeviceNotice';
 import { buildPrivateItems, privateName, SELF_AUTHOR, type PrivateChatItem } from './privateAdapter';
 import { PrivateHeader } from './PrivateHeader';
 import { RelayDivider } from './RelayDivider';
@@ -49,8 +53,6 @@ export interface PrivateChatProps {
   onBack?: () => void;
   /** The chat went away (a request ignored, someone blocked from a request): leave it. */
   onLeave?: () => void;
-  /** Opens the encryption sheet (Task 8). */
-  onOpenEncryption?: () => void;
 }
 
 const NO_TYPING: string[] = [];
@@ -77,7 +79,7 @@ function useSharedServers(peer: string, relayServerKey: string | undefined): Sha
   return servers;
 }
 
-export function PrivateChat({ peer, onBack, onLeave, onOpenEncryption }: PrivateChatProps) {
+export function PrivateChat({ peer, onBack, onLeave }: PrivateChatProps) {
   const { colors } = useTheme();
   const contact = useAppStore((state) => state.private.contacts[peer]);
   const contactsLoaded = useAppStore((state) => state.private.loaded);
@@ -170,6 +172,10 @@ export function PrivateChat({ peer, onBack, onLeave, onOpenEncryption }: Private
   }, [peer]);
   const saveEdit = useCallback((id: string, text: string) => editPrivateMessage(peer, id, text), [peer]);
 
+  const unapproved = useThisDeviceUnapproved();
+  const mismatch = contact?.verification === PrivateVerification.Mismatch;
+  const openEncryption = useCallback(() => openKeysSheet({ peer }), [peer]);
+
   const hasSharedServer = sharedServers.length > 0 || relayKey !== undefined;
   const anyConnected = relayConnected || sharedServers.some((server) => server.connected);
 
@@ -187,6 +193,26 @@ export function PrivateChat({ peer, onBack, onLeave, onOpenEncryption }: Private
     );
   } else if (!hasSharedServer) {
     dock = <DockNotice text={`You no longer share a server with ${name}.`} />;
+  } else if (unapproved) {
+    // Waiting to be approved by another of your devices: nothing is sent
+    // from this one's own keys until then, or until Keep new keys.
+    dock = (
+      <KeyDock>
+        <ThisDeviceNotice />
+      </KeyDock>
+    );
+  } else if (contact.newKeys) {
+    // Their keys changed: no composer until Compare words or Use new keys
+    // anyway, so nothing is written for keys nobody chose.
+    // They don't match on the new keys leaves them offered: both show, as on the desktop.
+    dock = (
+      <KeyDock>
+        <View style={styles.banners}>
+          {mismatch && <MismatchBanner />}
+          <NewKeysBanner peer={peer} name={name} />
+        </View>
+      </KeyDock>
+    );
   } else if (!contact.reachable) {
     dock = (
       <DockNotice
@@ -197,20 +223,27 @@ export function PrivateChat({ peer, onBack, onLeave, onOpenEncryption }: Private
     dock = <DockNotice text={`You don't share a connected server with ${name} right now.`} />;
   } else {
     dock = (
-      <TextComposer
-        placeholder={`Message ${name}`}
-        send={send}
-        onTyping={onTyping}
-        editing={editing}
-        saveEdit={saveEdit}
-        onCancelEditing={cancelEditing}
-      />
+      <>
+        {mismatch && (
+          <View style={styles.banner}>
+            <MismatchBanner />
+          </View>
+        )}
+        <TextComposer
+          placeholder={`Message ${name}`}
+          send={send}
+          onTyping={onTyping}
+          editing={editing}
+          saveEdit={saveEdit}
+          onCancelEditing={cancelEditing}
+        />
+      </>
     );
   }
 
   return (
     <View style={[styles.pane, { backgroundColor: colors.chat }]}>
-      <PrivateHeader peer={peer} contact={contact} name={name} onBack={onBack} onOpenEncryption={onOpenEncryption} />
+      <PrivateHeader peer={peer} contact={contact} name={name} onBack={onBack} onOpenEncryption={openEncryption} />
       <ChatBody
         list={
           <ChatList
@@ -285,6 +318,16 @@ function KeyNote({ icon, text }: { icon: IconName; text: string }) {
   );
 }
 
+/** A key notice in the composer's place, standing on the dock's bottom margin. */
+function KeyDock({ children }: { children: ReactElement }) {
+  const bottom = useDockBottom();
+  return (
+    <View style={[styles.dock, { paddingBottom: bottom }]} pointerEvents="box-none">
+      {children}
+    </View>
+  );
+}
+
 /** In the composer's place: why there's nothing to write in, and what to do. */
 function DockNotice({ text, children }: { text: string; children?: ReactElement }) {
   const bottom = useDockBottom();
@@ -303,6 +346,8 @@ function DockNotice({ text, children }: { text: string; children?: ReactElement 
 const styles = StyleSheet.create({
   pane: { flex: 1 },
   dock: { paddingHorizontal: space.sm },
+  banner: { paddingHorizontal: space.sm, paddingBottom: space.sm },
+  banners: { gap: space.sm },
   notice: {
     borderRadius: 22,
     minHeight: 44,

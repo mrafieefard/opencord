@@ -5,6 +5,7 @@ import * as PluginArea from '@opencord/plugin-area';
 import type { CoreApi } from './api';
 import type { BootDeps } from './boot';
 import { FakeCore, type Scenario } from './fake/FakeCore';
+import { fakeOwnDevicesFor } from './fake/privateWorld';
 import { loadIdentity } from './identity';
 import { NativeCore } from './native';
 import { cacheDir, dataDir } from './paths';
@@ -16,7 +17,8 @@ let current: CoreApi | null = null;
 export function getCore(): CoreApi {
   if (current === null) {
     const scenario: Scenario = process.env.EXPO_PUBLIC_FAKE_SCENARIO === 'empty' ? 'empty' : 'default';
-    current = fakeMode ? new FakeCore({ scenario, live: true }) : NativeCore;
+    const ownDevices = fakeOwnDevicesFor(process.env.EXPO_PUBLIC_FAKE_OWN_DEVICES);
+    current = fakeMode ? new FakeCore({ scenario, live: true, ownDevices }) : NativeCore;
   }
   return current;
 }

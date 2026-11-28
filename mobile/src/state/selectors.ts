@@ -535,6 +535,20 @@ export function useOwnDevices(): OwnDevicesRecord {
   return useAppStore((state) => state.private.ownDevices);
 }
 
+/**
+ * This device has no chats while another of yours has other keys, and Keep
+ * new keys wasn't tapped: it waits to be approved and sends nothing
+ * (design 2026-11-01 §7.1; the phone's plan, review focus 1).
+ */
+export function selectThisDeviceUnapproved(state: AppState): boolean {
+  const own = state.private.ownDevices;
+  return !own.hasChats && own.devices.length > 0 && !state.private.keepingNewKeys;
+}
+
+export function useThisDeviceUnapproved(): boolean {
+  return useAppStore(selectThisDeviceUnapproved);
+}
+
 export function usePrivateUnreadTotal(): number {
   const contacts = useAppStore((state) => state.private.contacts);
   return useMemo(() => selectPrivateUnreadTotal(contacts), [contacts]);

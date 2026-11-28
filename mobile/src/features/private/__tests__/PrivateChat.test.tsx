@@ -23,9 +23,16 @@ import { buildPrivateItems } from '../privateAdapter';
 jest.mock('@/ui', () => ({ ...jest.requireActual<object>('@/ui'), confirm: jest.fn() }));
 
 // Mira has no messages in the fake world, so every bubble here is the
-// test's own, and her relay (Night Owls) is a shared, connected server:
-// the composer shows.
+// test's own, and her relay (Night Owls) is a shared, connected server.
+// Her keys changed in the fake world, which shuts the composer (Task 8):
+// each test here starts after they were chosen, so the composer shows.
 const PEER = MIRA_PEER;
+
+function keysChosen(fake: FakeCore) {
+  const mira = fake.privateContactsMap.get(PEER);
+  if (!mira) throw new Error('the fake world has no Mira');
+  fake.privateContactsMap.set(PEER, { ...mira, newKeys: false });
+}
 
 let core: FakeCore;
 let loop: EventLoop;
@@ -90,6 +97,7 @@ describe('PrivateChat', () => {
     // setImmediate stays real: settle() waits on it.
     jest.useFakeTimers({ doNotFake: ['setImmediate'], now: 1_761_500_000_000 });
     core = freshStore();
+    keysChosen(core);
     startLoop();
     await flush();
     jest.clearAllMocks();

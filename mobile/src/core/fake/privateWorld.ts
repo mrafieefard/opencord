@@ -243,6 +243,23 @@ export function createFakeOwnDevices(): OwnDevicesRecord {
   };
 }
 
+/**
+ * Other own-device states, for screenshots (`EXPO_PUBLIC_FAKE_OWN_DEVICES`):
+ * `other`, a device with chats sees one of yours with other keys; `new`,
+ * this device has no chats and your other device has other keys.
+ */
+export function fakeOwnDevicesFor(kind: string | undefined): OwnDevicesRecord | undefined {
+  const other: OwnDeviceRecord = { deviceId: 'b7c8d9e0f1a2b3c4d5e6f708192a3b4c', state: OwnDeviceState.Other };
+  switch (kind) {
+    case 'other':
+      return { devices: [other], hasChats: true };
+    case 'new':
+      return { devices: [other], hasChats: false };
+    default:
+      return undefined;
+  }
+}
+
 export function createFakePrivacySettings(): PrivacySettingsRecord {
   return {
     allowFriendRequests: true,

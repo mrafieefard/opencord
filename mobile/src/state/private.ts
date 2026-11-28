@@ -15,6 +15,8 @@ export interface PrivateState {
   messages: Record<string, PrivateMessageRecord[]>;
   typing: Record<string, number>;
   ownDevices: OwnDevicesRecord;
+  /** Keep new keys was tapped: until the app starts again, as on the desktop. */
+  keepingNewKeys: boolean;
   hasMore: Record<string, boolean>;
   loadingOlder: Record<string, boolean>;
   touchedPeers: string[];
@@ -27,6 +29,7 @@ export function initialPrivateState(): PrivateState {
     messages: {},
     typing: {},
     ownDevices: { devices: [], hasChats: false },
+    keepingNewKeys: false,
     hasMore: {},
     loadingOlder: {},
     touchedPeers: [],
