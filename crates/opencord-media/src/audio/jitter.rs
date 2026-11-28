@@ -2,6 +2,12 @@
 //! delay (plan §7.5): the 95th percentile of their recent jitter plus 10 ms,
 //! between 20 and 200 ms. The delay changes between talk spurts; a missing
 //! frame comes back from the next packet's FEC, or is concealed.
+//!
+//! The channel's music plays later: at least 400 ms after it arrives, more
+//! when its jitter needs it. Music is one long stream with no pauses to
+//! change the delay in, its packets carry no FEC, and a late start costs
+//! nothing, so its buffer is deep enough for a lost packet to be sent again
+//! from a server 150 ms away, and for the jitter of a long path.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -9,22 +15,53 @@ use std::time::{Duration, Instant};
 
 use super::{FRAME, SAMPLE_RATE};
 
-pub const MIN_DELAY: Duration = Duration::from_millis(20);
-pub const MAX_DELAY: Duration = Duration::from_millis(200);
-/// Added to the measured jitter.
-const MARGIN_MS: f64 = 10.0;
 /// Arrivals the jitter is measured over: two seconds of 20 ms packets.
 const WINDOW: usize = 100;
-/// Packets kept: one second.
-const CAPACITY: usize = 50;
 /// Frames concealed with nothing newer before the sender counts as paused.
 const MAX_CONCEALED: u32 = 3;
 /// A gap this long is a pause between talk spurts, not loss.
 const MAX_GAP: u64 = 10 * FRAME as u64;
-/// A backlog this far beyond the delay (after a network stall) is cut...
-const TRIM_ABOVE: Duration = Duration::from_millis(100);
-/// ...down to this much beyond it.
-const TRIM_TO: Duration = Duration::from_millis(20);
+
+/// How a buffer plays: how much delay, and how much it keeps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Profile {
+    pub min_delay: Duration,
+    pub max_delay: Duration,
+    /// The share of arrivals the delay waits for, as a percentile.
+    percentile: usize,
+    /// Added to the measured jitter, in ms.
+    margin_ms: f64,
+    /// Packets kept.
+    capacity: usize,
+    /// A backlog this far beyond the delay (after a network stall) is cut...
+    trim_above: Duration,
+    /// ...down to this much beyond it.
+    trim_to: Duration,
+}
+
+/// A voice: as soon as it can, at the cost of a lost or late frame now and
+/// then.
+pub const VOICE: Profile = Profile {
+    min_delay: Duration::from_millis(20),
+    max_delay: Duration::from_millis(200),
+    percentile: 95,
+    margin_ms: 10.0,
+    capacity: 50,
+    trim_above: Duration::from_millis(100),
+    trim_to: Duration::from_millis(20),
+};
+
+/// The channel's music: late, and whole. 400 ms leaves a lost packet time
+/// to be asked for and sent again twice at a round trip of 150 ms.
+pub const MUSIC: Profile = Profile {
+    min_delay: Duration::from_millis(400),
+    max_delay: Duration::from_millis(1500),
+    percentile: 99,
+    margin_ms: 40.0,
+    capacity: 150,
+    trim_above: Duration::from_millis(600),
+    trim_to: Duration::from_millis(100),
+};
 
 /// What to play for the next frame.
 #[derive(Debug, Clone)]
@@ -68,6 +105,9 @@ pub struct JitterBuffer {
     min_delay: f64,
     target: Duration,
     scratch: Vec<f64>,
+    /// Packets that came after their frame had played.
+    late: u64,
+    profile: Profile,
 }
 
 impl Default for JitterBuffer {
@@ -77,7 +117,17 @@ impl Default for JitterBuffer {
 }
 
 impl JitterBuffer {
+    /// A voice's buffer.
     pub fn new() -> Self {
+        Self::with_profile(VOICE)
+    }
+
+    /// The buffer for the channel's music.
+    pub fn music() -> Self {
+        Self::with_profile(MUSIC)
+    }
+
+    pub fn with_profile(profile: Profile) -> Self {
         Self {
             packets: BTreeMap::new(),
             next: None,
@@ -88,8 +138,10 @@ impl JitterBuffer {
             reference: None,
             delays: VecDeque::with_capacity(WINDOW),
             min_delay: 0.0,
-            target: MIN_DELAY,
+            target: profile.min_delay,
             scratch: Vec::with_capacity(WINDOW),
+            late: 0,
+            profile,
         }
     }
 
@@ -98,6 +150,7 @@ impl JitterBuffer {
         let timestamp = self.extend(timestamp);
         let delay = self.record_delay(timestamp, arrived);
         if self.played_until.is_some_and(|until| timestamp < until) {
+            self.late += 1;
             return;
         }
         let samples = opus::packet::get_nb_samples(&payload, SAMPLE_RATE)
@@ -113,7 +166,7 @@ impl JitterBuffer {
             self.start_at = Some(self.start_time(&packet));
         }
         self.packets.insert(timestamp, packet);
-        while self.packets.len() > CAPACITY {
+        while self.packets.len() > self.profile.capacity {
             self.packets.pop_first();
         }
     }
@@ -133,6 +186,12 @@ impl JitterBuffer {
         };
         let next = self.trim().unwrap_or(next);
         self.play(next)
+    }
+
+    /// Packets that came after their frame had played: each was heard as
+    /// a concealed frame, or not at all.
+    pub fn late(&self) -> u64 {
+        self.late
     }
 
     pub fn target_delay(&self) -> Duration {
@@ -192,10 +251,10 @@ impl JitterBuffer {
     /// Cuts a backlog far beyond the delay, oldest first; returns where
     /// playing goes on.
     fn trim(&mut self) -> Option<u64> {
-        if self.buffered() <= self.target + TRIM_ABOVE {
+        if self.buffered() <= self.target + self.profile.trim_above {
             return None;
         }
-        let keep = duration_to_samples(self.target + TRIM_TO);
+        let keep = duration_to_samples(self.target + self.profile.trim_to);
         let mut buffered = self.buffered_samples();
         while buffered > keep {
             let (_, packet) = self.packets.pop_first()?;
@@ -249,10 +308,11 @@ impl JitterBuffer {
         self.scratch.extend(self.delays.iter().copied());
         self.scratch.sort_by(f64::total_cmp);
         self.min_delay = self.scratch[0];
-        let p95 = self.scratch[(self.scratch.len() * 95).div_ceil(100) - 1];
-        let jitter = (p95 - self.min_delay).max(0.0);
-        self.target =
-            Duration::from_secs_f64((jitter + MARGIN_MS) / 1000.0).clamp(MIN_DELAY, MAX_DELAY);
+        let profile = self.profile;
+        let high = self.scratch[(self.scratch.len() * profile.percentile).div_ceil(100) - 1];
+        let jitter = (high - self.min_delay).max(0.0);
+        self.target = Duration::from_secs_f64((jitter + profile.margin_ms) / 1000.0)
+            .clamp(profile.min_delay, profile.max_delay);
         delay
     }
 }
@@ -270,6 +330,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+
+    const MIN_DELAY: Duration = VOICE.min_delay;
+    const MAX_DELAY: Duration = VOICE.max_delay;
     use crate::audio::FRAME;
 
     const BASE: u32 = 1_000_000;

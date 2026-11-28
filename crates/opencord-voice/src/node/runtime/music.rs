@@ -13,8 +13,10 @@ use crate::sfu::MusicPacket;
 impl Runtime {
     pub(super) fn music_frame(&mut self, now: Instant, channel_id: i64, packet: &MusicPacket) {
         if self.sfu.music_ssrc(channel_id).is_none() {
-            let ssrc = self.free_ssrc(channel_id, &mut Vec::new());
-            self.sfu.start_music(channel_id, ssrc);
+            let mut taken = Vec::new();
+            let ssrc = self.free_ssrc(channel_id, &mut taken);
+            let rtx_ssrc = self.free_ssrc(channel_id, &mut taken);
+            self.sfu.start_music(channel_id, ssrc, rtx_ssrc);
             self.announce_music(now, channel_id, true);
         }
         self.sfu.forward_music(now, channel_id, packet);
@@ -36,6 +38,7 @@ impl Runtime {
                 channel_id,
                 ssrc,
                 active: true,
+                rtx_ssrc: self.sfu.music_rtx_ssrc(channel_id).unwrap_or(0),
             })
     }
 
@@ -47,6 +50,7 @@ impl Runtime {
             channel_id,
             ssrc,
             active,
+            rtx_ssrc: self.sfu.music_rtx_ssrc(channel_id).unwrap_or(0),
         };
         for session in self
             .sessions

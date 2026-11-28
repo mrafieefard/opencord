@@ -10,7 +10,15 @@ use std::time::Instant;
 use opencord_common::voice::{OPUS_PAYLOAD_TYPE, receive_mid};
 use str0m::rtp::{RtpWrite, Ssrc};
 
-use super::{Forward, PeerId, ROLLOVER, Sfu, declare_receive};
+use super::{Forward, PeerId, ROLLOVER, Sfu};
+
+/// Music sent in the last this long can be sent again...
+const MUSIC_RESEND_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+/// ...up to this many packets of it: three seconds of 20 ms frames.
+const MUSIC_RESEND_PACKETS: usize = 150;
+/// Resends stop above this share of what is sent: a listener losing more
+/// than about a tenth of the music gets what it can.
+const MUSIC_RESEND_CAP: f32 = 0.5;
 
 /// 20 ms of Opus at 48 kHz.
 const FRAME_TICKS: u32 = 960;
@@ -19,6 +27,8 @@ const TICKS_PER_MS: u32 = 48;
 /// The stream of one channel.
 pub(super) struct Music {
     pub ssrc: u32,
+    /// Where its lost packets are sent again.
+    pub rtx_ssrc: u32,
     /// The connection the numbering below follows, and its last packet.
     connection: u64,
     last_in: Option<(u16, u32)>,
@@ -78,16 +88,18 @@ impl Music {
 }
 
 impl Sfu {
-    /// Gives `channel_id` a music stream, if it has none; returns its SSRC.
-    /// Everyone in the channel is ready to receive it.
-    pub fn start_music(&mut self, channel_id: i64, ssrc: u32) -> u32 {
+    /// Gives `channel_id` a music stream on `ssrc`, its retransmissions on
+    /// `rtx_ssrc`, if it has none; returns the stream's SSRCs. Everyone in
+    /// the channel is ready to receive it.
+    pub fn start_music(&mut self, channel_id: i64, ssrc: u32, rtx_ssrc: u32) -> (u32, u32) {
         if let Some(music) = self.music.get(&channel_id) {
-            return music.ssrc;
+            return (music.ssrc, music.rtx_ssrc);
         }
         self.music.insert(
             channel_id,
             Music {
                 ssrc,
+                rtx_ssrc,
                 connection: 0,
                 last_in: None,
                 last_out: None,
@@ -95,12 +107,12 @@ impl Sfu {
         );
         for id in self.channel_peers(channel_id) {
             if let Some(peer) = self.peers.get_mut(&id) {
-                declare_receive(&mut peer.rtc.direct_api(), ssrc);
+                declare_music(&mut peer.rtc.direct_api(), ssrc, rtx_ssrc);
                 peer.music_forward = Forward::default();
             }
             self.drain(id);
         }
-        ssrc
+        (ssrc, rtx_ssrc)
     }
 
     /// Ends a channel's music stream.
@@ -120,6 +132,11 @@ impl Sfu {
     /// The SSRC of a channel's music stream, while it has one.
     pub fn music_ssrc(&self, channel_id: i64) -> Option<u32> {
         self.music.get(&channel_id).map(|music| music.ssrc)
+    }
+
+    /// Where a channel's music is sent again, while it has a stream.
+    pub fn music_rtx_ssrc(&self, channel_id: i64) -> Option<u32> {
+        self.music.get(&channel_id).map(|music| music.rtx_ssrc)
     }
 
     /// A participant muted music, or unmuted it: it is not sent to them
@@ -154,13 +171,17 @@ impl Sfu {
             let Some(stream) = api.stream_tx(&Ssrc::from(ssrc)) else {
                 continue;
             };
-            stream.write_rtp(RtpWrite::new(
-                OPUS_PAYLOAD_TYPE.into(),
-                seq_no,
-                timestamp,
-                packet.received_at,
-                Arc::clone(&packet.opus),
-            ));
+            // Listeners wait long enough for a lost packet to come again.
+            stream.write_rtp(
+                RtpWrite::new(
+                    OPUS_PAYLOAD_TYPE.into(),
+                    seq_no,
+                    timestamp,
+                    packet.received_at,
+                    Arc::clone(&packet.opus),
+                )
+                .nackable(true),
+            );
             self.drain(id);
         }
     }
@@ -171,6 +192,27 @@ impl Sfu {
             .map(|channel| channel.peers.clone())
             .unwrap_or_default()
     }
+}
+
+/// A peer's side of a channel's music: sent on `ssrc`, lost packets sent
+/// again on `rtx_ssrc`.
+pub(super) fn declare_music(api: &mut str0m::change::DirectApi<'_>, ssrc: u32, rtx_ssrc: u32) {
+    let mid = receive_mid(ssrc);
+    api.declare_media(mid.as_str().into(), str0m::media::MediaKind::Audio);
+    let stream = api.declare_stream_tx(
+        Ssrc::from(ssrc),
+        Some(Ssrc::from(rtx_ssrc)),
+        mid.as_str().into(),
+        None,
+    );
+    // A listener asks up to five times for a lost packet before the first
+    // copy could reach it from far away, so a far listener's 3 % loss is
+    // 15 % sent again: str0m's own cap, which would drop them all.
+    stream.set_rtx_cache(
+        MUSIC_RESEND_PACKETS,
+        MUSIC_RESEND_FOR,
+        Some(MUSIC_RESEND_CAP),
+    );
 }
 
 #[cfg(test)]
@@ -191,6 +233,7 @@ mod tests {
     fn music() -> Music {
         Music {
             ssrc: 5,
+            rtx_ssrc: 6,
             connection: 0,
             last_in: None,
             last_out: None,

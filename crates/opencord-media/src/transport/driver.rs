@@ -377,7 +377,8 @@ impl Driver {
                     .set_wanted(&wants.track_id, &wants.active_layers, &self.events);
             }
             Some(Payload::MusicStream(music)) => {
-                self.media.set_music(music.active.then_some(music.ssrc));
+                self.media
+                    .set_music(music.active.then_some((music.ssrc, music.rtx_ssrc)));
                 let _ = self.events.send(VoiceEvent::Music {
                     active: music.active,
                 });
