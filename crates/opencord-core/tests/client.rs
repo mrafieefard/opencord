@@ -765,6 +765,87 @@ async fn voice_states_reach_members_and_say_whose_device_holds_them() {
     assert_eq!(owner.wait_for(voice_of(member_id)).await.channel_id, None);
 }
 
+/// The last voice state of `user_id` that `client` hears, once none has
+/// come for `quiet`.
+async fn settled_voice_of(client: &mut TestClient, user_id: i64, quiet: Duration) -> VoiceState {
+    let mut last = None;
+    loop {
+        match tokio::time::timeout(quiet, client.events.recv()).await {
+            Ok(Some(event)) => {
+                if let CoreEventPayload::VoiceStateUpdate(state) = event.payload
+                    && state.user_id == user_id
+                {
+                    last = Some(state);
+                }
+            }
+            Ok(None) => panic!("the event stream ended"),
+            Err(_) => return last.expect("no voice state came"),
+        }
+    }
+}
+
+/// The node forwards someone's voice only when the server has them
+/// unmuted. An update the server refused, or one lost with the
+/// connection, left the server muted while the app showed unmuted: nobody
+/// heard them until they joined again. The server has to end up with what
+/// this device asks for.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_ends_up_with_this_devices_mute_after_a_refused_update() {
+    let server = TestServer::start().await;
+    let (mut owner, owner_ready, member, member_ready) = owner_and_member(&server).await;
+    let voice = voice_channel(&owner_ready);
+    let member_id = member_ready.self_user.id;
+    member
+        .client
+        .voice_join(&server.address(), voice)
+        .await
+        .unwrap();
+
+    // The join and nine changes are the server's ten updates in ten
+    // seconds: the tenth change, unmuting, is refused.
+    for change in 0..10 {
+        member.client.set_voice_self(Some(change % 2 == 0), None);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let settled = settled_voice_of(&mut owner, member_id, Duration::from_secs(4)).await;
+    assert_eq!(settled.channel_id, Some(voice));
+    assert!(!settled.self_mute, "the server still has them muted");
+}
+
+/// The same when the update is lost with the connection, as on a far,
+/// lossy link: once the connection is back, the server is told again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unmute_lost_with_the_connection_reaches_the_server_once_it_is_back() {
+    let server = TestServer::start().await;
+    let (mut owner, owner_ready, member, member_ready) = owner_and_member(&server).await;
+    let voice = voice_channel(&owner_ready);
+    let member_id = member_ready.self_user.id;
+    member
+        .client
+        .voice_join(&server.address(), voice)
+        .await
+        .unwrap();
+    member.client.set_voice_self(Some(true), None);
+    owner
+        .wait_for(|payload| match payload {
+            CoreEventPayload::VoiceStateUpdate(state)
+                if state.user_id == member_id && state.self_mute =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+
+    server.handle.drop_user_connections(member_id);
+    member.client.set_voice_self(Some(false), None);
+
+    let settled = settled_voice_of(&mut owner, member_id, Duration::from_secs(6)).await;
+    assert_eq!(settled.channel_id, Some(voice));
+    assert!(!settled.self_mute, "the server still has them muted");
+}
+
 #[tokio::test]
 async fn self_mute_waits_for_the_next_join_and_follows_into_voice() {
     let server = TestServer::start().await;

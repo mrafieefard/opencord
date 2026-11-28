@@ -67,6 +67,11 @@ const VOICE_SERVER_BACKLOG: usize = 16;
 /// least [`REJOIN_WAIT`] between tries.
 const REJOIN_TRIES: u32 = 5;
 const REJOIN_WAIT: Duration = Duration::from_secs(1);
+/// Sending this device's mute, deafen and camera again, after an update
+/// that didn't reach the server: first after this long, doubling...
+const SELF_SYNC_MIN: Duration = Duration::from_secs(1);
+/// ...up to this.
+const SELF_SYNC_MAX: Duration = Duration::from_secs(15);
 /// How often this device's idle time is looked at while in voice, and how
 /// often the server hears it again while away (§12, AFK moves).
 const IDLE_CHECK_EVERY: Duration = Duration::from_secs(5);
@@ -240,9 +245,18 @@ struct Voice {
     /// The portal's token for the last screen shared, so sharing it again
     /// can skip the picker.
     screen_restore_token: Option<String>,
+    /// The self flags changed since they were last sent.
+    self_dirty: bool,
+    /// A task is sending them until the server holds them.
+    self_syncing: bool,
 }
 
 impl Voice {
+    /// This device's self mute, deafen and camera, as it wants them.
+    fn self_flags(&self) -> (bool, bool, bool) {
+        (self.mute, self.deaf, self.video)
+    }
+
     /// What voice media needs to know.
     fn media_target(&self) -> Option<MediaTarget> {
         self.target.as_ref().map(|(key, channel_id)| MediaTarget {
@@ -2035,8 +2049,17 @@ impl Client {
         let state = expect_voice_state(self.request(key, request).await?)
             .inspect_err(|error| tracing::warn!(target: "opencord_core::voice", %channel, %error, "voice join refused"))?;
         tracing::info!(target: "opencord_core::voice", %channel, "voice joined");
-        self.lock_voice().target = Some((key.to_owned(), channel_id));
+        let changed_meanwhile = {
+            let mut voice = self.lock_voice();
+            voice.target = Some((key.to_owned(), channel_id));
+            (state.self_mute, state.self_deaf, state.self_video) != voice.self_flags()
+        };
         self.sync_media();
+        // Muted or unmuted while joining: the join carried the flags from
+        // before.
+        if changed_meanwhile {
+            self.send_self_flags();
+        }
         Ok(convert::voice_state(state.clone(), &state.session_id))
     }
 
@@ -2069,34 +2092,92 @@ impl Client {
         self.sync_media();
         // Unchanged, nothing to tell: each update counts against the
         // server's voice state limit (10 in 10 s).
-        if !changed {
-            return;
-        }
-        if let Some((key, channel_id)) = target {
-            let client = self.clone();
-            self.inner.runtime.spawn(async move {
-                let request = client.voice_update(channel_id);
-                let _ = client.request(&key, request).await;
-            });
+        if changed && target.is_some() {
+            self.send_self_flags();
         }
     }
 
     /// Tells the server whether this device's camera is on.
     pub fn set_voice_video(&self, on: bool) {
-        let target = {
+        let in_voice = {
             let mut voice = self.lock_voice();
             if voice.video == on {
                 return;
             }
             voice.video = on;
-            voice.target.clone()
+            voice.target.is_some()
         };
-        if let Some((key, channel_id)) = target {
-            let client = self.clone();
-            self.inner.runtime.spawn(async move {
-                let request = client.voice_update(channel_id);
-                let _ = client.request(&key, request).await;
-            });
+        if in_voice {
+            self.send_self_flags();
+        }
+    }
+
+    /// Sends this device's self flags to the server it is in voice on,
+    /// again until the server holds them (D98). The node forwards a voice
+    /// only when the server has it unmuted, so an update refused for
+    /// coming too often, or lost with the connection, left everyone unable
+    /// to hear this device while it showed unmuted here, until it joined
+    /// again. Changes while one is on its way go together in the next.
+    fn send_self_flags(&self) {
+        {
+            let mut voice = self.lock_voice();
+            voice.self_dirty = true;
+            if voice.self_syncing {
+                return;
+            }
+            voice.self_syncing = true;
+        }
+        let client = self.clone();
+        self.inner
+            .runtime
+            .spawn(async move { client.sync_self_flags().await });
+    }
+
+    async fn sync_self_flags(&self) {
+        let mut pause = SELF_SYNC_MIN;
+        loop {
+            let (key, channel_id, wanted) = {
+                let mut voice = self.lock_voice();
+                let target = voice.target.clone().filter(|_| voice.self_dirty);
+                let Some((key, channel_id)) = target else {
+                    voice.self_syncing = false;
+                    return;
+                };
+                voice.self_dirty = false;
+                (key, channel_id, voice.self_flags())
+            };
+            let request = self.voice_update(channel_id);
+            let wait = match self.request(&key, request).await {
+                Ok(Response::VoiceState(state))
+                    if (state.self_mute, state.self_deaf, state.self_video) == wanted =>
+                {
+                    pause = SELF_SYNC_MIN;
+                    continue;
+                }
+                // The server holds something else: once more.
+                Ok(_) => pause,
+                Err(CoreError::Server {
+                    code: ErrorCode::RateLimited,
+                    retry_after_ms,
+                    ..
+                }) => retry_after_ms.map_or(pause, |ms| {
+                    Duration::from_millis(u64::from(ms)).max(SELF_SYNC_MIN)
+                }),
+                // Refused for good (not in voice there any more): the
+                // voice state says what happened.
+                Err(CoreError::Server { .. }) => {
+                    self.lock_voice().self_syncing = false;
+                    return;
+                }
+                // Not connected, or no answer: when it is back.
+                Err(error) => {
+                    tracing::debug!(target: "opencord_core::voice", %error, "voice flags not sent; trying again");
+                    pause
+                }
+            };
+            self.lock_voice().self_dirty = true;
+            tokio::time::sleep(wait).await;
+            pause = (pause * 2).min(SELF_SYNC_MAX);
         }
     }
 
