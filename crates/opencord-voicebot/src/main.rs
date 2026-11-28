@@ -12,7 +12,7 @@ use opencord_core::api::types::{
     CoreEventPayload, ScreenShareRequest, ScreenShareResolution, StreamSourceKind,
     VoiceSettingsChanges,
 };
-use opencord_voicebot::{Heard, VoiceSession, Voicebot};
+use opencord_voicebot::{Heard, PlayoutReport, VoiceSession, Voicebot};
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -91,6 +91,15 @@ struct Args {
     /// Write --say again this often, in seconds.
     #[arg(long, value_name = "SECONDS", requires = "say")]
     say_every: Option<u64>,
+    /// Once joined, upload this song (MP3, WAV, FLAC, OGG, M4A) and play
+    /// it now in the channel, as the app's music player does.
+    #[arg(long, value_name = "FILE")]
+    play_song: Option<String>,
+    /// Report how each voice and the music would play in the app: every
+    /// packet through the app's jitter buffer, counting concealed frames
+    /// and dropouts.
+    #[arg(long)]
+    playout: bool,
     #[arg(long, default_value_t = 10)]
     seconds: u64,
 }
@@ -140,6 +149,27 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let channel = bot.voice_channel(&args.channel)?;
     let session = bot.join(channel).await?;
     println!("joined {} as user {}", args.channel, bot.user_id());
+    if let Some(path) = &args.play_song {
+        let path = std::fs::canonicalize(path)
+            .with_context(|| format!("finding {path}"))?
+            .to_string_lossy()
+            .into_owned();
+        bot.client
+            .music_subscribe(&bot.server_key, channel, true)
+            .await
+            .context("opening the channel's player")?;
+        bot.client
+            .music_upload_song(
+                &bot.server_key,
+                channel,
+                "voicebot-song".to_owned(),
+                path.clone(),
+                true,
+            )
+            .await
+            .with_context(|| format!("playing {path}"))?;
+        println!("playing {path}");
+    }
     if let Some(text) = args.say.clone() {
         let (client, key) = (bot.client.clone(), bot.server_key.clone());
         let every = args.say_every.map(Duration::from_secs);
@@ -291,6 +321,26 @@ async fn run(args: Args) -> anyhow::Result<()> {
             heard.peak_dbfs,
             tones(&heard)
         );
+    }
+    if args.playout {
+        let line = |what: String, report: &PlayoutReport| {
+            println!(
+                "playout {what}: {} played, {} recovered, {} concealed, {} dropouts ({} ms silent), {} late, delay {} ms",
+                report.played,
+                report.recovered,
+                report.concealed,
+                report.dropouts,
+                report.silent.as_millis(),
+                report.late,
+                report.delay.as_millis(),
+            );
+        };
+        for (user, report) in session.playouts() {
+            line(format!("user {user}"), &report);
+        }
+        if let Some(report) = session.music_playout() {
+            line("music".to_owned(), &report);
+        }
     }
     let mut echoes = session.echoes();
     if !echoes.is_empty() {
