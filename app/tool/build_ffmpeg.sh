@@ -18,8 +18,8 @@
 # compiler, make, nasm, pkg-config, meson, ninja and libva's headers.
 set -euo pipefail
 
-dav1d_version=1.5.4
-dav1d_sha256=686616b7c69eb88d44459391ab25cac13b6647a3b288835c5784e71c1514a5c5
+dav1d_version=1.5.5
+dav1d_sha256=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
 ffmpeg_version=9.0.2
 ffmpeg_sha256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
 nvcodec_version=13.0.19.0
