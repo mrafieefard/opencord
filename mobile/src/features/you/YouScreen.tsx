@@ -129,6 +129,27 @@ export function YouScreen() {
         </View>
       </View>
 
+      {/* Privacy */}
+      <View style={styles.section}>
+        <Text variant="caption" color="textMuted" style={styles.sectionTitle}>
+          Privacy
+        </Text>
+        <View style={[styles.card, { backgroundColor: colors.surface }]}>
+          <Row
+            accessibilityLabel="Privacy"
+            onPress={() => router.push('/you/privacy')}
+            style={styles.rowItem}
+          >
+            <View style={styles.rowContent}>
+              <Text variant="body">Privacy</Text>
+              <View style={styles.chevron}>
+                <Icon name="back" size={14} color="textSecondary" />
+              </View>
+            </View>
+          </Row>
+        </View>
+      </View>
+
       {/* Storage */}
       <View style={styles.section}>
         <Text variant="caption" color="textMuted" style={styles.sectionTitle}>
