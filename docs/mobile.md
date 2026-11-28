@@ -103,7 +103,7 @@ None of these has been run on a real phone, and **none on an iPhone**. "Emulator
 | Private messages, Scenario 5: message requests on and off | not run | not run |
 | Private messages, Scenario 6: blocking | not run | not run |
 | Private messages, Scenario 7: both apps killed mid-conversation | not run | not run |
-| The master key after a reinstall, and after the app's data is cleared: the fresh-start sentence once, an empty working database, the identity kept | not run | not run |
+| The private messages key after a reinstall, and after the app's data is cleared: what the Messages tab and any notice show | not run | not run |
 
 ## Using the app
 
@@ -165,7 +165,7 @@ The phone has the desktop's end-to-end encrypted private messages and friends (d
 - **Comparing words:** the lock opens **End-to-end encryption**: 16 words in a 4×4 grid, **They match** and **They don't match**. When their keys change, the chat says so in the field's place, with **Compare words** and **Use new keys anyway**; nothing is written to the new keys until you choose.
 - **Your own devices,** at the top of the Messages tab, with the desktop's words:
   - On a phone that has your chats, another device signed in as you with other keys shows `A device signed in as you with different keys. Approve it only if it's yours.` **Approve** shows the 16 words to compare with that device (`Approve this device`); **They match** gives it the keys to your chats. **Not mine** refuses it.
-  - On a phone that has no chats yet while another of your devices has: `Your other devices use different keys. Approve this device on one of them so they share your chats.` Approve it on the other device. Once that device sends its keys, the notice becomes `Your device ABCD wants to give this device its keys.`, and **Compare words** opens `Take its keys`. **Keep new keys** stops waiting and keeps this phone's own keys until the app starts again. Until then the phone sends nothing from its chats.
+  - On a phone that has no chats yet while another of your devices has: `Your other devices use different keys. Approve this device on one of them so they share your chats.` Until it's approved the phone sends nothing. Tap **Approve** on the other device and **Compare words** here: both show the same 16 words (here with **They match** off). **They match** on the other device sends its keys; the notice here becomes `Your device ABCD wants to give this device its keys.`, and **Compare words** opens `Take its keys`, where **They match** takes them. **Keep new keys** stops waiting instead and keeps this phone's own keys, until the app starts again.
   - A device is named `Your device` and the first four characters of its id.
 - **Privacy:** **You → Privacy** has **Friend requests** and **Message requests**. Each switch saves when you touch it.
 - **The keys stay on the phone.** The private messages are kept in a database sealed with a 32-byte key in the phone's keystore (Android, through expo-secure-store's encrypted storage) or keychain (iOS, `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`), under the desktop's name for it, `opencord.private.key`. If that key can't open the database, the phone says once `Your private messages on this device couldn't be opened, so this device starts fresh. New messages will arrive normally.` Your identity is kept; this phone's chat history is lost. What a reinstall does to the key on each system is a hand check (below).
@@ -215,7 +215,6 @@ The upload button sends audio files from the phone for the server to play, with 
 | Notifications when the app is closed | A later plan, with a push relay on the server. Private messages too. |
 | Moving a private chat to another server from the phone | Later: the phone answers a move with **Move too** but has no relay menu to start one. Move it from the desktop. |
 | A private chat's unsent text kept when the app is killed | Later: the phone's field doesn't keep a draft across a restart (the desktop's does). A message already sent and waiting is kept by the core and goes after the next start. |
-| Your account's chats and keys synced through an Anchor | After the phone plans (the owner, 2026-11-15). Until then a new device is approved by comparing words. |
 | Server administration: managing channels, roles, bans | Later plans (P4 settings). P0 added the server button and sheet, P2 added invites. |
 | A list of your own uploaded songs | Later: the server can't list a member's uploads yet. |
 | Trusting a server again after its certificate changed | Later. Until then, forget the server from the identity changed warning and add it again. |

@@ -2,7 +2,7 @@
 
 This document explains how Opencord implements end-to-end encrypted private messaging, friends, and offline message buffering, for both users and server administrators.
 
-The desktop app and the phone app (docs/mobile.md → "Private messages") run the same core, so everything below holds for both unless it names one. Where this document says "app" it means either; a phone and a desktop with one identity are two devices of it.
+The desktop app and the phone app (docs/mobile.md → "Private messages") run the same core, so the encryption, the keys and words, relaying, offline delivery and the server's rules below are the same on both; where the screens differ, the text names the phone. Where this document says "app" it means either; a phone and a desktop with one identity are two devices of it.
 
 ## Overview and architecture
 
@@ -244,8 +244,12 @@ Every scenario can be run with the phone as one of the people and the desktop as
 8. The outgoing message appears on both `alice-laptop` and Alice's main instance as a sent copy, and on Bob's app.
 
 **With the phone** (run it both ways):
-- **The phone as `alice-laptop`:** Alice's main device is the desktop. The phone imports Alice's backup (Setup, step 5) and, before approval, shows `Your other devices use different keys. Approve this device on one of them so they share your chats.` at the top of the Messages tab. Its chats have no field, so it sends nothing. Bob's message reaches only the desktop. On the desktop click **Approve**. The phone's notice becomes `Your device ABCD wants to give this device its keys.`; its **Compare words** opens `Take its keys`. Both screens must show the same 16 words in the same order before **They match** is tapped on each. Then steps 5–8, the reply sent from the phone.
-- **The desktop as `alice-laptop`:** Alice's main device is the phone, which has chats. The desktop imports the phone's backup. The phone shows `A device signed in as you with different keys. Approve it only if it's yours.`; **Approve** opens `Approve this device` with `Check that Your device ABCD shows the same words.` Compare with the desktop's words, tap **They match** on both, then steps 5–8 with the reply sent from the desktop.
+- **The phone as `alice-laptop`:** Alice's main device is the desktop. The phone imports Alice's backup (Setup, step 5) and, before approval, shows `Your other devices use different keys. Approve this device on one of them so they share your chats.` at the top of the Messages tab. Its chats have no field, so it sends nothing. Bob's message reaches only the desktop. Then, in this order:
+  1. On the desktop click **Approve**: it shows 16 words. On the phone tap **Compare words**: it shows its 16 words with **They match** off and `They match works here once Your device ABCD sends its keys.`
+  2. Both screens must show the same 16 words in the same order. Only then tap **They match** on the desktop, which sends the phone its keys.
+  3. The phone's notice becomes `Your device ABCD wants to give this device its keys.`; its **Compare words** opens `Take its keys` with the words again. Tap **They match** there.
+  4. Then steps 5–8, the reply sent from the phone.
+- **The desktop as `alice-laptop`:** Alice's main device is the phone, which has chats. The desktop imports the phone's backup. The phone shows `A device signed in as you with different keys. Approve it only if it's yours.`; **Approve** opens `Approve this device` with `Check that Your device ABCD shows the same words.` Compare with the words the desktop shows; when they're the same, tap **They match** on the phone first (it sends the desktop the keys), then take them on the desktop. Then steps 5–8 with the reply sent from the desktop.
 - **What to judge,** not only to run: before approval, nothing Bob sends shows on the unapproved device, and nothing it writes reaches Bob; the words match on both screens; after approval, each new message shows on both of Alice's devices, and Bob's chat says *"Alice signed in on a new device."* Messages sent before approval stay only where they were.
 
 ### Scenario 3b: Comparing words, and a stolen identity
@@ -298,7 +302,7 @@ Every scenario can be run with the phone as one of the people and the desktop as
 4. Restart Bob's app.
 5. Bob connects, catches up, decrypts the message, and marks it read. The conversation history remains intact on both sides without duplicate or lost messages.
 
-**With the phone:** the phone doesn't keep unsent text in its field across a restart, so step 2 doesn't hold there (docs/mobile.md, "Not there yet"). Check instead what the core keeps: with the phone as Alice, turn the emulator's network off (or stop the server), send a message, which shows the clock, kill the app (`adb shell am force-stop dev.opencord.mobile`), turn the network back on, and reopen it: the message goes after the start and reaches Bob once. A message that fails shows `Not sent. Tap to retry`. Then steps 3–5 with Bob on the desktop, and again with the phone as Bob.
+**With the phone:** the phone doesn't keep unsent text in its field across a restart, so step 2 doesn't hold there (docs/mobile.md, "Not there yet"). With no connected server shared with Bob, the phone puts `You don't share a connected server with Bob right now.` in the field's place, so it can't write a message while offline. Run steps 1 and 3–5 instead (kill the phone with `adb shell am force-stop dev.opencord.mobile` mid-conversation, reopen, send), with Bob on the desktop, and again with the phone as Bob: history intact, nothing twice, nothing lost. A message caught sending when the connection drops shows a clock and goes after the next start, and one refused shows `Not sent. Tap to retry`; if neither can be made to happen by hand, note it.
 
 ### Scenario 8: A server that relays only between friends
 
