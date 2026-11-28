@@ -1,5 +1,5 @@
 // User settings → Privacy (spec §3 P3, plan Task 9).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PrivacySettingsRecord } from '@opencord/core-native';
 
 import { getCore, report } from '@/core';
@@ -13,31 +13,42 @@ const DEFAULTS: PrivacySettingsRecord = {
 
 export function PrivacyPage() {
   const [settings, setSettings] = useState<PrivacySettingsRecord>(DEFAULTS);
+  const [disabled, setDisabled] = useState(false);
+  const editedRef = useRef(false);
 
   useEffect(() => {
     let mounted = true;
-    report(
-      getCore()
-        .privacySettings()
-        .then((loaded) => {
-          if (mounted) setSettings(loaded);
-        }),
-      'load privacy settings',
-    );
+    getCore()
+      .privacySettings()
+      .then((loaded) => {
+        if (mounted && !editedRef.current) {
+          setSettings(loaded);
+        }
+      })
+      .catch(() => {
+        if (mounted) {
+          setDisabled(true);
+        }
+      });
     return () => {
       mounted = false;
     };
   }, []);
 
   const update = useCallback(
-    (changes: Partial<PrivacySettingsRecord>) => {
-      setSettings((prev) => {
-        const next: PrivacySettingsRecord = { ...prev, ...changes };
-        report(setPrivacySettings(next), 'save privacy settings');
-        return next;
-      });
+    async (changes: Partial<PrivacySettingsRecord>) => {
+      editedRef.current = true;
+      const prev = settings;
+      const next: PrivacySettingsRecord = { ...prev, ...changes };
+      setSettings(next);
+      try {
+        await setPrivacySettings(next);
+      } catch (error: unknown) {
+        setSettings(prev);
+        report(Promise.reject(error), 'save privacy settings');
+      }
     },
-    [],
+    [settings],
   );
 
   return (
@@ -48,14 +59,20 @@ export function PrivacyPage() {
           label="Friend requests"
           detail="Let people send you friend requests."
           value={settings.allowFriendRequests}
-          onChange={(value) => update({ allowFriendRequests: value })}
+          disabled={disabled}
+          onChange={(value) => {
+            void update({ allowFriendRequests: value });
+          }}
         />
         <SettingsRow
           kind="switch"
           label="Message requests"
           detail="Let people who aren't your friends message you."
           value={settings.allowMessageRequests}
-          onChange={(value) => update({ allowMessageRequests: value })}
+          disabled={disabled}
+          onChange={(value) => {
+            void update({ allowMessageRequests: value });
+          }}
         />
       </SettingsSection>
     </SettingsList>

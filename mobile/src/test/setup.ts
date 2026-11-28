@@ -278,14 +278,17 @@ jest.mock('@expo/ui/swift-ui', () => {
     Image: () => null,
     ProgressView: () => React.createElement(View, { accessibilityRole: 'progressbar' }),
     Text: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) => React.createElement(Text, props, children),
-    Toggle: ({ isOn, onIsOnChange, label }: { isOn: boolean; onIsOnChange?: (v: boolean) => void; label: string }) =>
-      React.createElement(Pressable, {
+    Toggle: ({ isOn, onIsOnChange, label, modifiers }: { isOn: boolean; onIsOnChange?: (v: boolean) => void; label: string; modifiers?: { _disabled?: boolean }[] }) => {
+      const isDisabled = modifiers?.some((m) => m && m._disabled) ?? false;
+      return React.createElement(Pressable, {
         accessibilityRole: 'switch',
         accessibilityLabel: label,
-        accessibilityState: { checked: isOn },
+        accessibilityState: { checked: isOn, disabled: isDisabled },
+        disabled: isDisabled,
         onPress: () => onIsOnChange?.(!isOn),
         onChange: (val: boolean) => onIsOnChange?.(val),
-      }),
+      });
+    },
     Slider: ({ value, onValueChange, onEditingChanged, modifiers }: { value: number; onValueChange?: (v: number) => void; onEditingChanged?: (editing: boolean) => void; modifiers?: { _label?: string }[] }) => {
       const labelMod = modifiers?.find((m) => m && m._label);
       const label = labelMod?._label;

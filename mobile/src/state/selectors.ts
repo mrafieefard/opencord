@@ -15,6 +15,7 @@ import {
   type MusicNowPlayingRecord,
   type MusicSessionRecord,
   type MusicSettingsRecord,
+  OwnDeviceState,
   type OwnDevicesRecord,
   type PluginActivityRecord,
   type PrivateContactRecord,
@@ -542,7 +543,7 @@ export function useOwnDevices(): OwnDevicesRecord {
  */
 export function selectThisDeviceUnapproved(state: AppState): boolean {
   const own = state.private.ownDevices;
-  return !own.hasChats && own.devices.length > 0 && !state.private.keepingNewKeys;
+  return !own.hasChats && own.devices.some((d) => d.state === OwnDeviceState.Other) && !state.private.keepingNewKeys;
 }
 
 export function useThisDeviceUnapproved(): boolean {

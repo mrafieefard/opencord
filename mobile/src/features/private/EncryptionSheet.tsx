@@ -196,7 +196,13 @@ function WordsSheet({ title, words, lead, notes, close, onMatch, onNoMatch, wait
   const off = waiting || shown === null || busy !== null;
 
   return (
-    <View style={{ backgroundColor: sheetLook.background(colors), paddingBottom: bottomInset + space.lg }}>
+    <View
+      style={{
+        backgroundColor: sheetLook.background(colors),
+        paddingHorizontal: space.lg,
+        paddingBottom: bottomInset + space.lg,
+      }}
+    >
       <SheetHeader title={title} onClose={close} />
       <View style={styles.body}>
         {lead}
@@ -237,7 +243,7 @@ function WordsSheet({ title, words, lead, notes, close, onMatch, onNoMatch, wait
 }
 
 const styles = StyleSheet.create({
-  body: { paddingHorizontal: space.lg, gap: space.md },
+  body: { gap: space.md },
   // About the grid's height, so the sheet doesn't jump when the words come.
   loading: { height: 4 * 46 + 3 * 6, alignItems: 'center', justifyContent: 'center' },
   buttons: { gap: space.sm, marginTop: space.sm },
