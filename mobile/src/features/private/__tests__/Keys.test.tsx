@@ -145,6 +145,14 @@ describe('keys', () => {
     expect(callsOf('privateSend')).toEqual([[KAI_PEER, 'hello from the phone']]);
   });
 
+  // Fails if an unapproved device whose peer is offering keys shows the composer before taking them.
+  it('an unapproved device with an offering device keeps the composer blocked', async () => {
+    start({ devices: [{ deviceId: DEVICE, state: OwnDeviceState.Offering }], hasChats: false });
+    await show(<PrivateChat peer={KAI_PEER} />);
+    expect(screen.queryByTestId('composer-input')).toBeNull();
+    expect(screen.getByTestId('offering-notice')).toBeTruthy();
+  });
+
   // Keep new keys is the other way out: the desktop's, a choice on this device only.
   it('keep new keys lets this device send with its own keys', async () => {
     start({ devices: [{ deviceId: DEVICE, state: OwnDeviceState.Other }], hasChats: false });

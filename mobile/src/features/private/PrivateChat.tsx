@@ -5,6 +5,7 @@
 import {
   ConnectionRecord_Tags,
   ConversationStatus,
+  OwnDeviceState,
   PrivateVerification,
   type MessageRecord,
   type SharedServerRecord,
@@ -34,14 +35,19 @@ import {
   unblockPeer,
 } from '@/state/actions/private';
 import { toast } from '@/state/actions/ui';
-import { usePrivateMessages, usePrivateTyping, useThisDeviceUnapproved } from '@/state/selectors';
+import {
+  useOwnDevices,
+  usePrivateMessages,
+  usePrivateSendingBlockedByDevices,
+  usePrivateTyping,
+} from '@/state/selectors';
 import { useAppStore } from '@/state/store';
 import { Button, GlassSurface, Icon, Menu, Text, confirm, space, useTheme, type IconName, type MenuAction } from '@/ui';
 
 import { openKeysSheet } from './EncryptionSheet';
 import { MismatchBanner, NewKeysBanner } from './KeyBanner';
 import { MoveCard } from './MoveCard';
-import { ThisDeviceNotice } from './OwnDeviceNotice';
+import { OfferingNotice, ThisDeviceNotice } from './OwnDeviceNotice';
 import { buildPrivateItems, privateName, SELF_AUTHOR, type PrivateChatItem } from './privateAdapter';
 import { PrivateHeader } from './PrivateHeader';
 import { RelayDivider } from './RelayDivider';
@@ -172,7 +178,9 @@ export function PrivateChat({ peer, onBack, onLeave }: PrivateChatProps) {
   }, [peer]);
   const saveEdit = useCallback((id: string, text: string) => editPrivateMessage(peer, id, text), [peer]);
 
-  const unapproved = useThisDeviceUnapproved();
+  const ownDevices = useOwnDevices();
+  const offeringDevice = ownDevices.devices.find((d) => d.state === OwnDeviceState.Offering);
+  const blockedByDevices = usePrivateSendingBlockedByDevices();
   const mismatch = contact?.verification === PrivateVerification.Mismatch;
   const openEncryption = useCallback(() => openKeysSheet({ peer }), [peer]);
 
@@ -193,12 +201,12 @@ export function PrivateChat({ peer, onBack, onLeave }: PrivateChatProps) {
     );
   } else if (!hasSharedServer) {
     dock = <DockNotice text={`You no longer share a server with ${name}.`} />;
-  } else if (unapproved) {
-    // Waiting to be approved by another of your devices: nothing is sent
-    // from this one's own keys until then, or until Keep new keys.
+  } else if (blockedByDevices) {
+    // Waiting to be approved by another of your devices, or to take offered keys:
+    // nothing is sent from this one's own keys until then, or until Keep new keys.
     dock = (
       <KeyDock>
-        <ThisDeviceNotice />
+        {offeringDevice ? <OfferingNotice deviceId={offeringDevice.deviceId} /> : <ThisDeviceNotice />}
       </KeyDock>
     );
   } else if (contact.newKeys) {

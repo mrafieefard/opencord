@@ -13,43 +13,53 @@ const DEFAULTS: PrivacySettingsRecord = {
 
 export function PrivacyPage() {
   const [settings, setSettings] = useState<PrivacySettingsRecord>(DEFAULTS);
-  const [disabled, setDisabled] = useState(false);
-  const editedRef = useRef(false);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const settingsRef = useRef(settings);
 
   useEffect(() => {
     let mounted = true;
-    getCore()
-      .privacySettings()
-      .then((loaded) => {
-        if (mounted && !editedRef.current) {
-          setSettings(loaded);
-        }
-      })
-      .catch(() => {
-        if (mounted) {
-          setDisabled(true);
-        }
-      });
+    report(
+      getCore()
+        .privacySettings()
+        .then((loadedSettings) => {
+          if (mounted) {
+            settingsRef.current = loadedSettings;
+            setSettings(loadedSettings);
+            setLoaded(true);
+          }
+        })
+        .catch((error: unknown) => {
+          if (mounted) {
+            setFailed(true);
+          }
+          throw error;
+        }),
+      'load privacy settings',
+    );
     return () => {
       mounted = false;
     };
   }, []);
 
-  const update = useCallback(
-    async (changes: Partial<PrivacySettingsRecord>) => {
-      editedRef.current = true;
-      const prev = settings;
-      const next: PrivacySettingsRecord = { ...prev, ...changes };
+  const toggle = useCallback(
+    (field: keyof PrivacySettingsRecord, value: boolean) => {
+      const next: PrivacySettingsRecord = { ...settingsRef.current, [field]: value };
+      settingsRef.current = next;
       setSettings(next);
-      try {
-        await setPrivacySettings(next);
-      } catch (error: unknown) {
-        setSettings(prev);
-        report(Promise.reject(error), 'save privacy settings');
-      }
+      report(
+        setPrivacySettings(next).catch((error: unknown) => {
+          settingsRef.current = { ...settingsRef.current, [field]: !value };
+          setSettings((curr) => ({ ...curr, [field]: !value }));
+          throw error;
+        }),
+        'save privacy settings',
+      );
     },
-    [settings],
+    [],
   );
+
+  const disabled = !loaded || failed;
 
   return (
     <SettingsList>
@@ -60,9 +70,7 @@ export function PrivacyPage() {
           detail="Let people send you friend requests."
           value={settings.allowFriendRequests}
           disabled={disabled}
-          onChange={(value) => {
-            void update({ allowFriendRequests: value });
-          }}
+          onChange={(value) => toggle('allowFriendRequests', value)}
         />
         <SettingsRow
           kind="switch"
@@ -70,9 +78,7 @@ export function PrivacyPage() {
           detail="Let people who aren't your friends message you."
           value={settings.allowMessageRequests}
           disabled={disabled}
-          onChange={(value) => {
-            void update({ allowMessageRequests: value });
-          }}
+          onChange={(value) => toggle('allowMessageRequests', value)}
         />
       </SettingsSection>
     </SettingsList>

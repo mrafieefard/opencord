@@ -12,15 +12,17 @@ jest.mock('expo-router', () => ({
   useFocusEffect: (cb: () => void) => cb(),
 }));
 
-async function draw() {
+async function draw(settleAfter = true) {
   const view = await render(
     <GestureHandlerRootView style={{ flex: 1 }}>
       <PrivacyPage />
     </GestureHandlerRootView>,
   );
-  await act(async () => {
-    await settle();
-  });
+  if (settleAfter) {
+    await act(async () => {
+      await settle();
+    });
+  }
   return view;
 }
 
@@ -99,8 +101,9 @@ describe('PrivacyPage', () => {
     expect(friendSwitch.props.accessibilityState).toMatchObject({ checked: true });
   });
 
-  // Fails if an unavailable private database leaves switches enabled.
-  it('disables switches when privacy settings fail to load', async () => {
+  // Fails if an unavailable private database leaves switches enabled or doesn't report.
+  it('disables switches and reports when privacy settings fail to load', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const core = freshStore();
     core.failNext('privacySettings', 'database locked');
     await draw();
@@ -110,5 +113,64 @@ describe('PrivacyPage', () => {
 
     expect(friendSwitch.props.accessibilityState).toMatchObject({ disabled: true });
     expect(messageSwitch.props.accessibilityState).toMatchObject({ disabled: true });
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/load privacy settings failed:/));
+    warnSpy.mockRestore();
+  });
+
+  // Fails if switches are enabled before privacy settings have loaded.
+  it('switches start disabled until loaded', async () => {
+    const core = freshStore();
+    let resolveSettings!: (val: { allowFriendRequests: boolean; allowMessageRequests: boolean }) => void;
+    jest.spyOn(core, 'privacySettings').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSettings = resolve;
+        }),
+    );
+    await draw(false);
+
+    const friendSwitch = screen.getByRole('switch', { name: 'Friend requests' });
+    const messageSwitch = screen.getByRole('switch', { name: 'Message requests' });
+
+    expect(friendSwitch.props.accessibilityState).toMatchObject({ disabled: true });
+    expect(messageSwitch.props.accessibilityState).toMatchObject({ disabled: true });
+
+    await act(async () => {
+      resolveSettings({ allowFriendRequests: true, allowMessageRequests: true });
+      await settle();
+    });
+
+    expect(friendSwitch.props.accessibilityState).toMatchObject({ disabled: false });
+    expect(messageSwitch.props.accessibilityState).toMatchObject({ disabled: false });
+  });
+
+  // Fails if a rollback on one switch reverts changes from a different switch.
+  it('rolls back only the failed switch, keeping other changes', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const core = freshStore();
+    await draw();
+
+    const friendSwitch = screen.getByRole('switch', { name: 'Friend requests' });
+    const messageSwitch = screen.getByRole('switch', { name: 'Message requests' });
+
+    // Friend requests succeeds: toggled off
+    await act(async () => {
+      await fireEvent.press(friendSwitch);
+      await settle();
+    });
+    expect(friendSwitch.props.accessibilityState).toMatchObject({ checked: false });
+
+    // Next save fails: Message requests toggled off, but rejects
+    core.failNext('privacySettingsSet', 'network error');
+    await act(async () => {
+      await fireEvent.press(messageSwitch);
+      await settle();
+    });
+
+    // Message requests reverted back to true, but Friend requests remains false
+    expect(messageSwitch.props.accessibilityState).toMatchObject({ checked: true });
+    expect(friendSwitch.props.accessibilityState).toMatchObject({ checked: false });
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/save privacy settings failed:/));
+    warnSpy.mockRestore();
   });
 });

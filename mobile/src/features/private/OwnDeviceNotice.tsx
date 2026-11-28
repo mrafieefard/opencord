@@ -43,6 +43,17 @@ export function ThisDeviceNotice() {
   );
 }
 
+export function OfferingNotice({ deviceId }: { deviceId: string }) {
+  return (
+    <KeyBanner
+      icon="key"
+      text={`${deviceLabel(deviceId)} wants to give this device its keys.`}
+      testID="offering-notice"
+      actions={[{ title: 'Compare words', primary: true, onPress: () => openKeysSheet({ device: deviceId }) }]}
+    />
+  );
+}
+
 export function OwnDeviceNotice() {
   const own = useOwnDevices();
   const offering = own.devices.filter((d) => d.state === OwnDeviceState.Offering);
@@ -52,13 +63,7 @@ export function OwnDeviceNotice() {
   return (
     <View style={styles.notices} testID="own-device-notice">
       {offering.map((device) => (
-        <KeyBanner
-          key={device.deviceId}
-          icon="key"
-          text={`${deviceLabel(device.deviceId)} wants to give this device its keys.`}
-          testID="offering-notice"
-          actions={[{ title: 'Compare words', primary: true, onPress: () => openKeysSheet({ device: device.deviceId }) }]}
-        />
+        <OfferingNotice key={device.deviceId} deviceId={device.deviceId} />
       ))}
       {offering.length === 0 && <ThisDeviceNotice />}
       {others.map((device) => (

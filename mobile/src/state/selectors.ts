@@ -550,6 +550,24 @@ export function useThisDeviceUnapproved(): boolean {
   return useAppStore(selectThisDeviceUnapproved);
 }
 
+/**
+ * Whether sending in private chats is blocked because this device has no chats
+ * and another device has other keys or is offering its keys, and Keep new keys
+ * wasn't tapped (plan review focus 1).
+ */
+export function selectPrivateSendingBlockedByDevices(state: AppState): boolean {
+  const own = state.private.ownDevices;
+  return (
+    !own.hasChats &&
+    own.devices.some((d) => d.state === OwnDeviceState.Other || d.state === OwnDeviceState.Offering) &&
+    !state.private.keepingNewKeys
+  );
+}
+
+export function usePrivateSendingBlockedByDevices(): boolean {
+  return useAppStore(selectPrivateSendingBlockedByDevices);
+}
+
 export function usePrivateUnreadTotal(): number {
   const contacts = useAppStore((state) => state.private.contacts);
   return useMemo(() => selectPrivateUnreadTotal(contacts), [contacts]);

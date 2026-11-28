@@ -12,8 +12,8 @@ import { router } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
-import { describeError, errorKind, getCore } from '@/core';
-import { acceptKeysFrom, approveDevice, verifyPeer } from '@/state/actions/private';
+import { describeError, errorKind, getCore, report } from '@/core';
+import { acceptKeysFrom, approveDevice, loadPrivate, verifyPeer } from '@/state/actions/private';
 import { useOwnDevices } from '@/state/selectors';
 import { useAppStore } from '@/state/store';
 import { Button, SheetHeader, Text, sheetLook, space, useSheetBottomInset, useTheme, type ColorToken } from '@/ui';
@@ -103,6 +103,9 @@ function ChatWords({ peer, newKeys, close }: { peer: string; newKeys: boolean; c
 }
 
 function DeviceWords({ deviceId, close }: { deviceId: string; close: () => void }) {
+  useEffect(() => {
+    report(loadPrivate(), 'load private');
+  }, []);
   const own = useOwnDevices();
   const device = own.devices.find((d) => d.deviceId === deviceId);
   const label = deviceLabel(deviceId);
