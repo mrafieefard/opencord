@@ -71,6 +71,7 @@ describe('suggestions', () => {
       id,
       displayName,
       fingerprint: `fp-${id}`,
+      publicKeyHex: `pk-${id}`,
     };
   }
 

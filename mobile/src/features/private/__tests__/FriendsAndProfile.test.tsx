@@ -110,7 +110,33 @@ describe('Friends and Profile messaging', () => {
     await flush();
 
     expect(callsOf('privateOpenConversation')).toContainEqual([NIGHT_OWLS, '1001']);
-    expect(router.push).toHaveBeenCalled();
+    expect(router.push).toHaveBeenCalledWith('/(tabs)/messages/kai-peer');
+  });
+
+  // Fails if Add friend on a profile does not call friendRequestSend or update status to Pending.
+  it('add friend calls core and turns into pending', async () => {
+    core.setPrivateSharedServers([
+      {
+        serverKey: NIGHT_OWLS,
+        name: 'Night Owls',
+        connected: true,
+        privateMessages: true,
+        friendsOnly: false,
+        peerUserId: '1003',
+      },
+    ]);
+
+    await render(<MemberProfile serverKey={NIGHT_OWLS} userId="1003" />);
+    await flush();
+
+    const addFriendBtn = screen.getByLabelText('Add friend');
+    expect(addFriendBtn).toBeTruthy();
+
+    await fireEvent.press(addFriendBtn);
+    await flush();
+
+    expect(callsOf('friendRequestSend')).toContainEqual([NIGHT_OWLS, '1003']);
+    expect(screen.getByLabelText('Pending')).toBeTruthy();
   });
 
   // Fails if Message button is shown when private_messages is false or friends-only condition fails.

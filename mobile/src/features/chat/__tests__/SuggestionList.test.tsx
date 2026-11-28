@@ -9,7 +9,7 @@ describe('SuggestionList', () => {
     {
       kind: 'member',
       member: {
-        user: { id: '10', displayName: 'Alex', fingerprint: 'fp-10' },
+        user: { id: '10', displayName: 'Alex', fingerprint: 'fp-10', publicKeyHex: 'pk-10' },
         roleIds: ['1'],
         joinedAtMs: 1000,
       },

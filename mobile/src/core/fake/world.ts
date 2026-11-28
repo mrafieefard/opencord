@@ -32,6 +32,9 @@ import {
   type PresenceRecord,
 } from '@opencord/core-native';
 
+import { KAI_PEER, MIRA_PEER } from './privateWorld';
+
+
 export const SELF_ID = '1000';
 export const NIGHT_OWLS = 'fake-night-owls';
 export const RUST_CLUB = 'fake-rust-club';
@@ -62,7 +65,6 @@ const people: [string, string][] = [
   ['1007', 'Leo'],
 ];
 
-import { KAI_PEER, MIRA_PEER } from './privateWorld';
 
 export function user(id: string): UserRecord {
   const name = people.find(([personId]) => personId === id)?.[1] ?? `Person ${id}`;

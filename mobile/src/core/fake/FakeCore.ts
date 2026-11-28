@@ -68,6 +68,7 @@ import {
   createFakePrivateMessages,
   createFakeSharedServers,
   KAI_PEER,
+  MIRA_PEER,
   wordsForSeed,
 } from './privateWorld';
 import {
@@ -218,8 +219,8 @@ export class FakeCore implements CoreApi {
   /** The key the private database is sealed with, in hex; null until made. */
   private privateSealedWith: string | null = null;
   private privateOpened = false;
-  private privateContactsMap = new Map<string, PrivateContactRecord>();
-  private privateMessagesMap = new Map<string, PrivateMessageRecord[]>();
+  readonly privateContactsMap = new Map<string, PrivateContactRecord>();
+  readonly privateMessagesMap = new Map<string, PrivateMessageRecord[]>();
   private privateOwnDevicesData: OwnDevicesRecord = createFakeOwnDevices();
   private privatePrivacySettingsData: PrivacySettingsRecord = createFakePrivacySettings();
   private privateSharedServersData: SharedServerRecord[] = createFakeSharedServers();
@@ -425,7 +426,7 @@ export class FakeCore implements CoreApi {
       const updatedContact = {
         ...contact,
         lastActivityMs: sentAtMs,
-        preview: content.split('\n')[0].slice(0, 100),
+        preview: (content.split('\n')[0] ?? '').slice(0, 100),
         conversation: ConversationStatus.Accepted,
         hidden: false,
       };
@@ -447,6 +448,38 @@ export class FakeCore implements CoreApi {
       setTimeout(() => {
         this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.Typing.new({ peer }) }));
       }, 2000);
+      setTimeout(() => {
+        const replyId = (this.nextId++).toString(16).padStart(16, '0');
+        const replySentAt = this.now();
+        const replyContent = 'sounds good!';
+        const replyMessage: PrivateMessageRecord = {
+          id: replyId,
+          peer: KAI_PEER,
+          outgoing: false,
+          kind: PrivateMessageKind.Text,
+          content: replyContent,
+          sentAtMs: replySentAt,
+          state: PrivateSendState.Received,
+        };
+        const currentList = this.privateMessagesMap.get(KAI_PEER) ?? [];
+        currentList.unshift(replyMessage);
+        this.privateMessagesMap.set(KAI_PEER, currentList);
+
+        this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.MessageAdded.new({ message: replyMessage }) }));
+
+        const c = this.privateContactsMap.get(KAI_PEER);
+        if (c) {
+          const updatedContact = {
+            ...c,
+            lastActivityMs: replySentAt,
+            preview: replyContent,
+            unread: (c.unread ?? 0) + 1,
+            hidden: false,
+          };
+          this.privateContactsMap.set(KAI_PEER, updatedContact);
+          this.emit(MobileEvent.Private.new({ event: PrivateEventRecord.ContactChanged.new({ contact: updatedContact }) }));
+        }
+      }, 3500);
     }
 
     return message;
@@ -494,10 +527,11 @@ export class FakeCore implements CoreApi {
 
   async friendRequestSend(serverKey: string, userId: string): Promise<void> {
     this.enter('friendRequestSend', [serverKey, userId]);
-    const peer = `peer-user-${userId}`;
+    const u = user(userId);
+    const peer = u.publicKeyHex;
     const existing = this.privateContactsMap.get(peer) ?? {
       peer,
-      name: `User ${userId}`,
+      name: u.displayName,
       friend: FriendStatus.None,
       requestSpam: false,
       blocked: false,
@@ -596,12 +630,13 @@ export class FakeCore implements CoreApi {
 
   async privateOpenConversation(serverKey: string, userId: string): Promise<PrivateContactRecord> {
     this.enter('privateOpenConversation', [serverKey, userId]);
-    const peer = `peer-user-${userId}`;
+    const u = user(userId);
+    const peer = u.publicKeyHex;
     let contact = this.privateContactsMap.get(peer);
     if (!contact) {
       contact = {
         peer,
-        name: `User ${userId}`,
+        name: u.displayName,
         friend: FriendStatus.None,
         requestSpam: false,
         blocked: false,
@@ -624,7 +659,8 @@ export class FakeCore implements CoreApi {
 
   async privateSharedServers(peer: string): Promise<SharedServerRecord[]> {
     this.enter('privateSharedServers', [peer]);
-    if (!this.privateContactsMap.has(peer) && !peer.startsWith('fake-peer-') && !peer.includes('peer')) {
+    const isKnown = typeof peer === 'string' && (this.privateContactsMap.has(peer) || peer === KAI_PEER || peer === MIRA_PEER || peer.startsWith('fake-peer-'));
+    if (!isKnown) {
       return [];
     }
     return [...this.privateSharedServersData];

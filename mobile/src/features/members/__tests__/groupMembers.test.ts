@@ -30,6 +30,7 @@ function makeMember(id: string, displayName: string, roleIds: string[] = []): Me
       id,
       displayName,
       fingerprint: `fingerprint-${id}`,
+      publicKeyHex: `pk-${id}`,
       avatarHash: undefined,
     },
     nickname: undefined,

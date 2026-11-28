@@ -137,17 +137,17 @@ describe('roles, presence and server permissions', () => {
       ],
       members: [
         {
-          user: { id: '555', displayName: 'MultiRole', fingerprint: 'M' },
+          user: { id: '555', displayName: 'MultiRole', fingerprint: 'M', publicKeyHex: 'pk-555' },
           roleIds: ['1', '2', '3'],
           joinedAtMs: 1_791_374_400_000,
         },
         {
-          user: { id: '666', displayName: 'NoColor', fingerprint: 'N' },
+          user: { id: '666', displayName: 'NoColor', fingerprint: 'N', publicKeyHex: 'pk-666' },
           roleIds: ['3'],
           joinedAtMs: 1_791_374_400_000,
         },
         {
-          user: { id: '777', displayName: 'NoRoles', fingerprint: 'O' },
+          user: { id: '777', displayName: 'NoRoles', fingerprint: 'O', publicKeyHex: 'pk-777' },
           roleIds: [],
           joinedAtMs: 1_791_374_400_000,
         },

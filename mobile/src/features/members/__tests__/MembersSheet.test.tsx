@@ -54,17 +54,17 @@ const TEST_ROLES: RoleRecord[] = [
 
 const TEST_MEMBERS: MemberRecord[] = [
   {
-    user: { id: '1001', displayName: 'Alice', fingerprint: 'fp-alice' },
+    user: { id: '1001', displayName: 'Alice', fingerprint: 'fp-alice', publicKeyHex: 'pk-alice' },
     roleIds: ['2001'],
     joinedAtMs: 1_791_374_400_000,
   },
   {
-    user: { id: '1002', displayName: 'Bob', fingerprint: 'fp-bob' },
+    user: { id: '1002', displayName: 'Bob', fingerprint: 'fp-bob', publicKeyHex: 'pk-bob' },
     roleIds: [],
     joinedAtMs: 1_791_374_400_000,
   },
   {
-    user: { id: '1003', displayName: 'Charlie', fingerprint: 'fp-charlie' },
+    user: { id: '1003', displayName: 'Charlie', fingerprint: 'fp-charlie', publicKeyHex: 'pk-charlie' },
     roleIds: [],
     joinedAtMs: 1_791_374_400_000,
   },
@@ -167,7 +167,7 @@ describe('MembersSheet', () => {
     for (let i = 0; i < 2000; i++) {
       const id = String(1000 + i);
       bigMembers.push({
-        user: { id, displayName: `User ${i}`, fingerprint: `fp-${i}` },
+        user: { id, displayName: `User ${i}`, fingerprint: `fp-${i}`, publicKeyHex: `pk-${i}` },
         roleIds: i % 10 === 0 ? ['2001'] : [],
         joinedAtMs: 1_791_374_400_000,
       });

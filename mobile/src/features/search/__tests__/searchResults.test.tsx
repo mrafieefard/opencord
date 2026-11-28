@@ -151,7 +151,7 @@ describe('Switcher results (Task 9)', () => {
             name: 'Test Server',
             members: [
               {
-                user: { id: '101', displayName: 'Robert Smith', fingerprint: 'fp101' },
+                user: { id: '101', displayName: 'Robert Smith', fingerprint: 'fp101', publicKeyHex: 'pk-101' },
                 nickname: 'Bob',
                 roleIds: [],
                 joinedAtMs: 0,
@@ -186,7 +186,7 @@ describe('Switcher results (Task 9)', () => {
           ...snap,
           members: [
             {
-              user: { id: '101', displayName: 'Robert Smith', fingerprint: 'fp101' },
+              user: { id: '101', displayName: 'Robert Smith', fingerprint: 'fp101', publicKeyHex: 'pk101' },
               nickname: 'Bob',
               roleIds: [],
               joinedAtMs: 0,

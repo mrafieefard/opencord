@@ -1,9 +1,7 @@
-import {
-  ConversationStatus,
-  FriendStatus,
-  type PrivacySettingsRecord,
-  type PrivateContactRecord,
-  type PrivateMessageRecord,
+import type {
+  PrivacySettingsRecord,
+  PrivateContactRecord,
+  PrivateMessageRecord,
 } from '@opencord/core-native';
 
 import { getCore } from '@/core';
@@ -21,15 +19,17 @@ export async function loadPrivate(): Promise<void> {
     const corePeers = new Set(contacts.map((c) => c.peer));
     const mergedContacts: Record<string, PrivateContactRecord> = {};
     for (const contact of contacts) {
-      if (state.private.touchedPeers.includes(contact.peer) && state.private.contacts[contact.peer]) {
-        mergedContacts[contact.peer] = state.private.contacts[contact.peer]!;
+      const existing = state.private.contacts[contact.peer];
+      if (state.private.touchedPeers.includes(contact.peer) && existing) {
+        mergedContacts[contact.peer] = existing;
       } else if (!state.private.touchedPeers.includes(contact.peer)) {
         mergedContacts[contact.peer] = contact;
       }
     }
     for (const peer of state.private.touchedPeers) {
-      if (!corePeers.has(peer) && state.private.contacts[peer]) {
-        mergedContacts[peer] = state.private.contacts[peer]!;
+      const existing = state.private.contacts[peer];
+      if (!corePeers.has(peer) && existing) {
+        mergedContacts[peer] = existing;
       }
     }
     return {
