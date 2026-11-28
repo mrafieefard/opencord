@@ -1964,3 +1964,27 @@ The owner's beta install kept downloading `0.0.1-canary.4` from October 26 after
   - a call from another app during an activity;
   - the app killed and reopened on a plugin channel;
   - G3 on real hardware.
+
+## D98: Far-away members: unheard after a lost update, music that waits, and a wrong certificate that is retried (2026-11-28)
+
+(Branch `fix/voice-high-latency`. For developers: `docs/voice.md` → "Testing with far-away members".)
+
+**Decision:** this device's self mute, deafen and camera are sent until the server holds them; the channel's music plays at least 400 ms after it arrives, and its lost packets are sent again; a certificate other than the expected one is never accepted, but no longer ends the connection.
+
+- **Unheard until rejoining.** Someone sometimes wasn't heard by anyone after joining, raising their volume did nothing, and joining again fixed it. The node forwards a voice only when the server has it unmuted (`PeerState::speaks`), and the app sent each mute change once, in the background, ignoring a failure: an update refused for coming too often (10 in 10 s, which the media's token refreshes count against too) or lost with a connection that dropped, which a far, lossy link makes likelier, left the server muted while the app showed unmuted. Nothing compared them again; a join sends the flags afresh, which is why rejoining fixed it. A change during the join itself was lost the same way.
+  - Now the client sends its flags until the server's answer holds them: changes while one is on its way go together in the next; refused, it waits as long as the server asks; not connected, it tries again, from 1 s up to 15 s; refused for good (not in voice), it stops. A join whose answer has older flags sends the new ones. Sending the flags for the same channel doesn't reconnect voice.
+  - `the_server_ends_up_with_this_devices_mute_after_a_refused_update` and `an_unmute_lost_with_the_connection_reaches_the_server_once_it_is_back` failed every time before, and pass.
+
+- **Music.** Measured with the latency lab (members at 20 ms and at 150 ms with jitter, loss and delay spikes), music from a far server glitched: about 180 broken frames and 14 dropouts a minute at 2–3 % loss. Two causes:
+  - **No repair.** Music, from Lavalink or an uploaded song, has no in-band FEC, and nothing was sent again, so every lost packet was a click. The node now gives each channel's music a retransmission SSRC (`MusicStream.rtx_ssrc`), and Opus a retransmission payload type, 112, in the shared `rtc_config`; music packets are nackable. Clients and nodes that don't know about it drop what they don't understand, so old and new mix. A far listener asks up to five times for one packet before the first copy can arrive, so 3 % loss is about 15 % resent, which is str0m's own default cap: the music stream's cap is 50 %.
+  - **Too little waiting.** The jitter buffer sets its delay at the start of a talk spurt, from what it has measured so far; music is one long spurt, so it played 20 ms behind, and every later or resent packet was too late. Music now has its own profile (`jitter::MUSIC`): at least 400 ms, up to 1.5 s, at the 99th percentile. 400 ms leaves time for two resends at a 150 ms round trip; 600 ms measured no better. The music progress bar counts the delay.
+  - With both, the lab heard no broken frame of music at 3 % loss with 400 ms spikes every 5 s.
+- **Voice** keeps its profile: speech has pauses, where the delay follows the jitter. A voice with no pause, like the lab's tone, still loses its late packets between two far members; not changed here.
+- **Certificates.** A certificate other than the pinned one, or, for a server an authority vouched for, one no authority vouches for, usually means something else answered: a Wi-Fi sign-in page, a filter's block page, a proxy whose server is down. The app called it "Server identity changed", stopped, and offered only to forget the server.
+  - **Unpinned:** a certificate no authority vouches for is a connection failure, retried as any other, and logged with its fingerprint.
+  - **Pinned:** the app is told once (`FingerprintChanged`, both fingerprints), then the connection keeps trying, quietly, and connects by itself when the pinned certificate answers again. Nothing is sent before the certificate is checked, so trying again is safe.
+  - The address the server was added with failing this way no longer stops the other addresses from being tried.
+  - Desktop: the dialog says what happened, with Keep trying and Trust new certificate (for an owner who replaced it), closes when the server is back, and the chat's banner says "Can't reach server safely" with Details. The phone's connection line says it keeps trying.
+- **Logs.** Voice now logs who joins and leaves the call, the voice connection's close code, a connection attempt replaced by a newer one, and audio that keeps coming from someone the node never named (nobody hears them).
+- **Tests:** `crates/opencord-voicebot/latency-lab.sh` (the bots' `--playout` report runs every packet through the app's jitter buffer); `a_certificate_nobody_vouches_for_in_an_authority_servers_place_is_retried`, `after_a_certificate_change_the_right_certificate_connects_again_by_itself`; the dialog's widget test.
+- **The lab and the unheard bug:** the lab's joins, simultaneous joins, a member leaving and joining again, and 4 s and 12 s outages at 20 and 150 ms all worked, because the bots never change their mute; the core tests above reproduce it. The log lines stay, for anything else of the kind.

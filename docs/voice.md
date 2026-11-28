@@ -60,3 +60,15 @@ The compose file publishes 7710/tcp and 7711/udp, and keeps the config, database
 - **Others hear you but you hear nothing, or the reverse**: check the devices under User settings → Voice & audio; the mic test plays back what is sent.
 - **Video stays blurry**: the receiver's downlink, or the sender's uplink, is too small for the top layer. The server's screen share cap (Server settings → Voice & video) also limits quality.
 - **A voicebot checks a server from the command line**: README, "Voice". Two bots in a channel each report what they heard from the other.
+
+## Testing with far-away members
+
+Every change to voice, music or connecting is tried with members far apart, not only on one machine: some at 15–25 ms from the server, some up to 150 ms, with jitter and some loss. `crates/opencord-voicebot/latency-lab.sh` does it without root: a server and one voicebot per member, each in a network namespace of its own whose link has its own delay, jitter and loss (`tc netem` in a user namespace).
+
+```sh
+cargo build --release -p opencord-server -p opencord-voicebot
+crates/opencord-voicebot/latency-lab.sh --song some.mp3 --spike 150:5:400 \
+  near1:10:2:0 near2:12:3:0 far1:75:10:3 far2:60:20:2
+```
+
+A member is `NAME:DELAY:JITTER:LOSS`, each way (the round trip is twice the delay). Every bot plays its own tone and reports, for each voice and the music, what reached it and how the app would play it (`--playout`: every packet through the app's jitter buffer): frames played, recovered by FEC, concealed, dropouts and late packets. `--spike` adds delay spikes to the far members, `--outage NAME:AT:FOR` takes a member's network away, `--rejoin NAME` has one leave and join again, and `--bin` runs other builds, to compare before and after.
