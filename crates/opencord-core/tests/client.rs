@@ -666,11 +666,62 @@ async fn a_certificate_change_on_reconnect_reports_both_fingerprints() {
         failed,
         ConnectionState::Failed {
             reason: FailureReason::FingerprintChanged,
-            message: "the server's certificate no longer matches the trusted one".to_owned(),
+            message: "a certificate other than the trusted one answered; trying again".to_owned(),
             expected_fingerprint: Some(pinned),
             presented_fingerprint: Some(server.fingerprint()),
         }
     );
+}
+
+/// A certificate other than the pinned one is usually something in the
+/// way: a sign-in page, a filter, a proxy whose server is down. It is
+/// never accepted, but once the right one answers again, the connection
+/// is back by itself; nobody has to forget the server and join again.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_certificate_change_the_right_certificate_connects_again_by_itself() {
+    let server = TestServer::start().await;
+    let (_owner, _, mut member, member_ready) = owner_and_member(&server).await;
+    let key = server.address();
+    // Pinned to another certificate: what answers now is "the wrong one".
+    member
+        .client
+        .trust_fingerprint(&key, &"00".repeat(32))
+        .unwrap();
+    server
+        .handle
+        .drop_user_connections(member_ready.self_user.id);
+    member
+        .wait_for(|payload| match payload {
+            CoreEventPayload::ConnectionState(ConnectionState::Failed {
+                reason: FailureReason::FingerprintChanged,
+                ..
+            }) => Some(()),
+            _ => None,
+        })
+        .await;
+
+    // The pinned certificate answers again: as if what was in the way left.
+    member
+        .client
+        .trust_fingerprint(&key, &server.fingerprint())
+        .unwrap();
+    let states = member
+        .wait_for({
+            let mut seen = Vec::new();
+            move |payload| {
+                if let CoreEventPayload::ConnectionState(state) = payload {
+                    seen.push(state.clone());
+                    if *state == ConnectionState::Connected {
+                        return Some(seen.clone());
+                    }
+                }
+                None
+            }
+        })
+        .await;
+
+    // Told once, then quiet until it is back.
+    assert_eq!(states, vec![ConnectionState::Connected]);
 }
 
 fn voice_channel(ready: &ReadySnapshot) -> i64 {
