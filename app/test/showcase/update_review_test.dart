@@ -7,15 +7,18 @@
 // Writes <scene>_<width>_<theme>.png, each the whole window at 2×.
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageByteFormat;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/rust/update_core.dart';
 import 'package:opencord/core/settings/app_settings.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/features/updates/launcher_process.dart';
+import 'package:opencord/features/updates/update_cover.dart';
 import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/features/updates/update_square.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -25,6 +28,7 @@ import 'package:opencord/ui/widgets/oc_icon_button.dart';
 import '../support/app.dart';
 import '../support/fake_updates.dart';
 import '../support/floating_scenes.dart';
+import '../support/pump.dart';
 
 const _out = String.fromEnvironment('OPENCORD_UPDATE_REVIEW');
 
@@ -109,7 +113,56 @@ final _scenes = <String, _Scene>{
   },
 };
 
+/// The cover alone, at the animation mockup's window size (909 × 568) at
+/// 2×, covered and then with "Updated to …", for comparing with it.
+void _coverScenes() {
+  const window = Size(909, 568);
+  for (final updated in [false, true]) {
+    final shot = updated ? 'cover-updated' : 'cover-covered';
+    testWidgets(shot, skip: _out.isEmpty, (tester) async {
+      tester.view.physicalSize = window * 2;
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      final controller = UpdateCoverController();
+      addTearDown(controller.dispose);
+      final boundary = GlobalKey();
+      await pumpThemed(
+        tester,
+        RepaintBoundary(
+          key: boundary,
+          child: UpdateCover(controller: controller),
+        ),
+      );
+      controller.showCovered();
+      await tester.pump();
+      if (updated) {
+        unawaited(
+          controller.uncover(
+            squareHome: const Rect.fromLTWH(8, 498, 62, 62),
+            updated: true,
+            version: '0.0.2-beta.6',
+          ),
+        );
+        await _frames(tester, 40);
+      }
+      final image = (await tester.runAsync(
+        () =>
+            (boundary.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary)
+                .toImage(pixelRatio: 2),
+      ))!;
+      final png = (await tester.runAsync(
+        () => image.toByteData(format: ImageByteFormat.png),
+      ))!;
+      File('$_out/$shot.png').writeAsBytesSync(png.buffer.asUint8List());
+      image.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+}
+
 void main() {
+  _coverScenes();
   setUpAll(() {
     if (_out.isNotEmpty) Directory(_out).createSync(recursive: true);
   });

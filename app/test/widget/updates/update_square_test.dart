@@ -91,19 +91,26 @@ void main() {
     await app.dispose(tester);
   });
 
-  /// The arrow's opacity and how far it sits from its place.
+  /// The arrow as drawn: its opacity (every `Opacity` above it in the
+  /// square) and how far its centre sits below the tile's.
   (double, double) arrow(WidgetTester tester) {
     final icon = find.descendant(
-      of: find.byType(UpdateSquare),
+      of: find.byKey(UpdateSquare.floatKey),
       matching: find.byType(Icon),
     );
-    final opacity = tester.widget<Opacity>(
-      find.ancestor(of: icon, matching: find.byType(Opacity)).first,
-    );
-    final shift = tester.widget<Transform>(
-      find.ancestor(of: icon, matching: find.byType(Transform)).first,
-    );
-    return (opacity.opacity, shift.transform.getTranslation().y);
+    var opacity = 1.0;
+    for (final element
+        in find.ancestor(of: icon, matching: find.byType(Opacity)).evaluate()) {
+      opacity *= (element.widget as Opacity).opacity;
+    }
+    final tile = find
+        .descendant(
+          of: find.byKey(UpdateSquare.floatKey),
+          matching: find.byType(Container),
+        )
+        .first;
+    final shift = tester.getCenter(icon).dy - tester.getCenter(tile).dy;
+    return (opacity, shift);
   }
 
   /// The tile's own colour, under the wash.

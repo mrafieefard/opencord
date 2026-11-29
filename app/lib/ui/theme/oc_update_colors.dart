@@ -29,6 +29,22 @@ abstract final class UpdateColors {
   /// gradient replaces it (`BlendMode.srcIn`).
   static const iconMask = Color(0xFFFFFFFF);
 
+  /// While the window is covered (design: "The restart animation"): the
+  /// square, its icon and the captions are white on the fill.
+  static const onFill = Color(0xFFFFFFFF);
+
+  /// The square's float on the fill (the mockup's `rgba(255,255,255,.12)`).
+  static final onFillFloat = onFill.withValues(alpha: 0.12);
+
+  /// The tile on the fill (`rgba(255,255,255,.14)`).
+  static final onFillTile = onFill.withValues(alpha: 0.14);
+
+  /// The ring ahead of the wave's edge (`rgba(255,255,255,.45)`).
+  static final ring = onFill.withValues(alpha: 0.45);
+
+  /// The caption's second line (`opacity: .75`).
+  static final captionMuted = onFill.withValues(alpha: 0.75);
+
   /// Every gradient here runs at 150°, as CSS measures it.
   static const degrees = 150.0;
 

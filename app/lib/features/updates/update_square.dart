@@ -361,8 +361,8 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
   }
 }
 
-/// The 46 px tile: the theme's colour with the gradient's wash over it, and
-/// the arrow filled with the gradient.
+/// The 46 px tile as the square shows it: the theme's colour, deeper on
+/// hover, and the arrow dropping in.
 class _Tile extends AnimatedWidget {
   _Tile({required this.hover, required this.arrow})
     : super(listenable: Listenable.merge([hover, arrow]));
@@ -373,20 +373,61 @@ class _Tile extends AnimatedWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
-    final dark = colors == OcColors.dark;
-    final rest = dark ? colors.elevated : colors.hover;
     final h = hover.value.clamp(0.0, 1.0);
-    final wash =
-        UpdateColors.washRest +
-        (UpdateColors.washHover - UpdateColors.washRest) * h;
+    return UpdateTileFace(
+      color: Color.lerp(UpdateTileFace.restColor(colors), colors.selected, h)!,
+      wash:
+          UpdateColors.washRest +
+          (UpdateColors.washHover - UpdateColors.washRest) * h,
+      arrowOpacity: arrow.value.clamp(0.0, 1.0),
+      arrowShift: -_arrowDrop * (1 - arrow.value) + _hoverDrop * hover.value,
+    );
+  }
+}
+
+/// The 46 px tile: [color] with the gradient's [wash] over it, and [icon]
+/// filled with the gradient, or white as far as [white] goes (on the
+/// restart animation's fill). Shared by the square and the cover's square.
+class UpdateTileFace extends StatelessWidget {
+  const UpdateTileFace({
+    super.key,
+    required this.color,
+    required this.wash,
+    this.icon = OcIcons.download,
+    this.arrowOpacity = 1,
+    this.arrowShift = 0,
+    this.iconScale = 1,
+    this.white = 0,
+  });
+
+  /// The tile at rest: `elevated` in the dark theme, `hover` in the light.
+  static Color restColor(OcColors colors) =>
+      colors == OcColors.dark ? colors.elevated : colors.hover;
+
+  final Color color;
+  final double wash;
+  final IconData icon;
+  final double arrowOpacity;
+  final double arrowShift;
+  final double iconScale;
+  final double white;
+
+  @override
+  Widget build(BuildContext context) {
     final radius = BorderRadius.circular(_tileRadius);
+    Widget glyph(Color color) => Icon(
+      icon,
+      size: _iconSize,
+      weight: _iconWeight,
+      fill: 0,
+      opticalSize: 24,
+      color: color,
+    );
+    final whiteness = white.clamp(0.0, 1.0);
     return Container(
       width: _tileSize,
       height: _tileSize,
-      decoration: BoxDecoration(
-        color: Color.lerp(rest, colors.selected, h),
-        borderRadius: radius,
-      ),
+      decoration: BoxDecoration(color: color, borderRadius: radius),
       child: DecoratedBox(
         decoration: BoxDecoration(
           gradient: UpdateColors.wash(wash),
@@ -394,22 +435,29 @@ class _Tile extends AnimatedWidget {
         ),
         child: Center(
           child: Opacity(
-            opacity: arrow.value.clamp(0.0, 1.0),
+            opacity: arrowOpacity,
             child: Transform.translate(
-              offset: Offset(
-                0,
-                -_arrowDrop * (1 - arrow.value) + _hoverDrop * hover.value,
-              ),
-              child: ShaderMask(
-                blendMode: BlendMode.srcIn,
-                shaderCallback: UpdateColors.icon.createShader,
-                child: const Icon(
-                  OcIcons.download,
-                  size: _iconSize,
-                  weight: _iconWeight,
-                  fill: 0,
-                  opticalSize: 24,
-                  color: UpdateColors.iconMask,
+              offset: Offset(0, arrowShift),
+              child: Transform.scale(
+                scale: iconScale,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    if (whiteness < 1)
+                      Opacity(
+                        opacity: 1 - whiteness,
+                        child: ShaderMask(
+                          blendMode: BlendMode.srcIn,
+                          shaderCallback: UpdateColors.icon.createShader,
+                          child: glyph(UpdateColors.iconMask),
+                        ),
+                      ),
+                    if (whiteness > 0)
+                      Opacity(
+                        opacity: whiteness,
+                        child: glyph(UpdateColors.onFill),
+                      ),
+                  ],
                 ),
               ),
             ),
