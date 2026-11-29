@@ -189,9 +189,18 @@ export function PrivateChat({ peer, onBack, onLeave }: PrivateChatProps) {
   );
 
   const loadOlder = useCallback(() => report(loadOlderPrivate(peer), 'load older messages'), [peer]);
-  const send = useCallback(async (text: string) => {
-    await sendPrivateMessage(peer, text);
-  }, [peer]);
+  const send = useCallback(
+    async (text: string) => {
+      try {
+        await sendPrivateMessage(peer, text);
+      } catch (error: unknown) {
+        // Core keeps refused messages as a Failed bubble ("Not sent. Tap to retry");
+        // resolving here keeps the field clear so a tap never sends it twice.
+        report(Promise.reject(error), 'send', describePrivate);
+      }
+    },
+    [peer, describePrivate],
+  );
   const saveEdit = useCallback((id: string, text: string) => editPrivateMessage(peer, id, text), [peer]);
 
   const ownDevices = useOwnDevices();

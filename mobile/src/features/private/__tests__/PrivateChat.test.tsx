@@ -1,6 +1,7 @@
 import {
   ConnectionRecord,
   ConversationStatus,
+  MobileError,
   MobileEvent,
   PrivateEventRecord,
   PrivateMessageKind,
@@ -11,7 +12,7 @@ import {
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
-import { startEventLoop, type EventLoop } from '@/core';
+import { setErrorShower, startEventLoop, type EventLoop } from '@/core';
 import type { FakeCore } from '@/core/fake/FakeCore';
 import { MIRA_PEER } from '@/core/fake/privateWorld';
 import { initialState, onEvents, useAppStore } from '@/state/store';
@@ -256,6 +257,45 @@ describe('PrivateChat', () => {
     await flush();
     expect(screen.getByText("You don't share a connected server with Mira right now.")).toBeTruthy();
     expect(screen.queryByTestId('composer-input')).toBeNull();
+  });
+
+  // Fails if a refused private send puts the text back into the field while the core already holds a failed bubble.
+  it('a refused private send leaves the field empty and one failed bubble', async () => {
+    const shownToasts: string[] = [];
+    setErrorShower((message) => shownToasts.push(message));
+    try {
+      await openChat();
+
+      const failedMessage: PrivateMessageRecord = {
+        id: '000000000000999',
+        peer: PEER,
+        outgoing: true,
+        kind: PrivateMessageKind.Text,
+        content: 'only for friends',
+        sentAtMs: 1_761_500_000_000,
+        state: PrivateSendState.Failed,
+      };
+      jest.spyOn(core, 'privateSend').mockImplementation(async () => {
+        core.emit(
+          MobileEvent.Private.new({
+            event: PrivateEventRecord.MessageAdded.new({ message: { ...failedMessage, state: PrivateSendState.Sending } }),
+          }),
+          MobileEvent.Private.new({
+            event: PrivateEventRecord.MessageChanged.new({ message: failedMessage }),
+          }),
+        );
+        throw new MobileError.Server({ code: 'message_requests_closed', message: 'closed', retryAfterMs: undefined });
+      });
+
+      await sendFromComposer('only for friends');
+
+      expect(screen.getByTestId('composer-input').props.value).toBe('');
+      expect(useAppStore.getState().private.messages[PEER]).toHaveLength(1);
+      expect(screen.getAllByText('Not sent. Tap to retry')).toHaveLength(1);
+      expect(shownToasts).toEqual(['Mira only accepts messages from friends.']);
+    } finally {
+      setErrorShower(() => {});
+    }
   });
 });
 
