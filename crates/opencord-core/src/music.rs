@@ -17,8 +17,10 @@ use crate::api::types::{
 use crate::client::{Client, unexpected};
 
 /// How long the music takes from the voice node to the speakers: the
-/// network and the jitter buffer. Progress shows what is heard.
-const PLAYOUT_DELAY_MS: i64 = 80;
+/// network, about 40 ms, and the music's jitter buffer, which waits long
+/// enough for a lost packet to come again. Progress shows what is heard.
+const PLAYOUT_DELAY_MS: i64 =
+    opencord_media::audio::jitter::MUSIC.min_delay.as_millis() as i64 + 40;
 
 impl Client {
     /// The channel's player, and its changes from now on even when not

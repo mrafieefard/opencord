@@ -262,6 +262,8 @@ Members not in the channel see the panel read-only, with a Join button; controls
 
 **Your music volume** (0–200 %) and **Mute music** are the same on every server and stay on this device: in the panel, on the card, and in User settings → Voice & audio → Music, with **Lower music while people talk** (10 dB, back 300 ms after the last voice). Muted, the voice node stops sending you the music.
 
+Music plays about 400 ms after it reaches you, longer on a connection with a lot of jitter: long enough for a lost packet to be sent again, so a server far away plays it whole (decision D98). The progress bar counts that delay.
+
 ## Chat commands
 
 Opencord includes built-in chat commands (Phase 3 §17) in the message composer. Typing `/` opens the command list with descriptions and option hints.

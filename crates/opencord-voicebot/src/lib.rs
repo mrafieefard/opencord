@@ -18,13 +18,17 @@ use opencord_core::api::types::{
 use opencord_core::client::Client;
 use opencord_core::identity::Identity;
 use opencord_core::voice::VoiceServer;
+use opencord_media::audio::jitter::JitterBuffer;
 use opencord_media::transport::{
     AudioFrame, Layer, RemoteTrack, SinkWant, TrackKind, TrackRequest, VoiceConnection, VoiceEvent,
     VoiceTarget,
 };
 use opencord_media::video::codec::decoder::Decoder;
 use opencord_media::video::pattern::{TestPattern, check};
+pub use playout::{PlayoutMeter, PlayoutReport};
 use tokio::sync::{broadcast, mpsc};
+
+mod playout;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 /// 20 ms at 48 kHz.
@@ -361,6 +365,9 @@ struct Shared {
     /// The channel's music (Phase 3 plan §13.3), and whether it is on.
     music_heard: Option<Heard>,
     music_active: bool,
+    /// Each voice, and the music, played out as the app plays them.
+    playouts: HashMap<i64, PlayoutMeter>,
+    music_playout: Option<PlayoutMeter>,
     connection: Option<Arc<VoiceConnection>>,
     media_connected: bool,
     connections: u32,
@@ -591,6 +598,26 @@ impl VoiceSession {
     /// The channel's music heard so far.
     pub fn music_heard(&self) -> Option<Heard> {
         lock(&self.shared).music_heard.clone()
+    }
+
+    /// Each voice heard, played out as the app plays it.
+    pub fn playouts(&self) -> Vec<(i64, PlayoutReport)> {
+        let shared = lock(&self.shared);
+        let mut reports: Vec<_> = shared
+            .playouts
+            .iter()
+            .map(|(user, meter)| (*user, meter.report()))
+            .collect();
+        reports.sort_by_key(|(user, _)| *user);
+        reports
+    }
+
+    /// The channel's music, played out as the app plays it.
+    pub fn music_playout(&self) -> Option<PlayoutReport> {
+        lock(&self.shared)
+            .music_playout
+            .as_ref()
+            .map(PlayoutMeter::report)
     }
 
     /// Whether the channel has a music stream now.
@@ -1014,8 +1041,18 @@ async fn follow(
     let mut music_decoder =
         opus::Decoder::new(SAMPLE_RATE, opus::Channels::Stereo).expect("Opus decoders can be made");
     let mut pcm = vec![0i16; FRAME_SAMPLES * 12];
+    let mut playout = tokio::time::interval(FRAME);
+    playout.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
     loop {
         tokio::select! {
+            _ = playout.tick() => {
+                let now = Instant::now();
+                let mut shared = lock(&shared);
+                let shared = &mut *shared;
+                for meter in shared.playouts.values_mut().chain(shared.music_playout.as_mut()) {
+                    meter.tick(now);
+                }
+            }
             event = events.recv() => match event {
                 Some(VoiceEvent::MediaConnected) => {
                     lock(&shared).media_connected = true;
@@ -1029,6 +1066,11 @@ async fn follow(
                     });
                     let decoded = decoder.decode(&audio.payload, &mut pcm, false).ok();
                     let mut shared = lock(&shared);
+                    shared
+                        .playouts
+                        .entry(audio.user_id)
+                        .or_insert_with(|| PlayoutMeter::new(JitterBuffer::new()))
+                        .insert(audio.timestamp, audio.marker, audio.payload.clone(), audio.arrived);
                     if let (Some(pings), Some(samples)) = (shared.pings.as_mut(), decoded) {
                         hear_pings(pings, &pcm[..samples], audio.arrived);
                     }
@@ -1056,6 +1098,10 @@ async fn follow(
                 Some(VoiceEvent::MusicAudio(audio)) => {
                     let decoded = music_decoder.decode(&audio.payload, &mut pcm, false).ok();
                     let mut shared = lock(&shared);
+                    shared
+                        .music_playout
+                        .get_or_insert_with(|| PlayoutMeter::new(JitterBuffer::music()))
+                        .insert(audio.timestamp, audio.marker, audio.payload.clone(), audio.arrived);
                     let heard = shared.music_heard.get_or_insert_with(|| Heard {
                         peak_dbfs: -120.0,
                         channels: 2,

@@ -465,9 +465,11 @@ enum Ended {
     Fatal {
         reason: FailureReason,
         message: String,
-        /// Fingerprints, as lowercase hex, when the certificate changed.
-        expected: Option<String>,
-        presented: Option<String>,
+    },
+    /// A certificate other than the pinned one answered.
+    CertificateChanged {
+        expected: Fingerprint,
+        presented: Fingerprint,
     },
 }
 
@@ -476,18 +478,18 @@ impl Ended {
         Self::Fatal {
             reason,
             message: message.to_owned(),
-            expected: None,
-            presented: None,
         }
     }
+}
 
-    fn changed_certificate(expected: Option<Fingerprint>, presented: Fingerprint) -> Self {
-        Self::Fatal {
-            reason: FailureReason::FingerprintChanged,
-            message: "the server's certificate no longer matches the trusted one".to_owned(),
-            expected: expected.as_ref().map(format_fingerprint),
-            presented: Some(format_fingerprint(&presented)),
-        }
+/// What the app hears when a certificate other than the pinned one
+/// answered. The connection goes on trying.
+fn certificate_changed(expected: Fingerprint, presented: Fingerprint) -> ConnectionState {
+    ConnectionState::Failed {
+        reason: FailureReason::FingerprintChanged,
+        message: "a certificate other than the trusted one answered; trying again".to_owned(),
+        expected_fingerprint: Some(format_fingerprint(&expected)),
+        presented_fingerprint: Some(format_fingerprint(&presented)),
     }
 }
 
@@ -512,6 +514,9 @@ struct Task {
 impl Task {
     async fn run(mut self, mut initial: Option<Established>) {
         let mut attempt = 0;
+        // The certificate the user was last told answered instead of the
+        // pinned one, while that goes on.
+        let mut reported: Option<Fingerprint> = None;
         loop {
             // The server's own wait, when it refused a sign-in for coming
             // too often: retrying sooner is refused again.
@@ -528,6 +533,7 @@ impl Task {
             let ended = match established {
                 Ok(established) => {
                     attempt = 0;
+                    reported = None;
                     self.emit_state(ConnectionState::Connected);
                     self.serve(established).await
                 }
@@ -537,28 +543,54 @@ impl Task {
                     Ended::Lost
                 }
                 Err(HandshakeError::Rejected { reason, message }) => Ended::fatal(reason, &message),
+                // Not pinned, and no authority vouches for what answered:
+                // not this server, which an authority vouched for. A Wi-Fi
+                // sign-in page, a filter's block page, or a proxy whose
+                // server is down; it goes away by itself.
                 Err(HandshakeError::Untrusted(presented)) => {
-                    Ended::changed_certificate(None, presented)
+                    tracing::warn!(
+                        server = %crate::log::alias::server(&self.context.address.host),
+                        presented = %format_fingerprint(&presented),
+                        "a certificate no authority vouches for answered; trying again"
+                    );
+                    Ended::Lost
                 }
                 Err(HandshakeError::Mismatch {
                     expected,
                     presented,
-                }) => Ended::changed_certificate(Some(expected), presented),
+                }) => Ended::CertificateChanged {
+                    expected,
+                    presented,
+                },
             };
             match ended {
                 Ended::Shutdown => return,
-                Ended::Fatal {
-                    reason,
-                    message,
+                // Never accepted, but not the end: the same is usually
+                // something in the way, and the server is back once it's
+                // gone. The user hears once, and can trust the new one if
+                // its owner really replaced it.
+                Ended::CertificateChanged {
                     expected,
                     presented,
                 } => {
+                    // The session stays: the server may resume it then.
+                    if reported != Some(presented) {
+                        reported = Some(presented);
+                        self.emit_state(certificate_changed(expected, presented));
+                    }
+                    attempt += 1;
+                    if !self.wait_to_retry(attempt).await {
+                        return;
+                    }
+                    continue;
+                }
+                Ended::Fatal { reason, message } => {
                     self.session = None;
                     self.emit_state(ConnectionState::Failed {
                         reason,
                         message,
-                        expected_fingerprint: expected,
-                        presented_fingerprint: presented,
+                        expected_fingerprint: None,
+                        presented_fingerprint: None,
                     });
                     if !self.park().await {
                         return;
@@ -770,6 +802,9 @@ impl Task {
         ordered.extend(ips);
         let server_id = saved.as_ref().and_then(|saved| saved.server_id.clone());
         let mut last = None;
+        // The address it was added with showed the wrong certificate: the
+        // others may still reach it; if none does, this is what to tell.
+        let mut certificate = None;
         for (address, trusted) in ordered {
             let own_address = address == *own;
             let pin = if trusted { None } else { pinned };
@@ -797,12 +832,12 @@ impl Task {
                 Err(error @ (HandshakeError::Untrusted(_) | HandshakeError::Mismatch { .. }))
                     if own_address =>
                 {
-                    return Err(error);
+                    certificate = Some(error);
                 }
                 Err(error) => last = Some(error),
             }
         }
-        Err(last.unwrap_or_else(|| {
+        Err(certificate.or(last).unwrap_or_else(|| {
             HandshakeError::Transient("the server has no address to connect to".to_owned())
         }))
     }
@@ -1155,6 +1190,25 @@ impl Task {
                         });
                         return true;
                     }
+                    Some(Command::Shutdown) | None => return false,
+                },
+            }
+        }
+    }
+
+    /// Waits as [`Self::back_off`] does, without saying so: the user was
+    /// told why already, and is asked nothing.
+    async fn wait_to_retry(&mut self, attempt: u32) -> bool {
+        let deadline = Instant::now() + backoff_delay(attempt, jitter());
+        loop {
+            tokio::select! {
+                () = sleep_until(deadline) => return true,
+                command = self.commands.recv() => match command {
+                    Some(Command::Request { reply, .. }) => {
+                        let _ = reply.send(Err(CoreError::NotConnected));
+                    }
+                    Some(Command::RetryNow) => return true,
+                    Some(Command::Probe) => {}
                     Some(Command::Shutdown) | None => return false,
                 },
             }

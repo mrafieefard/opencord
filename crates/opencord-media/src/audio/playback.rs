@@ -135,9 +135,9 @@ struct Stream {
 }
 
 impl Stream {
-    fn new() -> Result<Self, CodecError> {
+    fn new(jitter: JitterBuffer) -> Result<Self, CodecError> {
         Ok(Self {
-            jitter: JitterBuffer::new(),
+            jitter,
             decoder: VoiceDecoder::stereo()?,
             pcm: VecDeque::with_capacity(2 * (MAX_DECODED + TICK)),
             decoded: vec![0.0; 2 * MAX_DECODED].into_boxed_slice(),
@@ -270,7 +270,14 @@ impl Playback {
     ) {
         let stream = match self.streams.entry(user_id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => match Stream::new() {
+            std::collections::hash_map::Entry::Vacant(entry) => match Stream::new(
+                // The channel's music waits longer, and plays whole.
+                if user_id == crate::transport::MUSIC_SOURCE {
+                    JitterBuffer::music()
+                } else {
+                    JitterBuffer::new()
+                },
+            ) {
                 Ok(stream) => entry.insert(stream),
                 Err(_) => return,
             },
