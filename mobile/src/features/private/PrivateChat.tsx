@@ -14,7 +14,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { errorKind, getCore, report } from '@/core';
+import { describePrivateError, errorKind, getCore, report } from '@/core';
 import { ChatBody } from '@/features/chat/ChatPane';
 import { TextComposer } from '@/features/chat/Composer';
 import { DaySeparator } from '@/features/chat/DaySeparator';
@@ -109,6 +109,11 @@ export function PrivateChat({ peer, onBack, onLeave }: PrivateChatProps) {
   const relayConnected = useAppStore(
     (state) => relayKey !== undefined && state.servers[relayKey]?.connection.tag === ConnectionRecord_Tags.Connected,
   );
+  const relayName = useAppStore((state) => (relayKey !== undefined ? state.servers[relayKey]?.snapshot?.name : undefined));
+  const describePrivate = useCallback(
+    (error: unknown) => describePrivateError(error, { name, server: relayName, action: 'message' }),
+    [name, relayName],
+  );
 
   // Contacts once (nothing may have loaded them yet, opened from a link),
   // and this chat's newest page each time it opens.
@@ -141,7 +146,7 @@ export function PrivateChat({ peer, onBack, onLeave }: PrivateChatProps) {
 
   const bubbleChat = useMemo<BubbleChat>(
     () => ({
-      retry: (message) => report(retryPrivateMessage(message.id), 'retry'),
+      retry: (message) => report(retryPrivateMessage(message.id), 'retry', describePrivate),
       discard: (message) => report(deletePrivateMessage(peer, message.id), 'delete'),
       menu: (message, bubble) => (
         <PrivateMessageMenu peer={peer} message={message} onEdit={setEditing}>
@@ -149,7 +154,7 @@ export function PrivateChat({ peer, onBack, onLeave }: PrivateChatProps) {
         </PrivateMessageMenu>
       ),
     }),
-    [peer],
+    [peer, describePrivate],
   );
 
   const items = useMemo(() => buildPrivateItems(messages, name), [messages, name]);
@@ -255,6 +260,7 @@ export function PrivateChat({ peer, onBack, onLeave }: PrivateChatProps) {
           editing={editing}
           saveEdit={saveEdit}
           onCancelEditing={cancelEditing}
+          describeError={describePrivate}
         />
       </>
     );

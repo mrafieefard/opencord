@@ -654,6 +654,8 @@ export interface TextComposerProps {
   saveEdit?: (id: string, text: string) => Promise<void>;
   onCancelEditing?: () => void;
   disabled?: boolean;
+  /** Turns a failed send or edit into the toast's sentence. */
+  describeError?: (error: unknown) => string;
 }
 
 /**
@@ -669,6 +671,7 @@ export function TextComposer({
   saveEdit,
   onCancelEditing,
   disabled = false,
+  describeError,
 }: TextComposerProps) {
   const bottom = useDockBottom();
   const [text, setText] = useState(() => editing?.text ?? '');
@@ -769,7 +772,7 @@ export function TextComposer({
             label={editing ? 'Save edit' : 'Send'}
             icon={editing ? 'check' : 'send'}
             disabled={!canSubmit}
-            onPress={() => report(handleSubmit(), editing ? 'edit' : 'send')}
+            onPress={() => report(handleSubmit(), editing ? 'edit' : 'send', describeError)}
             testID="composer-send"
           />
         )}

@@ -11,9 +11,13 @@ export function setErrorShower(shower: Shower): void {
   show = shower;
 }
 
-export function report(promise: Promise<unknown>, context: string): void {
+export function report(
+  promise: Promise<unknown>,
+  context: string,
+  describe: (error: unknown) => string = describeError,
+): void {
   promise.catch((error: unknown) => {
     console.warn(`${context} failed: ${errorKind(error)}`);
-    show(describeError(error));
+    show(describe(error));
   });
 }

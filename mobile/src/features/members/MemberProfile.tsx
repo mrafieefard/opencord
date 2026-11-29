@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { FriendStatus, type SharedServerRecord } from '@opencord/core-native';
 
-import { getCore, report } from '@/core';
+import { describePrivateError, getCore, report } from '@/core';
 import { longDate } from '@/features/servers/formatTime';
 import { useImageFile } from '@/features/servers/useImageFile';
 import { answerFriendRequest, openPrivateConversation, sendFriendRequest } from '@/state/actions/private';
@@ -116,7 +116,9 @@ export function MemberProfile({ serverKey, userId }: MemberProfileProps) {
   let friendVariant: 'primary' | 'secondary' = 'secondary';
   let friendIcon: 'check' | 'add' | undefined = 'add';
   let onFriendPress: (() => void) | undefined = () => {
-    report(sendFriendRequest(serverKey, userId), 'add friend');
+    report(sendFriendRequest(serverKey, userId), 'add friend', (error) =>
+      describePrivateError(error, { name, server: server.snapshot?.name, action: 'friendRequest' }),
+    );
   };
 
   if (contact?.friend === FriendStatus.Friends) {

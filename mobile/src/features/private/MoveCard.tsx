@@ -4,7 +4,7 @@
 import type { SharedServerRecord } from '@opencord/core-native';
 import { StyleSheet, View } from 'react-native';
 
-import { report } from '@/core';
+import { describePrivateError, report } from '@/core';
 import { movePrivateToo } from '@/state/actions/private';
 import { Button, Text, radius, space, useTheme } from '@/ui';
 
@@ -37,7 +37,15 @@ export function MoveCard({ peer, name, messageId, serverName, serverKey, relaySe
         {text}
       </Text>
       {canMoveToo && (
-        <Button title="Move too" variant="primary" onPress={() => report(movePrivateToo(peer, messageId), 'move too')} />
+        <Button
+          title="Move too"
+          variant="primary"
+          onPress={() =>
+            report(movePrivateToo(peer, messageId), 'move too', (error) =>
+              describePrivateError(error, { name, server: serverName, action: 'move' }),
+            )
+          }
+        />
       )}
     </View>
   );
