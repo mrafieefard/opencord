@@ -169,12 +169,15 @@ void main() {
     await tester.pump();
     await tester.pump();
     launcher.finish(1);
-    // The failed prepare reads its `.error` file from disk.
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
-    await tester.pump();
-    await tester.pump();
+    // The failed prepare reads its `.error` file from disk, outside the
+    // test's clock: wait for the row to leave "Checking…", for up to 5 s.
+    for (var i = 0; i < 250; i++) {
+      if (_inPage(find.text('Checking…')).evaluate().isEmpty) break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
     expect(launcher.running, isFalse);
     expect(_inPage(find.text('Checking…')), findsNothing);
     expect(_inPage(find.text('Opencord is up to date')), findsNothing);

@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/rust/update_core.dart';
@@ -16,6 +17,7 @@ import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/features/updates/launcher_process.dart';
 import 'package:opencord/features/updates/update_service.dart';
+import 'package:opencord/features/updates/update_square.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
@@ -62,6 +64,14 @@ Future<void> _openAbout(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 300));
 }
 
+/// Frames, as the screen draws them: a spring counts from its first frame,
+/// so one long pump leaves it at its start.
+Future<void> _frames(WidgetTester tester, int count) async {
+  for (var i = 0; i < count; i++) {
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+}
+
 Future<void> _tapCheck(WidgetTester tester) async {
   await tester.tap(_inPage(find.widgetWithText(OcButton, 'Check')));
   await tester.pump();
@@ -78,6 +88,19 @@ final _scenes = <String, _Scene>{
   'settings-up-to-date': (tester, app, core, launcher) async {
     await _openAbout(tester);
     await _tapCheck(tester);
+  },
+  'square': (tester, app, core, launcher) async {
+    app.read(updateReadyProvider.notifier).set('0.0.2-beta.6');
+    await _frames(tester, 70);
+  },
+  'square-hover': (tester, app, core, launcher) async {
+    app.read(updateReadyProvider.notifier).set('0.0.2-beta.6');
+    await _frames(tester, 70);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.byKey(UpdateSquare.floatKey)));
+    await _frames(tester, 40);
   },
   'settings-ready': (tester, app, core, launcher) async {
     app.read(updateReadyProvider.notifier).set('0.0.2-beta.6');

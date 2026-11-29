@@ -13,6 +13,16 @@ import '../../support/fake_updates.dart';
 
 const _json = '/install/downloads/opencord-linux-x64.tar.gz.json';
 
+/// Waits until [done], for up to 5 s: a failed prepare reads its `.error`
+/// file from disk, which takes as long as the machine takes.
+Future<void> _until(bool Function() done) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  while (!done()) {
+    if (DateTime.now().isAfter(deadline)) fail('timed out waiting');
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
 void main() {
   late Directory root;
   late FakeUpdateCore core;
@@ -105,7 +115,7 @@ void main() {
     core.send(UpdateDownloaded(version: '0.0.2-beta.6', downloadJson: json));
     await pumpEventQueue();
     launcher.finish(1);
-    await pumpEventQueue();
+    await _until(() => logs.any((line) => line.contains('prepare of')));
 
     expect(container.read(updateReadyProvider), isNull);
     expect(
@@ -144,7 +154,9 @@ void main() {
     await pumpEventQueue();
     core.waiting = '0.0.2-beta.6';
     launcher.finish(0);
-    await pumpEventQueue();
+    await _until(
+      () => logs.any((line) => line.contains('prepare of 0.0.2-beta.7')),
+    );
     expect(container.read(updateReadyProvider), '0.0.2-beta.6');
   });
 
