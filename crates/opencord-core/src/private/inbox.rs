@@ -269,6 +269,7 @@ pub async fn receive(
 
 /// The sender's device among the verified ones, else fetched from the
 /// server it came through, checked against the sender's key, and kept.
+/// A stored device under an unexpected chat key is fetched again.
 async fn known_device(
     service: &PrivateService,
     open: &Open,
@@ -279,8 +280,22 @@ async fn known_device(
     let Ok(device_id) = <[u8; DEVICE_ID_LEN]>::try_from(device_id) else {
         return Ok(None);
     };
-    if let Some(device) = stored_device(open, &sender_key, device_id).await? {
-        return Ok(Some(device));
+    let stored = stored_device(open, &sender_key, device_id).await?;
+    // A stored device under a chat key other than the one expected (this
+    // person's own, or the one pinned for the peer) may have been approved
+    // since: ask the server again, as outbox::holds_others does.
+    if let Some(device) = stored {
+        let expected = if sender_key == open.identity() {
+            Some(open.chat_key_public())
+        } else {
+            let mut conn = open.store().pool().acquire().await?;
+            trust::load(&mut conn, &sender_key)
+                .await?
+                .map(|keys| keys.pinned)
+        };
+        if Some(device.chat_key) == expected {
+            return Ok(Some(device));
+        }
     }
     let response = service
         .request(
