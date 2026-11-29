@@ -1,4 +1,5 @@
 import {
+  ConnectionRecord,
   ConversationStatus,
   MobileEvent,
   PrivateEventRecord,
@@ -239,6 +240,21 @@ describe('PrivateChat', () => {
     await flush();
     expect(screen.getByText('Mira wants to message you.')).toBeTruthy();
     expect(screen.getByTestId('request-bar')).toBeTruthy();
+    expect(screen.queryByTestId('composer-input')).toBeNull();
+  });
+
+  // Fails if shared servers aren't re-fetched when a server connects or drops while the chat is open.
+  it('shared servers refresh when a server connection changes', async () => {
+    await openChat();
+    expect(screen.getByTestId('composer-input')).toBeTruthy();
+    const serverKey = Object.keys(useAppStore.getState().servers)[0];
+    if (!serverKey) throw new Error('expected a server');
+    core.setPrivateSharedServers([]);
+    await act(async () => {
+      onEvents([new MobileEvent.Connection({ serverKey, state: new ConnectionRecord.Reconnecting({ attempt: 1, retryInMs: 1000 }) })]);
+    });
+    await flush();
+    expect(screen.getByText("You don't share a connected server with Mira right now.")).toBeTruthy();
     expect(screen.queryByTestId('composer-input')).toBeNull();
   });
 });

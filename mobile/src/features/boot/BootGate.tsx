@@ -18,7 +18,7 @@ export async function boot(): Promise<void> {
   const result = await bootCore(getCore(), bootDeps());
   if (result.state === 'ready') {
     useAppStore.setState({ boot: { state: 'ready' }, self: result.self });
-    startApp();
+    startApp({ privateOpened: result.privateOpened });
     if (result.notice !== null) toast(result.notice);
   } else if (result.state === 'onboarding') {
     useAppStore.setState({ boot: { state: 'onboarding' } });

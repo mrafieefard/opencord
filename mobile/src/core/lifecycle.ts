@@ -26,7 +26,7 @@ let unwatchVoiceNotes: (() => void) | null = null;
 let unwatchCallWarmth: (() => void) | null = null;
 let unwatchOpenActivity: (() => void) | null = null;
 
-export function startApp(): void {
+export function startApp(options: { privateOpened: boolean }): void {
   setToaster((text) => toast(text));
   setErrorShower((text) => toast(text, 'error'));
   setReadyHook((serverKey) => {
@@ -38,7 +38,9 @@ export function startApp(): void {
   watchAudioEvents();
   loadPrefs();
   loadServers();
-  report(loadPrivate(), 'load private');
+  // Leave private.loaded false when the private store didn't open; the user
+  // already received one notice and shouldn't see a second NotInitialized error.
+  if (options.privateOpened) report(loadPrivate(), 'load private');
   loop?.stop();
   loop = startEventLoop(getCore(), onEvents);
   unwatchVoice?.();

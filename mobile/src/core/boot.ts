@@ -13,10 +13,15 @@ export interface SelfInfo {
   avatarHash?: string;
 }
 
+export interface PrivateOpenResult {
+  opened: boolean;
+  notice: string | null;
+}
+
 export type BootResult =
   | { state: 'onboarding' }
   /** `notice`: a sentence to show once the app is up. */
-  | { state: 'ready'; self: SelfInfo; notice: string | null }
+  | { state: 'ready'; self: SelfInfo; notice: string | null; privateOpened: boolean }
   | { state: 'failed'; message: string };
 
 export interface BootDeps {
@@ -40,10 +45,12 @@ export async function bootCore(core: CoreApi, deps: BootDeps): Promise<BootResul
     const saved = await deps.loadIdentity(core);
     if (saved === null) return { state: 'onboarding' };
     const info = core.identityLoad(saved.secret, saved.name);
+    const priv = await openPrivateMessages(core);
     return {
       state: 'ready',
       self: { displayName: saved.name, fingerprint: info.fingerprint, publicKeyHex: info.publicKeyHex },
-      notice: await openPrivateMessages(core),
+      notice: priv.notice,
+      privateOpened: priv.opened,
     };
   } catch (error: unknown) {
     console.warn(`start failed: ${errorKind(error)}`);
@@ -53,15 +60,15 @@ export async function bootCore(core: CoreApi, deps: BootDeps): Promise<BootResul
 
 /**
  * Opens private messages once the identity is loaded: at start, and after
- * onboarding. Returns what to show: the fresh-start sentence, or why they
- * couldn't open. Their failure never stops the app starting: losing them
- * never costs the identity.
+ * onboarding. Returns whether the database opened and any sentence to show:
+ * the fresh-start sentence, or why they couldn't open. Their failure never
+ * stops the app starting: losing them never costs the identity.
  */
-export async function openPrivateMessages(core: CoreApi): Promise<string | null> {
+export async function openPrivateMessages(core: CoreApi): Promise<PrivateOpenResult> {
   try {
-    return (await openPrivate(core)) ?? null;
+    return { opened: true, notice: (await openPrivate(core)) ?? null };
   } catch (error: unknown) {
     console.warn(`private messages failed to open: ${errorKind(error)}`);
-    return `Private messages couldn't be opened. ${describeError(error)}`;
+    return { opened: false, notice: `Private messages couldn't be opened. ${describeError(error)}` };
   }
 }

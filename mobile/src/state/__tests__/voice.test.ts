@@ -249,7 +249,7 @@ describe('coming back', () => {
       onChange = listener as (state: AppStateStatus) => void;
       return { remove: () => {} } as ReturnType<typeof AppState.addEventListener>;
     });
-    startApp();
+    startApp({ privateOpened: false });
     onEvents([new MobileEvent.Connection({ serverKey: NIGHT_OWLS, state: new ConnectionRecord.Connected() })]);
     core.calls.length = 0;
 

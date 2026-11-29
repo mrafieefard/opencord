@@ -241,6 +241,7 @@ export class FakeCore implements CoreApi {
     this.servers = this.scenario === 'empty' ? [] : entries();
     if (this.scenario !== 'empty') {
       const now = this.now();
+      this.privateOpened = true;
       this.privateContactsMap = createFakeContacts(now);
       this.privateMessagesMap = createFakePrivateMessages(now);
     }
@@ -400,6 +401,7 @@ export class FakeCore implements CoreApi {
 
   async privateContacts(): Promise<PrivateContactRecord[]> {
     this.enter('privateContacts', []);
+    if (!this.privateOpened) throw new MobileError.NotInitialized();
     return Array.from(this.privateContactsMap.values());
   }
 
@@ -737,6 +739,7 @@ export class FakeCore implements CoreApi {
 
   async privateOwnDevices(): Promise<OwnDevicesRecord> {
     this.enter('privateOwnDevices', []);
+    if (!this.privateOpened) throw new MobileError.NotInitialized();
     return {
       devices: [...this.privateOwnDevicesData.devices],
       hasChats: this.privateOwnDevicesData.hasChats,

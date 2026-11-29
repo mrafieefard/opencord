@@ -127,7 +127,7 @@ describe('private messages at start', () => {
 
     const result = await bootCore(core, deps({ secret, name: 'Ava' }));
 
-    expect(result).toMatchObject({ state: 'ready', notice: "Private messages couldn't be opened. Something went wrong." });
+    expect(result).toMatchObject({ state: 'ready', notice: "Private messages couldn't be opened. Something went wrong.", privateOpened: false });
     expect(core.calls.some((call) => call.method === 'privateKeyGenerate')).toBe(false);
     expect(core.calls.some((call) => call.method === 'privateOpen')).toBe(false);
     expect(savedKey()).toEqual(new Array(32).fill(1));
@@ -145,6 +145,7 @@ describe('private messages at start', () => {
       state: 'ready',
       self: { displayName: 'Ava' },
       notice: "Private messages couldn't be opened. Couldn't save on this phone. It may be out of space.",
+      privateOpened: false,
     });
   });
 });

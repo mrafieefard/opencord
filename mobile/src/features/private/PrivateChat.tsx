@@ -67,6 +67,17 @@ const ignoreAtBottom = () => {};
 
 /** The servers this device shares with them, fetched while the chat shows; null until known. */
 function useSharedServers(peer: string, relayServerKey: string | undefined): SharedServerRecord[] | null {
+  // Re-fetch when any server connects, disconnects, or updates its member list
+  // while the chat is open (e.g. Move too card or offline notice).
+  const serversKey = useAppStore((state) =>
+    Object.keys(state.servers)
+      .sort()
+      .map((k) => {
+        const s = state.servers[k];
+        return `${k}:${s?.connection.tag ?? ''}:${s?.readyCount ?? 0}:${s?.snapshot?.members.length ?? 0}`;
+      })
+      .join('|'),
+  );
   const [servers, setServers] = useState<SharedServerRecord[] | null>(null);
   useEffect(() => {
     let live = true;
@@ -81,7 +92,7 @@ function useSharedServers(peer: string, relayServerKey: string | undefined): Sha
     return () => {
       live = false;
     };
-  }, [peer, relayServerKey]);
+  }, [peer, relayServerKey, serversKey]);
   return servers;
 }
 
