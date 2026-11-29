@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/app.dart';
+import 'package:opencord/app_start.dart';
 import 'package:opencord/core/mock/mock_repository.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
@@ -50,6 +51,9 @@ class MockApp {
     // Another window of the app's, as the media viewer's, beside its main
     // one.
     (FlutterView, Widget)? otherView,
+    // Built by `startupWidget`, as `main` builds it, so what happens once
+    // the app has started (the update service) runs too.
+    bool throughStartup = false,
   }) async {
     debugDefaultTargetPlatformOverride = platform;
     tester.view.physicalSize = size;
@@ -94,10 +98,15 @@ class MockApp {
     repository.updatePresence(container.read(selfPresenceProvider));
     final app = RepaintBoundary(
       key: boundaryKey,
-      child: UncontrolledProviderScope(
-        container: container,
-        child: const OpencordApp(),
-      ),
+      child: throughStartup
+          ? await startupWidget(
+              () async => container,
+              window: () => window ?? const NullNativeWindow(),
+            )
+          : UncontrolledProviderScope(
+              container: container,
+              child: const OpencordApp(),
+            ),
     );
     if (otherView case (final view, final child)?) {
       await tester.pumpWidget(

@@ -13,6 +13,7 @@ import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/settings/user/keybind_recorder.dart';
+import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/features/voice/camera_menu.dart';
 import 'package:opencord/features/voice/input_level_meter.dart';
 import 'package:opencord/features/voice/mic_test.dart';
@@ -793,8 +794,10 @@ class _LogsSection extends ConsumerWidget {
 String _reason(Object error) =>
     '$error'.replaceFirst(RegExp(r'^(Exception|CoreError\.\w+)[:(]\s*'), '');
 
-/// The update track (docs/updater.md): the launcher checks GitHub for the
-/// newest build of it each time Opencord starts.
+/// The update track (docs/updater.md). With a launcher that can
+/// `--prepare`, Opencord downloads updates in the background; with an old
+/// one, the launcher checks GitHub for the newest build each time Opencord
+/// starts.
 class _UpdatesSection extends ConsumerWidget {
   const _UpdatesSection();
 
@@ -815,11 +818,15 @@ class _UpdatesSection extends ConsumerWidget {
       );
     }
     final track = ref.watch(releaseTrackProvider);
+    final background = ref.watch(updateServiceProvider) != null;
     return SettingsSection(
       title: 'Updates',
-      footer:
-          'Opencord checks for updates each time it starts. Switching tracks '
-          "restarts it on that track's newest build.",
+      footer: background
+          ? 'Opencord downloads updates in the background and offers them '
+                'under the server list. Switching tracks restarts it on that '
+                "track's newest build."
+          : 'Opencord checks for updates each time it starts. Switching '
+                "tracks restarts it on that track's newest build.",
       children: [
         Padding(
           padding: const EdgeInsets.all(OcSpace.s12),
@@ -838,7 +845,9 @@ class _UpdatesSection extends ConsumerWidget {
             ],
           ),
         ),
-        if (installation.launcher != null)
+        if (background)
+          _UpdateRow(installation: installation)
+        else if (installation.launcher != null)
           SettingsRow(
             title: 'Check for updates now',
             subtitle: 'Restarts Opencord',
@@ -850,6 +859,73 @@ class _UpdatesSection extends ConsumerWidget {
           ),
       ],
     );
+  }
+}
+
+/// Checks for updates now, or offers the one waiting (background updates
+/// plan, Task 11). Restart here switches at once, without the square's
+/// animation.
+class _UpdateRow extends ConsumerStatefulWidget {
+  const _UpdateRow({required this.installation});
+
+  final Installation installation;
+
+  @override
+  ConsumerState<_UpdateRow> createState() => _UpdateRowState();
+}
+
+class _UpdateRowState extends ConsumerState<_UpdateRow> {
+  var _checking = false;
+  var _upToDate = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = ref.watch(updateReadyProvider);
+    if (ready != null) {
+      return SettingsRow(
+        title: 'Update ready',
+        subtitle: 'Restart to update to $ready',
+        trailing: OcButton(
+          label: 'Restart',
+          dense: true,
+          onPressed: widget.installation.restart,
+        ),
+      );
+    }
+    return SettingsRow(
+      title: 'Check for updates',
+      subtitle: _checking
+          ? 'Checking…'
+          : _upToDate
+          ? 'Opencord is up to date'
+          : 'Looks for a newer build now',
+      trailing: OcButton(
+        label: 'Check',
+        dense: true,
+        onPressed: _checking ? null : _check,
+      ),
+    );
+  }
+
+  Future<void> _check() async {
+    final service = ref.read(updateServiceProvider);
+    if (service == null) return;
+    setState(() {
+      _checking = true;
+      _upToDate = false;
+    });
+    try {
+      final found = await service.checkNow();
+      if (!mounted) return;
+      setState(() {
+        _checking = false;
+        _upToDate = !found;
+      });
+    } on RepoException catch (error) {
+      if (!mounted) return;
+      setState(() => _checking = false);
+      showOcToast(context, "Couldn't check for updates: ${error.message}");
+    }
   }
 }
 
