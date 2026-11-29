@@ -94,16 +94,16 @@ None of these has been run on a real phone, and **none on an iPhone**. "Emulator
 | Text chat in a voice channel, open as a sheet | fake world | not run |
 | Multi-client chat sync against a real server with desktop beside it | not run | not run |
 | Messages tab, private chat, friends, requests, the words sheets, privacy (screens only) | fake world | not run |
-| Private messages, Scenario 1: a friend request with one side offline (docs/private-messages.md) | not run | not run |
-| Private messages, Scenario 2: messages both ways with one side offline | not run | not run |
-| Private messages, Scenario 3: the phone as a second device of a desktop's identity, approved on the desktop | not run | not run |
-| Private messages, Scenario 3: the desktop as a second device of the phone's identity, approved on the phone | not run | not run |
-| Private messages, Scenario 3b: comparing words, and an unapproved copy of the identity | not run | not run |
-| Private messages, Scenario 4: the desktop moves a chat, the phone taps **Move too** | not run | not run |
-| Private messages, Scenario 5: message requests on and off | not run | not run |
-| Private messages, Scenario 6: blocking | not run | not run |
-| Private messages, Scenario 7: both apps killed mid-conversation | not run | not run |
-| The private messages key after a reinstall, and after the app's data is cleared: what the Messages tab and any notice show | not run | not run |
+| Private messages, Scenario 1: a friend request with one side offline (docs/private-messages.md) | emulator | not run |
+| Private messages, Scenario 2: messages both ways with one side offline | emulator | not run |
+| Private messages, Scenario 3: the phone as a second device of a desktop's identity, approved on the desktop | emulator | not run |
+| Private messages, Scenario 3: the desktop as a second device of the phone's identity, approved on the phone | emulator | not run |
+| Private messages, Scenario 3b: comparing words, and an unapproved copy of the identity | emulator | not run |
+| Private messages, Scenario 4: the desktop moves a chat, the phone taps **Move too** | emulator | not run |
+| Private messages, Scenario 5: message requests on and off | emulator | not run |
+| Private messages, Scenario 6: blocking | emulator | not run |
+| Private messages, Scenario 7: both apps killed mid-conversation | emulator | not run |
+| The private messages key after a reinstall, and after the app's data is cleared: what the Messages tab and any notice show | emulator | not run |
 
 ## Using the app
 
