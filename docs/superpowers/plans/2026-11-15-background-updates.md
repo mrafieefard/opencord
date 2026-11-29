@@ -560,6 +560,7 @@ Add these strings to the Global Constraints table's words when you build it; the
   - **On `Downloaded`:** run the launcher with `--prepare <download_json>` through `launcher_process.dart`, and wait for its exit.
     - Exit 0 sets `updateReadyProvider` to the version.
     - Anything else reads `downloads/<file>.error` into the session log and leaves the state unchanged.
+    - **While that `--prepare` runs,** the service doesn't call `check_updates_now`, and the Settings "Check" waits for it. `CHECK_LOCK` lives only in the app's process, so a check started before the launcher takes `prepare.lock` would rewrite the archive the prepare is reading (the stage C round 3 note in the ledger). Test: `no_check_while_a_prepare_runs`.
   - **On `AlreadyWaiting`:** set the version.
   - **Switching track** clears the state.
 - **`launcher_process.dart`:** `Future<int> runLauncher(Installation, List<String> args)`.
