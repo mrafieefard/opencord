@@ -43,7 +43,8 @@ describe('connectionText', () => {
       },
       {
         reason: FailureKind.FingerprintChanged,
-        expected: "This server's certificate changed. If you didn't expect that, don't trust it.",
+        expected:
+          "Another certificate answered for this server, so Opencord didn't connect. Usually your network is in the way; it keeps trying.",
       },
     ];
 

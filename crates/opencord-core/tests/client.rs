@@ -666,11 +666,62 @@ async fn a_certificate_change_on_reconnect_reports_both_fingerprints() {
         failed,
         ConnectionState::Failed {
             reason: FailureReason::FingerprintChanged,
-            message: "the server's certificate no longer matches the trusted one".to_owned(),
+            message: "a certificate other than the trusted one answered; trying again".to_owned(),
             expected_fingerprint: Some(pinned),
             presented_fingerprint: Some(server.fingerprint()),
         }
     );
+}
+
+/// A certificate other than the pinned one is usually something in the
+/// way: a sign-in page, a filter, a proxy whose server is down. It is
+/// never accepted, but once the right one answers again, the connection
+/// is back by itself; nobody has to forget the server and join again.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_certificate_change_the_right_certificate_connects_again_by_itself() {
+    let server = TestServer::start().await;
+    let (_owner, _, mut member, member_ready) = owner_and_member(&server).await;
+    let key = server.address();
+    // Pinned to another certificate: what answers now is "the wrong one".
+    member
+        .client
+        .trust_fingerprint(&key, &"00".repeat(32))
+        .unwrap();
+    server
+        .handle
+        .drop_user_connections(member_ready.self_user.id);
+    member
+        .wait_for(|payload| match payload {
+            CoreEventPayload::ConnectionState(ConnectionState::Failed {
+                reason: FailureReason::FingerprintChanged,
+                ..
+            }) => Some(()),
+            _ => None,
+        })
+        .await;
+
+    // The pinned certificate answers again: as if what was in the way left.
+    member
+        .client
+        .trust_fingerprint(&key, &server.fingerprint())
+        .unwrap();
+    let states = member
+        .wait_for({
+            let mut seen = Vec::new();
+            move |payload| {
+                if let CoreEventPayload::ConnectionState(state) = payload {
+                    seen.push(state.clone());
+                    if *state == ConnectionState::Connected {
+                        return Some(seen.clone());
+                    }
+                }
+                None
+            }
+        })
+        .await;
+
+    // Told once, then quiet until it is back.
+    assert_eq!(states, vec![ConnectionState::Connected]);
 }
 
 fn voice_channel(ready: &ReadySnapshot) -> i64 {
@@ -712,6 +763,87 @@ async fn voice_states_reach_members_and_say_whose_device_holds_them() {
     member.client.voice_leave().await.unwrap();
 
     assert_eq!(owner.wait_for(voice_of(member_id)).await.channel_id, None);
+}
+
+/// The last voice state of `user_id` that `client` hears, once none has
+/// come for `quiet`.
+async fn settled_voice_of(client: &mut TestClient, user_id: i64, quiet: Duration) -> VoiceState {
+    let mut last = None;
+    loop {
+        match tokio::time::timeout(quiet, client.events.recv()).await {
+            Ok(Some(event)) => {
+                if let CoreEventPayload::VoiceStateUpdate(state) = event.payload
+                    && state.user_id == user_id
+                {
+                    last = Some(state);
+                }
+            }
+            Ok(None) => panic!("the event stream ended"),
+            Err(_) => return last.expect("no voice state came"),
+        }
+    }
+}
+
+/// The node forwards someone's voice only when the server has them
+/// unmuted. An update the server refused, or one lost with the
+/// connection, left the server muted while the app showed unmuted: nobody
+/// heard them until they joined again. The server has to end up with what
+/// this device asks for.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_ends_up_with_this_devices_mute_after_a_refused_update() {
+    let server = TestServer::start().await;
+    let (mut owner, owner_ready, member, member_ready) = owner_and_member(&server).await;
+    let voice = voice_channel(&owner_ready);
+    let member_id = member_ready.self_user.id;
+    member
+        .client
+        .voice_join(&server.address(), voice)
+        .await
+        .unwrap();
+
+    // The join and nine changes are the server's ten updates in ten
+    // seconds: the tenth change, unmuting, is refused.
+    for change in 0..10 {
+        member.client.set_voice_self(Some(change % 2 == 0), None);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let settled = settled_voice_of(&mut owner, member_id, Duration::from_secs(4)).await;
+    assert_eq!(settled.channel_id, Some(voice));
+    assert!(!settled.self_mute, "the server still has them muted");
+}
+
+/// The same when the update is lost with the connection, as on a far,
+/// lossy link: once the connection is back, the server is told again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unmute_lost_with_the_connection_reaches_the_server_once_it_is_back() {
+    let server = TestServer::start().await;
+    let (mut owner, owner_ready, member, member_ready) = owner_and_member(&server).await;
+    let voice = voice_channel(&owner_ready);
+    let member_id = member_ready.self_user.id;
+    member
+        .client
+        .voice_join(&server.address(), voice)
+        .await
+        .unwrap();
+    member.client.set_voice_self(Some(true), None);
+    owner
+        .wait_for(|payload| match payload {
+            CoreEventPayload::VoiceStateUpdate(state)
+                if state.user_id == member_id && state.self_mute =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+
+    server.handle.drop_user_connections(member_id);
+    member.client.set_voice_self(Some(false), None);
+
+    let settled = settled_voice_of(&mut owner, member_id, Duration::from_secs(6)).await;
+    assert_eq!(settled.channel_id, Some(voice));
+    assert!(!settled.self_mute, "the server still has them muted");
 }
 
 #[tokio::test]

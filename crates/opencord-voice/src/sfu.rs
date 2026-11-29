@@ -323,7 +323,7 @@ impl Sfu {
                 }
             }
             if let Some(music) = self.music.get(&setup.channel_id) {
-                declare_receive(&mut api, music.ssrc);
+                music::declare_music(&mut api, music.ssrc, music.rtx_ssrc);
             }
             api.local_dtls_fingerprint().bytes.clone()
         };
@@ -492,7 +492,9 @@ impl Sfu {
     /// Whether anyone in the channel sends on `ssrc`, audio or video, or
     /// its music does.
     pub fn ssrc_in_use(&self, channel_id: i64, ssrc: u32) -> bool {
-        if self.music_ssrc(channel_id) == Some(ssrc) {
+        if self.music_ssrc(channel_id) == Some(ssrc)
+            || self.music_rtx_ssrc(channel_id) == Some(ssrc)
+        {
             return true;
         }
         let Some(channel) = self.channels.get(&channel_id) else {
