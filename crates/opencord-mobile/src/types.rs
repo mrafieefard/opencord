@@ -617,6 +617,29 @@ pub struct VoiceStateRecord {
     pub server_deaf: bool,
 }
 
+/// How this device's voice connection did over the last second. Losses
+/// are percentages (0–100); bitrates are bits per second.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct VoiceStatsRecord {
+    pub ping_ms: Option<u32>,
+    pub jitter_ms: Option<f32>,
+    pub loss_in_percent: Option<f32>,
+    pub loss_out_percent: Option<f32>,
+    pub bitrate_in: f64,
+    pub bitrate_out: f64,
+    /// The voice node's host and port.
+    pub voice_node: String,
+}
+
+/// A member blocked from music.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MusicBlockRecord {
+    pub user_id: String,
+    pub reason: String,
+    pub blocked_by: String,
+    pub created_at_ms: f64,
+}
+
 /// Where this device's voice connection is.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum VoiceLinkState {

@@ -311,6 +311,50 @@ export async function banMember(serverKey: string, userId: string, reason: strin
     }
     }
 
+/**
+ * Blocks someone from music, or unblocks them; returns the list after.
+ * Needs Manage music.
+ */
+export async function blockFromMusic(serverKey: string, userId: string, blocked: boolean, reason: string, asyncOpts_?: { signal: AbortSignal }): Promise<Array<MusicBlockRecord>> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_block_from_music(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(userId, nativeModule().rustbuffer_alloc),FfiConverterBool.lower(blocked, nativeModule().rustbuffer_alloc),FfiConverterString.lower(reason, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterSequenceTypeMusicBlockRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
 export async function cacheClear(asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
     const __stack = uniffiIsDebug ? new Error().stack : undefined;
     try {
@@ -716,6 +760,32 @@ export async function deleteSoundboardSound(serverKey: string, soundId: string, 
             /*rustCaller:*/ uniffiCaller,
             /*rustFutureFunc:*/ () => {
                 return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_delete_soundboard_sound(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(soundId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function disconnectMember(serverKey: string, userId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_disconnect_member(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(userId, nativeModule().rustbuffer_alloc)
                 );
             },
             /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
@@ -1459,6 +1529,35 @@ export async function micTestSet(on: boolean, asyncOpts_?: { signal: AbortSignal
     }
 
 /**
+ * Moves someone who is in voice to another voice channel.
+ */
+export async function moveMember(serverKey: string, userId: string, channelId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_move_member(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(userId, nativeModule().rustbuffer_alloc),FfiConverterString.lower(channelId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
  * A track's artwork at 128 or 512 px: the path of a file on this device.
  */
 export async function musicArtwork(serverKey: string, artworkId: string, size: number, asyncOpts_?: { signal: AbortSignal }): Promise<string> /*throws*/ {
@@ -1485,6 +1584,49 @@ export async function musicArtwork(serverKey: string, artworkId: string, size: n
             /*liftFunc:*/ (__rb) => {
                 try {
                     return FfiConverterString.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Who is blocked from music. Needs Manage music.
+ */
+export async function musicBlocks(serverKey: string, asyncOpts_?: { signal: AbortSignal }): Promise<Array<MusicBlockRecord>> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_music_blocks(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterSequenceTypeMusicBlockRecord.lift(__rb);
                 } finally {
                     nativeModule().rustbuffer_free(__rb);
                 }
@@ -2298,6 +2440,20 @@ export async function presenceUpdate(serverKey: string, status: PresenceStatus, 
         }
         throw __error;
     }
+    }
+
+/**
+ * Holds priority speaker while true. The app releases it on every way
+ * out of the press.
+ */
+export function prioritySpeakerSet(held: boolean): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError),
+            /*caller:*/ (callStatus) => { nativeModule().ubrn_uniffi_opencord_mobile_fn_func_priority_speaker_set(
+        FfiConverterBool.lower(held, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
     }
 
 export async function privacySettings(asyncOpts_?: { signal: AbortSignal }): Promise<PrivacySettingsRecord> /*throws*/ {
@@ -3380,6 +3536,63 @@ export async function serverAdd(linkOrAddress: string, claimToken: string | unde
                     nativeModule().rustbuffer_free(__rb);
                 }
             },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function serverDeafen(serverKey: string, userId: string, value: boolean, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_server_deafen(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(userId, nativeModule().rustbuffer_alloc),FfiConverterBool.lower(value, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Moderation. Each needs the permission in the member's channel; the
+ * server decides, and a refusal comes back as the error. The change
+ * itself arrives as a `VoiceStateChanged`.
+ */
+export async function serverMute(serverKey: string, userId: string, value: boolean, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_server_mute(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(userId, nativeModule().rustbuffer_alloc),FfiConverterBool.lower(value, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
             /*asyncOpts:*/ asyncOpts_,
             /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
@@ -6545,6 +6758,60 @@ const FfiConverterTypeMessageRecord = (() => {
     return new FFIConverter();
 })();
 
+/**
+ * A member blocked from music.
+ */
+export type MusicBlockRecord = {
+    userId: string,
+    reason: string,
+    blockedBy: string,
+    createdAtMs: number
+}
+
+/**
+ * Generated factory for {@link MusicBlockRecord} record objects.
+ */
+export const MusicBlockRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<MusicBlockRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<MusicBlockRecord>,
+    });
+})();
+
+const FfiConverterTypeMusicBlockRecord = (() => {
+    type TypeName = MusicBlockRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                userId: FfiConverterString.readFromCursor(c), 
+                reason: FfiConverterString.readFromCursor(c), 
+                blockedBy: FfiConverterString.readFromCursor(c), 
+                createdAtMs: FfiConverterFloat64.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.userId, c);
+            FfiConverterString.writeIntoCursor(value.reason, c);
+            FfiConverterString.writeIntoCursor(value.blockedBy, c);
+            FfiConverterFloat64.writeIntoCursor(value.createdAtMs, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.userId) +
+             FfiConverterString.allocationSize(value.reason) +
+             FfiConverterString.allocationSize(value.blockedBy) +
+             FfiConverterFloat64.allocationSize(value.createdAtMs);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
 export type MusicNowPlayingRecord = {
     channelId: string,
     title: string,
@@ -9665,6 +9932,76 @@ const FfiConverterTypeVoiceSettingsChangesRecord = (() => {
 })();
 
 /**
+ * How this device's voice connection did over the last second. Losses
+ * are percentages (0–100); bitrates are bits per second.
+ */
+export type VoiceStatsRecord = {
+    pingMs?: number,
+    jitterMs?: number,
+    lossInPercent?: number,
+    lossOutPercent?: number,
+    bitrateIn: number,
+    bitrateOut: number,
+    /**
+     * The voice node's host and port.
+     */
+    voiceNode: string
+}
+
+/**
+ * Generated factory for {@link VoiceStatsRecord} record objects.
+ */
+export const VoiceStatsRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<VoiceStatsRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<VoiceStatsRecord>,
+    });
+})();
+
+const FfiConverterTypeVoiceStatsRecord = (() => {
+    type TypeName = VoiceStatsRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                pingMs: FfiConverterOptionalUInt32.readFromCursor(c), 
+                jitterMs: FfiConverterOptionalFloat32.readFromCursor(c), 
+                lossInPercent: FfiConverterOptionalFloat32.readFromCursor(c), 
+                lossOutPercent: FfiConverterOptionalFloat32.readFromCursor(c), 
+                bitrateIn: FfiConverterFloat64.readFromCursor(c), 
+                bitrateOut: FfiConverterFloat64.readFromCursor(c), 
+                voiceNode: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterOptionalUInt32.writeIntoCursor(value.pingMs, c);
+            FfiConverterOptionalFloat32.writeIntoCursor(value.jitterMs, c);
+            FfiConverterOptionalFloat32.writeIntoCursor(value.lossInPercent, c);
+            FfiConverterOptionalFloat32.writeIntoCursor(value.lossOutPercent, c);
+            FfiConverterFloat64.writeIntoCursor(value.bitrateIn, c);
+            FfiConverterFloat64.writeIntoCursor(value.bitrateOut, c);
+            FfiConverterString.writeIntoCursor(value.voiceNode, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterOptionalUInt32.allocationSize(value.pingMs) +
+             FfiConverterOptionalFloat32.allocationSize(value.jitterMs) +
+             FfiConverterOptionalFloat32.allocationSize(value.lossInPercent) +
+             FfiConverterOptionalFloat32.allocationSize(value.lossOutPercent) +
+             FfiConverterFloat64.allocationSize(value.bitrateIn) +
+             FfiConverterFloat64.allocationSize(value.bitrateOut) +
+             FfiConverterString.allocationSize(value.voiceNode);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * Why an activity session ended.
  */
 export enum ActivityEndReason {
@@ -11990,6 +12327,8 @@ export enum MobileEvent_Tags {
     ServerInfoChanged = "ServerInfoChanged",
     VoiceStateChanged = "VoiceStateChanged",
     VoiceLink = "VoiceLink",
+    ConnectionStats = "ConnectionStats",
+    VoiceRejoinFailed = "VoiceRejoinFailed",
     Speaking = "Speaking",
     AudioProblem = "AudioProblem",
     SpeakingWhileMuted = "SpeakingWhileMuted",
@@ -12625,6 +12964,76 @@ inner: {serverKey: string; channelId: string; state: VoiceLinkState }): VoiceLin
 
         static instanceOf(obj: any): obj is VoiceLink_ {
             return obj.tag === MobileEvent_Tags.VoiceLink;
+        }
+
+    }
+
+    type ConnectionStats__interface = {
+        tag: MobileEvent_Tags.ConnectionStats;
+        inner: 
+Readonly<{serverKey: string; channelId: string; stats: VoiceStatsRecord}>
+    };
+    /**
+     * How the call's connection did over the last second, once a second
+     * while connected.
+     */
+    class ConnectionStats_ extends UniffiEnum implements ConnectionStats__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "MobileEvent";
+        readonly tag = MobileEvent_Tags.ConnectionStats;
+        readonly inner: 
+Readonly<{serverKey: string; channelId: string; stats: VoiceStatsRecord}>;
+        constructor(
+inner: {serverKey: string; channelId: string; stats: VoiceStatsRecord }) {
+            super("MobileEvent", "ConnectionStats");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {serverKey: string; channelId: string; stats: VoiceStatsRecord }): ConnectionStats_ {
+            return new ConnectionStats_(inner);
+        }
+
+        static instanceOf(obj: any): obj is ConnectionStats_ {
+            return obj.tag === MobileEvent_Tags.ConnectionStats;
+        }
+
+    }
+
+    type VoiceRejoinFailed__interface = {
+        tag: MobileEvent_Tags.VoiceRejoinFailed;
+        inner: 
+Readonly<{serverKey: string; channelId: string; message: string}>
+    };
+    /**
+     * Getting back into `channel_id` after a fresh session was refused,
+     * for the server's reason.
+     */
+    class VoiceRejoinFailed_ extends UniffiEnum implements VoiceRejoinFailed__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "MobileEvent";
+        readonly tag = MobileEvent_Tags.VoiceRejoinFailed;
+        readonly inner: 
+Readonly<{serverKey: string; channelId: string; message: string}>;
+        constructor(
+inner: {serverKey: string; channelId: string; message: string }) {
+            super("MobileEvent", "VoiceRejoinFailed");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {serverKey: string; channelId: string; message: string }): VoiceRejoinFailed_ {
+            return new VoiceRejoinFailed_(inner);
+        }
+
+        static instanceOf(obj: any): obj is VoiceRejoinFailed_ {
+            return obj.tag === MobileEvent_Tags.VoiceRejoinFailed;
         }
 
     }
@@ -13681,6 +14090,8 @@ inner: {event: PrivateEventRecord }): Private_ {
   ServerInfoChanged: ServerInfoChanged_, 
   VoiceStateChanged: VoiceStateChanged_, 
   VoiceLink: VoiceLink_, 
+  ConnectionStats: ConnectionStats_, 
+  VoiceRejoinFailed: VoiceRejoinFailed_, 
   Speaking: Speaking_, 
   AudioProblem: AudioProblem_, 
   SpeakingWhileMuted: SpeakingWhileMuted_, 
@@ -13717,7 +14128,7 @@ inner: {event: PrivateEventRecord }): Private_ {
 
 })();
 export type MobileEvent = InstanceType<
-    typeof MobileEvent['CommandsUpdated' | 'EphemeralReceived' | 'Connection' | 'Ready' | 'MessageCreated' | 'MessageUpdated' | 'MessageDeleted' | 'ChannelUpserted' | 'ChannelDeleted' | 'RoleUpserted' | 'RoleDeleted' | 'PresenceChanged' | 'AccessChanged' | 'MemberUpserted' | 'MemberLeft' | 'Typing' | 'ServerInfoChanged' | 'VoiceStateChanged' | 'VoiceLink' | 'Speaking' | 'AudioProblem' | 'SpeakingWhileMuted' | 'InputLevel' | 'NoiseSuppressionFellBack' | 'MusicSession' | 'MusicNowPlaying' | 'MusicNotice' | 'MusicSettingsChanged' | 'SoundboardSettingsChanged' | 'VoiceSettingsChanged' | 'UploadSettingsChanged' | 'PrivateSettingsChanged' | 'SoundboardSoundUpserted' | 'SoundboardSoundDeleted' | 'VoiceMessageLimitChanged' | 'VoiceRecordLevel' | 'VoiceRecordStopped' | 'Playback' | 'PlaybackEnded' | 'PlaybackFailed' | 'SoundPlayed' | 'MusicUpload' | 'SendProgress' | 'Notice' | 'PluginUsersUpdated' | 'PluginChannelTypesUpdated' | 'PluginActivitiesUpdated' | 'ActivitySessionCreated' | 'ActivitySessionUpdated' | 'ActivitySessionDeleted' | 'Private']
+    typeof MobileEvent['CommandsUpdated' | 'EphemeralReceived' | 'Connection' | 'Ready' | 'MessageCreated' | 'MessageUpdated' | 'MessageDeleted' | 'ChannelUpserted' | 'ChannelDeleted' | 'RoleUpserted' | 'RoleDeleted' | 'PresenceChanged' | 'AccessChanged' | 'MemberUpserted' | 'MemberLeft' | 'Typing' | 'ServerInfoChanged' | 'VoiceStateChanged' | 'VoiceLink' | 'ConnectionStats' | 'VoiceRejoinFailed' | 'Speaking' | 'AudioProblem' | 'SpeakingWhileMuted' | 'InputLevel' | 'NoiseSuppressionFellBack' | 'MusicSession' | 'MusicNowPlaying' | 'MusicNotice' | 'MusicSettingsChanged' | 'SoundboardSettingsChanged' | 'VoiceSettingsChanged' | 'UploadSettingsChanged' | 'PrivateSettingsChanged' | 'SoundboardSoundUpserted' | 'SoundboardSoundDeleted' | 'VoiceMessageLimitChanged' | 'VoiceRecordLevel' | 'VoiceRecordStopped' | 'Playback' | 'PlaybackEnded' | 'PlaybackFailed' | 'SoundPlayed' | 'MusicUpload' | 'SendProgress' | 'Notice' | 'PluginUsersUpdated' | 'PluginChannelTypesUpdated' | 'PluginActivitiesUpdated' | 'ActivitySessionCreated' | 'ActivitySessionUpdated' | 'ActivitySessionDeleted' | 'Private']
 >;
 
 // FfiConverter for enum MobileEvent
@@ -13745,38 +14156,40 @@ const FfiConverterTypeMobileEvent = (() => {
                 case 17: return new MobileEvent.ServerInfoChanged({serverKey: FfiConverterString.readFromCursor(c), name: FfiConverterString.readFromCursor(c), description: FfiConverterString.readFromCursor(c), iconHash: FfiConverterOptionalString.readFromCursor(c), openJoin: FfiConverterBool.readFromCursor(c), everyoneRoleId: FfiConverterString.readFromCursor(c) });
                 case 18: return new MobileEvent.VoiceStateChanged({serverKey: FfiConverterString.readFromCursor(c), state: FfiConverterTypeVoiceStateRecord.readFromCursor(c) });
                 case 19: return new MobileEvent.VoiceLink({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), state: FfiConverterTypeVoiceLinkState.readFromCursor(c) });
-                case 20: return new MobileEvent.Speaking({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), changes: FfiConverterSequenceTypeSpeakingChangeRecord.readFromCursor(c) });
-                case 21: return new MobileEvent.AudioProblem({output: FfiConverterBool.readFromCursor(c), fellBack: FfiConverterBool.readFromCursor(c), message: FfiConverterString.readFromCursor(c) });
-                case 22: return new MobileEvent.SpeakingWhileMuted();
-                case 23: return new MobileEvent.InputLevel({dbfs: FfiConverterFloat32.readFromCursor(c) });
-                case 24: return new MobileEvent.NoiseSuppressionFellBack();
-                case 25: return new MobileEvent.MusicSession({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeMusicSessionRecord.readFromCursor(c) });
-                case 26: return new MobileEvent.MusicNowPlaying({serverKey: FfiConverterString.readFromCursor(c), nowPlaying: FfiConverterTypeMusicNowPlayingRecord.readFromCursor(c) });
-                case 27: return new MobileEvent.MusicNotice({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), text: FfiConverterString.readFromCursor(c) });
-                case 28: return new MobileEvent.MusicSettingsChanged({serverKey: FfiConverterString.readFromCursor(c), settings: FfiConverterTypeMusicSettingsRecord.readFromCursor(c) });
-                case 29: return new MobileEvent.SoundboardSettingsChanged({serverKey: FfiConverterString.readFromCursor(c), settings: FfiConverterTypeSoundboardSettingsRecord.readFromCursor(c) });
-                case 30: return new MobileEvent.VoiceSettingsChanged({serverKey: FfiConverterString.readFromCursor(c), settings: FfiConverterTypeVoiceSettingsRecord.readFromCursor(c) });
-                case 31: return new MobileEvent.UploadSettingsChanged({serverKey: FfiConverterString.readFromCursor(c), settings: FfiConverterTypeUploadSettingsRecord.readFromCursor(c) });
-                case 32: return new MobileEvent.PrivateSettingsChanged({serverKey: FfiConverterString.readFromCursor(c), settings: FfiConverterTypePrivateSettingsRecord.readFromCursor(c) });
-                case 33: return new MobileEvent.SoundboardSoundUpserted({serverKey: FfiConverterString.readFromCursor(c), sound: FfiConverterTypeSoundboardSoundRecord.readFromCursor(c) });
-                case 34: return new MobileEvent.SoundboardSoundDeleted({serverKey: FfiConverterString.readFromCursor(c), soundId: FfiConverterString.readFromCursor(c) });
-                case 35: return new MobileEvent.VoiceMessageLimitChanged({serverKey: FfiConverterString.readFromCursor(c), maxSeconds: FfiConverterUInt32.readFromCursor(c) });
-                case 36: return new MobileEvent.VoiceRecordLevel({level: FfiConverterFloat32.readFromCursor(c) });
-                case 37: return new MobileEvent.VoiceRecordStopped({maxLength: FfiConverterBool.readFromCursor(c) });
-                case 38: return new MobileEvent.Playback({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c), positionMs: FfiConverterUInt32.readFromCursor(c), durationMs: FfiConverterUInt32.readFromCursor(c), playing: FfiConverterBool.readFromCursor(c), buffering: FfiConverterBool.readFromCursor(c) });
-                case 39: return new MobileEvent.PlaybackEnded({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c) });
-                case 40: return new MobileEvent.PlaybackFailed({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c), message: FfiConverterString.readFromCursor(c) });
-                case 41: return new MobileEvent.SoundPlayed({serverKey: FfiConverterString.readFromCursor(c), effect: FfiConverterTypeSoundEffectRecord.readFromCursor(c) });
-                case 42: return new MobileEvent.MusicUpload({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), uploadId: FfiConverterString.readFromCursor(c), filename: FfiConverterString.readFromCursor(c), sentBytes: FfiConverterFloat64.readFromCursor(c), totalBytes: FfiConverterFloat64.readFromCursor(c), phase: FfiConverterTypeUploadPhaseRecord.readFromCursor(c) });
-                case 43: return new MobileEvent.SendProgress({serverKey: FfiConverterString.readFromCursor(c), nonce: FfiConverterString.readFromCursor(c), index: FfiConverterUInt32.readFromCursor(c), sentBytes: FfiConverterFloat64.readFromCursor(c), totalBytes: FfiConverterFloat64.readFromCursor(c), phase: FfiConverterTypeUploadPhaseRecord.readFromCursor(c) });
-                case 44: return new MobileEvent.Notice({serverKey: FfiConverterString.readFromCursor(c), key: FfiConverterString.readFromCursor(c), title: FfiConverterString.readFromCursor(c), body: FfiConverterString.readFromCursor(c) });
-                case 45: return new MobileEvent.PluginUsersUpdated({serverKey: FfiConverterString.readFromCursor(c), pluginUsers: FfiConverterSequenceTypePluginUserRecord.readFromCursor(c) });
-                case 46: return new MobileEvent.PluginChannelTypesUpdated({serverKey: FfiConverterString.readFromCursor(c), types: FfiConverterSequenceTypePluginChannelTypeRecord.readFromCursor(c) });
-                case 47: return new MobileEvent.PluginActivitiesUpdated({serverKey: FfiConverterString.readFromCursor(c), activities: FfiConverterSequenceTypePluginActivityRecord.readFromCursor(c) });
-                case 48: return new MobileEvent.ActivitySessionCreated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
-                case 49: return new MobileEvent.ActivitySessionUpdated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
-                case 50: return new MobileEvent.ActivitySessionDeleted({serverKey: FfiConverterString.readFromCursor(c), sessionId: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), reason: FfiConverterTypeActivityEndReason.readFromCursor(c) });
-                case 51: return new MobileEvent.Private({event: FfiConverterTypePrivateEventRecord.readFromCursor(c) });
+                case 20: return new MobileEvent.ConnectionStats({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), stats: FfiConverterTypeVoiceStatsRecord.readFromCursor(c) });
+                case 21: return new MobileEvent.VoiceRejoinFailed({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), message: FfiConverterString.readFromCursor(c) });
+                case 22: return new MobileEvent.Speaking({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), changes: FfiConverterSequenceTypeSpeakingChangeRecord.readFromCursor(c) });
+                case 23: return new MobileEvent.AudioProblem({output: FfiConverterBool.readFromCursor(c), fellBack: FfiConverterBool.readFromCursor(c), message: FfiConverterString.readFromCursor(c) });
+                case 24: return new MobileEvent.SpeakingWhileMuted();
+                case 25: return new MobileEvent.InputLevel({dbfs: FfiConverterFloat32.readFromCursor(c) });
+                case 26: return new MobileEvent.NoiseSuppressionFellBack();
+                case 27: return new MobileEvent.MusicSession({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeMusicSessionRecord.readFromCursor(c) });
+                case 28: return new MobileEvent.MusicNowPlaying({serverKey: FfiConverterString.readFromCursor(c), nowPlaying: FfiConverterTypeMusicNowPlayingRecord.readFromCursor(c) });
+                case 29: return new MobileEvent.MusicNotice({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), text: FfiConverterString.readFromCursor(c) });
+                case 30: return new MobileEvent.MusicSettingsChanged({serverKey: FfiConverterString.readFromCursor(c), settings: FfiConverterTypeMusicSettingsRecord.readFromCursor(c) });
+                case 31: return new MobileEvent.SoundboardSettingsChanged({serverKey: FfiConverterString.readFromCursor(c), settings: FfiConverterTypeSoundboardSettingsRecord.readFromCursor(c) });
+                case 32: return new MobileEvent.VoiceSettingsChanged({serverKey: FfiConverterString.readFromCursor(c), settings: FfiConverterTypeVoiceSettingsRecord.readFromCursor(c) });
+                case 33: return new MobileEvent.UploadSettingsChanged({serverKey: FfiConverterString.readFromCursor(c), settings: FfiConverterTypeUploadSettingsRecord.readFromCursor(c) });
+                case 34: return new MobileEvent.PrivateSettingsChanged({serverKey: FfiConverterString.readFromCursor(c), settings: FfiConverterTypePrivateSettingsRecord.readFromCursor(c) });
+                case 35: return new MobileEvent.SoundboardSoundUpserted({serverKey: FfiConverterString.readFromCursor(c), sound: FfiConverterTypeSoundboardSoundRecord.readFromCursor(c) });
+                case 36: return new MobileEvent.SoundboardSoundDeleted({serverKey: FfiConverterString.readFromCursor(c), soundId: FfiConverterString.readFromCursor(c) });
+                case 37: return new MobileEvent.VoiceMessageLimitChanged({serverKey: FfiConverterString.readFromCursor(c), maxSeconds: FfiConverterUInt32.readFromCursor(c) });
+                case 38: return new MobileEvent.VoiceRecordLevel({level: FfiConverterFloat32.readFromCursor(c) });
+                case 39: return new MobileEvent.VoiceRecordStopped({maxLength: FfiConverterBool.readFromCursor(c) });
+                case 40: return new MobileEvent.Playback({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c), positionMs: FfiConverterUInt32.readFromCursor(c), durationMs: FfiConverterUInt32.readFromCursor(c), playing: FfiConverterBool.readFromCursor(c), buffering: FfiConverterBool.readFromCursor(c) });
+                case 41: return new MobileEvent.PlaybackEnded({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c) });
+                case 42: return new MobileEvent.PlaybackFailed({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c), message: FfiConverterString.readFromCursor(c) });
+                case 43: return new MobileEvent.SoundPlayed({serverKey: FfiConverterString.readFromCursor(c), effect: FfiConverterTypeSoundEffectRecord.readFromCursor(c) });
+                case 44: return new MobileEvent.MusicUpload({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), uploadId: FfiConverterString.readFromCursor(c), filename: FfiConverterString.readFromCursor(c), sentBytes: FfiConverterFloat64.readFromCursor(c), totalBytes: FfiConverterFloat64.readFromCursor(c), phase: FfiConverterTypeUploadPhaseRecord.readFromCursor(c) });
+                case 45: return new MobileEvent.SendProgress({serverKey: FfiConverterString.readFromCursor(c), nonce: FfiConverterString.readFromCursor(c), index: FfiConverterUInt32.readFromCursor(c), sentBytes: FfiConverterFloat64.readFromCursor(c), totalBytes: FfiConverterFloat64.readFromCursor(c), phase: FfiConverterTypeUploadPhaseRecord.readFromCursor(c) });
+                case 46: return new MobileEvent.Notice({serverKey: FfiConverterString.readFromCursor(c), key: FfiConverterString.readFromCursor(c), title: FfiConverterString.readFromCursor(c), body: FfiConverterString.readFromCursor(c) });
+                case 47: return new MobileEvent.PluginUsersUpdated({serverKey: FfiConverterString.readFromCursor(c), pluginUsers: FfiConverterSequenceTypePluginUserRecord.readFromCursor(c) });
+                case 48: return new MobileEvent.PluginChannelTypesUpdated({serverKey: FfiConverterString.readFromCursor(c), types: FfiConverterSequenceTypePluginChannelTypeRecord.readFromCursor(c) });
+                case 49: return new MobileEvent.PluginActivitiesUpdated({serverKey: FfiConverterString.readFromCursor(c), activities: FfiConverterSequenceTypePluginActivityRecord.readFromCursor(c) });
+                case 50: return new MobileEvent.ActivitySessionCreated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
+                case 51: return new MobileEvent.ActivitySessionUpdated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
+                case 52: return new MobileEvent.ActivitySessionDeleted({serverKey: FfiConverterString.readFromCursor(c), sessionId: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), reason: FfiConverterTypeActivityEndReason.readFromCursor(c) });
+                case 53: return new MobileEvent.Private({event: FfiConverterTypePrivateEventRecord.readFromCursor(c) });
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
             }
         }
@@ -13922,8 +14335,24 @@ const FfiConverterTypeMobileEvent = (() => {
                     FfiConverterTypeVoiceLinkState.writeIntoCursor(inner.state, c);
                     return;
                 }
-                case MobileEvent_Tags.Speaking: {
+                case MobileEvent_Tags.ConnectionStats: {
                     c.writeI32(20);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.serverKey, c);
+                    FfiConverterString.writeIntoCursor(inner.channelId, c);
+                    FfiConverterTypeVoiceStatsRecord.writeIntoCursor(inner.stats, c);
+                    return;
+                }
+                case MobileEvent_Tags.VoiceRejoinFailed: {
+                    c.writeI32(21);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.serverKey, c);
+                    FfiConverterString.writeIntoCursor(inner.channelId, c);
+                    FfiConverterString.writeIntoCursor(inner.message, c);
+                    return;
+                }
+                case MobileEvent_Tags.Speaking: {
+                    c.writeI32(22);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.channelId, c);
@@ -13931,7 +14360,7 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.AudioProblem: {
-                    c.writeI32(21);
+                    c.writeI32(23);
                     const inner = value.inner;
                     FfiConverterBool.writeIntoCursor(inner.output, c);
                     FfiConverterBool.writeIntoCursor(inner.fellBack, c);
@@ -13939,35 +14368,35 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.SpeakingWhileMuted: {
-                    c.writeI32(22);
+                    c.writeI32(24);
                     return;
                 }
                 case MobileEvent_Tags.InputLevel: {
-                    c.writeI32(23);
+                    c.writeI32(25);
                     const inner = value.inner;
                     FfiConverterFloat32.writeIntoCursor(inner.dbfs, c);
                     return;
                 }
                 case MobileEvent_Tags.NoiseSuppressionFellBack: {
-                    c.writeI32(24);
+                    c.writeI32(26);
                     return;
                 }
                 case MobileEvent_Tags.MusicSession: {
-                    c.writeI32(25);
+                    c.writeI32(27);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeMusicSessionRecord.writeIntoCursor(inner.session, c);
                     return;
                 }
                 case MobileEvent_Tags.MusicNowPlaying: {
-                    c.writeI32(26);
+                    c.writeI32(28);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeMusicNowPlayingRecord.writeIntoCursor(inner.nowPlaying, c);
                     return;
                 }
                 case MobileEvent_Tags.MusicNotice: {
-                    c.writeI32(27);
+                    c.writeI32(29);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.channelId, c);
@@ -13975,75 +14404,75 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.MusicSettingsChanged: {
-                    c.writeI32(28);
+                    c.writeI32(30);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeMusicSettingsRecord.writeIntoCursor(inner.settings, c);
                     return;
                 }
                 case MobileEvent_Tags.SoundboardSettingsChanged: {
-                    c.writeI32(29);
+                    c.writeI32(31);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeSoundboardSettingsRecord.writeIntoCursor(inner.settings, c);
                     return;
                 }
                 case MobileEvent_Tags.VoiceSettingsChanged: {
-                    c.writeI32(30);
+                    c.writeI32(32);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeVoiceSettingsRecord.writeIntoCursor(inner.settings, c);
                     return;
                 }
                 case MobileEvent_Tags.UploadSettingsChanged: {
-                    c.writeI32(31);
+                    c.writeI32(33);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeUploadSettingsRecord.writeIntoCursor(inner.settings, c);
                     return;
                 }
                 case MobileEvent_Tags.PrivateSettingsChanged: {
-                    c.writeI32(32);
+                    c.writeI32(34);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypePrivateSettingsRecord.writeIntoCursor(inner.settings, c);
                     return;
                 }
                 case MobileEvent_Tags.SoundboardSoundUpserted: {
-                    c.writeI32(33);
+                    c.writeI32(35);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeSoundboardSoundRecord.writeIntoCursor(inner.sound, c);
                     return;
                 }
                 case MobileEvent_Tags.SoundboardSoundDeleted: {
-                    c.writeI32(34);
+                    c.writeI32(36);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.soundId, c);
                     return;
                 }
                 case MobileEvent_Tags.VoiceMessageLimitChanged: {
-                    c.writeI32(35);
+                    c.writeI32(37);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterUInt32.writeIntoCursor(inner.maxSeconds, c);
                     return;
                 }
                 case MobileEvent_Tags.VoiceRecordLevel: {
-                    c.writeI32(36);
+                    c.writeI32(38);
                     const inner = value.inner;
                     FfiConverterFloat32.writeIntoCursor(inner.level, c);
                     return;
                 }
                 case MobileEvent_Tags.VoiceRecordStopped: {
-                    c.writeI32(37);
+                    c.writeI32(39);
                     const inner = value.inner;
                     FfiConverterBool.writeIntoCursor(inner.maxLength, c);
                     return;
                 }
                 case MobileEvent_Tags.Playback: {
-                    c.writeI32(38);
+                    c.writeI32(40);
                     const inner = value.inner;
                     FfiConverterTypePlaybackItemRecord.writeIntoCursor(inner.item, c);
                     FfiConverterUInt32.writeIntoCursor(inner.positionMs, c);
@@ -14053,27 +14482,27 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.PlaybackEnded: {
-                    c.writeI32(39);
+                    c.writeI32(41);
                     const inner = value.inner;
                     FfiConverterTypePlaybackItemRecord.writeIntoCursor(inner.item, c);
                     return;
                 }
                 case MobileEvent_Tags.PlaybackFailed: {
-                    c.writeI32(40);
+                    c.writeI32(42);
                     const inner = value.inner;
                     FfiConverterTypePlaybackItemRecord.writeIntoCursor(inner.item, c);
                     FfiConverterString.writeIntoCursor(inner.message, c);
                     return;
                 }
                 case MobileEvent_Tags.SoundPlayed: {
-                    c.writeI32(41);
+                    c.writeI32(43);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeSoundEffectRecord.writeIntoCursor(inner.effect, c);
                     return;
                 }
                 case MobileEvent_Tags.MusicUpload: {
-                    c.writeI32(42);
+                    c.writeI32(44);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.channelId, c);
@@ -14085,7 +14514,7 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.SendProgress: {
-                    c.writeI32(43);
+                    c.writeI32(45);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.nonce, c);
@@ -14096,7 +14525,7 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.Notice: {
-                    c.writeI32(44);
+                    c.writeI32(46);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.key, c);
@@ -14105,42 +14534,42 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.PluginUsersUpdated: {
-                    c.writeI32(45);
+                    c.writeI32(47);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterSequenceTypePluginUserRecord.writeIntoCursor(inner.pluginUsers, c);
                     return;
                 }
                 case MobileEvent_Tags.PluginChannelTypesUpdated: {
-                    c.writeI32(46);
+                    c.writeI32(48);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterSequenceTypePluginChannelTypeRecord.writeIntoCursor(inner.types, c);
                     return;
                 }
                 case MobileEvent_Tags.PluginActivitiesUpdated: {
-                    c.writeI32(47);
+                    c.writeI32(49);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterSequenceTypePluginActivityRecord.writeIntoCursor(inner.activities, c);
                     return;
                 }
                 case MobileEvent_Tags.ActivitySessionCreated: {
-                    c.writeI32(48);
+                    c.writeI32(50);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeActivitySessionRecord.writeIntoCursor(inner.session, c);
                     return;
                 }
                 case MobileEvent_Tags.ActivitySessionUpdated: {
-                    c.writeI32(49);
+                    c.writeI32(51);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeActivitySessionRecord.writeIntoCursor(inner.session, c);
                     return;
                 }
                 case MobileEvent_Tags.ActivitySessionDeleted: {
-                    c.writeI32(50);
+                    c.writeI32(52);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.sessionId, c);
@@ -14149,7 +14578,7 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.Private: {
-                    c.writeI32(51);
+                    c.writeI32(53);
                     const inner = value.inner;
                     FfiConverterTypePrivateEventRecord.writeIntoCursor(inner.event, c);
                     return;
@@ -14299,6 +14728,22 @@ const FfiConverterTypeMobileEvent = (() => {
                     size += FfiConverterString.allocationSize(inner.serverKey);
                     size += FfiConverterString.allocationSize(inner.channelId);
                     size += FfiConverterTypeVoiceLinkState.allocationSize(inner.state);
+                    return size;
+                }
+                case MobileEvent_Tags.ConnectionStats: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.serverKey);
+                    size += FfiConverterString.allocationSize(inner.channelId);
+                    size += FfiConverterTypeVoiceStatsRecord.allocationSize(inner.stats);
+                    return size;
+                }
+                case MobileEvent_Tags.VoiceRejoinFailed: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.serverKey);
+                    size += FfiConverterString.allocationSize(inner.channelId);
+                    size += FfiConverterString.allocationSize(inner.message);
                     return size;
                 }
                 case MobileEvent_Tags.Speaking: {
@@ -14766,8 +15211,14 @@ const FfiConverterSequenceFloat32 = new FfiConverterArray(FfiConverterFloat32);
 // FfiConverter for ScreenShareResolution | undefined
 const FfiConverterOptionalTypeScreenShareResolution = new FfiConverterOptional(FfiConverterTypeScreenShareResolution);
 
+// FfiConverter for number | undefined
+const FfiConverterOptionalFloat32 = new FfiConverterOptional(FfiConverterFloat32);
+
 // FfiConverter for Array<SpeakingChangeRecord>
 const FfiConverterSequenceTypeSpeakingChangeRecord = new FfiConverterArray(FfiConverterTypeSpeakingChangeRecord);
+
+// FfiConverter for Array<MusicBlockRecord>
+const FfiConverterSequenceTypeMusicBlockRecord = new FfiConverterArray(FfiConverterTypeMusicBlockRecord);
 
 // FfiConverter for Array<CommandOptionValueRecord>
 const FfiConverterSequenceTypeCommandOptionValueRecord = new FfiConverterArray(FfiConverterTypeCommandOptionValueRecord);
@@ -14863,6 +15314,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_ban_member() !== 63747) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_ban_member");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_block_from_music() !== 28375) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_block_from_music");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_cache_clear() !== 17714) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_cache_clear");
     }
@@ -14904,6 +15358,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_delete_soundboard_sound() !== 51056) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_delete_soundboard_sound");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_disconnect_member() !== 18831) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_disconnect_member");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_events_attach() !== 31392) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_events_attach");
@@ -14983,8 +15440,14 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_mic_test_set() !== 3697) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_mic_test_set");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_move_member() !== 6323) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_move_member");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_music_artwork() !== 34338) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_music_artwork");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_music_blocks() !== 46285) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_music_blocks");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_music_cancel_song() !== 35556) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_music_cancel_song");
@@ -15054,6 +15517,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_presence_update() !== 20932) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_presence_update");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_priority_speaker_set() !== 51006) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_priority_speaker_set");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_privacy_settings() !== 28690) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_privacy_settings");
@@ -15156,6 +15622,12 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_server_add() !== 8703) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_server_add");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_server_deafen() !== 12830) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_server_deafen");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_server_mute() !== 40596) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_server_mute");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_server_remove() !== 48694) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_server_remove");
@@ -15350,6 +15822,7 @@ export default Object.freeze({
     FfiConverterTypeMobileError,
     FfiConverterTypeMobileEvent,
     FfiConverterTypeMusicAction,
+    FfiConverterTypeMusicBlockRecord,
     FfiConverterTypeMusicNowPlayingRecord,
     FfiConverterTypeMusicPlacement,
     FfiConverterTypeMusicPlayState,
@@ -15414,5 +15887,6 @@ export default Object.freeze({
     FfiConverterTypeVoiceSettingsChangesRecord,
     FfiConverterTypeVoiceSettingsRecord,
     FfiConverterTypeVoiceStateRecord,
+    FfiConverterTypeVoiceStatsRecord,
   }
 });

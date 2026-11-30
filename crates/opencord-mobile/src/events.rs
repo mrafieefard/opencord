@@ -120,6 +120,20 @@ pub enum MobileEvent {
         channel_id: String,
         state: VoiceLinkState,
     },
+    /// How the call's connection did over the last second, once a second
+    /// while connected.
+    ConnectionStats {
+        server_key: String,
+        channel_id: String,
+        stats: VoiceStatsRecord,
+    },
+    /// Getting back into `channel_id` after a fresh session was refused,
+    /// for the server's reason.
+    VoiceRejoinFailed {
+        server_key: String,
+        channel_id: String,
+        message: String,
+    },
     Speaking {
         server_key: String,
         channel_id: String,
@@ -641,6 +655,14 @@ pub(crate) fn core_event(event: CoreEvent) -> Vec<MobileEvent> {
             server_key,
             state: convert::voice_state(state),
         },
+        CoreEventPayload::VoiceRejoinFailed {
+            channel_id,
+            message,
+        } => MobileEvent::VoiceRejoinFailed {
+            server_key,
+            channel_id: id(channel_id),
+            message,
+        },
         CoreEventPayload::MusicSession(session) => MobileEvent::MusicSession {
             server_key,
             session: convert::session(session),
@@ -761,7 +783,6 @@ pub(crate) fn core_event(event: CoreEvent) -> Vec<MobileEvent> {
         | CoreEventPayload::LavalinkNodeEvent(_)
         | CoreEventPayload::LavalinkTestProgress(_)
         | CoreEventPayload::StorageUpdate(_)
-        | CoreEventPayload::VoiceRejoinFailed { .. }
         | CoreEventPayload::StagedUploadProgress { .. }
         | CoreEventPayload::DownloadProgress { .. }
         | CoreEventPayload::PluginUpdate(_)
@@ -804,6 +825,15 @@ pub(crate) fn media_event(event: MediaEvent) -> Option<MobileEvent> {
             channel_id: id(channel_id),
             changes: changes.into_iter().map(convert::speaking).collect(),
         },
+        MediaEvent::ConnectionStats {
+            server_key,
+            channel_id,
+            stats,
+        } => MobileEvent::ConnectionStats {
+            server_key,
+            channel_id: id(channel_id),
+            stats: convert::voice_stats(stats),
+        },
         MediaEvent::SpeakingWhileMuted => MobileEvent::SpeakingWhileMuted,
         MediaEvent::InputLevel { dbfs } => MobileEvent::InputLevel { dbfs },
         MediaEvent::NoiseSuppressionFellBack => MobileEvent::NoiseSuppressionFellBack,
@@ -837,8 +867,7 @@ pub(crate) fn media_event(event: MediaEvent) -> Option<MobileEvent> {
         | MediaEvent::VideoTrackRemoved { .. }
         | MediaEvent::VideoSizeChanged { .. }
         | MediaEvent::CameraStopped { .. }
-        | MediaEvent::ScreenShareStopped { .. }
-        | MediaEvent::ConnectionStats { .. } => return None,
+        | MediaEvent::ScreenShareStopped { .. } => return None,
     })
 }
 
@@ -1632,5 +1661,63 @@ mod tests {
                 MobileEvent::UploadSettingsChanged { .. }
             ]
         ));
+    }
+
+    // Fails if the once-a-second connection numbers are dropped again, or
+    // their ids, ping, losses or bitrates change on the way to JavaScript.
+    #[test]
+    fn stats_reach_javascript() {
+        let event = media_event(MediaEvent::ConnectionStats {
+            server_key: "s".to_owned(),
+            channel_id: 20,
+            stats: core::VoiceStats {
+                ping_ms: Some(42),
+                jitter_ms: Some(1.5),
+                loss_in_percent: Some(0.5),
+                loss_out_percent: None,
+                bitrate_in: 64_000,
+                bitrate_out: 32_000,
+                voice_node: "node:1".to_owned(),
+                camera_encoder: Some("NVENC".to_owned()),
+                screen_encoder: None,
+            },
+        });
+        assert_eq!(
+            event,
+            Some(MobileEvent::ConnectionStats {
+                server_key: "s".to_owned(),
+                channel_id: "20".to_owned(),
+                stats: VoiceStatsRecord {
+                    ping_ms: Some(42),
+                    jitter_ms: Some(1.5),
+                    loss_in_percent: Some(0.5),
+                    loss_out_percent: None,
+                    bitrate_in: 64_000.0,
+                    bitrate_out: 32_000.0,
+                    voice_node: "node:1".to_owned(),
+                },
+            })
+        );
+    }
+
+    // Fails if a refused rejoin is dropped: the phone would never offer
+    // to get back into the call, or would lose the server's reason.
+    #[test]
+    fn a_rejoin_failure_reaches_javascript() {
+        let events = core_event(CoreEvent {
+            server_key: "s".to_owned(),
+            payload: CoreEventPayload::VoiceRejoinFailed {
+                channel_id: 20,
+                message: "channel is full".to_owned(),
+            },
+        });
+        assert_eq!(
+            events,
+            vec![MobileEvent::VoiceRejoinFailed {
+                server_key: "s".to_owned(),
+                channel_id: "20".to_owned(),
+                message: "channel is full".to_owned(),
+            }]
+        );
     }
 }

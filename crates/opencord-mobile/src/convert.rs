@@ -1263,6 +1263,27 @@ pub(crate) fn core_sound_selection(
     })
 }
 
+pub(crate) fn voice_stats(stats: core::VoiceStats) -> VoiceStatsRecord {
+    VoiceStatsRecord {
+        ping_ms: stats.ping_ms,
+        jitter_ms: stats.jitter_ms,
+        loss_in_percent: stats.loss_in_percent,
+        loss_out_percent: stats.loss_out_percent,
+        bitrate_in: unsigned(stats.bitrate_in),
+        bitrate_out: unsigned(stats.bitrate_out),
+        voice_node: stats.voice_node,
+    }
+}
+
+pub(crate) fn music_block(block: core::MusicBlock) -> MusicBlockRecord {
+    MusicBlockRecord {
+        user_id: id(block.user_id),
+        reason: block.reason,
+        blocked_by: id(block.blocked_by),
+        created_at_ms: number(block.created_at_ms),
+    }
+}
+
 pub(crate) fn ban(ban: core::Ban) -> BanRecord {
     BanRecord {
         user: user(ban.user),
@@ -2605,5 +2626,21 @@ mod tests {
             settings.screen_share_max_resolution = core_value;
             assert_eq!(voice_settings(settings).screen_share_max_resolution, value);
         }
+    }
+
+    // Fails if a music block's ids or time cross as numbers: a user id
+    // past 2^53 would lose digits in JavaScript.
+    #[test]
+    fn voice_admin_ids_are_strings() {
+        let record = music_block(core::MusicBlock {
+            user_id: 9_007_199_254_740_993,
+            reason: "spam".to_owned(),
+            blocked_by: 7,
+            created_at_ms: 1_700_000_000_000,
+        });
+        assert_eq!(record.user_id, "9007199254740993");
+        assert_eq!(record.blocked_by, "7");
+        assert_eq!(record.created_at_ms, 1_700_000_000_000.0);
+        assert_eq!(record.reason, "spam");
     }
 }
