@@ -253,6 +253,12 @@ pub struct ChannelAccess {
     pub send_voice_messages: bool,
     pub start_activities: bool,
     pub manage_channel: bool,
+    /// Voice moderation in this channel, with its overwrites: who may
+    /// server-mute, server-deafen, move or hold priority speaker here.
+    pub mute_members: bool,
+    pub deafen_members: bool,
+    pub move_members: bool,
+    pub priority_speaker: bool,
 }
 
 /// What this user or a role may do across a server, from its permission bits.

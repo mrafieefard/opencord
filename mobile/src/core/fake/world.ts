@@ -120,6 +120,10 @@ export function fullAccess(channelId: string): ChannelAccess {
     sendVoiceMessages: true,
     startActivities: true,
     manageChannel: false,
+    muteMembers: true,
+    deafenMembers: true,
+    moveMembers: true,
+    prioritySpeaker: true,
   };
 }
 

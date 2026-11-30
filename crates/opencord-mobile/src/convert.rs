@@ -267,6 +267,10 @@ pub(crate) fn access(channel_id: i64, bits: i64) -> ChannelAccess {
         send_voice_messages: has(Permissions::SEND_VOICE_MESSAGES),
         start_activities: has(Permissions::START_ACTIVITIES),
         manage_channel: has(Permissions::MANAGE_CHANNELS),
+        mute_members: has(Permissions::MUTE_MEMBERS),
+        deafen_members: has(Permissions::DEAFEN_MEMBERS),
+        move_members: has(Permissions::MOVE_MEMBERS),
+        priority_speaker: has(Permissions::PRIORITY_SPEAKER),
     }
 }
 
@@ -2642,5 +2646,32 @@ mod tests {
         assert_eq!(record.blocked_by, "7");
         assert_eq!(record.created_at_ms, 1_700_000_000_000.0);
         assert_eq!(record.reason, "spam");
+    }
+
+    // Fails if a channel's mute, deafen, move or priority speaker
+    // permission is left out of what the phone is told, or is read from the
+    // server's bits instead of the channel's (an overwrite could differ).
+    #[test]
+    fn a_channel_carries_the_voice_moderation_permissions() {
+        let bits = |flags: Permissions| i64::from_ne_bytes(flags.bits().to_ne_bytes());
+        let some = access(
+            20,
+            bits(Permissions::MOVE_MEMBERS | Permissions::PRIORITY_SPEAKER),
+        );
+        assert!(some.move_members && some.priority_speaker);
+        assert!(!some.mute_members && !some.deafen_members);
+        let other = access(
+            21,
+            bits(Permissions::MUTE_MEMBERS | Permissions::DEAFEN_MEMBERS),
+        );
+        assert!(other.mute_members && other.deafen_members);
+        assert!(!other.move_members && !other.priority_speaker);
+        let admin = access(22, bits(Permissions::ADMINISTRATOR));
+        assert!(
+            admin.mute_members
+                && admin.deafen_members
+                && admin.move_members
+                && admin.priority_speaker
+        );
     }
 }

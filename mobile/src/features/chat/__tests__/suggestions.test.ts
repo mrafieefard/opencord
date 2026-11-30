@@ -53,6 +53,10 @@ describe('suggestions', () => {
     sendVoiceMessages: true,
     startActivities: true,
     manageChannel: false,
+    muteMembers: false,
+    deafenMembers: false,
+    moveMembers: false,
+    prioritySpeaker: false,
   };
 
   function role(id: string, name: string, position: number): RoleRecord {

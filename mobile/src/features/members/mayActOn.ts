@@ -1,12 +1,13 @@
 // What the user may do to another member: a port of the desktop's `_may`
 // (app/lib/features/members/member_actions.dart) for the three actions that
-// change a member on the server: kick, ban and roles. P5 adds the voice
-// actions to this same function.
+// change a member on the server: kick, ban and roles. The voice actions
+// (P5) are `mayActInVoice`, in this file: the same rank rules, with the
+// permission read in the member's own channel.
 //
 // Each needs the permission, and the member must be someone else, not the
 // owner, and below the user's own highest role (the owner is above everyone).
 // The server checks all of it again; its refusal is a toast with its words.
-import { permissionNames, type MemberRecord, type RoleRecord, type ServerSnapshot } from '@opencord/core-native';
+import { ChannelKind, permissionNames, type MemberRecord, type RoleRecord, type ServerSnapshot } from '@opencord/core-native';
 
 export interface ActorContext {
   id: string;
@@ -82,4 +83,67 @@ export function assignableRoles(snapshot: ServerSnapshot, actor: ActorContext): 
  */
 export function mayGrantRole(role: RoleRecord, held: ReadonlySet<string>): boolean {
   return permissionNames(role.permissions).every((name) => held.has(name));
+}
+
+
+/** What the voice actions need to know, from the snapshot (`voiceInputsOf`). */
+export interface VoiceInputs {
+  voiceEnabled: boolean;
+  /** The voice channel the member is in; none when they aren't in one. */
+  channelId: string | undefined;
+  /** The user's voice moderation permissions in that channel, overwrites included. */
+  here: { muteMembers: boolean; deafenMembers: boolean; moveMembers: boolean } | undefined;
+  /** The voice channels the user may move people into (Move members there), by position, not the member's own. */
+  moveTargets: string[];
+  /** Manage music, across the server. */
+  musicManage: boolean;
+}
+
+export interface MayActInVoice {
+  serverMute: boolean;
+  serverDeafen: boolean;
+  /** The channel ids to offer; empty hides `Move to`. */
+  move: string[];
+  disconnect: boolean;
+  blockFromMusic: boolean;
+}
+
+const NONE: MayActInVoice = { serverMute: false, serverDeafen: false, move: [], disconnect: false, blockFromMusic: false };
+
+/**
+ * The voice branches of the desktop's `_may`: never on the owner; on
+ * yourself the voice actions only (the music block has no channel, so
+ * the desktop refuses it); otherwise only on someone you outrank. Each
+ * voice action needs its permission in the member's own channel; the
+ * music block needs voice on the server and Manage music.
+ */
+export function mayActInVoice(actor: ActorContext, member: MemberContext, voice: VoiceInputs): MayActInVoice {
+  if (member.isOwner) return NONE;
+  const self = member.id === actor.id;
+  if (!self && !(actor.isOwner || actor.highestPosition > member.highestPosition)) return NONE;
+  const here = voice.channelId !== undefined ? voice.here : undefined;
+  return {
+    serverMute: Boolean(here?.muteMembers),
+    serverDeafen: Boolean(here?.deafenMembers),
+    move: here?.moveMembers ? voice.moveTargets : [],
+    disconnect: Boolean(here?.moveMembers),
+    blockFromMusic: !self && voice.voiceEnabled && voice.musicManage,
+  };
+}
+
+/** The voice inputs for a member in `channelId` (none: not in voice). */
+export function voiceInputsOf(snapshot: ServerSnapshot, channelId: string | undefined): VoiceInputs {
+  const access = channelId === undefined ? undefined : snapshot.access.find((entry) => entry.channelId === channelId);
+  const moveTargets = [...snapshot.channels]
+    .filter((channel) => channel.kind === ChannelKind.Voice && channel.id !== channelId)
+    .filter((channel) => snapshot.access.find((entry) => entry.channelId === channel.id)?.moveMembers)
+    .sort((a, b) => a.position - b.position)
+    .map((channel) => channel.id);
+  return {
+    voiceEnabled: snapshot.voiceEnabled,
+    channelId,
+    here: access ? { muteMembers: access.muteMembers, deafenMembers: access.deafenMembers, moveMembers: access.moveMembers } : undefined,
+    moveTargets: channelId === undefined ? [] : moveTargets,
+    musicManage: Boolean(snapshot.serverAccess.musicManage),
+  };
 }

@@ -5167,7 +5167,15 @@ export type ChannelAccess = {
     useExternalSounds: boolean,
     sendVoiceMessages: boolean,
     startActivities: boolean,
-    manageChannel: boolean
+    manageChannel: boolean,
+    /**
+     * Voice moderation in this channel, with its overwrites: who may
+     * server-mute, server-deafen, move or hold priority speaker here.
+     */
+    muteMembers: boolean,
+    deafenMembers: boolean,
+    moveMembers: boolean,
+    prioritySpeaker: boolean
 }
 
 /**
@@ -5207,7 +5215,11 @@ const FfiConverterTypeChannelAccess = (() => {
                 useExternalSounds: FfiConverterBool.readFromCursor(c), 
                 sendVoiceMessages: FfiConverterBool.readFromCursor(c), 
                 startActivities: FfiConverterBool.readFromCursor(c), 
-                manageChannel: FfiConverterBool.readFromCursor(c)
+                manageChannel: FfiConverterBool.readFromCursor(c), 
+                muteMembers: FfiConverterBool.readFromCursor(c), 
+                deafenMembers: FfiConverterBool.readFromCursor(c), 
+                moveMembers: FfiConverterBool.readFromCursor(c), 
+                prioritySpeaker: FfiConverterBool.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: Cursor): void {
@@ -5228,6 +5240,10 @@ const FfiConverterTypeChannelAccess = (() => {
             FfiConverterBool.writeIntoCursor(value.sendVoiceMessages, c);
             FfiConverterBool.writeIntoCursor(value.startActivities, c);
             FfiConverterBool.writeIntoCursor(value.manageChannel, c);
+            FfiConverterBool.writeIntoCursor(value.muteMembers, c);
+            FfiConverterBool.writeIntoCursor(value.deafenMembers, c);
+            FfiConverterBool.writeIntoCursor(value.moveMembers, c);
+            FfiConverterBool.writeIntoCursor(value.prioritySpeaker, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterString.allocationSize(value.channelId) +
@@ -5246,7 +5262,11 @@ const FfiConverterTypeChannelAccess = (() => {
              FfiConverterBool.allocationSize(value.useExternalSounds) +
              FfiConverterBool.allocationSize(value.sendVoiceMessages) +
              FfiConverterBool.allocationSize(value.startActivities) +
-             FfiConverterBool.allocationSize(value.manageChannel);
+             FfiConverterBool.allocationSize(value.manageChannel) +
+             FfiConverterBool.allocationSize(value.muteMembers) +
+             FfiConverterBool.allocationSize(value.deafenMembers) +
+             FfiConverterBool.allocationSize(value.moveMembers) +
+             FfiConverterBool.allocationSize(value.prioritySpeaker);
             
         }
     };
