@@ -445,8 +445,8 @@ export class FakeAdmin {
 
   private checkSelection(selection: SoundSelectionRecord): void {
     if (!this.openDrafts.has(selection.draftId)) refuse('not_found', 'the draft is closed');
-    if (selection.lengthMs === 0 || selection.lengthMs > SOUND_MAX_MS) refuse('invalid_argument', 'a sound is at most 5 seconds');
-    if (selection.startMs + selection.lengthMs > FAKE_DRAFT_MS) refuse('invalid_argument', 'the selection runs past the end of the file');
+    if (selection.lengthMs === 0 || selection.lengthMs > SOUND_MAX_MS) refuse('sound_too_long', 'a sound is at most 5 seconds');
+    if (selection.startMs + selection.lengthMs > FAKE_DRAFT_MS) refuse('sound_invalid', 'the selection runs past the end of the file');
   }
 
   soundboardPreviewDraft(selection: SoundSelectionRecord): void {
@@ -457,7 +457,7 @@ export class FakeAdmin {
     this.checkSelection(selection);
     if (name.trim() === '') refuse('invalid_argument', 'the sound needs a name');
     const { snap } = this.state(serverKey);
-    if (snap.soundboardSounds.length >= snap.voiceSettings.maxSounds) refuse('invalid_argument', 'the soundboard is full');
+    if (snap.soundboardSounds.length >= snap.voiceSettings.maxSounds) refuse('soundboard_full', 'the soundboard is full');
     const id = String(this.newId());
     const sound: SoundboardSoundRecord = {
       id,

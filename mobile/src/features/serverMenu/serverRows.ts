@@ -47,6 +47,7 @@ registerServerPage('commands', { label: 'Commands', route: (key) => `/server/${k
 registerServerPage('members', { label: 'Members', route: (key) => `/server/${key}/settings/members` });
 registerServerPage('invites', { label: 'Invites', route: (key) => `/server/${key}/settings/invites` });
 registerServerPage('bans', { label: 'Bans', route: (key) => `/server/${key}/settings/bans` });
+registerServerPage('soundboard', { label: 'Soundboard', route: (key) => `/server/${key}/settings/soundboard` });
 registerServerPage('channels', { label: 'Channels', route: (key) => `/server/${key}/settings/channels` });
 
 /** Whether this snapshot's user may invite people to the server (§8.6). */
