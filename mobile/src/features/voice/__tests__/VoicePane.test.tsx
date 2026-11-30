@@ -220,7 +220,7 @@ describe('VoicePane', () => {
     await fireEvent(slider, 'valueChange', 1.5);
     expect(setVolumeSpy).toHaveBeenCalledWith(NIGHT_OWLS, '1001', 1.5);
 
-    const muteSwitch = screen.getByRole('switch');
+    const muteSwitch = screen.getByRole('switch', { name: 'Mute for me' });
     await fireEvent.press(muteSwitch);
     expect(setMuteSpy).toHaveBeenCalledWith(NIGHT_OWLS, '1001', true);
     await settle();
@@ -248,7 +248,7 @@ describe('VoicePane', () => {
     const screen = await renderWithGesture(<ParticipantSheet serverKey={NIGHT_OWLS} userId="1001" />);
 
     expect(screen.getByText('50 %')).toBeTruthy();
-    expect(screen.getByRole('switch').props.accessibilityState).toMatchObject({ checked: true });
+    expect(screen.getByRole('switch', { name: 'Mute for me' }).props.accessibilityState).toMatchObject({ checked: true });
     // Someone else keeps the defaults.
     await screen.rerender(
       <GestureHandlerRootView style={{ flex: 1 }}>
@@ -256,7 +256,7 @@ describe('VoicePane', () => {
       </GestureHandlerRootView>,
     );
     expect(screen.queryByText('50 %')).toBeNull();
-    expect(screen.getByRole('switch').props.accessibilityState).toMatchObject({ checked: false });
+    expect(screen.getByRole('switch', { name: 'Mute for me' }).props.accessibilityState).toMatchObject({ checked: false });
   });
 
   it('tiles fill the pane: one alone, two stacked, then two across on a phone, six rows at most', () => {

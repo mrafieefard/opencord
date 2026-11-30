@@ -14,6 +14,7 @@ import { useAppStore } from '@/state/store';
 import { Avatar, Button, Text, presenceLabel, radius, space, useTheme } from '@/ui';
 
 import { MemberModeration } from './MemberModeration';
+import { VoiceModeration } from './VoiceModeration';
 
 export interface MemberProfileProps {
   serverKey: string;
@@ -243,6 +244,7 @@ export function MemberProfile({ serverKey, userId }: MemberProfileProps) {
         </View>
       )}
 
+      <VoiceModeration serverKey={serverKey} userId={userId} />
       <MemberModeration serverKey={serverKey} userId={userId} />
     </View>
   );
