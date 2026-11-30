@@ -44,7 +44,7 @@ export function VoiceModeration({ serverKey, userId }: { serverKey: string; user
     };
   }, [canBlock, serverKey]);
 
-  if (!snapshot || !member || !may || !voice) return null;
+  if (!snapshot || !member || !may) return null;
   const name = member.nickname ?? member.user.displayName;
   const targets = snapshot.channels.filter((channel) => may.move.includes(channel.id)).sort((a, b) => may.move.indexOf(a.id) - may.move.indexOf(b.id));
   const blocked = blocks?.some((block) => block.userId === userId) ?? false;
@@ -61,13 +61,13 @@ export function VoiceModeration({ serverKey, userId }: { serverKey: string; user
 
   return (
     <View style={styles.box}>
-      {(may.serverMute || may.serverDeafen) && channelId !== undefined && (
+      {(may.serverMute || may.serverDeafen) && voice && channelId !== undefined && (
         <SettingsSection>
           {may.serverMute && (
             <SettingsRow
               kind="switch"
               label="Server mute"
-              value={shown('mute', voice.serverMute)}
+              value={shown('mute', voice?.serverMute ?? false)}
               onChange={(value) => touch('mute', value, () => setServerMute(serverKey, userId, channelId, value).then(() => {}), 'server mute')}
             />
           )}
@@ -75,7 +75,7 @@ export function VoiceModeration({ serverKey, userId }: { serverKey: string; user
             <SettingsRow
               kind="switch"
               label="Server deafen"
-              value={shown('deafen', voice.serverDeaf)}
+              value={shown('deafen', voice?.serverDeaf ?? false)}
               onChange={(value) => touch('deafen', value, () => setServerDeafen(serverKey, userId, channelId, value).then(() => {}), 'server deafen')}
             />
           )}

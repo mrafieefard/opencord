@@ -118,8 +118,9 @@ const NONE: MayActInVoice = { serverMute: false, serverDeafen: false, move: [], 
  * music block needs voice on the server and Manage music.
  */
 export function mayActInVoice(actor: ActorContext, member: MemberContext, voice: VoiceInputs): MayActInVoice {
-  if (member.isOwner) return NONE;
   const self = member.id === actor.id;
+  // Yourself first, as the desktop does: the owner may moderate themselves in voice.
+  if (member.isOwner && !self) return NONE;
   if (!self && !(actor.isOwner || actor.highestPosition > member.highestPosition)) return NONE;
   const here = voice.channelId !== undefined ? voice.here : undefined;
   return {

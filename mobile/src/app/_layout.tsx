@@ -10,7 +10,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BootGate } from '@/features/boot/BootGate';
 import { DETENTS, TWO_COLUMNS } from '@/features/music/sheet';
 import { SHEET_DETENTS } from '@/features/serverMenu/ServerSheet';
+import { chrome } from '@/features/servers/chrome';
 import { CallSheet } from '@/features/voice/CallSheet';
+import { ReconnectOverlay } from '@/features/voice/ReconnectBar';
 import { useVoiceCues } from '@/features/voice/useVoiceCues';
 import { useBoot } from '@/state/selectors';
 import { DialogHost, ThemeProvider, ToastHost, sheetLook, useTheme } from '@/ui';
@@ -199,6 +201,7 @@ function Routes() {
         <Stack.Screen name="dev/plugin-area" />
       </Stack>
       {ready && <CallSheet />}
+      {ready && chrome.floatingVoice && <ReconnectOverlay />}
       <ToastHost />
       <DialogHost />
     </NavigationTheme>

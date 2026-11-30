@@ -14,6 +14,7 @@ import { askForNotifications, ensureMicrophone, explainMicrophone } from '@/feat
 import { DEFAULT_USER_AUDIO, useAppStore } from '../store';
 import { channelKey, type AppState, type MyVoice, type UserAudio } from '../types';
 import { stopMicTestForCall } from './audio';
+import { forgetLastCall } from './lastCall';
 
 /** The notification the service shows, or null while it isn't running. */
 let shown: string | null = null;
@@ -80,6 +81,8 @@ export async function leaveVoice(): Promise<void> {
       console.warn(`failed to play leave cue: ${e}`);
     }
   }
+  // Forgotten now, not when the server says so: an app killed in between must offer nothing.
+  forgetLastCall();
   try {
     await getCore().voiceLeave();
   } catch (error) {

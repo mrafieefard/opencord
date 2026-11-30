@@ -162,4 +162,14 @@ describe('moderating people in a call', () => {
     expect(await disconnectFromCall(NIGHT_OWLS, KAI, shownIn)).toBe(false);
     expect(core.calls.filter((call) => ['serverMute', 'serverDeafen', 'moveMember', 'disconnectMember'].includes(call.method))).toEqual([]);
   });
+
+  // Fails if a member who isn't in a call can't be blocked from music (the desktop offers it for anyone), or gets call actions.
+  it('Block from music shows for someone not in a call, and only that', async () => {
+    await seed();
+    await open('1003');
+    expect(await screen.findByText('Block from music')).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'Server mute' })).toBeNull();
+    expect(screen.queryByText('Disconnect')).toBeNull();
+    expect(screen.queryByText('Move to')).toBeNull();
+  });
 });

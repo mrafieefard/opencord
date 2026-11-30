@@ -207,11 +207,19 @@ function voiceStateChanged(state: AppState, serverKey: string, voiceState: Voice
     const { [voiceState.userId]: _old, ...others } = current.voice;
     return { ...current, voice: voiceState.channelId === undefined ? others : { ...others, [voiceState.userId]: voiceState } };
   });
-  // Another of the user's devices took the call: offer it back (the desktop's
-  // `ownVoiceChanged`), for the channel this device was in.
+  // Another of the user's devices took the call: the core sends only the user's
+  // state with thisDevice false (and drops its own media), so this call is over
+  // here (as the desktop's `_ownVoice = null`), and the call is offered back, for
+  // the channel this device was in (`ownVoiceChanged`).
   const selfId = next.servers[serverKey]?.snapshot?.selfUser.id;
-  if (!voiceState.thisDevice && voiceState.channelId !== undefined && voiceState.userId === selfId && next.myVoice?.serverKey === serverKey) {
-    next = { ...next, reconnect: { serverKey, channelId: next.myVoice.channelId, reason: 'elsewhere' } };
+  if (!voiceState.thisDevice && voiceState.userId === selfId && next.myVoice?.serverKey === serverKey) {
+    const was = next.myVoice.channelId;
+    next = {
+      ...next,
+      myVoice: null,
+      voiceStats: null,
+      reconnect: voiceState.channelId !== undefined ? { serverKey, channelId: was, reason: 'elsewhere' } : next.reconnect,
+    };
   }
   if (voiceState.thisDevice) {
     // The numbers belong to the call: leaving it, or another channel, drops them.

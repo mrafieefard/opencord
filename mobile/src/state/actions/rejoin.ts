@@ -7,16 +7,15 @@
 import { getCore, refusalSentence, report } from '@/core';
 import { useAppStore } from '@/state/store';
 
+import { forgetLastCall, LAST_CALL_KEY } from './lastCall';
 import { joinVoice } from './voice';
 
-export const LAST_CALL_KEY = 'mobile.voice.lastCall';
-
-function forgetLastCall(): void {
-  getCore().settingsSet(LAST_CALL_KEY, undefined);
-}
+export { LAST_CALL_KEY };
 
 /** At start: the call the app closed in, if it did, offered once. */
 export function offerClosedCall(): void {
+  // A second start while a call runs (the screen was rebuilt) is not a call the app closed in.
+  if (useAppStore.getState().myVoice) return;
   const text = getCore().settingsGet(LAST_CALL_KEY);
   forgetLastCall();
   if (text === undefined) return;
@@ -55,7 +54,9 @@ export function dismissReconnect(): void {
 export function reconnect(): Promise<void> {
   const drop = useAppStore.getState().reconnect;
   if (!drop) return Promise.resolve();
-  return joinVoice(drop.serverKey, drop.channelId).then(() => {});
+  return joinVoice(drop.serverKey, drop.channelId).then(() => {
+    if (useAppStore.getState().reconnect === drop) useAppStore.setState({ reconnect: null });
+  });
 }
 
 /** The bar's button: a refusal is a toast. */

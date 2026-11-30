@@ -5,7 +5,7 @@ import { ConnectionRecord, MobileEvent } from '@opencord/core-native';
 
 import type { FakeCore } from '@/core/fake/FakeCore';
 import { CHANNELS, NIGHT_OWLS, SELF_ID, snapshot } from '@/core/fake/world';
-import { LAST_CALL_KEY, dismissReconnect, offerClosedCall, watchLastCall } from '@/state/actions/rejoin';
+import { LAST_CALL_KEY, dismissReconnect, offerClosedCall, reconnect, watchLastCall } from '@/state/actions/rejoin';
 import { leaveVoice } from '@/state/actions/voice';
 import { onEvents, useAppStore } from '@/state/store';
 import { freshStore, settle } from '@/test/store';
@@ -118,23 +118,53 @@ describe('the reconnect bar', () => {
     expect(screen.getByText("Couldn't get back into Lounge.")).toBeTruthy();
   });
 
-  // Fails if a call another device took over isn't offered back, or is offered while the call here goes on.
-  it('a call moved to another device offers it back', async () => {
+  // Fails if a call another device took over is not dropped here and offered back: the core sends only the user's state with thisDevice false.
+  it('a call moved to another device ends here and offers it back', async () => {
     await ready();
     onEvents([mine(CHANNELS.lounge)]);
     await render(<ReconnectBar />);
     expect(screen.queryByText('Reconnect')).toBeNull();
+    // The only event the core sends: the user is in another channel, on another device.
     onEvents([mine(CHANNELS.quiet, false)]);
     await act(async () => {
       await settle();
     });
+    expect(useAppStore.getState().myVoice).toBeNull();
     expect(screen.getByText('Your call in Lounge moved to another device.')).toBeTruthy();
-    // Then this device's own state says it left; the offer stays.
-    onEvents([mine(undefined)]);
+    // The call here is over for good: a later start doesn't call it "closed".
+    expect(core.settingsGet(LAST_CALL_KEY)).toBeUndefined();
+  });
+
+  // Fails if the offer outlives getting back in, to show after a later leave.
+  it('reconnecting clears the offer', async () => {
+    await ready();
+    onEvents([mine(CHANNELS.lounge)]);
+    onEvents([mine(CHANNELS.lounge, false)]);
+    expect(drop()).toMatchObject({ reason: 'elsewhere' });
     await act(async () => {
-      await settle();
+      await reconnect();
     });
-    expect(screen.getByText('Your call in Lounge moved to another device.')).toBeTruthy();
+    expect(drop()).toBeNull();
+  });
+
+  // Fails if leaving on purpose leaves the call saved until the server's echo comes: an app killed in between offers it back.
+  it('leaving forgets the call at once, before the server says so', async () => {
+    await ready();
+    onEvents([mine(CHANNELS.lounge)]);
+    expect(core.settingsGet(LAST_CALL_KEY)).toBeDefined();
+    await act(async () => {
+      await leaveVoice();
+    });
+    expect(core.settingsGet(LAST_CALL_KEY)).toBeUndefined();
+  });
+
+  // Fails if a second start during a call turns the live call into a "closed" offer.
+  it('a second start during a call offers nothing', async () => {
+    await ready();
+    onEvents([mine(CHANNELS.lounge)]);
+    offerClosedCall();
+    expect(drop()).toBeNull();
+    expect(core.settingsGet(LAST_CALL_KEY)).toBeDefined();
   });
 
   // Fails if a channel the phone doesn't know yet shows a bar with no name.

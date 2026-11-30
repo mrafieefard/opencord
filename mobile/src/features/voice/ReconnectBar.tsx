@@ -2,6 +2,7 @@
 // shown where the call bar would be while this device is out of a call it
 // didn't leave: why, in the desktop's words, and a button to get back in.
 import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { dismissReconnect, reconnectNow } from '@/state/actions/rejoin';
 import { useAppStore } from '@/state/store';
@@ -50,4 +51,19 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   text: { flex: 1, marginHorizontal: space.sm },
+  overlay: { position: 'absolute', left: 0, right: 0 },
 });
+
+/**
+ * Where iOS shows it: its call bar is the floating pill (CallSheet), which
+ * needs a call, so with none the bar floats at the same place, above the
+ * tab bar. Not seen on an iPhone.
+ */
+export function ReconnectOverlay() {
+  const insets = useSafeAreaInsets();
+  return (
+    <View pointerEvents="box-none" style={[styles.overlay, { bottom: insets.bottom + 56 }]}>
+      <ReconnectBar />
+    </View>
+  );
+}

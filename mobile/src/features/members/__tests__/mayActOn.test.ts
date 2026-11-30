@@ -94,6 +94,11 @@ describe('mayActInVoice', () => {
     expect(mayActInVoice(actor(), target({ id: 'me', highestPosition: 9 }), voice())).toEqual({ ...allOn, blockFromMusic: false });
   });
 
+  // Fails if the owner can't moderate themselves in voice: the desktop checks yourself before the owner.
+  it('the owner on themselves: the voice actions', () => {
+    expect(mayActInVoice(actor({ isOwner: true }), target({ id: 'me', isOwner: true }), voice())).toEqual({ ...allOn, blockFromMusic: false });
+  });
+
   // Fails if someone not in a voice channel gets the channel actions, or loses the music block they have outside voice.
   it('someone not in voice: no channel action, the music block stays', () => {
     expect(mayActInVoice(actor(), target(), voice({ channelId: undefined, here: undefined, moveTargets: [] }))).toEqual({ ...allOff, blockFromMusic: true });
