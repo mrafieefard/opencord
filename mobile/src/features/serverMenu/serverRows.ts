@@ -37,6 +37,9 @@ export function registerServerPage(key: ServerRowKey, page: ServerPage): void {
 // the row says where to go, and opens nothing.
 registerServerPage('hosting', { label: 'Hosting', route: null, value: 'Open on a computer' });
 
+// Phone P4, Task 9 (features/admin/RolesPage.tsx).
+registerServerPage('roles', { label: 'Roles', route: (key) => `/server/${key}/settings/roles` });
+
 /** Whether this snapshot's user may invite people to the server (§8.6). */
 export function canInvite(snapshot: ServerSnapshot | null | undefined): boolean {
   if (!snapshot) return false;

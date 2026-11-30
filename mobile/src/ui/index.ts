@@ -6,6 +6,7 @@ export { Button } from './Button';
 export { confirm, type ConfirmOptions } from './confirm';
 export { DialogHost } from './DialogHost';
 export { Divider } from './Divider';
+export { DragList, landingIndex, type DragListProps } from './DragList';
 export { EmptyState } from './EmptyState';
 export { GlassSurface } from './GlassSurface';
 export { Icon } from './Icon';

@@ -298,6 +298,24 @@ describe('useSaveButton', () => {
     setErrorShower(() => {});
   });
 
+  // Fails if `describe` isn't what words the failed save's toast.
+  it("a failed save says what the page's describe says", async () => {
+    const shown: string[] = [];
+    setErrorShower((text) => shown.push(text));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    function DescribedPage() {
+      useSaveButton({ dirty: true, saving: false, onSave: async () => Promise.reject(new Error('refused')), describe: () => 'In its own words.' });
+      return null;
+    }
+    await render(<DescribedPage />);
+    await header();
+    await fireEvent.press(screen.getByRole('button', { name: 'Save' }));
+    await flush();
+    expect(shown).toEqual(['In its own words.']);
+    warn.mockRestore();
+    setErrorShower(() => {});
+  });
+
   it('shows a spinner while saving, and save stays disabled', async () => {
     const onSave = jest.fn(async () => {});
     await render(<SavePage dirty saving onSave={onSave} />);

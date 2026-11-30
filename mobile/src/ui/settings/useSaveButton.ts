@@ -17,9 +17,11 @@ export interface SaveButtonOptions {
   dirty: boolean;
   saving: boolean;
   onSave: () => Promise<void>;
+  /** The toast's sentence for a failed save; `describeError`'s when not given. An admin page passes `refusalSentence`, the server's own words. */
+  describe?: (error: unknown) => string;
 }
 
-export function useSaveButton({ dirty, saving, onSave }: SaveButtonOptions): void {
+export function useSaveButton({ dirty, saving, onSave, describe }: SaveButtonOptions): void {
   const navigation = useNavigation();
   // A second press before the page's `saving` turns true would save twice.
   const running = useRef(false);
@@ -34,12 +36,13 @@ export function useSaveButton({ dirty, saving, onSave }: SaveButtonOptions): voi
           running.current = false;
         }),
         'save settings',
+        describe,
       );
     };
     navigation.setOptions({
       headerRight: () => createElement(SaveButton, { enabled, saving, onPress: save }),
     });
-  }, [navigation, dirty, saving, onSave]);
+  }, [navigation, dirty, saving, onSave, describe]);
 }
 
 interface SaveButtonProps {

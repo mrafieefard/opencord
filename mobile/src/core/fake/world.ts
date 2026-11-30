@@ -354,7 +354,7 @@ export function snapshot(serverKey: string): ServerSnapshot {
       soundCooldownS: 3,
       maxSounds: 8,
     },
-    uploadSettings: { blockedExtensions: [], voiceMessageMaxSeconds: 300, maxFileBytes: 25_000_000, maxAttachments: 10 },
+    uploadSettings: { blockedExtensions: [], voiceMessageMaxSeconds: 300, maxFileBytes: 50_000_000, maxAttachments: 10 },
     privateSettings: { enabled: true, friendsOnly: false, allowedByConfig: true },
     pluginUsers:
       serverKey === NIGHT_OWLS

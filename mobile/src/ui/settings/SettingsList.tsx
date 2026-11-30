@@ -14,7 +14,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { space } from '../theme/space';
 import { useTheme } from '../theme/useTheme';
 
-export function SettingsList({ children }: { children: ReactNode }) {
+export interface SettingsListProps {
+  children: ReactNode;
+  /** Off while something in it is being dragged (DragList's `onDragging`). */
+  scrollEnabled?: boolean;
+}
+
+export function SettingsList({ children, scrollEnabled = true }: SettingsListProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   return (
@@ -26,6 +32,7 @@ export function SettingsList({ children }: { children: ReactNode }) {
       keyboardShouldPersistTaps="handled"
       bottomOffset={space.xxl}
       nestedScrollEnabled
+      scrollEnabled={scrollEnabled}
     >
       {children}
     </KeyboardAwareScrollView>

@@ -36,6 +36,8 @@ export const icons = {
   clock: { ios: 'clock', android: 'schedule' },
   warning: { ios: 'exclamationmark.triangle.fill', android: 'warning' },
   lock: { ios: 'lock.fill', android: 'lock' },
+  // A row's handle in a list that can be put in order by dragging.
+  dragHandle: { ios: 'line.3.horizontal', android: 'drag_indicator' },
   // A private chat whose words were compared.
   shield: { ios: 'checkmark.shield.fill', android: 'verified_user' },
   key: { ios: 'key.fill', android: 'key' },

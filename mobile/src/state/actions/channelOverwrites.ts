@@ -25,21 +25,11 @@ import {
 } from '@/features/admin/overwrites';
 import { useAppStore } from '@/state/store';
 
-/** The last touch on each channel, settled or not; an entry leaves once its touch settles. */
-const queues = new Map<string, Promise<unknown>>();
+import { inTurn } from './inTurn';
 
 /** Runs `work` after every earlier touch on this channel has settled. */
-function inTurn(serverKey: string, channelId: string, work: () => Promise<void>): Promise<void> {
-  const key = `${serverKey}\n${channelId}`;
-  const earlier = queues.get(key) ?? Promise.resolve();
-  // An earlier touch's failure is its own caller's to show; this one runs either way.
-  const mine = earlier.then(work, work);
-  // Never rejects: `mine` carries the failure to the caller.
-  const settled: Promise<unknown> = Promise.allSettled([mine]).then(() => {
-    if (queues.get(key) === settled) queues.delete(key);
-  });
-  queues.set(key, settled);
-  return mine;
+function inChannelTurn(serverKey: string, channelId: string, work: () => Promise<void>): Promise<void> {
+  return inTurn(`overwrites\n${serverKey}\n${channelId}`, work);
 }
 
 function channelOf(serverKey: string, channelId: string): ChannelRecord | undefined {
@@ -88,12 +78,12 @@ export function chooseOverwriteState(
   name: string,
   choice: OverwriteChoice,
 ): Promise<void> {
-  return inTurn(serverKey, channelId, () => chooseNow(serverKey, channelId, target, name, choice));
+  return inChannelTurn(serverKey, channelId, () => chooseNow(serverKey, channelId, target, name, choice));
 }
 
 /** Deletes `target`'s overwrite here (Reset to inherit, Remove <name>). */
 export function removeOverwrite(serverKey: string, channelId: string, target: OverwriteTargetRef): Promise<void> {
-  return inTurn(serverKey, channelId, async () => {
+  return inChannelTurn(serverKey, channelId, async () => {
     const channel = channelOf(serverKey, channelId);
     if (!channel || !findOverwrite(channel.overwrites, target)) return;
     await getCore().deleteChannelOverwrite(serverKey, channelId, target.kind, target.id);
