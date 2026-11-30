@@ -218,6 +218,10 @@ The phone has the desktop's end-to-end encrypted private messages and friends (d
 - **Join** from a voice channel's page. Mute, deafen, the soundboard and leave are at its foot.
 - **While in voice**, a bar shows the channel (and what music plays) above the tab bar, and floats above the field in a chat. Tap it, or pull it up, to open the call, which fills the screen; pull the call down to put it away. While an activity runs, the call's Activities button is on and opens a menu to open, change or close it.
 - **Tap a person** to set how loud they are for you, or to mute them for you alone.
+- **Moderating a call.** Under a person's profile (a tap in the call, or the members list) the actions you may take show, as on the desktop: **Server mute** and **Server deafen** (switches, on when set), **Move to** (the voice channels you may move people into, not their own), **Disconnect**, and **Block from music** or **Unblock**. Each needs its permission in *their* channel, and you must outrank them (the owner outranks everyone; nobody acts on the owner). Mute, deafen, move and disconnect work on yourself too, as on the desktop; the music block does not.
+- **Priority speaker.** With the permission in the channel, press and hold the mute button: priority speaker is on while your finger is down, with a tick and the label **Priority speaker**. It lets go when you lift, when the press is cancelled, when the app leaves the front, and when you leave the call.
+- **Connection.** The signal-bars button in the call's header (three bars: ping under 150 ms and loss under 2 %; two from 150 ms or 2 %; one from 300 ms or 8 %) opens **Connection**: the ping over the last five minutes, average and last ping, packet loss, jitter and the voice node. Before the first measurement it says **Waiting for the first measurement.**
+- **Getting back in.** When this device is out of a call it didn't leave, a bar where the call bar would be says why and offers **Reconnect** or **Dismiss**: `Opencord closed while you were in <channel>.` (once, at the next start), `Your call in <channel> moved to another device.`, or `Couldn't get back into <channel>: <the server's reason>`. Leaving on purpose offers nothing.
 - **Voice keeps going** with the screen off or another app in front. Android shows a notification while it does.
 - **The soundboard** plays a sound for everyone in the channel. Long-press one to **Preview** it for yourself, or to make it a favourite.
 
@@ -258,7 +262,7 @@ The upload button sends audio files from the phone for the server to play, with 
 | Notifications when the app is closed | A later plan, with a push relay on the server. Private messages too. |
 | Moving a private chat to another server from the phone | Later: the phone answers a move with **Move too** but has no relay menu to start one. Move it from the desktop. |
 | A private chat's unsent text kept when the app is killed | Later: the phone's field doesn't keep a draft across a restart (the desktop's does). A message already sent and waiting is kept by the core and goes after the next start. |
-| Hosting settings (domains, Lavalink, local songs, storage), the Plugins page, and the voice actions on a member (mute, deafen, move) | The desktop for hosting; the plugins page and the voice actions are later plans. |
+| Hosting settings (domains, Lavalink, local songs, storage), and the Plugins page | The desktop for hosting; the plugins page is a later plan. |
 | A list of your own uploaded songs | Later: the server can't list a member's uploads yet. |
 | Trusting a server again after its certificate changed | Later. Until then, forget the server from the identity changed warning and add it again. |
 
@@ -349,6 +353,8 @@ Run one on this machine with `cargo run -p opencord-server`. The emulator reache
 ### iPhone hand checks
 
 Certain features require manual verification on physical iOS hardware:
+- **Priority speaker and the Swift that makes it:** `modules/voice-service/ios/HoldGestureModifier.swift` and the ExpoUI pod dependency were written on Linux and never compiled. Build on the Mac; then, with the right permission, hold the mute button (it must hold while the finger is down, let go on lift and on a swipe away, and not toggle mute afterwards), put the app in the background while holding.
+- **The reconnect bar:** in a call, kill the app, open it again: the bar offers the call once; **Reconnect** rejoins. In a chat on iOS the bar waits until the chat is left (the chat's pill doesn't show it).
 - **Photo picker and crop:** select a picture from the camera and Photos library, verify the 1:1 square crop interface, and check that the resulting avatar uploads and scales correctly.
 - **Microphone test with audio routing:** verify the microphone loopback test works through the built-in speaker/earpiece, and test switching between AirPods or Bluetooth audio devices (audio session activation and switching).
 - **High noise suppression on older iPhones:** verify audio performance and frame latency with High noise suppression on older hardware (e.g., iPhone 11), ensuring graceful fallback to Standard if audio threads lag.
