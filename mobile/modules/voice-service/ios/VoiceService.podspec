@@ -16,6 +16,8 @@ Pod::Spec.new do |s|
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
+  # HoldGestureModifier registers with @expo/ui's ViewModifierRegistry.
+  s.dependency 'ExpoUI'
 
   s.source_files = '**/*.{h,m,swift}'
   s.pod_target_xcconfig = {

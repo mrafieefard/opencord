@@ -70,6 +70,52 @@ None of these has been run on a real phone, and **none on an iPhone**. "Emulator
 | The tablet: the channel list beside a plugin screen; an activity at tablet width | not run | not run |
 | A call from another app arrives while an activity is open | not run | not run |
 | The app killed in the background, reopened on a plugin channel | not run | not run |
+| The members sheet (chat header on phone, 3rd column on tablet): search, presence indicators, role groupings | fake world | not run |
+| Member profile: avatar with presence, role chips, member-since date, identity key, copy fingerprint, volume and mute | fake world | not run |
+| The server button: header button on Android, search tab bar slot on iOS while inside a server | fake world | not run |
+| Server settings sheet: member and online counts, Hosting row ("Open on a computer"), Leave server | fake world | not run |
+| Profile page: avatar photo picker and square crop, display name, status picker (Online, Idle, DND) | fake world | not run |
+| Voice & audio settings: noise suppression, volume sliders, microphone test with live LevelMeter | fake world | not run |
+| Sounds settings: soundboard volume and mute toggle, voice sound cues toggles | fake world | not run |
+| Storage and logs: media cache calculation and clear cache, session log export | fake world | not run |
+| Voice cue timing: deafening and undeafening each play one sound against a real server | not run | not run |
+| Full-screen video playback with native controls | fake world | not run |
+| Audio file playback with seek scrubber | fake world | not run |
+| Text file preview modal up to 256 KB | not run | not run |
+| Autocomplete for text channels (`#`) | fake world | not run |
+| Autocomplete for members (`@`) and emoji (`:`) | not run | not run |
+| Emoji picker sheet with categories and search | fake world | not run |
+| Syntax highlighted code blocks in common languages | not run | not run |
+| Reconnecting banner with `Retry now` and disabled composer | not run | not run |
+| Server identity changed screen with fingerprint comparison | fake world | not run |
+| Invite sheet with copy link | fake world | not run |
+| The system share sheet opened from an invite | not run | not run |
+| Switcher search across channels, servers, and members | not run | not run |
+| Text chat in a voice channel, open as a sheet | fake world | not run |
+| Multi-client chat sync against a real server with desktop beside it | not run | not run |
+| Messages tab, private chat, friends, requests, the words sheets, privacy (screens only) | fake world | not run |
+| Private messages, Scenario 1: a friend request with one side offline (docs/private-messages.md) | emulator | not run |
+| Private messages, Scenario 2: messages both ways with one side offline | emulator | not run |
+| Private messages, Scenario 3: the phone as a second device of a desktop's identity, approved on the desktop | emulator | not run |
+| Private messages, Scenario 3: the desktop as a second device of the phone's identity, approved on the phone | emulator | not run |
+| Private messages, Scenario 3b: comparing words, and an unapproved copy of the identity | emulator | not run |
+| Private messages, Scenario 4: the desktop moves a chat, the phone taps **Move too** | emulator | not run |
+| Private messages, Scenario 5: message requests on and off | emulator | not run |
+| Private messages, Scenario 6: blocking | emulator | not run |
+| Private messages, Scenario 7: both apps killed mid-conversation | emulator | not run |
+| The private messages key after a reinstall, and after the app's data is cleared: what the Messages tab and any notice show | emulator | not run |
+| Running a server: Roles list and a role's page (colour swatches, switches, Not set) | fake world | not run |
+| Running a server: drag a role to reorder it; only roles below yours have a handle | not run | not run |
+| Running a server: Channels list, a text and a voice channel's page, Permissions and one overwrite | fake world | not run |
+| Running a server: drag a channel under another category, out of every category, and a category as a block | not run | not run |
+| Running a server: Overview, Voice & video, Commands | fake world | not run |
+| Running a server: Upload settings (add, remove, Block programs), Private messages | not run | not run |
+| Running a server: Soundboard settings and sounds, a sound's page | fake world | not run |
+| Running a server: the trim screen (system file picker, waveform, window handles, Play, Upload) | not run | not run |
+| Running a server: Members, Invites | fake world | not run |
+| Running a server: Bans, Unban, and Kick and Ban from a profile with a reason | not run | not run |
+| Running a server: a change on the phone seen on the desktop as another admin, and the reverse (roles, channels) | not run | not run |
+| Running a server: the pages in the light theme and at tablet width | not run | not run |
 
 ## Using the app
 
@@ -96,13 +142,86 @@ The first screen offers **Create an identity**, which asks only what people shou
   - The clip button attaches photos and files.
   - Long-press a message to **Copy text**. On your own messages you can also **Edit** it, and **Delete** it, which people with the Manage messages permission can do to anyone's.
   - Scrolling down closes the keyboard. **Jump to latest** brings you back to the newest messages.
+  - **Syntax highlighted code blocks:** fenced code blocks (` ```lang `) render with syntax highlighting for common languages using highlight.js with dark and light themes (blocks over 400 lines or 20 KB stay plain).
+  - **Autocomplete:** typing `@` suggests matching server members (up to 8 matches); typing `#` autocompletes text channels; typing `:` suggests emoji.
+  - **Emojis:** the smiley button opens the emoji picker sheet with Unicode emojis, organized by categories with quick search and recently used emojis.
+  - **Media & Previews:**
+    - **Videos:** MP4 and common video attachments show a video player tile with playback duration. Tapping downloads the file and opens one full-screen `VideoView` in a modal with native controls.
+    - **Audio files:** audio files (MP3, OGG, M4A, WAV, FLAC) download on tap, then play directly in the chat row with play/pause, position timer, and an interactive seek scrubber.
+    - **Text previews:** text files from the desktop's preview list, up to 256 KB, offer an in-app selectable monospace text preview modal with share.
+  - **Text in voice channels:** voice channels with text enabled display a **Chat** button in the call header, opening the channel's chat pane as a sheet over the call on phones and as a side column on tablets.
+  - **Reconnecting & Identity changes:**
+    - When a server is reconnecting or has failed with `Incompatible`, a connection banner appears above messages with a **Retry now** button (no retry after a rejection, kick or ban); messages remain visible at 60% opacity with composer disabled.
+    - If a server's identity key changes, chat is greyed out and a full-screen **Server identity changed** warning opens showing trusted vs present fingerprints, with buttons to **Disconnect** or destructive **Forget server**.
+  - **Invites:** generate instant invite links with custom expiration (1 hour, 1 day, 7 days, Never) and max uses (1, 5, 10, 25, 100, No limit), with quick **Share** via the system share sheet and **Copy** to clipboard.
+  - **Switcher / Search:** tap search to find channels on every server, the servers, and members of the last opened server, ranked by prefix, then word prefix, then substring, instantly navigating on tap.
 - **Voice messages:** hold the mic beside the field to record, and let go to send. Slide left to cancel, or slide up to lock the recording and keep both hands free; a locked recording can be stopped and heard before it is sent. Voice messages play in the chat at 1×, 1.5× or 2×.
+- **Members:** tap the people button in the chat header (or view the 280 pt right column on tablet width ≥ 1000 pt). Members are grouped with voice participants first (`In this voice channel`), followed by hoisted roles in hierarchy order, then `Online` and `Offline` (collapsed after 30). Tapping a member opens their profile with their avatar, status badge, role chips, `Member since` date, identity key fingerprint with copy button, and local volume and mute controls.
+- **The server button and settings:** on Android, tap the three-dots menu button in the header (or tap the server's name in the channel list). On iOS, while inside a server, the tab bar's Search tab transforms into the `Server` tab. Both open the server settings sheet with server icon, name, member and online counts, the Hosting row (`Open on a computer` for the owner, or, with voice on, a member who can manage the server or the music; later plans register additional admin rows), and `Leave server`.
+
+### Running a server
+
+The server sheet (the server button, then a row) has a page for each part of running a server. A row shows only to someone who may open it, the desktop's rule; the server checks every change again, and its refusal is a toast with its own words, with the control back where it was. A setting that is a switch, a choice or a slider saves when you touch it (a slider when your finger lifts); text (names, descriptions, topics) saves with **Save** in the header. Losing the permission closes the page with `You no longer have access to this.`
+
+| Row | Who sees it | What it holds |
+|---|---|---|
+| Overview | Manage server | The icon (**Add a picture**, **Change**, **Remove**), name and description, **Open to anyone with the address**, and the address and fingerprint with **Copy address** and **Copy fingerprint**. |
+| Voice & video | The server has voice, and Manage server | The screen share cap (resolution, frame rate, viewers per stream), cameras (allowed, how many at once), **Highest voice bitrate**, and the AFK channel and **Move idle people after**. |
+| Commands | Manage server | Every command on or off, grouped by where it comes from. |
+| Soundboard | The server has voice, and Manage server or Manage soundboard | With Manage server, the soundboard's switches, cooldown and **Most sounds**. With Manage soundboard, the sounds, **Upload sound** and **Preview**. A sound's page has its name, emoji, volume and **Delete sound**. |
+| Private messages | Manage server | **Private messages** and **Only between friends**; when the server's config file turns them off, the first switch is off and disabled. |
+| Channels | Manage channels | See below. |
+| Roles | Manage roles | See below. |
+| Members | Kick members, Ban members or Manage roles | Everyone on the server, searched by name; a tap opens their profile. |
+| Upload settings | Manage server | The blocked file types: add one, remove one, **Block programs**. |
+| Invites | Manage server | The invites with who made each, its uses and when it ends; **Create invite** opens the invite sheet; a row's menu has **Copy link**, **Copy code** and **Revoke invite**. |
+| Bans | Ban members | Who is banned, since when and why, with **Unban**. |
+
+Hosting stays on the desktop (its row says `Open on a computer`), and there is no Plugins row yet.
+
+- **Channels:**
+  - The list is the channel list's order (channels with no category, then each category with its channels), a handle on every row. Dropping a channel under another category moves it there, then every channel's position is sent from the list as it is then; a category moves with its channels and only to another category's edge.
+  - **+** in the header makes a channel (text or voice, its name, a topic for text, its category) or a category. A channel's page has its name, topic, category, for a voice channel the bitrate, user limit and **Text chat in this channel**, then **Permissions** and **Delete channel** (asked first).
+  - **Permissions** lists the roles and members with their own settings (`@everyone` first) and **Add role or member**; one of them lists the permissions a channel can allow or deny, each **Deny**, **Inherit** or **Allow**. A setting that becomes empty is removed, not saved.
+- **Roles:**
+  - The list shows each role's colour and member count, `@everyone` last. A role below your own highest (all, for the owner) has a handle; dropping one sends the new order of the roles you may move. `@everyone`, a plugin's role and a role at or above yours can't be moved or edited.
+  - A role's page has its name, **Colour** (a set of twelve swatches, new on the phone), **Display separately**, **Allow anyone to @mention it**, **Maximum file size**, **Copy role ID**, every permission as a switch and **Delete role**. A permission you don't hold is disabled.
+  - A role's permissions are kept as the exact bits the server holds (a decimal string; the phone never does arithmetic on them), so a role saved from the phone keeps bits it has no name for.
+- **Members:** under a profile, wherever it opens, **Edit roles** (the roles you may give: below your own, not `@everyone`, not a plugin's; giving one also needs every permission it carries), a **Reason (optional)** field and **Kick** and **Ban**, each asked first with the desktop's words and sent with the reason. Nothing shows for yourself, the owner, or someone whose highest role is at or above yours.
+- **Trimming a sound:** **Upload sound** picks an audio file and opens it in the trim screen: its waveform with a window of up to 5 seconds, dragged by its body or either edge, **Play**, **Normalize loudness**, **Volume**, a name of 2 to 32 characters, an emoji and **Upload**. The file is closed on upload, on **Cancel**, on back, and when the app has been away for more than a minute (`The sound was closed while you were away.`).
+
+### Private messages
+
+The phone has the desktop's end-to-end encrypted private messages and friends (docs/private-messages.md): the same core, the same keys and the same words. The phone is a device of its own: a phone that imported a desktop's identity has no chat key until one of your other devices approves it.
+
+- **The Messages tab,** between Servers and You. Its badge counts unread messages in chats that aren't muted.
+  - At the top: a `Message requests` row with its count, when someone who isn't your friend wrote first, and the notices about your own devices (below).
+  - Then your chats, newest first: avatar, name, the last message, its time, the unread count, and a bell with a line through it when muted.
+  - Swipe a chat right for **Read**, left for **Close** (it comes back with the next message). Long-press it for **Mute notifications**, **Close conversation** and **Block**.
+  - The header's button opens **Friends**. On a tablet the list and the open chat are side by side.
+- **Friends:** **Online**, **All**, **Pending** (incoming requests to accept or decline, sent ones to cancel, and a `Spam` section) and **Blocked** (to unblock).
+- **Starting a chat:** a member's profile on a server has **Message** and **Add friend** (`Pending` once sent, `Friends` after). **Message** is missing where the server doesn't carry private messages, and where it carries them only between friends, for anyone who isn't your friend.
+- **A chat** works as a server's chat does: the field, long-press to **Copy text**, **Edit** or **Delete** your own. A message waits with a clock until it's sent; one that couldn't be sent says `Not sent. Tap to retry`. Older messages load as you scroll up.
+  - The header shows the lock, or a shield once you've compared words. Its `⋯` menu has **Mute notifications**, **Block** and **Remove friend**.
+  - A message request has **Accept**, **Ignore** and **Block** in the field's place.
+  - Where the server carrying the chat changed, a line names the new one. When the other side moved the chat, a card offers **Move too**. The phone can't move a chat itself yet (Not there yet).
+- **Comparing words:** the lock opens **End-to-end encryption**: 16 words in a 4×4 grid, **They match** and **They don't match**. When their keys change, the chat says so in the field's place, with **Compare words** and **Use new keys anyway**; nothing is written to the new keys until you choose.
+- **Your own devices,** at the top of the Messages tab, with the desktop's words:
+  - On a phone that has your chats, another device signed in as you with other keys shows `A device signed in as you with different keys. Approve it only if it's yours.` **Approve** shows the 16 words to compare with that device (`Approve this device`); **They match** gives it the keys to your chats. **Not mine** refuses it.
+  - On a phone that has no chats yet while another of your devices has: `Your other devices use different keys. Approve this device on one of them so they share your chats.` Until it's approved the phone sends nothing. Tap **Approve** on the other device and **Compare words** here: both show the same 16 words (here with **They match** off). **They match** on the other device sends its keys; the notice here becomes `Your device ABCD wants to give this device its keys.`, and **Compare words** opens `Take its keys`, where **They match** takes them. **Keep new keys** stops waiting instead and keeps this phone's own keys, until the app starts again.
+  - A device is named `Your device` and the first four characters of its id.
+- **Privacy:** **You → Privacy** has **Friend requests** and **Message requests**. Each switch saves when you touch it.
+- **The keys stay on the phone.** The private messages are kept in a database sealed with a 32-byte key in the phone's keystore (Android, through expo-secure-store's encrypted storage) or keychain (iOS, `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`), under the desktop's name for it, `opencord.private.key`. If that key can't open the database, the phone says once `Your private messages on this device couldn't be opened, so this device starts fresh. New messages will arrive normally.` Your identity is kept; this phone's chat history is lost. What a reinstall does to the key on each system is a hand check (below).
 
 ### Voice
 
 - **Join** from a voice channel's page. Mute, deafen, the soundboard and leave are at its foot.
 - **While in voice**, a bar shows the channel (and what music plays) above the tab bar, and floats above the field in a chat. Tap it, or pull it up, to open the call, which fills the screen; pull the call down to put it away. While an activity runs, the call's Activities button is on and opens a menu to open, change or close it.
 - **Tap a person** to set how loud they are for you, or to mute them for you alone.
+- **Moderating a call.** Under a person's profile (a tap in the call, or the members list) the actions you may take show, as on the desktop: **Server mute** and **Server deafen** (switches, on when set), **Move to** (the voice channels you may move people into, not their own), **Disconnect**, and **Block from music** or **Unblock**. Each needs its permission in *their* channel, and you must outrank them (the owner outranks everyone; nobody acts on the owner). Mute, deafen, move and disconnect work on yourself too, as on the desktop; the music block does not.
+- **Priority speaker.** With the permission in the channel, press and hold the mute button: priority speaker is on while your finger is down, with a tick and the label **Priority speaker**. It lets go when you lift, when the press is cancelled, when the app leaves the front, and when you leave the call.
+- **Connection.** The signal-bars button in the call's header (three bars: ping under 150 ms and loss under 2 %; two from 150 ms or 2 %; one from 300 ms or 8 %) opens **Connection**: the ping over the last five minutes, average and last ping, packet loss, jitter and the voice node. Before the first measurement it says **Waiting for the first measurement.**
+- **Getting back in.** When this device is out of a call it didn't leave, a bar where the call bar would be says why and offers **Reconnect** or **Dismiss**: `Opencord closed while you were in <channel>.` (once, at the next start), `Your call in <channel> moved to another device.`, or `Couldn't get back into <channel>: <the server's reason>`. Leaving on purpose offers nothing.
 - **Voice keeps going** with the screen off or another app in front. Android shows a notification while it does.
 - **The soundboard** plays a sound for everyone in the channel. Long-press one to **Preview** it for yourself, or to make it a favourite.
 
@@ -117,19 +236,35 @@ The upload button sends audio files from the phone for the server to play, with 
 
 ### The You tab
 
-Your display name, **Back up your identity**, the theme (System, Light or Dark), and under Music your own music volume, **Mute music** and **Lower music while people talk**, then the app's version.
+- **Your profile:** tap the top card to open the **Profile** page:
+  - **Profile picture:** your avatar at 96 pt with **Edit** to take a new square photo or pick one from the library (with crop), or remove it. When updated, the picture uploads to each connected server, catching up offline servers on their next connect.
+  - **Status:** choose between **Online** (*Shown as online*), **Idle** (*Away for now*), or **Do not disturb** (*No notifications*). Your status badge updates everywhere and syncs across servers.
+  - **Display name:** change your public name across all servers.
+  - **Your identity:** view your key's monospace fingerprint with **Copy public key**, and back up your identity key to a passphrase-encrypted file.
+- **Voice & audio:**
+  - **Noise suppression:** choose between **Off** (*Sends the microphone as it is*), **Standard** (*Removes steady noise; very light*), or **High** (*Also keyboards and dogs; heavier*). On lower-end hardware, if High noise suppression drops frames, it automatically falls back to Standard with a notification.
+  - **Volume:** adjust **Input volume** (microphone gain) and **Output volume** sliders from 0 % to 200 %.
+  - **Microphone test:** tap **Test** to hear your microphone loopback and observe the live accent-colored **LevelMeter** bar (−60 to 0 dBFS). Audio routing automatically configures for recording, and the test safely stops when joining a call, leaving the page, or backgrounding the app.
+- **Sounds:**
+  - **Soundboard volume:** control how loud soundboard sounds and previews play (0 % to 100 %), with a toggle to **Mute all soundboards**.
+  - **Voice sounds:** toggle individual voice sound cue groups heard only by you: *Joining and leaving*, *Others joining and leaving*, *Mute and unmute*, and *Deafen and undeafen*.
+- **Storage and logs:**
+  - **Media cache:** calculates the total size of cached thumbnails, pictures and voice messages kept on device. Tap destructive **Clear media cache** (confirmed with a prompt) to wipe cached files while preserving active downloads.
+  - **Logs:** **Export this session's log** shares it through the system share sheet (never containing passwords, keys, or messages; the device model shows as `unknown` until the core init signature accepts device metadata). If the previous session ended unexpectedly, an option to **Export the last session's log** is provided.
+- **Privacy:** **Friend requests** (*Let people send you friend requests.*) and **Message requests** (*Let people who aren't your friends message you.*), each saved when touched (see "Private messages").
+- **Appearance & Music:** switch theme (**System**, **Light**, or **Dark**); under Music preferences, set your personal music volume, **Mute music**, and **Lower music while people talk**; and view the app and core versions.
 
 ### Not there yet
 
 | What | When |
 |---|---|
 | Camera, screen sharing, watching streams | The next phone plan: it needs the phones' video codecs. |
-| Private messages and friends | A later plan. The core has them; the phone needs their screens. |
-| Notifications when the app is closed | A later plan, with a push relay on the server. |
-| Server administration: channels, roles, invites, settings | The desktop app does it. |
-| Chat commands such as `/play` | Later. |
+| Notifications when the app is closed | A later plan, with a push relay on the server. Private messages too. |
+| Moving a private chat to another server from the phone | Later: the phone answers a move with **Move too** but has no relay menu to start one. Move it from the desktop. |
+| A private chat's unsent text kept when the app is killed | Later: the phone's field doesn't keep a draft across a restart (the desktop's does). A message already sent and waiting is kept by the core and goes after the next start. |
+| Hosting settings (domains, Lavalink, local songs, storage), and the Plugins page | The desktop for hosting; the plugins page is a later plan. |
 | A list of your own uploaded songs | Later: the server can't list a member's uploads yet. |
-| Trusting a server again after its certificate changed | Later. Until then, leave the server (long-press it) and add it again. |
+| Trusting a server again after its certificate changed | Later. Until then, forget the server from the identity changed warning and add it again. |
 
 ## Developing
 
@@ -214,6 +349,22 @@ Run one on this machine with `cargo run -p opencord-server`. The emulator reache
 - **Weekend Raid:** refused.
 
 `EXPO_PUBLIC_FAKE_SCENARIO=empty` starts with no identity and no servers.
+
+### iPhone hand checks
+
+Certain features require manual verification on physical iOS hardware:
+- **Priority speaker and the Swift that makes it:** `modules/voice-service/ios/HoldGestureModifier.swift` and the ExpoUI pod dependency were written on Linux and never compiled. Build on the Mac; then, with the right permission, hold the mute button (it must hold while the finger is down, let go on lift and on a swipe away, and not toggle mute afterwards), put the app in the background while holding.
+- **The reconnect bar:** in a call, kill the app, open it again: the bar offers the call once; **Reconnect** rejoins.  On iOS the bar floats above the tab bar (its place is a guess, never seen).
+- **Photo picker and crop:** select a picture from the camera and Photos library, verify the 1:1 square crop interface, and check that the resulting avatar uploads and scales correctly.
+- **Microphone test with audio routing:** verify the microphone loopback test works through the built-in speaker/earpiece, and test switching between AirPods or Bluetooth audio devices (audio session activation and switching).
+- **High noise suppression on older iPhones:** verify audio performance and frame latency with High noise suppression on older hardware (e.g., iPhone 11), ensuring graceful fallback to Standard if audio threads lag.
+- **Voice cue sounds:** confirm Join, Leave, Mute, Unmute, and Deafen cues play audibly with headphones and that Leave does not clip before audio session deactivation.
+- **Voice cue timing against a real server:** confirm that deafening and undeafening each play one single sound on both iPhone and Android against a real server, verifying that the 50 ms / 100 ms debounce hold prevents double sounds.
+- **Video player & Picture in Picture:** open a video attachment from chat into the full-screen player, verify playback controls and audio track playback, and test Picture-in-Picture transitions when swiping to background.
+- **Share sheet with invite:** open the Invite sheet, tap **Share**, and verify the native iOS `UIActivityViewController` opens with the server link and recipient options.
+- **Emoji sheet with keyboard interaction:** open the emoji sheet from the composer, verify smooth sheet presentation without layout jumps, and ensure seamless transition when tapping into the text input to raise the iOS keyboard.
+- **The private messages key after a reinstall:** with a few private chats on the iPhone, delete the app and install it again, import the same identity, and note whether the keychain kept `opencord.private.key` (iOS can keep keychain entries across a reinstall) and what the Messages tab shows: the earlier chats, an empty list, or the fresh-start sentence. Then restore an encrypted backup of that iPhone onto another iPhone, where `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` is meant to leave the key behind, and note the same. Record what happened; none of it has been run.
+- **Scenario 3 with an iPhone** (docs/private-messages.md): the iPhone imports a desktop's identity and is approved from the desktop, both showing the same 16 words; then the reverse, a desktop importing the iPhone's identity and approved from the iPhone. Messages from a third person reach both only after approval.
 
 ### Android's minimum is 8.0
 

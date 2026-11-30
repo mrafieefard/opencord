@@ -88,6 +88,10 @@ function initHistoryServer({
     sendVoiceMessages: true,
     startActivities: false,
     manageChannel: false,
+    muteMembers: false,
+    deafenMembers: false,
+    moveMembers: false,
+    prioritySpeaker: false,
     ...accessOverrides,
   };
 

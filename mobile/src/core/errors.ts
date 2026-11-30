@@ -22,6 +22,55 @@ export function failureSentence(reason: FailureKind): string {
   }
 }
 
+function privateServerSentence(
+  code: string,
+  name: string,
+  server?: string,
+  action: PrivateAction = 'message',
+): string | null {
+  switch (code) {
+    case 'friend_requests_closed':
+      return `${name} isn't accepting friend requests.`;
+    case 'message_requests_closed':
+      return `${name} only accepts messages from friends.`;
+    case 'undeliverable':
+      return action === 'friendRequest' ? "Your friend request couldn't be sent." : "Your message couldn't be delivered.";
+    case 'keys_not_accepted':
+      return `${name}'s keys changed. Compare the words, or use the new keys, to write to them.`;
+    case 'friends_only':
+      return `${server ?? 'This server'} only carries private messages between friends. Add ${name} as a friend, or use another server you share.`;
+    case 'private_messages_unavailable':
+      if (action === 'move') {
+        return `Couldn't move the chat: ${name} can't get private messages through ${server ?? 'this server'}.`;
+      }
+      if (action === 'friendRequest') {
+        return `${name} can't get private messages through ${server ?? 'this server'}.`;
+      }
+      return `${name} can't get private messages through ${server ?? 'this server'}. Try another server you share.`;
+    default:
+      return null;
+  }
+}
+
+export type PrivateAction = 'message' | 'friendRequest' | 'move';
+
+export interface PrivateErrorContext {
+  name: string;
+  server?: string;
+  action?: PrivateAction;
+}
+
+export function describePrivateError(
+  error: unknown,
+  { name, server, action = 'message' }: PrivateErrorContext,
+): string {
+  if (MobileError.instanceOf(error) && error.tag === MobileError_Tags.Server) {
+    const specific = privateServerSentence(error.inner.code, name, server, action);
+    if (specific !== null) return specific;
+  }
+  return describeError(error);
+}
+
 function serverSentence(code: string, message: string): string {
   if (code.startsWith('music_')) return message;
   switch (code) {
@@ -42,9 +91,30 @@ function serverSentence(code: string, message: string): string {
     case 'storage_full':
     case 'storage_unavailable':
       return "The server can't store files right now.";
+    case 'friend_requests_closed':
+      return "They aren't accepting friend requests.";
+    case 'message_requests_closed':
+      return 'They only accept messages from friends.';
+    case 'undeliverable':
+      return "Your message couldn't be delivered.";
+    case 'keys_not_accepted':
+      return 'Their keys changed. Compare the words, or use the new keys, to write to them.';
+    case 'friends_only':
+      return 'This server only carries private messages between friends.';
+    case 'private_messages_unavailable':
+      return "They can't get private messages through this server. Try another server you share.";
     default:
       return 'The server refused that.';
   }
+}
+
+/**
+ * A refusal in the server's own words, as the desktop shows them (a
+ * command's reply, an admin page's toast); any other error as describeError
+ * says it.
+ */
+export function refusalSentence(error: unknown): string {
+  return MobileError.Server.instanceOf(error) ? error.inner.message : describeError(error);
 }
 
 export function describeError(error: unknown): string {

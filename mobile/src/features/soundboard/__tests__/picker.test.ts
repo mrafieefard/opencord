@@ -98,7 +98,7 @@ describe('the soundboard picker', () => {
     onEvents([
       new MobileEvent.VoiceStateChanged({
         serverKey: NIGHT_OWLS,
-        state: { userId: SELF_ID, channelId: CHANNELS.lounge, thisDevice: false, selfMute: false, selfDeaf: false, serverMute: true, serverDeaf: false },
+        state: { userId: SELF_ID, channelId: CHANNELS.lounge, thisDevice: true, selfMute: false, selfDeaf: false, serverMute: true, serverDeaf: false },
       }),
     ]);
     expect(soundboardPicker(useAppStore.getState(), defaultSounds, '')?.blocked).toBe("You can't play sounds while server muted");

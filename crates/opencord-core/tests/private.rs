@@ -1159,6 +1159,84 @@ async fn an_approved_device_is_trusted_by_peers_without_a_banner() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_copy_from_a_newly_approved_device_is_kept_when_old_key_was_cached() {
+    let server = TestServer::start().await;
+    let mut three = unapproved_second_device(&server).await;
+    let b_hex = hex::encode(three.b.identity.public_key());
+    let a_chat_key = three.a.chat_key().await;
+    let a2_device = three.a2.device_id().await;
+
+    // Cache a2's pre-approval key in a's peer_devices before approving it.
+    three
+        .a
+        .client
+        .private_send(&b_hex, "before".to_owned())
+        .await
+        .unwrap();
+    three.b.message_added(|m| m.content == "before").await;
+
+    approve(&server, three.a_id, &three.a, &three.a2).await;
+    three
+        .a2
+        .set_relay(&three.b, &three.b_ready.server.server_id_hex)
+        .await;
+    let sent = three
+        .a2
+        .client
+        .private_send(&b_hex, "from phone".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(sent.state, PrivateSendState::Sent);
+
+    let b_arrived = three
+        .b
+        .message_added(|m| m.kind == PrivateMessageKind::Text && m.content == "from phone")
+        .await;
+    assert_eq!(b_arrived.kind, PrivateMessageKind::Text);
+    let copy = three
+        .a
+        .message_added(|m| m.kind == PrivateMessageKind::Text && m.content == "from phone")
+        .await;
+    assert!(copy.outgoing);
+
+    three.a.client.shutdown().await;
+    let store = three.a.store().await;
+    let stored_chat_key: Vec<u8> = sqlx::query_scalar(
+        "SELECT chat_key FROM peer_devices WHERE public_key = $1 AND device_id = $2",
+    )
+    .bind(three.a.identity.public_key().as_slice())
+    .bind(a2_device.as_slice())
+    .fetch_one(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(stored_chat_key.as_slice(), a_chat_key.as_slice());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unapproved_device_with_cached_old_key_stays_unaccepted() {
+    let server = TestServer::start().await;
+    let mut three = unapproved_second_device(&server).await;
+    let b_hex = hex::encode(three.b.identity.public_key());
+
+    // Cache a2's unapproved key in b's peer_devices first.
+    send(&three.a, &b_hex, "before").await;
+    three.b.message_added(|m| m.content == "before").await;
+
+    three
+        .a2
+        .set_relay(&three.b, &three.b_ready.server.server_id_hex)
+        .await;
+    send(&three.a2, &b_hex, "thief").await;
+
+    let line = three
+        .b
+        .message_added(|m| m.kind != PrivateMessageKind::Text || m.content == "thief")
+        .await;
+    assert_eq!(line.kind, PrivateMessageKind::UnacceptedKeys);
+    assert_eq!(line.content, "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_share_is_ignored_before_they_match() {
     let server = TestServer::start().await;
     let three = unapproved_second_device(&server).await;

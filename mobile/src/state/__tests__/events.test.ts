@@ -8,7 +8,7 @@ import {
   type MessageRecord,
 } from '@opencord/core-native';
 
-import { CHANNELS, NIGHT_OWLS, SELF_ID, fullAccess, session, snapshot } from '@/core/fake/world';
+import { CHANNELS, NIGHT_OWLS, SELF_ID, emptyServerAccess, fullAccess, session, snapshot } from '@/core/fake/world';
 import { freshStore } from '@/test/store';
 
 import { applyEvents, TYPING_MS } from '../events';
@@ -45,7 +45,7 @@ describe('applying events', () => {
       state,
       new MobileEvent.ChannelUpserted({
         serverKey: NIGHT_OWLS,
-        channel: { id: '99', kind: ChannelKind.Text, name: 'new', position: 9, userLimit: 0, textInVoice: false },
+        channel: { id: '99', kind: ChannelKind.Text, name: 'new', position: 9, userLimit: 0, textInVoice: false, overwrites: [], bitrate: 64_000 },
       }),
     );
     expect(state.servers[NIGHT_OWLS]?.snapshot?.channels.some((channel) => channel.id === '99')).toBe(true);
@@ -63,14 +63,18 @@ describe('applying events', () => {
   it("access changes replace the channel's flags", () => {
     const state = apply(
       ready(),
-      new MobileEvent.AccessChanged({ serverKey: NIGHT_OWLS, access: [{ ...fullAccess(CHANNELS.general), send: false }] }),
+      new MobileEvent.AccessChanged({
+        serverKey: NIGHT_OWLS,
+        access: [{ ...fullAccess(CHANNELS.general), send: false }],
+        serverAccess: emptyServerAccess(),
+      }),
     );
     expect(state.servers[NIGHT_OWLS]?.snapshot?.access).toEqual([{ ...fullAccess(CHANNELS.general), send: false }]);
   });
 
   it('members join, change and leave', () => {
     let state = ready();
-    const joined = { user: { id: '2000', displayName: 'Zoe', fingerprint: 'Z' }, roleIds: [] };
+    const joined = { user: { id: '2000', displayName: 'Zoe', fingerprint: 'Z', publicKeyHex: 'pk-2000' }, roleIds: [], joinedAtMs: 1_791_374_400_000 };
     state = apply(state, new MobileEvent.MemberUpserted({ serverKey: NIGHT_OWLS, member: joined }));
     state = apply(state, new MobileEvent.MemberUpserted({ serverKey: NIGHT_OWLS, member: { ...joined, nickname: 'Z' } }));
     const members = () => state.servers[NIGHT_OWLS]?.snapshot?.members.filter((member) => member.user.id === '2000') ?? [];
@@ -151,6 +155,25 @@ describe('applying events', () => {
     expect(state.servers[NIGHT_OWLS]?.activity[CHANNELS.offTopic]?.last?.id).toBe('7');
     state = apply(state, new MobileEvent.MessageDeleted({ serverKey: NIGHT_OWLS, channelId: CHANNELS.offTopic, messageId: '7' }));
     expect(state.servers[NIGHT_OWLS]?.activity[CHANNELS.offTopic]?.last).toBeUndefined();
+  });
+
+  // Fails if any of the server's settings events is dropped, or one overwrites another's part of the snapshot.
+  it('server settings events patch their own part of the snapshot', () => {
+    const base = snapshot(NIGHT_OWLS);
+    let state = ready();
+    state = apply(
+      state,
+      new MobileEvent.ServerInfoChanged({ serverKey: NIGHT_OWLS, name: 'Owls', description: 'Late', iconHash: 'h1', openJoin: true, everyoneRoleId: '2000' }),
+      new MobileEvent.VoiceSettingsChanged({ serverKey: NIGHT_OWLS, settings: { ...base.voiceSettings, maxVoiceBitrate: 32_000 } }),
+      new MobileEvent.UploadSettingsChanged({ serverKey: NIGHT_OWLS, settings: { ...base.uploadSettings, blockedExtensions: ['exe'] } }),
+      new MobileEvent.PrivateSettingsChanged({ serverKey: NIGHT_OWLS, settings: { enabled: false, friendsOnly: true, allowedByConfig: true } }),
+    );
+    const snap = state.servers[NIGHT_OWLS]?.snapshot;
+    expect(snap).toMatchObject({ name: 'Owls', description: 'Late', iconHash: 'h1', openJoin: true });
+    expect(snap?.voiceSettings.maxVoiceBitrate).toBe(32_000);
+    expect(snap?.uploadSettings.blockedExtensions).toEqual(['exe']);
+    expect(snap?.privateSettings).toEqual({ enabled: false, friendsOnly: true, allowedByConfig: true });
+    expect(state.servers[NIGHT_OWLS]?.entry.name).toBe('Owls');
   });
 
   it('a connection state is kept for its server', () => {

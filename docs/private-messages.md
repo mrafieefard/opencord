@@ -2,6 +2,8 @@
 
 This document explains how Opencord implements end-to-end encrypted private messaging, friends, and offline message buffering, for both users and server administrators.
 
+The desktop app and the phone app (docs/mobile.md → "Private messages") run the same core, so the encryption, the keys and words, relaying, offline delivery and the server's rules below are the same on both; where the screens differ, the text names the phone. Where this document says "app" it means either; a phone and a desktop with one identity are two devices of it.
+
 ## Overview and architecture
 
 Opencord has no central server. Private messages and friend requests travel through shared servers where both participants are members. Servers act solely as untrusted relays and offline message mailboxes: they route encrypted payloads and store them only until the recipient's devices fetch and acknowledge them.
@@ -28,7 +30,7 @@ Design: `docs/superpowers/specs/2026-11-01-private-message-keys-design.md` (D84)
 - **The chat key:** each person has an Ed25519 chat key, made on their first device and kept sealed in the private database. Its private half never reaches a server; it moves from one of your devices to another only inside an Olm message, after you compared words on both (`ChatKeyShare`).
 - **Device keys:** each device generates its own Curve25519 (for Olm Diffie-Hellman exchanges) and Ed25519 (for signing prekeys) key pair. The chat key signs them over `"opencord-device-v2"` || `device_id` || `curve25519` || `ed25519`, and every listing carries the chat key (`DeviceKeys.chat_key`). A server checks only that the signature matches the chat key named; apps decide which chat keys they trust.
 - **Whose key you trust:** each contact has one pinned chat key on your device, the one on most of their devices the first time you talk. Only their devices signed by it get your messages; any other is held, listed in `SendPrivateMessage.withheld`, and what it sends shows as *"A message from keys you haven't accepted."*
-- **Your own devices:** copies of your messages go only to your devices signed by your chat key. A device signed in as you with another key shows a notice on your other devices (**Approve** / **Not mine**); approving compares 16 pairing words on both devices and hands it the chat key.
+- **Your own devices:** copies of your messages go only to your devices signed by your chat key. A device signed in as you with another key shows a notice on your other devices (**Approve** / **Not mine**); approving compares 16 pairing words on both devices and hands it the chat key. The desktop shows the notice on the Friends page, the phone at the top of the Messages tab. A phone that imported a desktop's identity is such a device until it's approved, and the other way round.
 - **Prekeys:** Devices upload one-time Curve25519 prekeys and a fallback prekey, signed by the device's Ed25519 key over `prekey_payload` (`"opencord-prekey-v1"` || `device_id` || `key` || `fallback`). Fallback prekeys are rotated every 30 days (`FALLBACK_ROTATION_MS`).
 
 ### Comparing words
@@ -62,9 +64,9 @@ Design: `docs/superpowers/specs/2026-11-01-private-message-keys-design.md` (D84)
 Private conversations are routed through a mutually shared server where private messages are enabled (`Ready.private_messages` is `true`).
 
 - **Relay selection:** A conversation starts on the server where the interaction began (e.g. from a user profile or where a message request arrived).
-- **The relay chip:** The chat header displays the current relay server. Clicking the relay chip lists mutual servers shared by both users.
-- **Moving a chat:** Either user can switch the relay to another mutual server. The mover's client sends an encrypted `RelayMoved` payload through the old relay, updates its local relay setting, and inserts a dashed `RelayDivider` with a clickable server link.
-- **Move too:** The recipient sees a `MoveCard` in chat notifying them of the move with a **Move too** button. Clicking "Move too" switches the recipient's outgoing relay to match, provided this device has joined that server.
+- **The relay chip:** The chat header displays the current relay server. Clicking the relay chip lists mutual servers shared by both users. (Desktop only: the phone's chat header has no relay chip yet.)
+- **Moving a chat:** Either user can switch the relay to another mutual server from the desktop. The mover's client sends an encrypted `RelayMoved` payload through the old relay, updates its local relay setting, and inserts a dashed `RelayDivider` with a clickable server link. The phone can't start a move yet; it shows the divider.
+- **Move too:** The recipient sees a `MoveCard` in chat notifying them of the move with a **Move too** button, on the desktop and on the phone. Clicking "Move too" switches the recipient's outgoing relay to match, provided this device has joined that server.
 
 ## Server settings
 
@@ -113,13 +115,13 @@ Environment variable overrides:
 
 - Friends are established through mutual consent: `SendFriendRequest` and `AnswerFriendRequest(accept = true)`.
 - Each party provides the other with a 64-byte cryptographic permission slip (`sign_slip`).
-- The Friends page provides tabs for **Online**, **All**, **Pending**, **Message requests**, and **Blocked**, with unread and pending count badges.
+- The desktop's Friends page provides tabs for **Online**, **All**, **Pending**, **Message requests**, and **Blocked**, with unread and pending count badges. The phone's Friends page (the Messages tab's header button) has **Online**, **All**, **Pending** and **Blocked**; its message requests have their own page.
 
 ### Message requests
 
-- When a member who is not your friend messages you, the conversation appears under **Message requests** in the home sidebar and on the Friends page.
+- When a member who is not your friend messages you, the conversation appears under **Message requests**: on the desktop in the home sidebar and on the Friends page, on the phone as a row at the top of the Messages tab.
 - Message requests produce no desktop notifications or sounds.
-- A sticky `RequestBar` at the bottom of the chat lets you **Accept**, **Ignore**, or **Block**.
+- A sticky `RequestBar` at the bottom of the chat lets you **Accept**, **Ignore**, or **Block**, on both.
 
 ### Spam threshold
 
@@ -135,7 +137,7 @@ Environment variable overrides:
 
 ### Privacy settings
 
-Users control incoming requests in **User Settings → Privacy**:
+Users control incoming requests in **User Settings → Privacy** on the desktop, and **You → Privacy** on the phone, where each switch saves when touched:
 - **Friend requests:** Toggle whether server members can send friend requests (`allow_friend_requests`).
 - **Message requests:** Toggle whether non-friends can send direct messages (`allow_message_requests`). When disabled, strangers receive `MESSAGE_REQUESTS_CLOSED` unless they hold a valid permission slip.
 
@@ -146,7 +148,9 @@ Each identity stores private conversations and cryptographic keys in a local SQL
 ### Key management and sealing
 
 - **Chat key:** this person's chat key (§ Chat keys) is kept in the `chat_key` table, its private half sealed with the `seal` key under the label `chat_key.secret`. A chat key another device offered waits sealed in `own_devices` until **They match**.
-- **Master key:** A 32-byte cryptographically secure random key generated via `Random.secure()` and stored in the system keychain via `FlutterSecureStorage` under `opencord.private.key` (or profile-isolated `opencord.<profile>.private.key`).
+- **Master key:** A 32-byte cryptographically secure random key.
+  - **Desktop:** generated via `Random.secure()` and stored in the system keychain via `FlutterSecureStorage` under `opencord.private.key` (or profile-isolated `opencord.<profile>.private.key`).
+  - **Phone:** generated by the core (`private_key_generate`, the operating system's random source through `getrandom`) and stored with expo-secure-store under the same name, `opencord.private.key`: the Android keystore's encrypted storage, or the iOS keychain with `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`, so it isn't carried to another iPhone by a backup. It's saved before the database is first opened with it (`mobile/src/core/privateKey.ts`); a keystore that fails to read stops the opening rather than making a new key over the old one. The phone opens the database at start, after the identity.
 - **Key derivation:** Two 32-byte keys are derived via HMAC-SHA256 from the master key:
   - `pickle` key (label `b"opencord-private-pickle-v1"`): encrypts vodozemac account and Olm session states.
   - `seal` key (label `b"opencord-private-seal-v1"`): encrypts message content, contact display names, and pending outbox payloads using XChaCha20-Poly1305 with a 24-byte random nonce and authenticated column/row labels.
@@ -157,7 +161,9 @@ Each identity stores private conversations and cryptographic keys in a local SQL
 If the database file is corrupted or the system keychain key cannot open it:
 1. The corrupted file is renamed to `<hex>.db.unreadable-<timestamp>`.
 2. A new database is initialized with a fresh device registration.
-3. The app informs the user with a dialog: *"Your private messages on this device couldn't be opened, so this device starts fresh. New messages will arrive normally."*
+3. The app informs the user once, the desktop with a dialog and the phone with a notice at start: *"Your private messages on this device couldn't be opened, so this device starts fresh. New messages will arrive normally."*
+
+The identity is untouched: only this device's chat history is lost.
 
 ---
 
@@ -180,6 +186,27 @@ You can test private messages end-to-end on a single development machine using t
    OPENCORD_PROFILE=bob flutter run -d linux
    ```
 4. Join both Alice and Bob to the local server using the invite link printed by the server.
+
+#### With the phone as one side
+
+Every scenario can be run with the phone as one of the people and the desktop as the other (or as Alice's other device in Scenario 3). The phone runs the real core, not the fake world:
+1. Start the server as above, on the machine running the emulator. The emulator reaches it at `10.0.2.2:7710`; add it on the phone with **+** on the Servers tab and trust its fingerprint (docs/mobile.md, "A server for the emulator").
+2. `source mobile/scripts/env.sh && cd mobile && yarn emulator`, then `yarn android` (not `yarn android:fake`).
+3. Join with the server's invite on both sides. Where the steps below say "close the app", on the phone that's swiping it away from the recent apps, or `adb shell am force-stop dev.opencord.mobile` to kill it; reopening is tapping its icon.
+4. Where the steps name a desktop place, the phone's is:
+
+   | Desktop | Phone |
+   |---|---|
+   | The member list → a profile | A server's members (the people button) → a member |
+   | Home sidebar, Friends page | The Messages tab; Friends is its header button |
+   | **Friends → Pending** | **Messages → Friends → Pending** |
+   | The notice about your own devices on the Friends page | The notice at the top of the Messages tab |
+   | The lock in the chat's header | The same |
+   | **User Settings → Privacy** | **You → Privacy** (no Save: each switch saves) |
+   | Right-click a chat → **Block** | Long-press a chat → **Block** |
+   | A desktop notification | None while the app is closed (docs/mobile.md, "Not there yet") |
+
+5. To give the phone and a desktop one identity (Scenario 3): back up the identity on one (**You → Back up your identity** on the phone, the desktop's backup in its settings), move the file to the other (`adb push <file> /sdcard/Download/` or `adb pull`), and import it there (**Import a backup** on the phone's first screen; on the desktop, its import).
 
 ### Scenario 1: Friend request with one side offline
 
@@ -216,12 +243,23 @@ You can test private messages end-to-end on a single development machine using t
 7. Send a reply from `alice-laptop` to Bob.
 8. The outgoing message appears on both `alice-laptop` and Alice's main instance as a sent copy, and on Bob's app.
 
+**With the phone** (run it both ways):
+- **The phone as `alice-laptop`:** Alice's main device is the desktop. The phone imports Alice's backup (Setup, step 5) and, before approval, shows `Your other devices use different keys. Approve this device on one of them so they share your chats.` at the top of the Messages tab. Its chats have no field, so it sends nothing. Bob's message reaches only the desktop. Then, in this order:
+  1. On the desktop click **Approve**: it shows 16 words. On the phone tap **Compare words**: it shows its 16 words with **They match** off and `They match works here once Your device ABCD sends its keys.`
+  2. Both screens must show the same 16 words in the same order. Only then tap **They match** on the desktop, which sends the phone its keys.
+  3. The phone's notice becomes `Your device ABCD wants to give this device its keys.`; its **Compare words** opens `Take its keys` with the words again. Tap **They match** there.
+  4. Then steps 5–8, the reply sent from the phone.
+- **The desktop as `alice-laptop`:** Alice's main device is the phone, which has chats. The desktop imports the phone's backup. The phone shows `A device signed in as you with different keys. Approve it only if it's yours.`; **Approve** opens `Approve this device` with `Check that Your device ABCD shows the same words.` Compare with the words the desktop shows; when they're the same, tap **They match** on the phone first (it sends the desktop the keys), then take them on the desktop. Then steps 5–8 with the reply sent from the desktop.
+- **What to judge,** not only to run: before approval, nothing Bob sends shows on the unapproved device, and nothing it writes reaches Bob; the words match on both screens; after approval, each new message shows on both of Alice's devices, and Bob's chat says *"Alice signed in on a new device."* Messages sent before approval stay only where they were.
+
 ### Scenario 3b: Comparing words, and a stolen identity
 
 1. In Alice's chat with Bob and in Bob's chat with Alice, click the lock. Both show the same 16 words. Tap **They match** on both; the lock becomes a shield.
 2. Start a third profile with Alice's identity imported (`OPENCORD_PROFILE=thief`), and don't approve it.
 3. Bob writes to Alice: only Alice's approved devices get it, and Bob's chat says Alice's keys changed, offering **Compare words** and **Use new keys anyway**. The thief's profile shows nothing.
 4. The thief writes to Bob: Bob's chat shows *"A message from keys you haven't accepted."*, not the text.
+
+**With the phone:** Bob is the phone and Alice the desktop for step 1; the phone's lock opens **End-to-end encryption** and its shield replaces the lock after **They match**. For steps 2–4 the thief is a desktop profile with Alice's identity. On the phone (Bob) the chat's field is replaced by `Alice's keys changed. …` with **Compare words** and **Use new keys anyway**, and the thief's message shows as *"A message from keys you haven't accepted."* The phone can't be the thief while it's Bob; to check the phone as the thief, run it again with Bob on the desktop.
 
 ### Scenario 4: Moving a chat and Move too
 
@@ -232,6 +270,8 @@ You can test private messages end-to-end on a single development machine using t
 5. Bob's chat shows a `MoveCard` notifying that Alice moved the chat to Server 2, with a **Move too** button.
 6. Bob clicks **Move too**. Bob's outgoing relay updates to Server 2, inserting a dashed divider.
 
+**With the phone:** the phone is Bob only. It can't start a move (no relay chip), so Alice moves the chat from the desktop; the phone shows the card and taps **Move too**, and both sides then talk through Server 2.
+
 ### Scenario 5: Message requests on and off
 
 1. Using fresh profiles for Charlie and Dana who are not friends:
@@ -241,6 +281,8 @@ You can test private messages end-to-end on a single development machine using t
 5. In Dana's app, go to **User Settings → Privacy** and turn off **Message requests**. Click **Save changes**.
 6. From a third non-friend account (Eve), attempt to message Dana.
 7. Eve sees an error dialog: *"Dana only accepts messages from friends."*
+
+**With the phone:** Dana is the phone: the message waits under the Messages tab's `Message requests` row, with no badge on the tab; the chat has **Accept**, **Ignore** and **Block** in the field's place; **You → Privacy → Message requests** turns off at a touch (no Save). Then run it with Eve as the phone and note what the phone shows when it's refused.
 
 ### Scenario 6: Blocking
 
@@ -259,6 +301,8 @@ You can test private messages end-to-end on a single development machine using t
 3. Send the message.
 4. Restart Bob's app.
 5. Bob connects, catches up, decrypts the message, and marks it read. The conversation history remains intact on both sides without duplicate or lost messages.
+
+**With the phone:** the phone doesn't keep unsent text in its field across a restart, so step 2 doesn't hold there (docs/mobile.md, "Not there yet"). With no connected server shared with Bob, the phone puts `You don't share a connected server with Bob right now.` in the field's place, so it can't write a message while offline. Run steps 1 and 3–5 instead (kill the phone with `adb shell am force-stop dev.opencord.mobile` mid-conversation, reopen, send), with Bob on the desktop, and again with the phone as Bob: history intact, nothing twice, nothing lost. A message caught sending when the connection drops shows a clock and goes after the next start, and one refused shows `Not sent. Tap to retry`; if neither can be made to happen by hand, note it.
 
 ### Scenario 8: A server that relays only between friends
 

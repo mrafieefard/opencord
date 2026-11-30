@@ -57,7 +57,7 @@ describe('Uploads', () => {
       parentId: undefined,
       topic: undefined,
       userLimit: 0,
-      textInVoice: false,
+      textInVoice: false, overwrites: [], bitrate: 64_000,
     };
     const access: ChannelAccess = {
       channelId,
@@ -77,6 +77,10 @@ describe('Uploads', () => {
       sendVoiceMessages: true,
       startActivities: false,
       manageChannel: false,
+      muteMembers: false,
+      deafenMembers: false,
+      moveMembers: false,
+      prioritySpeaker: false,
     };
     useAppStore.setState({
       servers: {

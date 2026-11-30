@@ -5,20 +5,31 @@
 //! Each JavaScript start (a reload too) calls `events_attach` first: a
 //! newer generation releases a call still waiting under an older one, so
 //! the stream is never held by a JavaScript context that is gone.
+//!
+//! Three sources feed the one queue: the core's server events, voice
+//! media's, and private messages' once `private_open` has run.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use opencord_core::api::types::{self as core, CoreEvent, CoreEventPayload, MediaEvent};
-use tokio::sync::mpsc::UnboundedReceiver;
+use opencord_core::api::types::{
+    self as core, CoreEvent, CoreEventPayload, MediaEvent, PrivateEvent,
+};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
 
 use crate::convert;
 use crate::ids::id;
+use crate::private_types::{OwnDeviceRecord, PrivateContactRecord, PrivateMessageRecord};
 use crate::types::*;
 
 /// The most one batch holds.
 pub const BATCH_MAX: u32 = 1024;
 
+// `Ready` carries the whole snapshot. UniFFI can't cross a `Box`ed record,
+// and an event lives only from the core's stream to the next batch, so the
+// size is paid once per event in flight.
+#[expect(clippy::large_enum_variant, reason = "UniFFI enums can't box a record")]
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum MobileEvent {
     /// The commands this user can use changed.
@@ -60,10 +71,23 @@ pub enum MobileEvent {
         server_key: String,
         channel_id: String,
     },
+    RoleUpserted {
+        server_key: String,
+        role: RoleRecord,
+    },
+    RoleDeleted {
+        server_key: String,
+        role_id: String,
+    },
+    PresenceChanged {
+        server_key: String,
+        presence: PresenceRecord,
+    },
     /// The user's own permissions changed.
     AccessChanged {
         server_key: String,
         access: Vec<ChannelAccess>,
+        server_access: ServerAccess,
     },
     MemberUpserted {
         server_key: String,
@@ -81,7 +105,10 @@ pub enum MobileEvent {
     ServerInfoChanged {
         server_key: String,
         name: String,
+        description: String,
         icon_hash: Option<String>,
+        open_join: bool,
+        everyone_role_id: String,
     },
     VoiceStateChanged {
         server_key: String,
@@ -92,6 +119,20 @@ pub enum MobileEvent {
         server_key: String,
         channel_id: String,
         state: VoiceLinkState,
+    },
+    /// How the call's connection did over the last second, once a second
+    /// while connected.
+    ConnectionStats {
+        server_key: String,
+        channel_id: String,
+        stats: VoiceStatsRecord,
+    },
+    /// Getting back into `channel_id` after a fresh session was refused,
+    /// for the server's reason.
+    VoiceRejoinFailed {
+        server_key: String,
+        channel_id: String,
+        message: String,
     },
     Speaking {
         server_key: String,
@@ -107,6 +148,14 @@ pub enum MobileEvent {
     },
     /// The microphone heard speech while muted (at most every 30 s).
     SpeakingWhileMuted,
+    /// The microphone's level in dBFS while the level meter is on, at the
+    /// core's rate.
+    InputLevel {
+        dbfs: f32,
+    },
+    /// High noise suppression is too heavy for this device; the core uses
+    /// Standard instead.
+    NoiseSuppressionFellBack,
     MusicSession {
         server_key: String,
         session: MusicSessionRecord,
@@ -124,9 +173,24 @@ pub enum MobileEvent {
         server_key: String,
         settings: MusicSettingsRecord,
     },
+    /// The soundboard's part of the voice settings, sent with every
+    /// `VoiceSettingsChanged`.
     SoundboardSettingsChanged {
         server_key: String,
         settings: SoundboardSettingsRecord,
+    },
+    VoiceSettingsChanged {
+        server_key: String,
+        settings: VoiceSettingsRecord,
+    },
+    /// Sent with every `VoiceMessageLimitChanged`.
+    UploadSettingsChanged {
+        server_key: String,
+        settings: UploadSettingsRecord,
+    },
+    PrivateSettingsChanged {
+        server_key: String,
+        settings: PrivateSettingsRecord,
     },
     SoundboardSoundUpserted {
         server_key: String,
@@ -224,34 +288,76 @@ pub enum MobileEvent {
         channel_id: String,
         reason: ActivityEndReason,
     },
+    /// Private messages and friends, from `private_open` on.
+    Private {
+        event: PrivateEventRecord,
+    },
+}
+
+/// The core's `PrivateEvent`, one variant each, with the same names.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum PrivateEventRecord {
+    /// This person's other devices with other chat keys, and whether this
+    /// device has any chats.
+    OwnDevicesChanged {
+        devices: Vec<OwnDeviceRecord>,
+        has_chats: bool,
+    },
+    ContactChanged {
+        contact: PrivateContactRecord,
+    },
+    ContactRemoved {
+        peer: String,
+    },
+    MessageAdded {
+        message: PrivateMessageRecord,
+    },
+    MessageChanged {
+        message: PrivateMessageRecord,
+    },
+    MessageDeleted {
+        peer: String,
+        message_id: String,
+    },
+    Typing {
+        peer: String,
+    },
+    FriendRequestReceived {
+        peer: String,
+        spam: bool,
+    },
 }
 
 enum Incoming {
     Core(Box<CoreEvent>),
     Media(MediaEvent),
+    Private(PrivateEvent),
 }
 
 struct Receivers {
     core: UnboundedReceiver<CoreEvent>,
     media: Option<UnboundedReceiver<MediaEvent>>,
+    /// Fed by the forwarder `EventPump::connect_private` hands out; the
+    /// pump keeps its sender, so this never ends.
+    private: UnboundedReceiver<PrivateEvent>,
 }
 
 impl Receivers {
-    /// The next event from either stream; `None` once the core's has ended.
+    /// The next event from any stream; `None` once the core's has ended.
     async fn recv(&mut self) -> Option<Incoming> {
         loop {
-            let Some(media) = self.media.as_mut() else {
-                return self
-                    .core
-                    .recv()
-                    .await
-                    .map(|event| Incoming::Core(Box::new(event)));
-            };
+            let media_open = self.media.is_some();
             tokio::select! {
                 event = self.core.recv() => return event.map(|event| Incoming::Core(Box::new(event))),
-                event = media.recv() => match event {
+                Some(event) = self.private.recv() => return Some(Incoming::Private(event)),
+                event = async {
+                    match self.media.as_mut() {
+                        Some(media) => media.recv().await,
+                        None => None,
+                    }
+                }, if media_open => match event {
                     Some(event) => return Some(Incoming::Media(event)),
-                    // Media has stopped for good; carry on with the core's.
+                    // Media has stopped for good; carry on with the others.
                     None => self.media = None,
                 },
             }
@@ -262,19 +368,25 @@ impl Receivers {
         if let Ok(event) = self.core.try_recv() {
             return Some(Incoming::Core(Box::new(event)));
         }
-        self.media
-            .as_mut()
-            .and_then(|media| media.try_recv().ok())
-            .map(Incoming::Media)
+        if let Some(event) = self.media.as_mut().and_then(|media| media.try_recv().ok()) {
+            return Some(Incoming::Media(event));
+        }
+        self.private.try_recv().ok().map(Incoming::Private)
     }
 }
 
-/// The core's two event streams, handed out in batches to one waiter at a
+/// The core's event streams, handed out in batches to one waiter at a
 /// time.
 pub struct EventPump {
     receivers: Mutex<Receivers>,
     generation: AtomicU64,
     attached: Notify,
+    /// Into `Receivers::private`. A sender of its own, so connecting the
+    /// core's private stream never waits for the lock a waiting `next`
+    /// holds.
+    private_in: UnboundedSender<PrivateEvent>,
+    /// Whether the core's private stream has been taken.
+    private_connected: AtomicBool,
 }
 
 impl EventPump {
@@ -282,11 +394,43 @@ impl EventPump {
         core: UnboundedReceiver<CoreEvent>,
         media: Option<UnboundedReceiver<MediaEvent>>,
     ) -> Self {
+        let (private_in, private) = unbounded_channel();
         Self {
-            receivers: Mutex::new(Receivers { core, media }),
+            receivers: Mutex::new(Receivers {
+                core,
+                media,
+                private,
+            }),
             generation: AtomicU64::new(0),
             attached: Notify::new(),
+            private_in,
+            private_connected: AtomicBool::new(false),
         }
+    }
+
+    /// The task that feeds the core's private stream into the queue, the
+    /// first time only: `take` (`Client::private_events`) is called once
+    /// per process, since taking the stream again silences the receiver
+    /// taken first, and every JavaScript start (a reload too) opens again.
+    /// `None` when it is connected already.
+    pub fn connect_private(
+        &self,
+        take: impl FnOnce() -> UnboundedReceiver<PrivateEvent>,
+    ) -> Option<impl Future<Output = ()> + Send + 'static> {
+        if self.private_connected.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        let mut from = take();
+        let into = self.private_in.clone();
+        Some(async move {
+            while let Some(event) = from.recv().await {
+                if into.send(event).is_err() {
+                    tracing::info!("the event pump is gone; private events stop");
+                    return;
+                }
+            }
+            tracing::warn!("the core's private event stream ended");
+        })
     }
 
     /// Starts a new generation: a call waiting under an older one returns
@@ -298,8 +442,9 @@ impl EventPump {
     }
 
     /// Waits for at least one event, then returns what is ready, up to
-    /// `max`. Empty only when a newer generation has attached, or the core
-    /// has stopped.
+    /// `max`, or one more when the last core event read became two (see
+    /// `core_event`). Empty only when a newer generation has attached, or
+    /// the core has stopped.
     pub async fn next(&self, generation: u64, max: u32) -> Vec<MobileEvent> {
         let max = max.clamp(1, BATCH_MAX) as usize;
         // Registered before the generation is read, so an `attach` between
@@ -338,19 +483,54 @@ impl EventPump {
     }
 }
 
-fn convert_incoming(incoming: Incoming) -> Option<MobileEvent> {
+fn convert_incoming(incoming: Incoming) -> Vec<MobileEvent> {
     match incoming {
         Incoming::Core(event) => core_event(*event),
-        Incoming::Media(event) => media_event(event),
+        Incoming::Media(event) => media_event(event).into_iter().collect(),
+        Incoming::Private(event) => vec![MobileEvent::Private {
+            event: private_event(event),
+        }],
     }
 }
 
-/// The core's event as JavaScript sees it, or `None` for the kinds the
-/// phone apps don't use yet. No catch-all arm: a new core event fails to
-/// compile here until it is mapped or listed as dropped.
-pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
+/// A private event as JavaScript sees it; every kind reaches it.
+pub(crate) fn private_event(event: PrivateEvent) -> PrivateEventRecord {
+    match event {
+        PrivateEvent::OwnDevicesChanged { devices, has_chats } => {
+            let own = convert::own_devices(devices, has_chats);
+            PrivateEventRecord::OwnDevicesChanged {
+                devices: own.devices,
+                has_chats: own.has_chats,
+            }
+        }
+        PrivateEvent::ContactChanged(contact) => PrivateEventRecord::ContactChanged {
+            contact: convert::private_contact(contact),
+        },
+        PrivateEvent::ContactRemoved { peer } => PrivateEventRecord::ContactRemoved { peer },
+        PrivateEvent::MessageAdded(message) => PrivateEventRecord::MessageAdded {
+            message: convert::private_message(message),
+        },
+        PrivateEvent::MessageChanged(message) => PrivateEventRecord::MessageChanged {
+            message: convert::private_message(message),
+        },
+        PrivateEvent::MessageDeleted { peer, message_id } => {
+            PrivateEventRecord::MessageDeleted { peer, message_id }
+        }
+        PrivateEvent::Typing { peer } => PrivateEventRecord::Typing { peer },
+        PrivateEvent::FriendRequestReceived { peer, spam } => {
+            PrivateEventRecord::FriendRequestReceived { peer, spam }
+        }
+    }
+}
+
+/// The core's event as JavaScript sees it: one event, two where an older
+/// event stays for the screens that use it beside a newer, fuller one, or
+/// none for the kinds the phone apps don't use yet. No catch-all arm: a
+/// new core event fails to compile here until it is mapped or listed as
+/// dropped.
+pub(crate) fn core_event(event: CoreEvent) -> Vec<MobileEvent> {
     let server_key = event.server_key;
-    Some(match event.payload {
+    let single = match event.payload {
         CoreEventPayload::ConnectionState(state) => MobileEvent::Connection {
             server_key,
             state: convert::connection(state),
@@ -375,9 +555,12 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
             message_id: id(message_id),
         },
         CoreEventPayload::ChannelCreate(channel) | CoreEventPayload::ChannelUpdate(channel) => {
+            let Some(channel) = convert::channel(channel) else {
+                return Vec::new();
+            };
             MobileEvent::ChannelUpserted {
                 server_key,
-                channel: convert::channel(channel)?,
+                channel,
             }
         }
         CoreEventPayload::PluginChannelTypesUpdate(types) => {
@@ -421,11 +604,26 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
             channel_id: id(channel_id),
         },
         CoreEventPayload::PermissionsUpdate {
+            server_permissions,
             channel_permissions,
-            ..
         } => MobileEvent::AccessChanged {
             server_key,
             access: convert::access_list(channel_permissions),
+            server_access: convert::server_access(server_permissions),
+        },
+        CoreEventPayload::RoleCreate(role) | CoreEventPayload::RoleUpdate(role) => {
+            MobileEvent::RoleUpserted {
+                server_key,
+                role: convert::role(role),
+            }
+        }
+        CoreEventPayload::RoleDelete { role_id } => MobileEvent::RoleDeleted {
+            server_key,
+            role_id: id(role_id),
+        },
+        CoreEventPayload::PresenceUpdate(presence) => MobileEvent::PresenceChanged {
+            server_key,
+            presence: convert::presence(presence),
         },
         CoreEventPayload::MemberJoin(member) | CoreEventPayload::MemberUpdate(member) => {
             MobileEvent::MemberUpserted {
@@ -448,11 +646,22 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
         CoreEventPayload::ServerUpdate(info) => MobileEvent::ServerInfoChanged {
             server_key,
             name: info.name,
+            description: info.description,
             icon_hash: info.icon_hash,
+            open_join: info.open_join,
+            everyone_role_id: id(info.everyone_role_id),
         },
         CoreEventPayload::VoiceStateUpdate(state) => MobileEvent::VoiceStateChanged {
             server_key,
             state: convert::voice_state(state),
+        },
+        CoreEventPayload::VoiceRejoinFailed {
+            channel_id,
+            message,
+        } => MobileEvent::VoiceRejoinFailed {
+            server_key,
+            channel_id: id(channel_id),
+            message,
         },
         CoreEventPayload::MusicSession(session) => MobileEvent::MusicSession {
             server_key,
@@ -508,10 +717,18 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
             title: notice.title,
             body: notice.body,
         },
-        CoreEventPayload::VoiceSettingsUpdate(settings) => MobileEvent::SoundboardSettingsChanged {
-            server_key,
-            settings: convert::soundboard_settings(&settings),
-        },
+        CoreEventPayload::VoiceSettingsUpdate(settings) => {
+            return vec![
+                MobileEvent::SoundboardSettingsChanged {
+                    server_key: server_key.clone(),
+                    settings: convert::soundboard_settings(&settings),
+                },
+                MobileEvent::VoiceSettingsChanged {
+                    server_key,
+                    settings: convert::voice_settings(settings),
+                },
+            ];
+        }
         CoreEventPayload::SoundboardSoundCreate(sound)
         | CoreEventPayload::SoundboardSoundUpdate(sound) => MobileEvent::SoundboardSoundUpserted {
             server_key,
@@ -527,9 +744,21 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
             server_key,
             effect: convert::sound_effect(effect),
         },
-        CoreEventPayload::UploadSettingsUpdate(settings) => MobileEvent::VoiceMessageLimitChanged {
+        CoreEventPayload::UploadSettingsUpdate(settings) => {
+            return vec![
+                MobileEvent::VoiceMessageLimitChanged {
+                    server_key: server_key.clone(),
+                    max_seconds: settings.voice_message_max_seconds,
+                },
+                MobileEvent::UploadSettingsChanged {
+                    server_key,
+                    settings: convert::upload_settings(settings),
+                },
+            ];
+        }
+        CoreEventPayload::PrivateSettingsUpdate(settings) => MobileEvent::PrivateSettingsChanged {
             server_key,
-            max_seconds: settings.voice_message_max_seconds,
+            settings: convert::private_settings(settings),
         },
         CoreEventPayload::CommandsUpdate(list) => MobileEvent::CommandsUpdated {
             server_key,
@@ -543,11 +772,7 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
             server_key,
             plugin_users: users.into_iter().map(convert::plugin_user).collect(),
         },
-        CoreEventPayload::RoleCreate(_)
-        | CoreEventPayload::RoleUpdate(_)
-        | CoreEventPayload::RoleDelete { .. }
-        | CoreEventPayload::PresenceUpdate(_)
-        | CoreEventPayload::StreamCreate(_)
+        CoreEventPayload::StreamCreate(_)
         | CoreEventPayload::StreamUpdate(_)
         | CoreEventPayload::StreamDelete { .. }
         | CoreEventPayload::StreamViewersUpdate { .. }
@@ -557,17 +782,16 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
         | CoreEventPayload::LavalinkNodeRemoved { .. }
         | CoreEventPayload::LavalinkNodeEvent(_)
         | CoreEventPayload::LavalinkTestProgress(_)
-        | CoreEventPayload::PrivateSettingsUpdate(_)
         | CoreEventPayload::StorageUpdate(_)
-        | CoreEventPayload::VoiceRejoinFailed { .. }
         | CoreEventPayload::StagedUploadProgress { .. }
         | CoreEventPayload::DownloadProgress { .. }
         | CoreEventPayload::PluginUpdate(_)
         | CoreEventPayload::PluginRemove { .. }
         | CoreEventPayload::PluginReviewUpdate(_)
         | CoreEventPayload::PluginReviewRemove { .. }
-        | CoreEventPayload::PluginLogAppend { .. } => return None,
-    })
+        | CoreEventPayload::PluginLogAppend { .. } => return Vec::new(),
+    };
+    vec![single]
 }
 
 /// Voice media's event, or `None` for the kinds the phone apps don't use.
@@ -601,7 +825,18 @@ pub(crate) fn media_event(event: MediaEvent) -> Option<MobileEvent> {
             channel_id: id(channel_id),
             changes: changes.into_iter().map(convert::speaking).collect(),
         },
+        MediaEvent::ConnectionStats {
+            server_key,
+            channel_id,
+            stats,
+        } => MobileEvent::ConnectionStats {
+            server_key,
+            channel_id: id(channel_id),
+            stats: convert::voice_stats(stats),
+        },
         MediaEvent::SpeakingWhileMuted => MobileEvent::SpeakingWhileMuted,
+        MediaEvent::InputLevel { dbfs } => MobileEvent::InputLevel { dbfs },
+        MediaEvent::NoiseSuppressionFellBack => MobileEvent::NoiseSuppressionFellBack,
         MediaEvent::VoiceRecordLevel { level } => MobileEvent::VoiceRecordLevel { level },
         MediaEvent::VoiceRecordStopped { reason } => MobileEvent::VoiceRecordStopped {
             max_length: reason == core::VoiceStopReason::MaxLength,
@@ -627,15 +862,12 @@ pub(crate) fn media_event(event: MediaEvent) -> Option<MobileEvent> {
             message,
         },
         MediaEvent::DevicesChanged(_)
-        | MediaEvent::InputLevel { .. }
-        | MediaEvent::NoiseSuppressionFellBack
         | MediaEvent::HotkeyPressed { .. }
         | MediaEvent::VideoTrackAdded { .. }
         | MediaEvent::VideoTrackRemoved { .. }
         | MediaEvent::VideoSizeChanged { .. }
         | MediaEvent::CameraStopped { .. }
-        | MediaEvent::ScreenShareStopped { .. }
-        | MediaEvent::ConnectionStats { .. } => return None,
+        | MediaEvent::ScreenShareStopped { .. } => return None,
     })
 }
 
@@ -644,7 +876,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use opencord_core::api::types::{Message, Role, SpeakingChange};
+    use opencord_core::api::types::{Message, SpeakingChange};
     use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
     use super::*;
@@ -653,16 +885,259 @@ mod tests {
         pump: Arc<EventPump>,
         core: UnboundedSender<CoreEvent>,
         media: UnboundedSender<MediaEvent>,
+        /// Stands in for the core's private stream, connected as
+        /// `private_open` connects it.
+        private: UnboundedSender<PrivateEvent>,
     }
 
     fn fed() -> Fed {
         let (core, core_rx) = unbounded_channel();
         let (media, media_rx) = unbounded_channel();
+        let (private, private_rx) = unbounded_channel();
+        let pump = Arc::new(EventPump::new(core_rx, Some(media_rx)));
+        let forward = pump
+            .connect_private(|| private_rx)
+            .expect("the first connection is taken");
+        tokio::spawn(forward);
         Fed {
-            pump: Arc::new(EventPump::new(core_rx, Some(media_rx))),
+            pump,
             core,
             media,
+            private,
         }
+    }
+
+    fn contact(peer: &str) -> core::PrivateContact {
+        core::PrivateContact {
+            peer: peer.to_owned(),
+            name: Some("Kai".to_owned()),
+            friend: core::FriendStatus::Friends,
+            request_spam: false,
+            blocked: false,
+            conversation: core::ConversationStatus::Accepted,
+            relay_server_key: Some("s".to_owned()),
+            last_activity_ms: Some(1_700_000_000_123),
+            unread: 2,
+            muted: true,
+            hidden: false,
+            preview: Some("hi".to_owned()),
+            verification: core::PrivateVerification::Verified,
+            new_keys: true,
+            reachable: true,
+        }
+    }
+
+    fn private_message(id: &str, state: core::PrivateSendState) -> core::PrivateMessage {
+        core::PrivateMessage {
+            id: id.to_owned(),
+            peer: "aa".to_owned(),
+            outgoing: true,
+            kind: core::PrivateMessageKind::Text,
+            content: "hello".to_owned(),
+            server_key: None,
+            sent_at_ms: 1_700_000_000_456,
+            edited_at_ms: Some(1_700_000_000_789),
+            state,
+        }
+    }
+
+    /// Batches under `generation` until `count` events came, or panics.
+    async fn pull(pump: &EventPump, generation: u64, count: usize) -> Vec<MobileEvent> {
+        let mut events = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while events.len() < count {
+                let batch = pump.next(generation, 64).await;
+                assert!(!batch.is_empty(), "the stream ended");
+                events.extend(batch);
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("got {events:?}, not {count} events"));
+        events
+    }
+
+    // Fails if a private event is dropped on its way to the queue, or a
+    // field is lost or changed on the way (times as numbers, enums as the
+    // core's).
+    #[tokio::test]
+    async fn private_events_reach_javascript() {
+        let fed = fed();
+        let generation = fed.pump.attach();
+        let sent = vec![
+            PrivateEvent::OwnDevicesChanged {
+                devices: vec![core::OwnDevice {
+                    device_id: "d1".to_owned(),
+                    state: core::OwnDeviceState::Offering,
+                }],
+                has_chats: true,
+            },
+            PrivateEvent::ContactChanged(contact("aa")),
+            PrivateEvent::ContactRemoved {
+                peer: "bb".to_owned(),
+            },
+            PrivateEvent::MessageAdded(private_message("m1", core::PrivateSendState::Sending)),
+            PrivateEvent::MessageChanged(private_message("m1", core::PrivateSendState::Sent)),
+            PrivateEvent::MessageDeleted {
+                peer: "aa".to_owned(),
+                message_id: "m1".to_owned(),
+            },
+            PrivateEvent::Typing {
+                peer: "aa".to_owned(),
+            },
+            PrivateEvent::FriendRequestReceived {
+                peer: "cc".to_owned(),
+                spam: true,
+            },
+        ];
+        for event in sent {
+            fed.private.send(event).unwrap();
+        }
+        let message = |state| PrivateMessageRecord {
+            id: "m1".to_owned(),
+            peer: "aa".to_owned(),
+            outgoing: true,
+            kind: crate::private_types::PrivateMessageKind::Text,
+            content: "hello".to_owned(),
+            server_key: None,
+            sent_at_ms: 1_700_000_000_456.0,
+            edited_at_ms: Some(1_700_000_000_789.0),
+            state,
+        };
+        let expected: Vec<_> = [
+            PrivateEventRecord::OwnDevicesChanged {
+                devices: vec![OwnDeviceRecord {
+                    device_id: "d1".to_owned(),
+                    state: crate::private_types::OwnDeviceState::Offering,
+                }],
+                has_chats: true,
+            },
+            PrivateEventRecord::ContactChanged {
+                contact: PrivateContactRecord {
+                    peer: "aa".to_owned(),
+                    name: Some("Kai".to_owned()),
+                    friend: crate::private_types::FriendStatus::Friends,
+                    request_spam: false,
+                    blocked: false,
+                    conversation: crate::private_types::ConversationStatus::Accepted,
+                    relay_server_key: Some("s".to_owned()),
+                    last_activity_ms: Some(1_700_000_000_123.0),
+                    unread: 2,
+                    muted: true,
+                    hidden: false,
+                    preview: Some("hi".to_owned()),
+                    verification: crate::private_types::PrivateVerification::Verified,
+                    new_keys: true,
+                    reachable: true,
+                },
+            },
+            PrivateEventRecord::ContactRemoved {
+                peer: "bb".to_owned(),
+            },
+            PrivateEventRecord::MessageAdded {
+                message: message(crate::private_types::PrivateSendState::Sending),
+            },
+            PrivateEventRecord::MessageChanged {
+                message: message(crate::private_types::PrivateSendState::Sent),
+            },
+            PrivateEventRecord::MessageDeleted {
+                peer: "aa".to_owned(),
+                message_id: "m1".to_owned(),
+            },
+            PrivateEventRecord::Typing {
+                peer: "aa".to_owned(),
+            },
+            PrivateEventRecord::FriendRequestReceived {
+                peer: "cc".to_owned(),
+                spam: true,
+            },
+        ]
+        .into_iter()
+        .map(|event| MobileEvent::Private { event })
+        .collect();
+        assert_eq!(pull(&fed.pump, generation, 8).await, expected);
+    }
+
+    // Fails if the private stream ignores the generation rule: a call
+    // left waiting by a reload would take events the new start never sees.
+    #[tokio::test]
+    async fn an_old_generation_gets_no_private_events() {
+        let fed = fed();
+        let old = fed.pump.attach();
+        let new = fed.pump.attach();
+        fed.private
+            .send(PrivateEvent::Typing {
+                peer: "aa".to_owned(),
+            })
+            .unwrap();
+        // Let the forwarder put it in the queue first.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let stale = tokio::time::timeout(Duration::from_millis(100), fed.pump.next(old, 10))
+            .await
+            .expect("a stale generation waited");
+        assert!(stale.is_empty());
+        assert_eq!(
+            pull(&fed.pump, new, 1).await,
+            vec![MobileEvent::Private {
+                event: PrivateEventRecord::Typing {
+                    peer: "aa".to_owned()
+                },
+            }]
+        );
+    }
+
+    /// The peers of the contacts in `events`' `ContactChanged`s.
+    fn changed_peers(events: &[MobileEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                MobileEvent::Private {
+                    event: PrivateEventRecord::ContactChanged { contact },
+                } => Some(contact.peer.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // Fails if a second `private_open` (a JavaScript reload) takes the
+    // core's private stream again: the first receiver then hears nothing
+    // more, and what it had queued is lost. The real core and its real
+    // database: blocking someone sends `ContactChanged` with no server.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reload_keeps_the_private_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let mobile = crate::Mobile::start(
+            &dir.path().join("data"),
+            &dir.path().join("cache"),
+            tokio::runtime::Handle::current(),
+            false,
+        )
+        .unwrap();
+        mobile.client().set_identity(
+            opencord_core::identity::Identity::generate(),
+            "Ava".to_owned(),
+        );
+        let first_peer = "aa".repeat(32);
+        let second_peer = "bb".repeat(32);
+
+        mobile.attach();
+        mobile.private_open([7; 32]).await.unwrap();
+        mobile.client().private_block(&first_peer).await.unwrap();
+
+        // A JavaScript reload: a new generation, and boot opens again.
+        let generation = mobile.attach();
+        let opened = mobile.private_open([7; 32]).await.unwrap();
+        assert!(!opened.started_fresh);
+        mobile.client().private_block(&second_peer).await.unwrap();
+
+        let mut events = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while changed_peers(&events).len() < 2 {
+                events.extend(mobile.next_events(generation, 64).await);
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("got {:?}", changed_peers(&events)));
+        assert_eq!(changed_peers(&events), [first_peer, second_peer]);
     }
 
     fn message(id: i64) -> CoreEvent {
@@ -706,12 +1181,17 @@ mod tests {
         }
     }
 
-    fn incoming(payload: CoreEventPayload) -> MobileEvent {
+    fn incoming_all(payload: CoreEventPayload) -> Vec<MobileEvent> {
         core_event(CoreEvent {
             server_key: "s".to_owned(),
             payload,
         })
-        .expect("the event reaches JavaScript")
+    }
+
+    fn incoming(payload: CoreEventPayload) -> MobileEvent {
+        let mut events = incoming_all(payload);
+        assert_eq!(events.len(), 1, "one event reaches JavaScript: {events:?}");
+        events.remove(0)
     }
 
     // Fails if one of the plugin events is dropped again, or a field is lost
@@ -848,17 +1328,7 @@ mod tests {
         fed.core
             .send(CoreEvent {
                 server_key: "s".to_owned(),
-                payload: CoreEventPayload::RoleCreate(Role {
-                    id: 1,
-                    name: "r".to_owned(),
-                    color: 0,
-                    position: 0,
-                    permissions: 0,
-                    hoist: false,
-                    mentionable: false,
-                    max_upload_bytes: None,
-                    plugin_id: None,
-                }),
+                payload: CoreEventPayload::ServerAddressesUpdate(core::ServerAddresses::default()),
             })
             .unwrap();
         let pump = Arc::clone(&fed.pump);
@@ -935,6 +1405,319 @@ mod tests {
             batch.iter().any(
                 |event| matches!(event, MobileEvent::Typing { user_id, .. } if user_id == "3")
             )
+        );
+    }
+
+    // Fails if the microphone's level is dropped again, or its value is
+    // changed on the way to the level meter.
+    #[tokio::test]
+    async fn input_level_reaches_javascript() {
+        let fed = fed();
+        let generation = fed.pump.attach();
+        fed.media
+            .send(MediaEvent::InputLevel { dbfs: -32.5 })
+            .unwrap();
+        let batch = fed.pump.next(generation, 10).await;
+        assert_eq!(batch, vec![MobileEvent::InputLevel { dbfs: -32.5 }]);
+    }
+
+    // Fails if the fallback from High noise suppression is dropped: the
+    // page would keep showing High while the core runs Standard.
+    #[test]
+    fn a_fallback_reaches_javascript() {
+        assert_eq!(
+            media_event(MediaEvent::NoiseSuppressionFellBack),
+            Some(MobileEvent::NoiseSuppressionFellBack)
+        );
+    }
+
+    // Fails if RoleCreate, RoleDelete, or PresenceUpdate are dropped or fail to convert ids to strings.
+    #[test]
+    fn role_and_presence_events_reach_javascript() {
+        use opencord_common::permissions::Permissions;
+
+        let role = core::Role {
+            id: 10,
+            name: "Moderator".to_owned(),
+            color: 0x5865f2,
+            position: 1,
+            permissions: i64::from_ne_bytes(Permissions::MANAGE_ROLES.bits().to_ne_bytes()),
+            hoist: true,
+            mentionable: true,
+            max_upload_bytes: None,
+            plugin_id: None,
+        };
+        let created = incoming(CoreEventPayload::RoleCreate(role.clone()));
+        match created {
+            MobileEvent::RoleUpserted {
+                server_key,
+                role: r,
+            } => {
+                assert_eq!(server_key, "s");
+                assert_eq!(r.id, "10");
+                assert_eq!(r.name, "Moderator");
+                assert!(r.access.manage_roles);
+            }
+            other => panic!("expected RoleUpserted, got {other:?}"),
+        }
+
+        let deleted = incoming(CoreEventPayload::RoleDelete { role_id: 7 });
+        match deleted {
+            MobileEvent::RoleDeleted {
+                server_key,
+                role_id,
+            } => {
+                assert_eq!(server_key, "s");
+                assert_eq!(role_id, "7");
+            }
+            other => panic!("expected RoleDeleted, got {other:?}"),
+        }
+
+        let presence = core::Presence {
+            user_id: 5,
+            status: core::PresenceStatus::Idle,
+        };
+        let presence_event = incoming(CoreEventPayload::PresenceUpdate(presence));
+        match presence_event {
+            MobileEvent::PresenceChanged {
+                server_key,
+                presence: p,
+            } => {
+                assert_eq!(server_key, "s");
+                assert_eq!(p.user_id, "5");
+                assert_eq!(p.status, PresenceStatus::Idle);
+            }
+            other => panic!("expected PresenceChanged, got {other:?}"),
+        }
+    }
+
+    // Fails if PermissionsUpdate drops server_permissions or AccessChanged omits server_access.
+    #[test]
+    fn a_permissions_update_carries_server_access() {
+        use opencord_common::permissions::Permissions;
+
+        let event = incoming(CoreEventPayload::PermissionsUpdate {
+            server_permissions: i64::from_ne_bytes(
+                Permissions::MANAGE_CHANNELS.bits().to_ne_bytes(),
+            ),
+            channel_permissions: Vec::new(),
+        });
+        match event {
+            MobileEvent::AccessChanged {
+                server_key,
+                access,
+                server_access,
+            } => {
+                assert_eq!(server_key, "s");
+                assert!(access.is_empty());
+                assert!(server_access.manage_channels);
+                assert!(!server_access.administrator);
+            }
+            other => panic!("expected AccessChanged, got {other:?}"),
+        }
+    }
+
+    // Fails if a settings event is dropped, the older event the current
+    // screens read stops coming beside the new one, or a field is lost or
+    // changed on the way (ids as strings, sizes as numbers).
+    #[test]
+    fn settings_events_reach_javascript() {
+        let server_key = || "s".to_owned();
+        assert_eq!(
+            incoming(CoreEventPayload::ServerUpdate(core::ServerInfo {
+                server_id_hex: "02".repeat(16),
+                name: "Home".to_owned(),
+                description: "About".to_owned(),
+                owner_id: Some(1),
+                open_join: true,
+                everyone_role_id: 9_000_000_000_000_000_007,
+                icon_hash: Some("ab".to_owned()),
+            })),
+            MobileEvent::ServerInfoChanged {
+                server_key: server_key(),
+                name: "Home".to_owned(),
+                description: "About".to_owned(),
+                icon_hash: Some("ab".to_owned()),
+                open_join: true,
+                everyone_role_id: "9000000000000000007".to_owned(),
+            }
+        );
+
+        let voice = core::VoiceSettings {
+            screen_share_max_resolution: core::ScreenShareResolution::P720,
+            screen_share_max_fps: 15,
+            max_stream_viewers: 3,
+            camera_allowed: true,
+            max_camera_participants: 4,
+            max_voice_bitrate: 96_000,
+            afk_channel_id: Some(20),
+            afk_timeout_s: 600,
+            soundboard_enabled: true,
+            allow_default_sounds: false,
+            allow_external_sounds: true,
+            sound_cooldown_s: 2,
+            max_sounds: 10,
+        };
+        assert_eq!(
+            incoming_all(CoreEventPayload::VoiceSettingsUpdate(voice)),
+            vec![
+                MobileEvent::SoundboardSettingsChanged {
+                    server_key: server_key(),
+                    settings: SoundboardSettingsRecord {
+                        enabled: true,
+                        allow_default_sounds: false,
+                        allow_external_sounds: true,
+                        cooldown_ms: 2_000,
+                    },
+                },
+                MobileEvent::VoiceSettingsChanged {
+                    server_key: server_key(),
+                    settings: VoiceSettingsRecord {
+                        screen_share_max_resolution: ScreenShareResolution::P720,
+                        screen_share_max_fps: 15,
+                        max_stream_viewers: 3,
+                        camera_allowed: true,
+                        max_camera_participants: 4,
+                        max_voice_bitrate: 96_000,
+                        afk_channel_id: Some("20".to_owned()),
+                        afk_timeout_s: 600,
+                        soundboard_enabled: true,
+                        allow_default_sounds: false,
+                        allow_external_sounds: true,
+                        sound_cooldown_s: 2,
+                        max_sounds: 10,
+                    },
+                },
+            ]
+        );
+
+        assert_eq!(
+            incoming_all(CoreEventPayload::UploadSettingsUpdate(
+                core::UploadSettings {
+                    blocked_extensions: vec!["sh".to_owned()],
+                    voice_message_max_seconds: 30,
+                    max_file_bytes: 25_000_000,
+                    max_attachments: 6,
+                }
+            )),
+            vec![
+                MobileEvent::VoiceMessageLimitChanged {
+                    server_key: server_key(),
+                    max_seconds: 30,
+                },
+                MobileEvent::UploadSettingsChanged {
+                    server_key: server_key(),
+                    settings: UploadSettingsRecord {
+                        blocked_extensions: vec!["sh".to_owned()],
+                        voice_message_max_seconds: 30,
+                        max_file_bytes: 25e6,
+                        max_attachments: 6,
+                    },
+                },
+            ]
+        );
+
+        assert_eq!(
+            incoming(CoreEventPayload::PrivateSettingsUpdate(
+                core::PrivateSettings {
+                    enabled: true,
+                    friends_only: false,
+                    allowed_by_config: true,
+                }
+            )),
+            MobileEvent::PrivateSettingsChanged {
+                server_key: server_key(),
+                settings: PrivateSettingsRecord {
+                    enabled: true,
+                    friends_only: false,
+                    allowed_by_config: true,
+                },
+            }
+        );
+    }
+
+    // Fails if the two events one core event becomes are split up, lost
+    // or reordered on their way through a batch.
+    #[tokio::test]
+    async fn both_events_of_one_reach_the_batch() {
+        let fed = fed();
+        let generation = fed.pump.attach();
+        fed.core
+            .send(CoreEvent {
+                server_key: "s".to_owned(),
+                payload: CoreEventPayload::UploadSettingsUpdate(core::UploadSettings {
+                    blocked_extensions: Vec::new(),
+                    voice_message_max_seconds: 30,
+                    max_file_bytes: 1,
+                    max_attachments: 1,
+                }),
+            })
+            .unwrap();
+        let batch = pull(&fed.pump, generation, 2).await;
+        assert!(matches!(
+            batch.as_slice(),
+            [
+                MobileEvent::VoiceMessageLimitChanged { .. },
+                MobileEvent::UploadSettingsChanged { .. }
+            ]
+        ));
+    }
+
+    // Fails if the once-a-second connection numbers are dropped again, or
+    // their ids, ping, losses or bitrates change on the way to JavaScript.
+    #[test]
+    fn stats_reach_javascript() {
+        let event = media_event(MediaEvent::ConnectionStats {
+            server_key: "s".to_owned(),
+            channel_id: 20,
+            stats: core::VoiceStats {
+                ping_ms: Some(42),
+                jitter_ms: Some(1.5),
+                loss_in_percent: Some(0.5),
+                loss_out_percent: None,
+                bitrate_in: 64_000,
+                bitrate_out: 32_000,
+                voice_node: "node:1".to_owned(),
+                camera_encoder: Some("NVENC".to_owned()),
+                screen_encoder: None,
+            },
+        });
+        assert_eq!(
+            event,
+            Some(MobileEvent::ConnectionStats {
+                server_key: "s".to_owned(),
+                channel_id: "20".to_owned(),
+                stats: VoiceStatsRecord {
+                    ping_ms: Some(42),
+                    jitter_ms: Some(1.5),
+                    loss_in_percent: Some(0.5),
+                    loss_out_percent: None,
+                    bitrate_in: 64_000.0,
+                    bitrate_out: 32_000.0,
+                    voice_node: "node:1".to_owned(),
+                },
+            })
+        );
+    }
+
+    // Fails if a refused rejoin is dropped: the phone would never offer
+    // to get back into the call, or would lose the server's reason.
+    #[test]
+    fn a_rejoin_failure_reaches_javascript() {
+        let events = core_event(CoreEvent {
+            server_key: "s".to_owned(),
+            payload: CoreEventPayload::VoiceRejoinFailed {
+                channel_id: 20,
+                message: "channel is full".to_owned(),
+            },
+        });
+        assert_eq!(
+            events,
+            vec![MobileEvent::VoiceRejoinFailed {
+                server_key: "s".to_owned(),
+                channel_id: "20".to_owned(),
+                message: "channel is full".to_owned(),
+            }]
         );
     }
 }

@@ -17,6 +17,12 @@ pub struct NewIdentity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OwnAvatarRecord {
+    pub hash: Option<String>,
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ServerEntry {
     /// `host:port`; names the server in every other call.
     pub key: String,
@@ -39,6 +45,19 @@ pub enum AddServerResult {
         address: String,
         fingerprint: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct InviteRecord {
+    pub code: String,
+    pub link: String,
+    pub web_link: Option<String>,
+    pub domain_id: Option<String>,
+    pub created_by: Option<String>,
+    pub created_at_ms: f64,
+    pub max_uses: Option<u32>,
+    pub uses: u32,
+    pub expires_at_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -77,13 +96,15 @@ pub struct UserRecord {
     /// For `avatar_file`; `None` without a picture.
     pub avatar_hash: Option<String>,
     pub fingerprint: String,
+    pub public_key_hex: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct MemberRecord {
     pub user: UserRecord,
     pub nickname: Option<String>,
     pub role_ids: Vec<String>,
+    pub joined_at_ms: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -104,12 +125,43 @@ pub struct ChannelRecord {
     /// The category it sits in.
     pub parent_id: Option<String>,
     pub position: i32,
+    /// What roles and members may do here, beside what their roles say.
+    pub overwrites: Vec<OverwriteRecord>,
+    /// Voice: bits per second, before the server's cap.
+    pub bitrate: u32,
     /// Voice: 0 for no limit.
     pub user_limit: u32,
     /// Voice: has a chat of its own.
     pub text_in_voice: bool,
     /// Plugin channels only.
     pub plugin: Option<PluginChannelRecord>,
+}
+
+/// Permission bits as JavaScript holds them: the core's `i64` (the
+/// protocol's `u64` flags, bit for bit) as a decimal string, so
+/// `ADMINISTRATOR` (bit 63) alone is `"-9223372036854775808"`. Only
+/// `permission_names`, `permission_set` and `permission_set_with` read or
+/// make one; JavaScript compares them as strings and never does arithmetic
+/// on them (a JavaScript number keeps 53 bits).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct PermissionSet {
+    pub bits: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OverwriteTarget {
+    Role,
+    Member,
+}
+
+/// One role's or member's permissions in one channel: `allow` grants,
+/// `deny` takes away, and a bit in neither is inherited.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OverwriteRecord {
+    pub target_kind: OverwriteTarget,
+    pub target_id: String,
+    pub allow: PermissionSet,
+    pub deny: PermissionSet,
 }
 
 /// What a plugin channel is: the plugin, the type it registered, and
@@ -201,6 +253,67 @@ pub struct ChannelAccess {
     pub send_voice_messages: bool,
     pub start_activities: bool,
     pub manage_channel: bool,
+    /// Voice moderation in this channel, with its overwrites: who may
+    /// server-mute, server-deafen, move or hold priority speaker here.
+    pub mute_members: bool,
+    pub deafen_members: bool,
+    pub move_members: bool,
+    pub priority_speaker: bool,
+}
+
+/// What this user or a role may do across a server, from its permission bits.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ServerAccess {
+    pub manage_server: bool,
+    pub manage_channels: bool,
+    pub manage_roles: bool,
+    pub kick_members: bool,
+    pub ban_members: bool,
+    pub create_invite: bool,
+    pub manage_nicknames: bool,
+    pub change_nickname: bool,
+    pub manage_messages: bool,
+    pub mention_everyone: bool,
+    pub manage_plugins: bool,
+    pub manage_soundboard: bool,
+    pub music_manage: bool,
+    pub mute_members: bool,
+    pub deafen_members: bool,
+    pub move_members: bool,
+    pub priority_speaker: bool,
+    pub video: bool,
+    pub screenshare: bool,
+    pub administrator: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct RoleRecord {
+    pub id: String,
+    pub name: String,
+    pub color: u32,
+    pub position: i32,
+    pub hoist: bool,
+    pub mentionable: bool,
+    pub max_upload_bytes: Option<f64>,
+    pub plugin_id: Option<String>,
+    pub access: ServerAccess,
+    /// Every bit the role holds, those `access` doesn't name too: what a
+    /// role page edits and sends back.
+    pub permissions: PermissionSet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PresenceStatus {
+    Online,
+    Idle,
+    Dnd,
+    Offline,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PresenceRecord {
+    pub user_id: String,
+    pub status: PresenceStatus,
 }
 
 /// Everything a `Ready` says about a server; it replaces what came before.
@@ -212,8 +325,14 @@ pub struct ServerSnapshot {
     pub description: String,
     pub owner_id: Option<String>,
     pub icon_hash: Option<String>,
+    /// Anyone with the address may join, without an invite.
+    pub open_join: bool,
+    pub everyone_role_id: String,
     pub channels: Vec<ChannelRecord>,
     pub access: Vec<ChannelAccess>,
+    pub roles: Vec<RoleRecord>,
+    pub presences: Vec<PresenceRecord>,
+    pub server_access: ServerAccess,
     pub members: Vec<MemberRecord>,
     pub voice_states: Vec<VoiceStateRecord>,
     pub voice_enabled: bool,
@@ -221,11 +340,65 @@ pub struct ServerSnapshot {
     pub soundboard_sounds: Vec<SoundboardSoundRecord>,
     /// The longest voice message this server takes.
     pub voice_message_max_seconds: u32,
+    pub voice_settings: VoiceSettingsRecord,
+    pub upload_settings: UploadSettingsRecord,
+    pub private_settings: PrivateSettingsRecord,
     pub plugin_users: Vec<PluginUserRecord>,
     pub commands: CommandListRecord,
     pub plugin_channel_types: Vec<PluginChannelTypeRecord>,
     pub plugin_activities: Vec<PluginActivityRecord>,
     pub activity_sessions: Vec<ActivitySessionRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ScreenShareResolution {
+    P480,
+    P720,
+    P1080,
+    P1440,
+    /// As the screen is, uncapped.
+    Source,
+}
+
+/// The server's voice and video settings, every one of the core's.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceSettingsRecord {
+    pub screen_share_max_resolution: ScreenShareResolution,
+    pub screen_share_max_fps: u32,
+    pub max_stream_viewers: u32,
+    pub camera_allowed: bool,
+    pub max_camera_participants: u32,
+    /// Bits per second.
+    pub max_voice_bitrate: u32,
+    /// `None`: no AFK channel.
+    pub afk_channel_id: Option<String>,
+    pub afk_timeout_s: u32,
+    pub soundboard_enabled: bool,
+    pub allow_default_sounds: bool,
+    pub allow_external_sounds: bool,
+    pub sound_cooldown_s: u32,
+    pub max_sounds: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct UploadSettingsRecord {
+    /// Lowercase, without the dot; may hold inner dots ("tar.gz").
+    pub blocked_extensions: Vec<String>,
+    pub voice_message_max_seconds: u32,
+    /// The server's ceiling: the owner's limit and the most any role allows.
+    pub max_file_bytes: f64,
+    pub max_attachments: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct PrivateSettingsRecord {
+    /// The server relays private messages.
+    pub enabled: bool,
+    /// Only between two members who are each other's friends.
+    pub friends_only: bool,
+    /// False when the server's config file turns them off: the owner then
+    /// can't turn them on.
+    pub allowed_by_config: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -450,6 +623,29 @@ pub struct VoiceStateRecord {
     pub server_deaf: bool,
 }
 
+/// How this device's voice connection did over the last second. Losses
+/// are percentages (0–100); bitrates are bits per second.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct VoiceStatsRecord {
+    pub ping_ms: Option<u32>,
+    pub jitter_ms: Option<f32>,
+    pub loss_in_percent: Option<f32>,
+    pub loss_out_percent: Option<f32>,
+    pub bitrate_in: f64,
+    pub bitrate_out: f64,
+    /// The voice node's host and port.
+    pub voice_node: String,
+}
+
+/// A member blocked from music.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MusicBlockRecord {
+    pub user_id: String,
+    pub reason: String,
+    pub blocked_by: String,
+    pub created_at_ms: f64,
+}
+
 /// Where this device's voice connection is.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum VoiceLinkState {
@@ -642,10 +838,157 @@ pub enum PlaybackItemRecord {
     },
 }
 
+/// The audio choices the phone offers (P1). Everything else the core's
+/// `AudioSettings` holds stays at its default: the phone runs every call on
+/// those today.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PhoneAudioSettings {
+    pub noise_suppression: NoiseSuppression,
+    /// Microphone gain, 0–2 (200 %).
+    pub input_volume: f32,
+    /// Everything heard, 0–2 (200 %).
+    pub output_volume: f32,
+}
+
+/// Noise suppression on the microphone: `Standard` is RNNoise, `High`
+/// DeepFilterNet (heavier; the core falls back to `Standard` when the phone
+/// can't keep up).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum NoiseSuppression {
+    Off,
+    Standard,
+    High,
+}
+
+/// A voice event's sound, played on this device only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum VoiceCueKind {
+    Join,
+    Leave,
+    UserJoin,
+    UserLeave,
+    Mute,
+    Unmute,
+    Deafen,
+    Undeafen,
+    StreamStart,
+    StreamStop,
+}
+
 /// A batch for the renderer of one plugin view: the core's id for the view
 /// and the batch as JSON (the plugins plans' "view wire format").
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ViewOutputRecord {
     pub view_id: String,
     pub json: String,
+}
+
+/// What to change about the server itself; a field left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct ServerChangesRecord {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub open_join: Option<bool>,
+}
+
+/// What to change about a channel; a field left out stays as it is.
+/// `parent_id` `"0"` moves the channel out of its category
+/// (`requests.proto`); a category's own id moves it under that category.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelChangesRecord {
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub parent_id: Option<String>,
+    /// Bits per second.
+    pub bitrate: Option<u32>,
+    pub user_limit: Option<u32>,
+    pub text_in_voice: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelPositionRecord {
+    pub channel_id: String,
+    pub position: i32,
+}
+
+/// What to change about a role; a field left out stays as it is.
+/// `permissions` is the whole set, built with `permission_set_with` from the
+/// set the page read, so bits the page doesn't show survive.
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct RoleChangesRecord {
+    pub name: Option<String>,
+    pub color: Option<u32>,
+    pub permissions: Option<PermissionSet>,
+    pub hoist: Option<bool>,
+    pub mentionable: Option<bool>,
+    /// Bytes; `0` removes the role's own limit.
+    pub max_upload_bytes: Option<f64>,
+}
+
+/// What to change about the voice settings; a field left out stays as it
+/// is. `afk_channel_id` `"0"` clears the AFK channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceSettingsChangesRecord {
+    pub screen_share_max_resolution: Option<ScreenShareResolution>,
+    pub screen_share_max_fps: Option<u32>,
+    pub max_stream_viewers: Option<u32>,
+    pub camera_allowed: Option<bool>,
+    pub max_camera_participants: Option<u32>,
+    pub max_voice_bitrate: Option<u32>,
+    pub afk_channel_id: Option<String>,
+    pub afk_timeout_s: Option<u32>,
+    pub soundboard_enabled: Option<bool>,
+    pub allow_default_sounds: Option<bool>,
+    pub allow_external_sounds: Option<bool>,
+    pub sound_cooldown_s: Option<u32>,
+    pub max_sounds: Option<u32>,
+}
+
+/// A command switched on or off on the Commands page. `source` is empty
+/// for Opencord's commands and `plugin:<id>` for a plugin's.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CommandSettingsChangesRecord {
+    pub source: String,
+    pub name: String,
+    pub enabled: Option<bool>,
+}
+
+/// What to change about a sound; a field left out stays. An empty `emoji`
+/// clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SoundboardSoundChangesRecord {
+    pub name: Option<String>,
+    pub emoji: Option<String>,
+    /// 0–100 %.
+    pub volume: Option<u32>,
+}
+
+/// A file opened for the trim editor; closed with `soundboard_close_draft`.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SoundDraftRecord {
+    pub draft_id: f64,
+    pub duration_ms: f64,
+    /// The loudest sample of each equal slice of the file, 0–1.
+    pub waveform: Vec<f32>,
+}
+
+/// The window of a draft to preview or upload, and how.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SoundSelectionRecord {
+    pub draft_id: f64,
+    pub start_ms: u32,
+    /// At most the server's limit (5 seconds).
+    pub length_ms: u32,
+    pub normalize: bool,
+    /// 0–100 %.
+    pub volume: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct BanRecord {
+    pub user: UserRecord,
+    pub reason: Option<String>,
+    /// `None` when the banner is gone.
+    pub banned_by: Option<String>,
+    pub created_at_ms: f64,
 }

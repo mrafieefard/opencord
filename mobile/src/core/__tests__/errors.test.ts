@@ -1,6 +1,6 @@
 import { FailureKind, MobileError } from '@opencord/core-native';
 
-import { describeError } from '../errors';
+import { describeError, describePrivateError } from '../errors';
 
 const server = (code: string, message = 'the server said so') =>
   new MobileError.Server({ code, message, retryAfterMs: undefined });
@@ -48,5 +48,72 @@ describe('error sentences', () => {
     [new Error('not ours'), 'Something went wrong.'],
   ])('%#: reads as its sentence', (error, sentence) => {
     expect(describeError(error)).toBe(sentence);
+  });
+});
+
+describe('private error sentences', () => {
+  it.each([
+    [
+      server('message_requests_closed'),
+      { name: 'Charlie', action: 'message' as const },
+      'Charlie only accepts messages from friends.',
+    ],
+    [
+      server('undeliverable'),
+      { name: 'Charlie', action: 'message' as const },
+      "Your message couldn't be delivered.",
+    ],
+    [
+      server('friends_only'),
+      { name: 'Charlie', server: 'Server One', action: 'message' as const },
+      'Server One only carries private messages between friends. Add Charlie as a friend, or use another server you share.',
+    ],
+    [
+      server('friends_only'),
+      { name: 'Charlie', action: 'message' as const },
+      'This server only carries private messages between friends. Add Charlie as a friend, or use another server you share.',
+    ],
+    [
+      server('keys_not_accepted'),
+      { name: 'Charlie', action: 'message' as const },
+      "Charlie's keys changed. Compare the words, or use the new keys, to write to them.",
+    ],
+    [
+      server('private_messages_unavailable'),
+      { name: 'Charlie', server: 'Server One', action: 'message' as const },
+      "Charlie can't get private messages through Server One. Try another server you share.",
+    ],
+    [
+      server('private_messages_unavailable'),
+      { name: 'Charlie', action: 'message' as const },
+      "Charlie can't get private messages through this server. Try another server you share.",
+    ],
+    [
+      server('private_messages_unavailable'),
+      { name: 'Charlie', server: 'Server One', action: 'move' as const },
+      "Couldn't move the chat: Charlie can't get private messages through Server One.",
+    ],
+    [
+      server('friend_requests_closed'),
+      { name: 'Charlie', action: 'friendRequest' as const },
+      "Charlie isn't accepting friend requests.",
+    ],
+    [
+      server('undeliverable'),
+      { name: 'Charlie', action: 'friendRequest' as const },
+      "Your friend request couldn't be sent.",
+    ],
+    [
+      server('private_messages_unavailable'),
+      { name: 'Charlie', server: 'Server One', action: 'friendRequest' as const },
+      "Charlie can't get private messages through Server One.",
+    ],
+    [
+      new MobileError.Timeout(),
+      { name: 'Charlie', action: 'message' as const },
+      "The server didn't answer in time.",
+    ],
+  ])('%#: reads as its private sentence', (error, context, sentence) => {
+    expect(describePrivateError(error, context)).toBe(sentence);
   });
 });

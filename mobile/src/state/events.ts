@@ -8,12 +8,15 @@ import {
   MobileEvent_Tags,
   UploadPhaseRecord_Tags,
   type ChannelAccess,
+  type ServerAccess,
   type MessageRecord,
   type ServerEntry,
   type ServerSnapshot,
   type VoiceStateRecord,
 } from '@opencord/core-native';
 
+import { applyPrivateEvent } from './private';
+import { addSample } from './voiceStats';
 import {
   channelKey,
   compareIds,
@@ -204,7 +207,24 @@ function voiceStateChanged(state: AppState, serverKey: string, voiceState: Voice
     const { [voiceState.userId]: _old, ...others } = current.voice;
     return { ...current, voice: voiceState.channelId === undefined ? others : { ...others, [voiceState.userId]: voiceState } };
   });
+  // Another of the user's devices took the call: the core sends only the user's
+  // state with thisDevice false (and drops its own media), so this call is over
+  // here (as the desktop's `_ownVoice = null`), and the call is offered back, for
+  // the channel this device was in (`ownVoiceChanged`).
+  const selfId = next.servers[serverKey]?.snapshot?.selfUser.id;
+  if (!voiceState.thisDevice && voiceState.userId === selfId && next.myVoice?.serverKey === serverKey) {
+    const was = next.myVoice.channelId;
+    next = {
+      ...next,
+      myVoice: null,
+      voiceStats: null,
+      reconnect: voiceState.channelId !== undefined ? { serverKey, channelId: was, reason: 'elsewhere' } : next.reconnect,
+    };
+  }
   if (voiceState.thisDevice) {
+    // The numbers belong to the call: leaving it, or another channel, drops them.
+    const sameCall = voiceState.channelId !== undefined && next.voiceStats?.serverKey === serverKey && next.voiceStats.channelId === voiceState.channelId;
+    if (!sameCall) next = { ...next, voiceStats: null };
     next =
       voiceState.channelId === undefined
         ? { ...next, myVoice: null }
@@ -222,9 +242,14 @@ function voiceStateChanged(state: AppState, serverKey: string, voiceState: Voice
   return next;
 }
 
-function accessChanged(state: AppState, serverKey: string, access: ChannelAccess[]): AppState {
+function accessChanged(
+  state: AppState,
+  serverKey: string,
+  access: ChannelAccess[],
+  serverAccess: ServerAccess,
+): AppState {
   return withServer(state, serverKey, (current) =>
-    current.snapshot ? { ...current, snapshot: { ...current.snapshot, access } } : current,
+    current.snapshot ? { ...current, snapshot: { ...current.snapshot, access, serverAccess } } : current,
   );
 }
 
@@ -274,7 +299,7 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
     case MobileEvent_Tags.ChannelDeleted:
       return channelDeleted(state, event.inner.serverKey, event.inner.channelId);
     case MobileEvent_Tags.AccessChanged:
-      return accessChanged(state, event.inner.serverKey, [...event.inner.access]);
+      return accessChanged(state, event.inner.serverKey, [...event.inner.access], event.inner.serverAccess);
     case MobileEvent_Tags.MemberUpserted:
       return withServer(state, event.inner.serverKey, (current) => {
         if (!current.snapshot) return current;
@@ -299,8 +324,27 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
       return withServer(state, event.inner.serverKey, (current) => ({
         ...current,
         entry: { ...current.entry, name: event.inner.name },
-        snapshot: current.snapshot && { ...current.snapshot, name: event.inner.name, iconHash: event.inner.iconHash },
+        snapshot: current.snapshot && {
+          ...current.snapshot,
+          name: event.inner.name,
+          description: event.inner.description,
+          iconHash: event.inner.iconHash,
+          openJoin: event.inner.openJoin,
+          everyoneRoleId: event.inner.everyoneRoleId,
+        },
       }));
+    case MobileEvent_Tags.VoiceSettingsChanged:
+      return withServer(state, event.inner.serverKey, (current) =>
+        current.snapshot ? { ...current, snapshot: { ...current.snapshot, voiceSettings: event.inner.settings } } : current,
+      );
+    case MobileEvent_Tags.UploadSettingsChanged:
+      return withServer(state, event.inner.serverKey, (current) =>
+        current.snapshot ? { ...current, snapshot: { ...current.snapshot, uploadSettings: event.inner.settings } } : current,
+      );
+    case MobileEvent_Tags.PrivateSettingsChanged:
+      return withServer(state, event.inner.serverKey, (current) =>
+        current.snapshot ? { ...current, snapshot: { ...current.snapshot, privateSettings: event.inner.settings } } : current,
+      );
     case MobileEvent_Tags.VoiceStateChanged:
       return voiceStateChanged(state, event.inner.serverKey, event.inner.state);
     case MobileEvent_Tags.VoiceLink: {
@@ -308,6 +352,8 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
       if (!mine || mine.serverKey !== event.inner.serverKey || mine.channelId !== event.inner.channelId) return state;
       return { ...state, myVoice: { ...mine, link: event.inner.state } };
     }
+    case MobileEvent_Tags.ConnectionStats:
+      return { ...state, voiceStats: addSample(state.voiceStats, state.myVoice, event.inner.serverKey, event.inner.channelId, event.inner.stats, nowMs) };
     case MobileEvent_Tags.Speaking: {
       const key = channelKey(event.inner.serverKey, event.inner.channelId);
       const speaking = new Set(state.speaking[key] ?? []);
@@ -425,8 +471,15 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
     case MobileEvent_Tags.SpeakingWhileMuted:
     case MobileEvent_Tags.MusicNotice:
     case MobileEvent_Tags.Notice:
-      // Shown, not kept: store.ts turns these into toasts.
+    case MobileEvent_Tags.InputLevel:
+    case MobileEvent_Tags.NoiseSuppressionFellBack:
+      // Shown, not kept: store.ts hands them on (toasts; Voice & audio's
+      // level, fallback and microphone problem to actions/audio.ts).
       return state;
+    case MobileEvent_Tags.VoiceRejoinFailed:
+      return { ...state, reconnect: { serverKey: event.inner.serverKey, channelId: event.inner.channelId, reason: 'refused', message: event.inner.message } };
+    case MobileEvent_Tags.Private:
+      return applyPrivateEvent(state, event.inner.event, nowMs);
     case MobileEvent_Tags.PluginChannelTypesUpdated:
       return withSnapshot(state, event.inner.serverKey, (snapshot) => ({ ...snapshot, pluginChannelTypes: event.inner.types }));
     case MobileEvent_Tags.PluginActivitiesUpdated:
@@ -452,6 +505,36 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
         snapshot: current.snapshot ? { ...current.snapshot, pluginUsers: event.inner.pluginUsers } : null,
         pluginUsers: Object.fromEntries(event.inner.pluginUsers.map((u) => [u.userId, u])),
       }));
+    case MobileEvent_Tags.RoleUpserted:
+      return withServer(state, event.inner.serverKey, (current) => {
+        if (!current.snapshot) return current;
+        const role = event.inner.role;
+        const roles = current.snapshot.roles ?? [];
+        const exists = roles.some((r) => r.id === role.id);
+        const updated = exists ? roles.map((r) => (r.id === role.id ? role : r)) : [...roles, role];
+        return { ...current, snapshot: { ...current.snapshot, roles: updated } };
+      });
+    case MobileEvent_Tags.RoleDeleted:
+      return withServer(state, event.inner.serverKey, (current) => {
+        if (!current.snapshot) return current;
+        const { roleId } = event.inner;
+        const roles = (current.snapshot.roles ?? []).filter((r) => r.id !== roleId);
+        const members = (current.snapshot.members ?? []).map((m) =>
+          m.roleIds.includes(roleId) ? { ...m, roleIds: m.roleIds.filter((id) => id !== roleId) } : m,
+        );
+        return { ...current, snapshot: { ...current.snapshot, roles, members } };
+      });
+    case MobileEvent_Tags.PresenceChanged:
+      return withServer(state, event.inner.serverKey, (current) => {
+        if (!current.snapshot) return current;
+        const presence = event.inner.presence;
+        const presences = current.snapshot.presences ?? [];
+        const exists = presences.some((p) => p.userId === presence.userId);
+        const updated = exists
+          ? presences.map((p) => (p.userId === presence.userId ? presence : p))
+          : [...presences, presence];
+        return { ...current, snapshot: { ...current.snapshot, presences: updated } };
+      });
   }
 }
 

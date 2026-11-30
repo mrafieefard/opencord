@@ -5,6 +5,7 @@ import * as PluginArea from '@opencord/plugin-area';
 import type { CoreApi } from './api';
 import type { BootDeps } from './boot';
 import { FakeCore, type Scenario } from './fake/FakeCore';
+import { fakeOwnDevicesFor } from './fake/privateWorld';
 import { loadIdentity } from './identity';
 import { NativeCore } from './native';
 import { cacheDir, dataDir } from './paths';
@@ -16,7 +17,8 @@ let current: CoreApi | null = null;
 export function getCore(): CoreApi {
   if (current === null) {
     const scenario: Scenario = process.env.EXPO_PUBLIC_FAKE_SCENARIO === 'empty' ? 'empty' : 'default';
-    current = fakeMode ? new FakeCore({ scenario, live: true }) : NativeCore;
+    const ownDevices = fakeOwnDevicesFor(process.env.EXPO_PUBLIC_FAKE_OWN_DEVICES);
+    current = fakeMode ? new FakeCore({ scenario, live: true, ownDevices }) : NativeCore;
   }
   return current;
 }
@@ -37,7 +39,15 @@ export function bootDeps(): BootDeps {
 
 export type { CoreApi } from './api';
 export { bootCore, type BootResult, type SelfInfo } from './boot';
-export { describeError, errorKind, failureSentence } from './errors';
+export {
+  describeError,
+  describePrivateError,
+  errorKind,
+  failureSentence,
+  refusalSentence,
+  type PrivateAction,
+  type PrivateErrorContext,
+} from './errors';
 export { startEventLoop, type EventLoop } from './eventLoop';
 export { cacheDir, dataDir, fileUri } from './paths';
 export { report, setErrorShower } from './report';

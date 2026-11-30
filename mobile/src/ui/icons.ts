@@ -5,6 +5,9 @@ import type { SymbolViewProps } from 'expo-symbols';
 type Pair = Exclude<SymbolViewProps['name'], string>;
 
 export const icons = {
+  signalGood: { ios: 'cellularbars', android: 'signal_cellular_alt' },
+  signalFair: { ios: 'wifi', android: 'signal_cellular_alt_2_bar' },
+  signalPoor: { ios: 'wifi.exclamationmark', android: 'signal_cellular_alt_1_bar' },
   servers: { ios: 'bubble.left.and.bubble.right', android: 'forum' },
   you: { ios: 'person.crop.circle', android: 'account_circle' },
   add: { ios: 'plus', android: 'add' },
@@ -16,7 +19,13 @@ export const icons = {
   back: { ios: 'chevron.left', android: 'arrow_back' },
   dismiss: { ios: 'chevron.down', android: 'keyboard_arrow_down' },
   more: { ios: 'ellipsis', android: 'more_horiz' },
+  // The server button (design §6.1): the tab slot on iOS, the header on Android.
+  serverMenu: { ios: 'ellipsis', android: 'more_vert' },
+  settings: { ios: 'gearshape', android: 'settings' },
   search: { ios: 'magnifyingglass', android: 'search' },
+  people: { ios: 'person.2', android: 'group' },
+  personAdd: { ios: 'person.badge.plus', android: 'person_add' },
+  chat: { ios: 'bubble.left', android: 'chat' },
   send: { ios: 'arrow.up', android: 'arrow_upward' },
   photo: { ios: 'photo', android: 'image' },
   file: { ios: 'doc', android: 'description' },
@@ -30,6 +39,15 @@ export const icons = {
   clock: { ios: 'clock', android: 'schedule' },
   warning: { ios: 'exclamationmark.triangle.fill', android: 'warning' },
   lock: { ios: 'lock.fill', android: 'lock' },
+  // A row's handle in a list that can be put in order by dragging.
+  dragHandle: { ios: 'line.3.horizontal', android: 'drag_indicator' },
+  // A private chat whose words were compared.
+  shield: { ios: 'checkmark.shield.fill', android: 'verified_user' },
+  key: { ios: 'key.fill', android: 'key' },
+  bell: { ios: 'bell.fill', android: 'notifications' },
+  bellSlash: { ios: 'bell.slash.fill', android: 'notifications_off' },
+  messages: { ios: 'bubble.left.and.bubble.right', android: 'chat' },
+  block: { ios: 'circle.slash', android: 'block' },
   mic: { ios: 'mic.fill', android: 'mic' },
   micOff: { ios: 'mic.slash.fill', android: 'mic_off' },
   deafen: { ios: 'headphones.slash', android: 'headset_off' },
@@ -56,6 +74,16 @@ export const icons = {
   jumpDown: { ios: 'chevron.down', android: 'keyboard_arrow_down' },
   arrowUp: { ios: 'arrow.up', android: 'arrow_upward' },
   arrowDown: { ios: 'arrow.down', android: 'arrow_downward' },
+  smiley: { ios: 'face.smiling', android: 'mood' },
+  categorySmileys: { ios: 'face.smiling', android: 'mood' },
+  categoryPeople: { ios: 'person', android: 'emoji_people' },
+  categoryNature: { ios: 'leaf', android: 'emoji_nature' },
+  categoryFood: { ios: 'fork.knife', android: 'emoji_food_beverage' },
+  categoryActivities: { ios: 'trophy', android: 'emoji_events' },
+  categoryTravel: { ios: 'car', android: 'emoji_transportation' },
+  categoryObjects: { ios: 'lightbulb', android: 'emoji_objects' },
+  categorySymbols: { ios: 'number', android: 'emoji_symbols' },
+  categoryFlags: { ios: 'flag', android: 'flag' },
 } satisfies Record<string, Pair>;
 
 export type IconName = keyof typeof icons;

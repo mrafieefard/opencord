@@ -1,17 +1,12 @@
 // Slash commands: running one, an option's suggestions, and the replies
 // only this device sees.
 import type { CommandChoiceRecord, CommandOptionValueRecord } from '@opencord/core-native';
-import { CommandRunStateRecord, MobileError } from '@opencord/core-native';
+import { CommandRunStateRecord } from '@opencord/core-native';
 
-import { describeError, getCore } from '@/core';
+import { getCore, refusalSentence } from '@/core';
 import { withNote } from '@/state/events';
 import { useAppStore } from '@/state/store';
 import type { EphemeralNote } from '@/state/types';
-
-/** The server's own words: commands' refusals are written for the member. */
-function refusal(error: unknown): string {
-  return MobileError.Server.instanceOf(error) ? error.inner.message : describeError(error);
-}
 
 function addNote(serverKey: string, note: EphemeralNote): void {
   useAppStore.setState((state) => {
@@ -36,7 +31,8 @@ export async function runCommand(
     addNote(serverKey, {
       channelId,
       nonce,
-      content: refusal(error),
+      // The server's own words: commands' refusals are written for the member.
+      content: refusalSentence(error),
       state: CommandRunStateRecord.Answered,
       error: true,
     });

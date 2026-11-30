@@ -5,14 +5,33 @@
 // accent) when their state is; Leave is glass in the recording colour. Activities is on while an activity runs
 // in the call: then it's a menu (open it, change it, close it), which grows
 // out of that button alone; off, it opens the picker.
+//
+// With PRIORITY_SPEAKER in the channel, a long press on Mute holds priority
+// speaker while the finger is down (usePrioritySpeaker): the hold is the
+// button's own SwiftUI gesture (holdGesture), and the label shows above the
+// bar while it lasts.
 import { Button, HStack, Host, Image, Menu, Spacer } from '@expo/ui/swift-ui';
-import { accessibilityLabel, background, buttonBorderShape, buttonStyle, controlSize, foregroundStyle, frame, padding, shapes, tint } from '@expo/ui/swift-ui/modifiers';
+import {
+  accessibilityLabel,
+  background,
+  buttonBorderShape,
+  buttonStyle,
+  controlSize,
+  foregroundStyle,
+  frame,
+  padding,
+  shapes,
+  tint,
+  type ModifierConfig,
+} from '@expo/ui/swift-ui/modifiers';
 import { StyleSheet, View } from 'react-native';
 
-import { onHue, space, useTheme, withAlpha, type IconName } from '@/ui';
+import { onHue, radius, space, Text, useTheme, withAlpha, type IconName } from '@/ui';
 import { icons } from '@/ui/icons';
 
 import type { ControlBarProps } from './ControlBar';
+import { holdGesture } from './holdGesture';
+import { usePrioritySpeaker } from './usePrioritySpeaker';
 
 export type { ControlBarProps } from './ControlBar';
 
@@ -39,6 +58,8 @@ export function ControlBar({
   onLeave,
 }: ControlBarProps) {
   const { colors, scheme } = useTheme();
+  const priority = usePrioritySpeaker();
+  const { hold, release } = priority;
   // Prominent glass for every control: plain glass vanishes over the call's
   // flat colour (and a sheet's glass), so an off control is the glass faintly
   // tinted with the text colour, and its glyph is set for either theme.
@@ -53,16 +74,28 @@ export function ControlBar({
   // Its glyph in a fixed square: a circle sizes to what it holds, so every
   // control is the same size whatever its symbol's shape.
   const glyph = (icon: IconName) => <Image systemName={icons[icon].ios} size={GLYPH} modifiers={[frame({ width: GLYPH_BOX, height: GLYPH_BOX })]} />;
-  const control = (icon: IconName, label: string, tone: Tone, testID: string, onPress?: () => void) => (
-    <Button onPress={onPress} modifiers={look(label, tone)} testID={testID}>
+  const control = (icon: IconName, label: string, tone: Tone, testID: string, onPress?: () => void, extra: ModifierConfig[] = []) => (
+    <Button onPress={onPress} modifiers={[...look(label, tone), ...extra]} testID={testID}>
       {glyph(icon)}
     </Button>
   );
   const showActivities = onOpenActivities !== undefined || activityActive;
   const withMenu = activityActive && activityMenu.length > 0 && onActivityAction !== undefined;
 
+  // Only with the permission: anyone else's Mute keeps SwiftUI's plain tap.
+  const muteHold = priority.allowed ? [holdGesture((held) => (held ? hold() : release()))] : [];
+
   return (
     <View style={styles.row} testID="control-bar">
+      {priority.held && (
+        <View style={styles.labelSlot} pointerEvents="none">
+          <View style={[styles.label, { backgroundColor: colors.accent }]}>
+            <Text variant="footnote" color="onAccent" numberOfLines={1}>
+              Priority speaker
+            </Text>
+          </View>
+        </View>
+      )}
       <Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.host}>
         {/* The frame: one capsule the buttons sit in. */}
         <HStack
@@ -74,7 +107,7 @@ export function ControlBar({
           ]}
         >
           <Spacer />
-          {control(muted ? 'micOff' : 'mic', muted ? 'Unmute' : 'Mute', muted ? 'on' : 'plain', 'control-mute', onToggleMute)}
+          {control(muted ? 'micOff' : 'mic', muted ? 'Unmute' : 'Mute', muted ? 'on' : 'plain', 'control-mute', () => priority.tap(onToggleMute), muteHold)}
           <Spacer />
           {control(deafened ? 'deafen' : 'listen', deafened ? 'Undeafen' : 'Deafen', deafened ? 'on' : 'plain', 'control-deafen', onToggleDeafen)}
           <Spacer />
@@ -107,4 +140,7 @@ export function ControlBar({
 const styles = StyleSheet.create({
   row: { marginHorizontal: space.md, marginBottom: space.sm },
   host: { minHeight: ROW_HEIGHT },
+  // Centred above the bar: SwiftUI places Mute, so its x isn't known here.
+  labelSlot: { position: 'absolute', bottom: '100%', left: 0, right: 0, alignItems: 'center', marginBottom: space.xs },
+  label: { paddingHorizontal: space.sm, paddingVertical: space.xs, borderRadius: radius.row },
 });
