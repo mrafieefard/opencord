@@ -19,6 +19,8 @@ import { activityActions, runActivityAction } from '@/features/plugins/activityA
 import { useOpenActivity } from '@/features/plugins/activityHolder';
 import { showActivity } from '@/features/plugins/showActivity';
 import { joinVoice, leaveVoice, setDeafened, setMuted } from '@/state/actions/voice';
+import { useAppStore } from '@/state/store';
+import { signalIconOf } from '@/state/voiceStats';
 import { activitySessions, useChannelInfo, useMusicSettings, useMyVoice, useServer, useVoiceMembers } from '@/state/selectors';
 import { Button, EmptyState, IconButton, PaneHeader, space, useTheme, type MenuAction } from '@/ui';
 
@@ -90,6 +92,8 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
     },
     [asCall],
   );
+  const signalIcon = signalIconOf(useAppStore((state) => state.voiceStats?.samples.at(-1)?.stats));
+  const openConnection = useCallback(() => openSheet(`/server/${serverKey}/connection`), [openSheet, serverKey]);
   const openMusic = useCallback(() => openSheet(`/server/${serverKey}/music/${channelId}`), [openSheet, serverKey, channelId]);
   const openSoundboard = useCallback(
     () => openSheet(`/server/${serverKey}/soundboard/${channelId}`),
@@ -164,7 +168,7 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
         }
         rightElement={
           // In the call, the sound output (iOS: speaker, iPhone, AirPods…) beside Music.
-          (here && hasAudioRouteButton) || showMusic || hasTextInVoice ? (
+          (here && hasAudioRouteButton) || showMusic || hasTextInVoice || (asCall && here) ? (
             <>
               {hasTextInVoice && (
                 <IconButton
@@ -175,6 +179,7 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
                   onPress={() => setChatOpen((prev) => !prev)}
                 />
               )}
+              {asCall && here && <IconButton icon={signalIcon} label="Connection" testID="connection-button" onPress={openConnection} />}
               {here && hasAudioRouteButton && <AudioRouteButton testID="control-output" tint={colors.text} style={styles.route} />}
               {showMusic && <IconButton icon="music" label="Music" onPress={openMusic} />}
             </>

@@ -116,6 +116,16 @@ function Routes() {
             }}
           />
           <Stack.Screen
+            name="server/[serverKey]/connection"
+            options={{
+              presentation: 'formSheet',
+              sheetAllowedDetents: 'fitToContents',
+              sheetGrabberVisible: true,
+              sheetCornerRadius: sheetLook.cornerRadius,
+              contentStyle: { backgroundColor: sheetLook.background(colors) },
+            }}
+          />
+          <Stack.Screen
             name="server/[serverKey]/music/[channelId]"
             options={{
               presentation: 'formSheet',

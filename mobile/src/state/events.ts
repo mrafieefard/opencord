@@ -16,6 +16,7 @@ import {
 } from '@opencord/core-native';
 
 import { applyPrivateEvent } from './private';
+import { addSample } from './voiceStats';
 import {
   channelKey,
   compareIds,
@@ -207,6 +208,9 @@ function voiceStateChanged(state: AppState, serverKey: string, voiceState: Voice
     return { ...current, voice: voiceState.channelId === undefined ? others : { ...others, [voiceState.userId]: voiceState } };
   });
   if (voiceState.thisDevice) {
+    // The numbers belong to the call: leaving it, or another channel, drops them.
+    const sameCall = voiceState.channelId !== undefined && next.voiceStats?.serverKey === serverKey && next.voiceStats.channelId === voiceState.channelId;
+    if (!sameCall) next = { ...next, voiceStats: null };
     next =
       voiceState.channelId === undefined
         ? { ...next, myVoice: null }
@@ -334,6 +338,8 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
       if (!mine || mine.serverKey !== event.inner.serverKey || mine.channelId !== event.inner.channelId) return state;
       return { ...state, myVoice: { ...mine, link: event.inner.state } };
     }
+    case MobileEvent_Tags.ConnectionStats:
+      return { ...state, voiceStats: addSample(state.voiceStats, state.myVoice, event.inner.serverKey, event.inner.channelId, event.inner.stats, nowMs) };
     case MobileEvent_Tags.Speaking: {
       const key = channelKey(event.inner.serverKey, event.inner.channelId);
       const speaking = new Set(state.speaking[key] ?? []);
@@ -453,11 +459,10 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
     case MobileEvent_Tags.Notice:
     case MobileEvent_Tags.InputLevel:
     case MobileEvent_Tags.NoiseSuppressionFellBack:
-    case MobileEvent_Tags.ConnectionStats:
     case MobileEvent_Tags.VoiceRejoinFailed:
       // Shown, not kept: store.ts hands them on (toasts; Voice & audio's
       // level, fallback and microphone problem to actions/audio.ts; the
-      // call's numbers to voiceStats.ts and a refused rejoin to rejoin.ts).
+      // a refused rejoin to rejoin.ts; the call's numbers are kept above).
       return state;
     case MobileEvent_Tags.Private:
       return applyPrivateEvent(state, event.inner.event, nowMs);

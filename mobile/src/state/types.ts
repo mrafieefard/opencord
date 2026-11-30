@@ -20,6 +20,7 @@ import type {
 
 import type { SelfInfo } from '@/core/boot';
 import type { PrivateState } from './private';
+import type { StatsHistory } from './voiceStats';
 
 export interface ChannelActivity {
   /** The newest message known. */
@@ -202,6 +203,8 @@ export interface AppState {
   openChannel: OpenChannel | null;
   appActive: boolean;
   myVoice: MyVoice | null;
+  /** The numbers of the call this device is in (voiceStats.ts); none outside one. */
+  voiceStats: StatsHistory | null;
   /** Keyed `serverKey/channelId`: who speaks now. */
   speaking: Record<string, string[]>;
   /** Keyed `serverKey/channelId`. */

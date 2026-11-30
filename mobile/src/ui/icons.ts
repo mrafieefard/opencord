@@ -5,6 +5,9 @@ import type { SymbolViewProps } from 'expo-symbols';
 type Pair = Exclude<SymbolViewProps['name'], string>;
 
 export const icons = {
+  signalGood: { ios: 'cellularbars', android: 'signal_cellular_alt' },
+  signalFair: { ios: 'wifi', android: 'signal_cellular_alt_2_bar' },
+  signalPoor: { ios: 'wifi.exclamationmark', android: 'signal_cellular_alt_1_bar' },
   servers: { ios: 'bubble.left.and.bubble.right', android: 'forum' },
   you: { ios: 'person.crop.circle', android: 'account_circle' },
   add: { ios: 'plus', android: 'add' },

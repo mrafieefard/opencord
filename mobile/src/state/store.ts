@@ -45,6 +45,7 @@ export function initialState(): AppState {
     openChannel: null,
     appActive: true,
     myVoice: null,
+    voiceStats: null,
     speaking: {},
     music: {},
     uploads: {},
