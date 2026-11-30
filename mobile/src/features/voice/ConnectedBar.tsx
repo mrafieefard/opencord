@@ -14,6 +14,7 @@ import { leaveVoice, setMuted } from '@/state/actions/voice';
 import { useMyVoice, useNowPlaying, useServer } from '@/state/selectors';
 import { Icon, IconButton, space, Text, useTheme } from '@/ui';
 
+import { ReconnectBar } from './ReconnectBar';
 import {
   BAR_HEIGHT,
   BAR_PAD_LEFT,
@@ -41,8 +42,8 @@ export interface ConnectedBarProps {
 export function ConnectedBar({ serverKey, channelId }: ConnectedBarProps) {
   const myVoice = useMyVoice();
 
-  // Hidden when not connected, or when already viewing that channel
-  if (!myVoice) return null;
+  // Not connected: the offer to get back into a call that was dropped, if there is one.
+  if (!myVoice) return <ReconnectBar />;
   if (channelId && myVoice.serverKey === serverKey && myVoice.channelId === channelId) {
     return null;
   }

@@ -207,6 +207,12 @@ function voiceStateChanged(state: AppState, serverKey: string, voiceState: Voice
     const { [voiceState.userId]: _old, ...others } = current.voice;
     return { ...current, voice: voiceState.channelId === undefined ? others : { ...others, [voiceState.userId]: voiceState } };
   });
+  // Another of the user's devices took the call: offer it back (the desktop's
+  // `ownVoiceChanged`), for the channel this device was in.
+  const selfId = next.servers[serverKey]?.snapshot?.selfUser.id;
+  if (!voiceState.thisDevice && voiceState.channelId !== undefined && voiceState.userId === selfId && next.myVoice?.serverKey === serverKey) {
+    next = { ...next, reconnect: { serverKey, channelId: next.myVoice.channelId, reason: 'elsewhere' } };
+  }
   if (voiceState.thisDevice) {
     // The numbers belong to the call: leaving it, or another channel, drops them.
     const sameCall = voiceState.channelId !== undefined && next.voiceStats?.serverKey === serverKey && next.voiceStats.channelId === voiceState.channelId;
@@ -459,11 +465,11 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
     case MobileEvent_Tags.Notice:
     case MobileEvent_Tags.InputLevel:
     case MobileEvent_Tags.NoiseSuppressionFellBack:
-    case MobileEvent_Tags.VoiceRejoinFailed:
       // Shown, not kept: store.ts hands them on (toasts; Voice & audio's
-      // level, fallback and microphone problem to actions/audio.ts; the
-      // a refused rejoin to rejoin.ts; the call's numbers are kept above).
+      // level, fallback and microphone problem to actions/audio.ts).
       return state;
+    case MobileEvent_Tags.VoiceRejoinFailed:
+      return { ...state, reconnect: { serverKey: event.inner.serverKey, channelId: event.inner.channelId, reason: 'refused', message: event.inner.message } };
     case MobileEvent_Tags.Private:
       return applyPrivateEvent(state, event.inner.event, nowMs);
     case MobileEvent_Tags.PluginChannelTypesUpdated:

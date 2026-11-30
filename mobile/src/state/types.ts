@@ -97,6 +97,18 @@ export interface ChannelMessages {
   pending: PendingSend[];
 }
 
+/** Why this device is out of a call it didn't leave (the desktop's `VoiceDropReason`). */
+export type VoiceDropReason = 'closed' | 'elsewhere' | 'refused';
+
+/** A call to offer going back into, until dismissed or in a call again. */
+export interface VoiceDrop {
+  serverKey: string;
+  channelId: string;
+  reason: VoiceDropReason;
+  /** The server's reason, for `refused`. */
+  message?: string;
+}
+
 export interface MyVoice {
   serverKey: string;
   channelId: string;
@@ -205,6 +217,8 @@ export interface AppState {
   myVoice: MyVoice | null;
   /** The numbers of the call this device is in (voiceStats.ts); none outside one. */
   voiceStats: StatsHistory | null;
+  /** The call the reconnect bar offers (actions/rejoin.ts). */
+  reconnect: VoiceDrop | null;
   /** Keyed `serverKey/channelId`: who speaks now. */
   speaking: Record<string, string[]>;
   /** Keyed `serverKey/channelId`. */

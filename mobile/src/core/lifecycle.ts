@@ -10,6 +10,7 @@ import { loadPrefs } from '@/state/actions/prefs';
 import { catchUpAvatar, catchUpPresence } from '@/state/actions/presence';
 import { catchUpName } from '@/state/actions/profile';
 import { loadPrivate } from '@/state/actions/private';
+import { offerClosedCall, watchLastCall } from '@/state/actions/rejoin';
 import { loadServers, retryDisconnected } from '@/state/actions/servers';
 import { setAppActive, toast } from '@/state/actions/ui';
 import { watchVoiceService } from '@/state/actions/voice';
@@ -23,6 +24,7 @@ let loop: EventLoop | null = null;
 let appStateSubscription: { remove(): void } | null = null;
 let unwatchVoice: (() => void) | null = null;
 let unwatchVoiceNotes: (() => void) | null = null;
+let unwatchLastCall: (() => void) | null = null;
 let unwatchCallWarmth: (() => void) | null = null;
 let unwatchOpenActivity: (() => void) | null = null;
 
@@ -45,6 +47,10 @@ export function startApp(options: { privateOpened: boolean }): void {
   loop = startEventLoop(getCore(), onEvents);
   unwatchVoice?.();
   unwatchVoice = watchVoiceService();
+  // The call the app closed in is offered before this start's own calls are remembered.
+  offerClosedCall();
+  unwatchLastCall?.();
+  unwatchLastCall = watchLastCall();
   unwatchCallWarmth?.();
   unwatchCallWarmth = watchCallWarmth();
   unwatchOpenActivity?.();

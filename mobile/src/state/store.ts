@@ -46,6 +46,7 @@ export function initialState(): AppState {
     appActive: true,
     myVoice: null,
     voiceStats: null,
+    reconnect: null,
     speaking: {},
     music: {},
     uploads: {},
