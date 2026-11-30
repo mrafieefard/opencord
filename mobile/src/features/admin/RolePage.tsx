@@ -315,7 +315,7 @@ function onOff(value: boolean): string {
   return value ? 'On' : 'Off';
 }
 
-function FieldError({ text }: { text: string }) {
+export function FieldError({ text }: { text: string }) {
   return (
     <View style={styles.error}>
       <Icon name="warning" size={14} color="recording" />
