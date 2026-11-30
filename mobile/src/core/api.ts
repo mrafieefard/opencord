@@ -3,6 +3,24 @@
 // FakeCore answers the same way for tests and screenshots.
 import type {
   ActivitySessionRecord,
+  BanRecord,
+  ChannelChangesRecord,
+  ChannelKind,
+  ChannelPositionRecord,
+  ChannelRecord,
+  CommandListRecord,
+  CommandSettingsChangesRecord,
+  OverwriteRecord,
+  OverwriteTarget,
+  PermissionSet,
+  RoleChangesRecord,
+  RoleRecord,
+  ServerChangesRecord,
+  SoundDraftRecord,
+  SoundSelectionRecord,
+  SoundboardSoundChangesRecord,
+  SoundboardSoundRecord,
+  VoiceSettingsChangesRecord,
   AddServerResult,
   AttachmentVariant,
   CommandChoiceRecord,
@@ -161,6 +179,48 @@ export interface CoreApi {
   soundboardPlay(serverKey: string, channelId: string, soundRef: string, external: ExternalSoundRecord | undefined): Promise<void>;
   soundboardPreview(serverKey: string, soundRef: string): Promise<void>;
   soundboardSetListening(volume: number, muted: boolean): void;
+
+  // Running a server (phone P4). A field left out of a changes record stays
+  // as it is. The change itself arrives as an event; the server's refusal is
+  // the error. Permission bits are decimal strings (`PermissionSet`), and a
+  // role's set is saved through `permissionSetWith`, never rebuilt.
+  updateServer(serverKey: string, changes: ServerChangesRecord): Promise<void>;
+  setServerIcon(serverKey: string, source: string | undefined): Promise<void>;
+  createChannel(serverKey: string, kind: ChannelKind, name: string, topic: string | undefined, parentId: string | undefined): Promise<ChannelRecord>;
+  updateChannel(serverKey: string, channelId: string, changes: ChannelChangesRecord): Promise<void>;
+  deleteChannel(serverKey: string, channelId: string): Promise<void>;
+  reorderChannels(serverKey: string, positions: ChannelPositionRecord[]): Promise<void>;
+  setChannelOverwrite(serverKey: string, channelId: string, overwrite: OverwriteRecord): Promise<void>;
+  deleteChannelOverwrite(serverKey: string, channelId: string, targetKind: OverwriteTarget, targetId: string): Promise<void>;
+  createRole(
+    serverKey: string,
+    name: string,
+    color: number,
+    permissions: PermissionSet,
+    hoist: boolean,
+    mentionable: boolean,
+    maxUploadBytes: number | undefined,
+  ): Promise<RoleRecord>;
+  updateRole(serverKey: string, roleId: string, changes: RoleChangesRecord): Promise<void>;
+  deleteRole(serverKey: string, roleId: string): Promise<void>;
+  reorderRoles(serverKey: string, roleIds: string[]): Promise<void>;
+  addMemberRole(serverKey: string, userId: string, roleId: string): Promise<void>;
+  removeMemberRole(serverKey: string, userId: string, roleId: string): Promise<void>;
+  kickMember(serverKey: string, userId: string, reason: string | undefined): Promise<void>;
+  banMember(serverKey: string, userId: string, reason: string | undefined): Promise<void>;
+  unbanMember(serverKey: string, userId: string): Promise<void>;
+  fetchBans(serverKey: string): Promise<BanRecord[]>;
+  updateVoiceSettings(serverKey: string, changes: VoiceSettingsChangesRecord): Promise<void>;
+  updateUploadSettings(serverKey: string, blockedExtensions: string[] | undefined): Promise<void>;
+  updatePrivateSettings(serverKey: string, enabled: boolean | undefined, friendsOnly: boolean | undefined): Promise<void>;
+  commandSettings(serverKey: string): Promise<CommandListRecord>;
+  updateCommandSettings(serverKey: string, changes: CommandSettingsChangesRecord): Promise<CommandListRecord>;
+  updateSoundboardSound(serverKey: string, soundId: string, changes: SoundboardSoundChangesRecord): Promise<SoundboardSoundRecord>;
+  deleteSoundboardSound(serverKey: string, soundId: string): Promise<void>;
+  soundboardOpenDraft(path: string): Promise<SoundDraftRecord>;
+  soundboardPreviewDraft(selection: SoundSelectionRecord): Promise<void>;
+  soundboardUpload(serverKey: string, selection: SoundSelectionRecord, name: string, emoji: string | undefined): Promise<SoundboardSoundRecord>;
+  soundboardCloseDraft(draftId: number): void;
 
   voiceRecordStart(maxSeconds: number): void;
   voiceRecordStop(): VoiceDraftRecord;

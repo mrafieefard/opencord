@@ -212,6 +212,20 @@ export function emptyServerAccess(): ServerAccess {
 export function nightOwlsRoles(): RoleRecord[] {
   return [
     {
+      // The role every member has; id is the snapshot's everyoneRoleId.
+      id: '2000',
+      name: '@everyone',
+      color: 0,
+      position: 0,
+      hoist: false,
+      mentionable: false,
+      maxUploadBytes: 50_000_000,
+      pluginId: undefined,
+      // VIEW_CHANNEL, SEND_MESSAGES, READ_HISTORY, ATTACH_FILES, CONNECT.
+      permissions: { bits: '66567' },
+      access: { ...emptyServerAccess() },
+    },
+    {
       id: '2001',
       name: 'Moderators',
       color: 0x5865f2,

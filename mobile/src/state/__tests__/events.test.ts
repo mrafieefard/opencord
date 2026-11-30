@@ -157,6 +157,25 @@ describe('applying events', () => {
     expect(state.servers[NIGHT_OWLS]?.activity[CHANNELS.offTopic]?.last).toBeUndefined();
   });
 
+  // Fails if any of the server's settings events is dropped, or one overwrites another's part of the snapshot.
+  it('server settings events patch their own part of the snapshot', () => {
+    const base = snapshot(NIGHT_OWLS);
+    let state = ready();
+    state = apply(
+      state,
+      new MobileEvent.ServerInfoChanged({ serverKey: NIGHT_OWLS, name: 'Owls', description: 'Late', iconHash: 'h1', openJoin: true, everyoneRoleId: '2000' }),
+      new MobileEvent.VoiceSettingsChanged({ serverKey: NIGHT_OWLS, settings: { ...base.voiceSettings, maxVoiceBitrate: 32_000 } }),
+      new MobileEvent.UploadSettingsChanged({ serverKey: NIGHT_OWLS, settings: { ...base.uploadSettings, blockedExtensions: ['exe'] } }),
+      new MobileEvent.PrivateSettingsChanged({ serverKey: NIGHT_OWLS, settings: { enabled: false, friendsOnly: true, allowedByConfig: true } }),
+    );
+    const snap = state.servers[NIGHT_OWLS]?.snapshot;
+    expect(snap).toMatchObject({ name: 'Owls', description: 'Late', iconHash: 'h1', openJoin: true });
+    expect(snap?.voiceSettings.maxVoiceBitrate).toBe(32_000);
+    expect(snap?.uploadSettings.blockedExtensions).toEqual(['exe']);
+    expect(snap?.privateSettings).toEqual({ enabled: false, friendsOnly: true, allowedByConfig: true });
+    expect(state.servers[NIGHT_OWLS]?.entry.name).toBe('Owls');
+  });
+
   it('a connection state is kept for its server', () => {
     const state = apply(ready(), new MobileEvent.Connection({ serverKey: NIGHT_OWLS, state: new ConnectionRecord.Reconnecting({ attempt: 1, retryInMs: 1000 }) }));
     expect(state.servers[NIGHT_OWLS]?.connection.tag).toBe('Reconnecting');

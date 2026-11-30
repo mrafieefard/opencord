@@ -4,6 +4,24 @@
 // core sends after each call (plan rule 11).
 import {
   ActivityEndReason,
+  type BanRecord,
+  type ChannelChangesRecord,
+  type ChannelKind,
+  type ChannelPositionRecord,
+  type ChannelRecord,
+  type CommandListRecord,
+  type CommandSettingsChangesRecord,
+  type OverwriteRecord,
+  type OverwriteTarget,
+  type PermissionSet,
+  type RoleChangesRecord,
+  type RoleRecord,
+  type ServerChangesRecord,
+  type SoundDraftRecord,
+  type SoundSelectionRecord,
+  type SoundboardSoundChangesRecord,
+  type SoundboardSoundRecord,
+  type VoiceSettingsChangesRecord,
   AddServerResult,
   AttachmentKind,
   AttachmentVariant,
@@ -71,6 +89,7 @@ import {
   MIRA_PEER,
   wordsForSeed,
 } from './privateWorld';
+import { FakeAdmin } from './adminFake';
 import {
   CHANNELS,
   NIGHT_OWLS,
@@ -230,6 +249,12 @@ export class FakeCore implements CoreApi {
   private privatePrivacySettingsData: PrivacySettingsRecord = createFakePrivacySettings();
   private privateSharedServersData: SharedServerRecord[] = createFakeSharedServers();
   private readonly live: boolean;
+  /** The server-running calls (phone P4); its open trim drafts are `admin.openDrafts`. */
+  readonly admin = new FakeAdmin(
+    (...events) => this.emit(...events),
+    () => this.id(),
+    () => this.now(),
+  );
 
   constructor(options: FakeOptions = {}) {
     this.live = options.live ?? false;
@@ -1094,7 +1119,7 @@ export class FakeCore implements CoreApi {
     }
     this.emit(
       new MobileEvent.Connection({ serverKey, state: new ConnectionRecord.Connected() }),
-      new MobileEvent.Ready({ snapshot: { ...snapshot(serverKey), selfUser: { ...user(SELF_ID), displayName: this.name } } }),
+      new MobileEvent.Ready({ snapshot: { ...snapshot(serverKey), ...this.admin.overlay(serverKey), selfUser: { ...user(SELF_ID), displayName: this.name } } }),
     );
     if (this.live && serverKey === NIGHT_OWLS && this.scenario === 'default') {
       this.emit(
@@ -1616,6 +1641,161 @@ export class FakeCore implements CoreApi {
   private id(): number {
     this.nextId += 1;
     return this.nextId;
+  }
+
+  // Running a server (phone P4) -------------------------------------------
+
+  async updateServer(serverKey: string, changes: ServerChangesRecord): Promise<void> {
+    this.enter('updateServer', [serverKey, changes]);
+    this.admin.updateServer(serverKey, changes);
+  }
+
+  async setServerIcon(serverKey: string, source: string | undefined): Promise<void> {
+    this.enter('setServerIcon', [serverKey, source]);
+    this.admin.setServerIcon(serverKey, source);
+  }
+
+  async createChannel(serverKey: string, kind: ChannelKind, name: string, topic: string | undefined, parentId: string | undefined): Promise<ChannelRecord> {
+    this.enter('createChannel', [serverKey, kind, name, topic, parentId]);
+    return this.admin.createChannel(serverKey, kind, name, topic, parentId);
+  }
+
+  async updateChannel(serverKey: string, channelId: string, changes: ChannelChangesRecord): Promise<void> {
+    this.enter('updateChannel', [serverKey, channelId, changes]);
+    this.admin.updateChannel(serverKey, channelId, changes);
+  }
+
+  async deleteChannel(serverKey: string, channelId: string): Promise<void> {
+    this.enter('deleteChannel', [serverKey, channelId]);
+    this.admin.deleteChannel(serverKey, channelId);
+  }
+
+  async reorderChannels(serverKey: string, positions: ChannelPositionRecord[]): Promise<void> {
+    this.enter('reorderChannels', [serverKey, positions]);
+    this.admin.reorderChannels(serverKey, positions);
+  }
+
+  async setChannelOverwrite(serverKey: string, channelId: string, overwrite: OverwriteRecord): Promise<void> {
+    this.enter('setChannelOverwrite', [serverKey, channelId, overwrite]);
+    this.admin.setChannelOverwrite(serverKey, channelId, overwrite);
+  }
+
+  async deleteChannelOverwrite(serverKey: string, channelId: string, targetKind: OverwriteTarget, targetId: string): Promise<void> {
+    this.enter('deleteChannelOverwrite', [serverKey, channelId, targetKind, targetId]);
+    this.admin.deleteChannelOverwrite(serverKey, channelId, targetKind, targetId);
+  }
+
+  async createRole(
+    serverKey: string,
+    name: string,
+    color: number,
+    permissions: PermissionSet,
+    hoist: boolean,
+    mentionable: boolean,
+    maxUploadBytes: number | undefined,
+  ): Promise<RoleRecord> {
+    this.enter('createRole', [serverKey, name, color, permissions, hoist, mentionable, maxUploadBytes]);
+    return this.admin.createRole(serverKey, name, color, permissions, hoist, mentionable, maxUploadBytes);
+  }
+
+  async updateRole(serverKey: string, roleId: string, changes: RoleChangesRecord): Promise<void> {
+    this.enter('updateRole', [serverKey, roleId, changes]);
+    this.admin.updateRole(serverKey, roleId, changes);
+  }
+
+  async deleteRole(serverKey: string, roleId: string): Promise<void> {
+    this.enter('deleteRole', [serverKey, roleId]);
+    this.admin.deleteRole(serverKey, roleId);
+  }
+
+  async reorderRoles(serverKey: string, roleIds: string[]): Promise<void> {
+    this.enter('reorderRoles', [serverKey, roleIds]);
+    this.admin.reorderRoles(serverKey, roleIds);
+  }
+
+  async addMemberRole(serverKey: string, userId: string, roleId: string): Promise<void> {
+    this.enter('addMemberRole', [serverKey, userId, roleId]);
+    this.admin.addMemberRole(serverKey, userId, roleId);
+  }
+
+  async removeMemberRole(serverKey: string, userId: string, roleId: string): Promise<void> {
+    this.enter('removeMemberRole', [serverKey, userId, roleId]);
+    this.admin.removeMemberRole(serverKey, userId, roleId);
+  }
+
+  async kickMember(serverKey: string, userId: string, reason: string | undefined): Promise<void> {
+    this.enter('kickMember', [serverKey, userId, reason]);
+    this.admin.kickMember(serverKey, userId, reason);
+  }
+
+  async banMember(serverKey: string, userId: string, reason: string | undefined): Promise<void> {
+    this.enter('banMember', [serverKey, userId, reason]);
+    this.admin.banMember(serverKey, userId, reason);
+  }
+
+  async unbanMember(serverKey: string, userId: string): Promise<void> {
+    this.enter('unbanMember', [serverKey, userId]);
+    this.admin.unbanMember(serverKey, userId);
+  }
+
+  async fetchBans(serverKey: string): Promise<BanRecord[]> {
+    this.enter('fetchBans', [serverKey]);
+    return this.admin.fetchBans(serverKey);
+  }
+
+  async updateVoiceSettings(serverKey: string, changes: VoiceSettingsChangesRecord): Promise<void> {
+    this.enter('updateVoiceSettings', [serverKey, changes]);
+    this.admin.updateVoiceSettings(serverKey, changes);
+  }
+
+  async updateUploadSettings(serverKey: string, blockedExtensions: string[] | undefined): Promise<void> {
+    this.enter('updateUploadSettings', [serverKey, blockedExtensions]);
+    this.admin.updateUploadSettings(serverKey, blockedExtensions);
+  }
+
+  async updatePrivateSettings(serverKey: string, enabled: boolean | undefined, friendsOnly: boolean | undefined): Promise<void> {
+    this.enter('updatePrivateSettings', [serverKey, enabled, friendsOnly]);
+    this.admin.updatePrivateSettings(serverKey, enabled, friendsOnly);
+  }
+
+  async commandSettings(serverKey: string): Promise<CommandListRecord> {
+    this.enter('commandSettings', [serverKey]);
+    return this.admin.commandSettings(serverKey);
+  }
+
+  async updateCommandSettings(serverKey: string, changes: CommandSettingsChangesRecord): Promise<CommandListRecord> {
+    this.enter('updateCommandSettings', [serverKey, changes]);
+    return this.admin.updateCommandSettings(serverKey, changes);
+  }
+
+  async updateSoundboardSound(serverKey: string, soundId: string, changes: SoundboardSoundChangesRecord): Promise<SoundboardSoundRecord> {
+    this.enter('updateSoundboardSound', [serverKey, soundId, changes]);
+    return this.admin.updateSoundboardSound(serverKey, soundId, changes);
+  }
+
+  async deleteSoundboardSound(serverKey: string, soundId: string): Promise<void> {
+    this.enter('deleteSoundboardSound', [serverKey, soundId]);
+    this.admin.deleteSoundboardSound(serverKey, soundId);
+  }
+
+  async soundboardOpenDraft(path: string): Promise<SoundDraftRecord> {
+    this.enter('soundboardOpenDraft', [path]);
+    return this.admin.soundboardOpenDraft(path);
+  }
+
+  async soundboardPreviewDraft(selection: SoundSelectionRecord): Promise<void> {
+    this.enter('soundboardPreviewDraft', [selection]);
+    this.admin.soundboardPreviewDraft(selection);
+  }
+
+  async soundboardUpload(serverKey: string, selection: SoundSelectionRecord, name: string, emoji: string | undefined): Promise<SoundboardSoundRecord> {
+    this.enter('soundboardUpload', [serverKey, selection, name, emoji]);
+    return this.admin.soundboardUpload(serverKey, selection, name, emoji);
+  }
+
+  soundboardCloseDraft(draftId: number): void {
+    this.enter('soundboardCloseDraft', [draftId]);
+    this.admin.soundboardCloseDraft(draftId);
   }
 
   // Soundboard ------------------------------------------------------------

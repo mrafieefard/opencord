@@ -107,7 +107,9 @@ describe('FakeCore answers as the core does', () => {
   it('the fake world has roles and an owner on its first server only', () => {
     const first = snapshot(NIGHT_OWLS);
     expect(first.ownerId).toBe(SELF_ID);
-    expect(first.roles).toHaveLength(2);
+    // @everyone, as the server sends it, then Moderators and Owner.
+    expect(first.roles.map((r) => r.name)).toEqual(['@everyone', 'Moderators', 'Owner']);
+    expect(first.roles.find((r) => r.id === first.everyoneRoleId)?.name).toBe('@everyone');
 
     const mods = first.roles.find((r) => r.name === 'Moderators');
     expect(mods).toBeDefined();
