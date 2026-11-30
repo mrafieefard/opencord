@@ -127,7 +127,11 @@ function ChannelRowView({ serverKey, row, indented }: { serverKey: string; row: 
       onPress={() => router.push(channelRoute(serverKey, channel.id))}
       style={[styles.row, indented && styles.indented]}
     >
-      {!category && <Icon name={icon} size={18} color="textSecondary" />}
+      {!category && (
+        <View style={styles.icon}>
+          <Icon name={icon} size={18} color="textSecondary" />
+        </View>
+      )}
       <Text variant={category ? 'caption' : 'body'} color={category ? 'textMuted' : 'text'} numberOfLines={1} style={styles.name}>
         {channel.name}
       </Text>
@@ -136,7 +140,9 @@ function ChannelRowView({ serverKey, row, indented }: { serverKey: string; row: 
 }
 
 const styles = StyleSheet.create({
-  row: { paddingHorizontal: space.lg, gap: space.md },
+  row: { paddingHorizontal: space.lg },
+  // A fixed box so the names line up whichever icon a row has, with room before the name.
+  icon: { width: 22, marginRight: space.md, alignItems: 'center' },
   indented: { paddingLeft: space.lg + space.xl },
   name: { flex: 1 },
   empty: { paddingHorizontal: space.lg, paddingVertical: space.lg },

@@ -40,6 +40,9 @@ registerServerPage('hosting', { label: 'Hosting', route: null, value: 'Open on a
 // Phone P4, Task 9 (features/admin/RolesPage.tsx).
 registerServerPage('roles', { label: 'Roles', route: (key) => `/server/${key}/settings/roles` });
 registerServerPage('overview', { label: 'Overview', route: (key) => `/server/${key}/settings/overview` });
+registerServerPage('voice', { label: 'Voice & video', route: (key) => `/server/${key}/settings/voice` });
+registerServerPage('uploads', { label: 'Upload settings', route: (key) => `/server/${key}/settings/uploads` });
+registerServerPage('privateMessages', { label: 'Private messages', route: (key) => `/server/${key}/settings/private-messages` });
 registerServerPage('channels', { label: 'Channels', route: (key) => `/server/${key}/settings/channels` });
 
 /** Whether this snapshot's user may invite people to the server (§8.6). */
