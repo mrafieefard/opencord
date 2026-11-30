@@ -12,19 +12,24 @@ import { useTheme } from '../theme/useTheme';
 
 export interface SettingsSectionProps {
   title?: string;
+  /** Drawn before the title (a plugin's icon). */
+  titleLeading?: ReactNode;
   footer?: string;
   children: ReactNode;
 }
 
-export function SettingsSection({ title, footer, children }: SettingsSectionProps) {
+export function SettingsSection({ title, titleLeading, footer, children }: SettingsSectionProps) {
   const { colors } = useTheme();
   if (Platform.OS !== 'ios') {
     return (
       <View style={styles.androidSection}>
         {title !== undefined && (
-          <Text variant="subhead" color="textSecondary" accessibilityRole="header" style={styles.androidTitle}>
-            {title}
-          </Text>
+          <View style={[styles.titleLine, styles.androidTitle]}>
+            {titleLeading}
+            <Text variant="subhead" color="textSecondary" accessibilityRole="header">
+              {title}
+            </Text>
+          </View>
         )}
         {children}
         {footer !== undefined && (
@@ -40,9 +45,12 @@ export function SettingsSection({ title, footer, children }: SettingsSectionProp
   return (
     <View style={styles.iosSection}>
       {title !== undefined && (
-        <Text variant="footnote" color="textSecondary" accessibilityRole="header" style={styles.iosTitle}>
-          {title}
-        </Text>
+        <View style={[styles.titleLine, styles.iosTitle]}>
+          {titleLeading}
+          <Text variant="footnote" color="textSecondary" accessibilityRole="header" style={styles.upper}>
+            {title}
+          </Text>
+        </View>
       )}
       <View style={[styles.card, { backgroundColor: colors.surface }]}>
         {rows.map((row, index) => (
@@ -63,7 +71,9 @@ export function SettingsSection({ title, footer, children }: SettingsSectionProp
 
 const styles = StyleSheet.create({
   iosSection: { marginTop: space.xxl, marginHorizontal: space.lg },
-  iosTitle: { textTransform: 'uppercase', paddingHorizontal: space.lg, paddingBottom: space.sm },
+  titleLine: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  upper: { textTransform: 'uppercase' },
+  iosTitle: { paddingHorizontal: space.lg, paddingBottom: space.sm },
   iosFooter: { paddingHorizontal: space.lg, paddingTop: space.sm },
   card: { borderRadius: radius.icon, overflow: 'hidden' },
   androidSection: { paddingTop: space.lg },
