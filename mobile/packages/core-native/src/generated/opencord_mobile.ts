@@ -93,6 +93,32 @@ export async function activityStart(serverKey: string, channelId: string, plugin
     }
     }
 
+export async function addMemberRole(serverKey: string, userId: string, roleId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_add_member_role(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(userId, nativeModule().rustbuffer_alloc),FfiConverterString.lower(roleId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
 /**
  * The path of an attachment's file in the cache, fetched from the server
  * unless it is there: a thumbnail whole, an original streamed to disk.
@@ -259,6 +285,32 @@ export async function avatarUpload(serverKey: string, asyncOpts_?: { signal: Abo
     }
     }
 
+export async function banMember(serverKey: string, userId: string, reason: string | undefined, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_ban_member(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(userId, nativeModule().rustbuffer_alloc),FfiConverterOptionalString.lower(reason, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
 export async function cacheClear(asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
     const __stack = uniffiIsDebug ? new Error().stack : undefined;
     try {
@@ -405,6 +457,49 @@ export async function commandExecute(serverKey: string, channelId: string, name:
     }
 
 /**
+ * Every command, on or off; needs Manage server.
+ */
+export async function commandSettings(serverKey: string, asyncOpts_?: { signal: AbortSignal }): Promise<CommandListRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_command_settings(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeCommandListRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
  * Opens the core's local data in `data_dir` and keeps attachments in
  * `cache_dir`. Safe to call again (after a JavaScript reload); later calls
  * do nothing.
@@ -436,6 +531,93 @@ export function coreVersion(): string {
     }
 
 /**
+ * A text or voice channel, or a category. `parent_id` is a category's id.
+ */
+export async function createChannel(serverKey: string, kind: ChannelKind, name: string, topic: string | undefined, parentId: string | undefined, asyncOpts_?: { signal: AbortSignal }): Promise<ChannelRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_create_channel(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterTypeChannelKind.lower(kind, nativeModule().rustbuffer_alloc),FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),FfiConverterOptionalString.lower(topic, nativeModule().rustbuffer_alloc),FfiConverterOptionalString.lower(parentId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeChannelRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * `max_upload_bytes` is a whole number of bytes, or none for no limit of
+ * its own.
+ */
+export async function createRole(serverKey: string, name: string, color: number, permissions: PermissionSet, hoist: boolean, mentionable: boolean, maxUploadBytes: number | undefined, asyncOpts_?: { signal: AbortSignal }): Promise<RoleRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_create_role(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),FfiConverterUInt32.lower(color, nativeModule().rustbuffer_alloc),FfiConverterTypePermissionSet.lower(permissions, nativeModule().rustbuffer_alloc),FfiConverterBool.lower(hoist, nativeModule().rustbuffer_alloc),FfiConverterBool.lower(mentionable, nativeModule().rustbuffer_alloc),FfiConverterOptionalFloat64.lower(maxUploadBytes, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeRoleRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
  * Plays a voice event's sound on this device only, at `volume` (0–1).
  */
 export function cuePlay(cue: VoiceCueKind, volume: number): void /*throws*/ {uniffiCaller.rustCallWithError(
@@ -447,6 +629,110 @@ export function cuePlay(cue: VoiceCueKind, volume: number): void /*throws*/ {uni
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     );
+    }
+
+export async function deleteChannel(serverKey: string, channelId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_delete_channel(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(channelId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function deleteChannelOverwrite(serverKey: string, channelId: string, targetKind: OverwriteTarget, targetId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_delete_channel_overwrite(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(channelId, nativeModule().rustbuffer_alloc),FfiConverterTypeOverwriteTarget.lower(targetKind, nativeModule().rustbuffer_alloc),FfiConverterString.lower(targetId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function deleteRole(serverKey: string, roleId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_delete_role(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(roleId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function deleteSoundboardSound(serverKey: string, soundId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_delete_soundboard_sound(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(soundId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
     }
 
 /**
@@ -462,6 +748,46 @@ export function eventsAttach(): bigint /*throws*/ {
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     ));
+    }
+
+export async function fetchBans(serverKey: string, asyncOpts_?: { signal: AbortSignal }): Promise<Array<BanRecord>> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_fetch_bans(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterSequenceTypeBanRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
     }
 
 export async function friendRemove(peer: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
@@ -764,6 +1090,32 @@ export async function invitesFetch(serverKey: string, asyncOpts_?: { signal: Abo
                     nativeModule().rustbuffer_free(__rb);
                 }
             },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function kickMember(serverKey: string, userId: string, reason: string | undefined, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_kick_member(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(userId, nativeModule().rustbuffer_alloc),FfiConverterOptionalString.lower(reason, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
             /*asyncOpts:*/ asyncOpts_,
             /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
@@ -2897,6 +3249,91 @@ export async function profileUpdate(serverKey: string, displayName: string, asyn
     }
     }
 
+export async function removeMemberRole(serverKey: string, userId: string, roleId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_remove_member_role(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(userId, nativeModule().rustbuffer_alloc),FfiConverterString.lower(roleId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * New positions for the channels listed. Moving one under another category
+ * is an `update_channel` with its `parent_id`, not a position.
+ */
+export async function reorderChannels(serverKey: string, positions: Array<ChannelPositionRecord>, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_reorder_channels(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterSequenceTypeChannelPositionRecord.lower(positions, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * The roles listed, lowest first, swap among the positions they hold.
+ */
+export async function reorderRoles(serverKey: string, roleIds: Array<string>, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_reorder_roles(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterSequenceString.lower(roleIds, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
 /**
  * Stops a send that is still uploading; it then fails with `Cancelled`.
  */
@@ -3040,6 +3477,32 @@ export function serversList(): Array<ServerEntry> /*throws*/ {
     }
     }
 
+export async function setChannelOverwrite(serverKey: string, channelId: string, overwrite: OverwriteRecord, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_set_channel_overwrite(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(channelId, nativeModule().rustbuffer_alloc),FfiConverterTypeOverwriteRecord.lower(overwrite, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
 /**
  * What `Identify` lists in `features` from the next connection on;
  * `["plugin_users"]` until called. The phone adds `"plugin_channels"` and
@@ -3053,6 +3516,35 @@ export function setPluginFeatures(features: Array<string>): void /*throws*/ {uni
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     );
+    }
+
+/**
+ * The server's icon, made from the picture at `source`, or none.
+ */
+export async function setServerIcon(serverKey: string, source: string | undefined, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_set_server_icon(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterOptionalString.lower(source, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
     }
 
 /**
@@ -3089,6 +3581,16 @@ export function settingsSet(key: string, value: string | undefined): void /*thro
     );
     }
 
+export function soundboardCloseDraft(draftId: number): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError),
+            /*caller:*/ (callStatus) => { nativeModule().ubrn_uniffi_opencord_mobile_fn_func_soundboard_close_draft(
+        FfiConverterFloat64.lower(draftId, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+
 /**
  * The sounds every client has, played as `default:<id>`.
  */
@@ -3104,6 +3606,50 @@ export function soundboardDefaultSounds(): Array<DefaultSoundRecord> {
         return FfiConverterSequenceTypeDefaultSoundRecord.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * Opens an audio file for the trim editor. The draft stays open until
+ * `soundboard_close_draft`, so every way out of the editor closes it.
+ */
+export async function soundboardOpenDraft(path: string, asyncOpts_?: { signal: AbortSignal }): Promise<SoundDraftRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_soundboard_open_draft(FfiConverterString.lower(path, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeSoundDraftRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
     }
     }
 
@@ -3169,6 +3715,35 @@ export async function soundboardPreview(serverKey: string, soundRef: string, asy
     }
 
 /**
+ * Plays the selection on this device only.
+ */
+export async function soundboardPreviewDraft(selection: SoundSelectionRecord, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_soundboard_preview_draft(FfiConverterTypeSoundSelectionRecord.lower(selection, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
  * The soundboard's volume (0–1) and "Mute all soundboards".
  */
 export function soundboardSetListening(volume: number, muted: boolean): void /*throws*/ {uniffiCaller.rustCallWithError(
@@ -3182,6 +3757,46 @@ export function soundboardSetListening(volume: number, muted: boolean): void /*t
     );
     }
 
+export async function soundboardUpload(serverKey: string, selection: SoundSelectionRecord, name: string, emoji: string | undefined, asyncOpts_?: { signal: AbortSignal }): Promise<SoundboardSoundRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_soundboard_upload(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterTypeSoundSelectionRecord.lower(selection, nativeModule().rustbuffer_alloc),FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),FfiConverterOptionalString.lower(emoji, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeSoundboardSoundRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
 export async function typingStart(serverKey: string, channelId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
     const __stack = uniffiIsDebug ? new Error().stack : undefined;
     try {
@@ -3189,6 +3804,274 @@ export async function typingStart(serverKey: string, channelId: string, asyncOpt
             /*rustCaller:*/ uniffiCaller,
             /*rustFutureFunc:*/ () => {
                 return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_typing_start(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(channelId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function unbanMember(serverKey: string, userId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_unban_member(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(userId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function updateChannel(serverKey: string, channelId: string, changes: ChannelChangesRecord, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_update_channel(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(channelId, nativeModule().rustbuffer_alloc),FfiConverterTypeChannelChangesRecord.lower(changes, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function updateCommandSettings(serverKey: string, changes: CommandSettingsChangesRecord, asyncOpts_?: { signal: AbortSignal }): Promise<CommandListRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_update_command_settings(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterTypeCommandSettingsChangesRecord.lower(changes, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeCommandListRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * `None` leaves a setting as it is.
+ */
+export async function updatePrivateSettings(serverKey: string, enabled: boolean | undefined, friendsOnly: boolean | undefined, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_update_private_settings(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterOptionalBoolean.lower(enabled, nativeModule().rustbuffer_alloc),FfiConverterOptionalBoolean.lower(friendsOnly, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function updateRole(serverKey: string, roleId: string, changes: RoleChangesRecord, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_update_role(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(roleId, nativeModule().rustbuffer_alloc),FfiConverterTypeRoleChangesRecord.lower(changes, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function updateServer(serverKey: string, changes: ServerChangesRecord, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_update_server(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterTypeServerChangesRecord.lower(changes, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function updateSoundboardSound(serverKey: string, soundId: string, changes: SoundboardSoundChangesRecord, asyncOpts_?: { signal: AbortSignal }): Promise<SoundboardSoundRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_update_soundboard_sound(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(soundId, nativeModule().rustbuffer_alloc),FfiConverterTypeSoundboardSoundChangesRecord.lower(changes, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeSoundboardSoundRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * `None` leaves the blocked extensions as they are.
+ */
+export async function updateUploadSettings(serverKey: string, blockedExtensions: Array<string> | undefined, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_update_upload_settings(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterOptionalSequenceString.lower(blockedExtensions, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export async function updateVoiceSettings(serverKey: string, changes: VoiceSettingsChangesRecord, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_update_voice_settings(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterTypeVoiceSettingsChangesRecord.lower(changes, nativeModule().rustbuffer_alloc)
                 );
             },
             /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
@@ -3939,6 +4822,118 @@ const FfiConverterTypeAttachmentRecord = (() => {
     return new FFIConverter();
 })();
 
+export type UserRecord = {
+    id: string,
+    displayName: string,
+    /**
+     * For `avatar_file`; `None` without a picture.
+     */
+    avatarHash?: string,
+    fingerprint: string,
+    publicKeyHex: string
+}
+
+/**
+ * Generated factory for {@link UserRecord} record objects.
+ */
+export const UserRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<UserRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<UserRecord>,
+    });
+})();
+
+const FfiConverterTypeUserRecord = (() => {
+    type TypeName = UserRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                id: FfiConverterString.readFromCursor(c), 
+                displayName: FfiConverterString.readFromCursor(c), 
+                avatarHash: FfiConverterOptionalString.readFromCursor(c), 
+                fingerprint: FfiConverterString.readFromCursor(c), 
+                publicKeyHex: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.id, c);
+            FfiConverterString.writeIntoCursor(value.displayName, c);
+            FfiConverterOptionalString.writeIntoCursor(value.avatarHash, c);
+            FfiConverterString.writeIntoCursor(value.fingerprint, c);
+            FfiConverterString.writeIntoCursor(value.publicKeyHex, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.id) +
+             FfiConverterString.allocationSize(value.displayName) +
+             FfiConverterOptionalString.allocationSize(value.avatarHash) +
+             FfiConverterString.allocationSize(value.fingerprint) +
+             FfiConverterString.allocationSize(value.publicKeyHex);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+export type BanRecord = {
+    user: UserRecord,
+    reason?: string,
+    /**
+     * `None` when the banner is gone.
+     */
+    bannedBy?: string,
+    createdAtMs: number
+}
+
+/**
+ * Generated factory for {@link BanRecord} record objects.
+ */
+export const BanRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<BanRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<BanRecord>,
+    });
+})();
+
+const FfiConverterTypeBanRecord = (() => {
+    type TypeName = BanRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                user: FfiConverterTypeUserRecord.readFromCursor(c), 
+                reason: FfiConverterOptionalString.readFromCursor(c), 
+                bannedBy: FfiConverterOptionalString.readFromCursor(c), 
+                createdAtMs: FfiConverterFloat64.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterTypeUserRecord.writeIntoCursor(value.user, c);
+            FfiConverterOptionalString.writeIntoCursor(value.reason, c);
+            FfiConverterOptionalString.writeIntoCursor(value.bannedBy, c);
+            FfiConverterFloat64.writeIntoCursor(value.createdAtMs, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterTypeUserRecord.allocationSize(value.user) +
+             FfiConverterOptionalString.allocationSize(value.reason) +
+             FfiConverterOptionalString.allocationSize(value.bannedBy) +
+             FfiConverterFloat64.allocationSize(value.createdAtMs);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
 /**
  * What this user may do in a channel, from its permission bits.
  */
@@ -4039,6 +5034,116 @@ const FfiConverterTypeChannelAccess = (() => {
              FfiConverterBool.allocationSize(value.sendVoiceMessages) +
              FfiConverterBool.allocationSize(value.startActivities) +
              FfiConverterBool.allocationSize(value.manageChannel);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * What to change about a channel; a field left out stays as it is.
+ * `parent_id` `"0"` moves the channel out of its category
+ * (`requests.proto`); a category's own id moves it under that category.
+ */
+export type ChannelChangesRecord = {
+    name?: string,
+    topic?: string,
+    parentId?: string,
+    /**
+     * Bits per second.
+     */
+    bitrate?: number,
+    userLimit?: number,
+    textInVoice?: boolean
+}
+
+/**
+ * Generated factory for {@link ChannelChangesRecord} record objects.
+ */
+export const ChannelChangesRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<ChannelChangesRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<ChannelChangesRecord>,
+    });
+})();
+
+const FfiConverterTypeChannelChangesRecord = (() => {
+    type TypeName = ChannelChangesRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                name: FfiConverterOptionalString.readFromCursor(c), 
+                topic: FfiConverterOptionalString.readFromCursor(c), 
+                parentId: FfiConverterOptionalString.readFromCursor(c), 
+                bitrate: FfiConverterOptionalUInt32.readFromCursor(c), 
+                userLimit: FfiConverterOptionalUInt32.readFromCursor(c), 
+                textInVoice: FfiConverterOptionalBoolean.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterOptionalString.writeIntoCursor(value.name, c);
+            FfiConverterOptionalString.writeIntoCursor(value.topic, c);
+            FfiConverterOptionalString.writeIntoCursor(value.parentId, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.bitrate, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.userLimit, c);
+            FfiConverterOptionalBoolean.writeIntoCursor(value.textInVoice, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterOptionalString.allocationSize(value.name) +
+             FfiConverterOptionalString.allocationSize(value.topic) +
+             FfiConverterOptionalString.allocationSize(value.parentId) +
+             FfiConverterOptionalUInt32.allocationSize(value.bitrate) +
+             FfiConverterOptionalUInt32.allocationSize(value.userLimit) +
+             FfiConverterOptionalBoolean.allocationSize(value.textInVoice);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+export type ChannelPositionRecord = {
+    channelId: string,
+    position: number
+}
+
+/**
+ * Generated factory for {@link ChannelPositionRecord} record objects.
+ */
+export const ChannelPositionRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<ChannelPositionRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<ChannelPositionRecord>,
+    });
+})();
+
+const FfiConverterTypeChannelPositionRecord = (() => {
+    type TypeName = ChannelPositionRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                channelId: FfiConverterString.readFromCursor(c), 
+                position: FfiConverterInt32.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.channelId, c);
+            FfiConverterInt32.writeIntoCursor(value.position, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.channelId) +
+             FfiConverterInt32.allocationSize(value.position);
             
         }
     };
@@ -4774,6 +5879,57 @@ const FfiConverterTypeCommandOutcomeRecord = (() => {
 })();
 
 /**
+ * A command switched on or off on the Commands page. `source` is empty
+ * for Opencord's commands and `plugin:<id>` for a plugin's.
+ */
+export type CommandSettingsChangesRecord = {
+    source: string,
+    name: string,
+    enabled?: boolean
+}
+
+/**
+ * Generated factory for {@link CommandSettingsChangesRecord} record objects.
+ */
+export const CommandSettingsChangesRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<CommandSettingsChangesRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<CommandSettingsChangesRecord>,
+    });
+})();
+
+const FfiConverterTypeCommandSettingsChangesRecord = (() => {
+    type TypeName = CommandSettingsChangesRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                source: FfiConverterString.readFromCursor(c), 
+                name: FfiConverterString.readFromCursor(c), 
+                enabled: FfiConverterOptionalBoolean.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.source, c);
+            FfiConverterString.writeIntoCursor(value.name, c);
+            FfiConverterOptionalBoolean.writeIntoCursor(value.enabled, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.source) +
+             FfiConverterString.allocationSize(value.name) +
+             FfiConverterOptionalBoolean.allocationSize(value.enabled);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * A sound every client has, played as `default:<id>`.
  */
 export type DefaultSoundRecord = {
@@ -5205,64 +6361,6 @@ const FfiConverterTypeKeyWordsRecord = (() => {
         allocationSize(value: TypeName): number {
             return FfiConverterSequenceString.allocationSize(value.words) +
              FfiConverterString.allocationSize(value.keys);
-            
-        }
-    };
-    return new FFIConverter();
-})();
-
-export type UserRecord = {
-    id: string,
-    displayName: string,
-    /**
-     * For `avatar_file`; `None` without a picture.
-     */
-    avatarHash?: string,
-    fingerprint: string,
-    publicKeyHex: string
-}
-
-/**
- * Generated factory for {@link UserRecord} record objects.
- */
-export const UserRecord = (() => {
-    const defaults = () => ({
-    });
-    const create = (() => {
-        return uniffiCreateRecord<UserRecord, ReturnType<typeof defaults>>(defaults);
-    })();
-    return Object.freeze({
-        create,
-        new: create,
-        defaults: () => Object.freeze(defaults()) as Partial<UserRecord>,
-    });
-})();
-
-const FfiConverterTypeUserRecord = (() => {
-    type TypeName = UserRecord;
-    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
-        readFromCursor(c: Cursor): TypeName {
-            return {
-                id: FfiConverterString.readFromCursor(c), 
-                displayName: FfiConverterString.readFromCursor(c), 
-                avatarHash: FfiConverterOptionalString.readFromCursor(c), 
-                fingerprint: FfiConverterString.readFromCursor(c), 
-                publicKeyHex: FfiConverterString.readFromCursor(c)
-            };
-        }
-        writeIntoCursor(value: TypeName, c: Cursor): void {
-            FfiConverterString.writeIntoCursor(value.id, c);
-            FfiConverterString.writeIntoCursor(value.displayName, c);
-            FfiConverterOptionalString.writeIntoCursor(value.avatarHash, c);
-            FfiConverterString.writeIntoCursor(value.fingerprint, c);
-            FfiConverterString.writeIntoCursor(value.publicKeyHex, c);
-        }
-        allocationSize(value: TypeName): number {
-            return FfiConverterString.allocationSize(value.id) +
-             FfiConverterString.allocationSize(value.displayName) +
-             FfiConverterOptionalString.allocationSize(value.avatarHash) +
-             FfiConverterString.allocationSize(value.fingerprint) +
-             FfiConverterString.allocationSize(value.publicKeyHex);
             
         }
     };
@@ -7179,6 +8277,73 @@ const FfiConverterTypePrivateSettingsRecord = (() => {
 })();
 
 /**
+ * What to change about a role; a field left out stays as it is.
+ * `permissions` is the whole set, built with `permission_set_with` from the
+ * set the page read, so bits the page doesn't show survive.
+ */
+export type RoleChangesRecord = {
+    name?: string,
+    color?: number,
+    permissions?: PermissionSet,
+    hoist?: boolean,
+    mentionable?: boolean,
+    /**
+     * Bytes; `0` removes the role's own limit.
+     */
+    maxUploadBytes?: number
+}
+
+/**
+ * Generated factory for {@link RoleChangesRecord} record objects.
+ */
+export const RoleChangesRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<RoleChangesRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<RoleChangesRecord>,
+    });
+})();
+
+const FfiConverterTypeRoleChangesRecord = (() => {
+    type TypeName = RoleChangesRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                name: FfiConverterOptionalString.readFromCursor(c), 
+                color: FfiConverterOptionalUInt32.readFromCursor(c), 
+                permissions: FfiConverterOptionalTypePermissionSet.readFromCursor(c), 
+                hoist: FfiConverterOptionalBoolean.readFromCursor(c), 
+                mentionable: FfiConverterOptionalBoolean.readFromCursor(c), 
+                maxUploadBytes: FfiConverterOptionalFloat64.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterOptionalString.writeIntoCursor(value.name, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.color, c);
+            FfiConverterOptionalTypePermissionSet.writeIntoCursor(value.permissions, c);
+            FfiConverterOptionalBoolean.writeIntoCursor(value.hoist, c);
+            FfiConverterOptionalBoolean.writeIntoCursor(value.mentionable, c);
+            FfiConverterOptionalFloat64.writeIntoCursor(value.maxUploadBytes, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterOptionalString.allocationSize(value.name) +
+             FfiConverterOptionalUInt32.allocationSize(value.color) +
+             FfiConverterOptionalTypePermissionSet.allocationSize(value.permissions) +
+             FfiConverterOptionalBoolean.allocationSize(value.hoist) +
+             FfiConverterOptionalBoolean.allocationSize(value.mentionable) +
+             FfiConverterOptionalFloat64.allocationSize(value.maxUploadBytes);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * What this user or a role may do across a server, from its permission bits.
  */
 export type ServerAccess = {
@@ -7369,6 +8534,56 @@ const FfiConverterTypeRoleRecord = (() => {
              FfiConverterOptionalString.allocationSize(value.pluginId) +
              FfiConverterTypeServerAccess.allocationSize(value.access) +
              FfiConverterTypePermissionSet.allocationSize(value.permissions);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * What to change about the server itself; a field left out stays as it is.
+ */
+export type ServerChangesRecord = {
+    name?: string,
+    description?: string,
+    openJoin?: boolean
+}
+
+/**
+ * Generated factory for {@link ServerChangesRecord} record objects.
+ */
+export const ServerChangesRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<ServerChangesRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<ServerChangesRecord>,
+    });
+})();
+
+const FfiConverterTypeServerChangesRecord = (() => {
+    type TypeName = ServerChangesRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                name: FfiConverterOptionalString.readFromCursor(c), 
+                description: FfiConverterOptionalString.readFromCursor(c), 
+                openJoin: FfiConverterOptionalBoolean.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterOptionalString.writeIntoCursor(value.name, c);
+            FfiConverterOptionalString.writeIntoCursor(value.description, c);
+            FfiConverterOptionalBoolean.writeIntoCursor(value.openJoin, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterOptionalString.allocationSize(value.name) +
+             FfiConverterOptionalString.allocationSize(value.description) +
+             FfiConverterOptionalBoolean.allocationSize(value.openJoin);
             
         }
     };
@@ -7975,6 +9190,59 @@ const FfiConverterTypeSharedServerRecord = (() => {
 })();
 
 /**
+ * A file opened for the trim editor; closed with `soundboard_close_draft`.
+ */
+export type SoundDraftRecord = {
+    draftId: number,
+    durationMs: number,
+    /**
+     * The loudest sample of each equal slice of the file, 0–1.
+     */
+    waveform: Array<number>
+}
+
+/**
+ * Generated factory for {@link SoundDraftRecord} record objects.
+ */
+export const SoundDraftRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<SoundDraftRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<SoundDraftRecord>,
+    });
+})();
+
+const FfiConverterTypeSoundDraftRecord = (() => {
+    type TypeName = SoundDraftRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                draftId: FfiConverterFloat64.readFromCursor(c), 
+                durationMs: FfiConverterFloat64.readFromCursor(c), 
+                waveform: FfiConverterSequenceFloat32.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterFloat64.writeIntoCursor(value.draftId, c);
+            FfiConverterFloat64.writeIntoCursor(value.durationMs, c);
+            FfiConverterSequenceFloat32.writeIntoCursor(value.waveform, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterFloat64.allocationSize(value.draftId) +
+             FfiConverterFloat64.allocationSize(value.durationMs) +
+             FfiConverterSequenceFloat32.allocationSize(value.waveform);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * Someone in a voice channel played a sound: their ring shows for its
  * length.
  */
@@ -8038,6 +9306,124 @@ const FfiConverterTypeSoundEffectRecord = (() => {
              FfiConverterOptionalString.allocationSize(value.emoji) +
              FfiConverterFloat64.allocationSize(value.startedAtMs) +
              FfiConverterUInt32.allocationSize(value.durationMs);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * The window of a draft to preview or upload, and how.
+ */
+export type SoundSelectionRecord = {
+    draftId: number,
+    startMs: number,
+    /**
+     * At most the server's limit (5 seconds).
+     */
+    lengthMs: number,
+    normalize: boolean,
+    /**
+     * 0–100 %.
+     */
+    volume: number
+}
+
+/**
+ * Generated factory for {@link SoundSelectionRecord} record objects.
+ */
+export const SoundSelectionRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<SoundSelectionRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<SoundSelectionRecord>,
+    });
+})();
+
+const FfiConverterTypeSoundSelectionRecord = (() => {
+    type TypeName = SoundSelectionRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                draftId: FfiConverterFloat64.readFromCursor(c), 
+                startMs: FfiConverterUInt32.readFromCursor(c), 
+                lengthMs: FfiConverterUInt32.readFromCursor(c), 
+                normalize: FfiConverterBool.readFromCursor(c), 
+                volume: FfiConverterUInt32.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterFloat64.writeIntoCursor(value.draftId, c);
+            FfiConverterUInt32.writeIntoCursor(value.startMs, c);
+            FfiConverterUInt32.writeIntoCursor(value.lengthMs, c);
+            FfiConverterBool.writeIntoCursor(value.normalize, c);
+            FfiConverterUInt32.writeIntoCursor(value.volume, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterFloat64.allocationSize(value.draftId) +
+             FfiConverterUInt32.allocationSize(value.startMs) +
+             FfiConverterUInt32.allocationSize(value.lengthMs) +
+             FfiConverterBool.allocationSize(value.normalize) +
+             FfiConverterUInt32.allocationSize(value.volume);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * What to change about a sound; a field left out stays. An empty `emoji`
+ * clears it.
+ */
+export type SoundboardSoundChangesRecord = {
+    name?: string,
+    emoji?: string,
+    /**
+     * 0–100 %.
+     */
+    volume?: number
+}
+
+/**
+ * Generated factory for {@link SoundboardSoundChangesRecord} record objects.
+ */
+export const SoundboardSoundChangesRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<SoundboardSoundChangesRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<SoundboardSoundChangesRecord>,
+    });
+})();
+
+const FfiConverterTypeSoundboardSoundChangesRecord = (() => {
+    type TypeName = SoundboardSoundChangesRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                name: FfiConverterOptionalString.readFromCursor(c), 
+                emoji: FfiConverterOptionalString.readFromCursor(c), 
+                volume: FfiConverterOptionalUInt32.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterOptionalString.writeIntoCursor(value.name, c);
+            FfiConverterOptionalString.writeIntoCursor(value.emoji, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.volume, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterOptionalString.allocationSize(value.name) +
+             FfiConverterOptionalString.allocationSize(value.emoji) +
+             FfiConverterOptionalUInt32.allocationSize(value.volume);
             
         }
     };
@@ -8181,6 +9567,97 @@ const FfiConverterTypeVoiceDraftRecord = (() => {
             return FfiConverterFloat64.allocationSize(value.draftId) +
              FfiConverterUInt32.allocationSize(value.durationMs) +
              FfiConverterSequenceUInt16.allocationSize(value.waveform);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * What to change about the voice settings; a field left out stays as it
+ * is. `afk_channel_id` `"0"` clears the AFK channel.
+ */
+export type VoiceSettingsChangesRecord = {
+    screenShareMaxResolution?: ScreenShareResolution,
+    screenShareMaxFps?: number,
+    maxStreamViewers?: number,
+    cameraAllowed?: boolean,
+    maxCameraParticipants?: number,
+    maxVoiceBitrate?: number,
+    afkChannelId?: string,
+    afkTimeoutS?: number,
+    soundboardEnabled?: boolean,
+    allowDefaultSounds?: boolean,
+    allowExternalSounds?: boolean,
+    soundCooldownS?: number,
+    maxSounds?: number
+}
+
+/**
+ * Generated factory for {@link VoiceSettingsChangesRecord} record objects.
+ */
+export const VoiceSettingsChangesRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<VoiceSettingsChangesRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<VoiceSettingsChangesRecord>,
+    });
+})();
+
+const FfiConverterTypeVoiceSettingsChangesRecord = (() => {
+    type TypeName = VoiceSettingsChangesRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                screenShareMaxResolution: FfiConverterOptionalTypeScreenShareResolution.readFromCursor(c), 
+                screenShareMaxFps: FfiConverterOptionalUInt32.readFromCursor(c), 
+                maxStreamViewers: FfiConverterOptionalUInt32.readFromCursor(c), 
+                cameraAllowed: FfiConverterOptionalBoolean.readFromCursor(c), 
+                maxCameraParticipants: FfiConverterOptionalUInt32.readFromCursor(c), 
+                maxVoiceBitrate: FfiConverterOptionalUInt32.readFromCursor(c), 
+                afkChannelId: FfiConverterOptionalString.readFromCursor(c), 
+                afkTimeoutS: FfiConverterOptionalUInt32.readFromCursor(c), 
+                soundboardEnabled: FfiConverterOptionalBoolean.readFromCursor(c), 
+                allowDefaultSounds: FfiConverterOptionalBoolean.readFromCursor(c), 
+                allowExternalSounds: FfiConverterOptionalBoolean.readFromCursor(c), 
+                soundCooldownS: FfiConverterOptionalUInt32.readFromCursor(c), 
+                maxSounds: FfiConverterOptionalUInt32.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterOptionalTypeScreenShareResolution.writeIntoCursor(value.screenShareMaxResolution, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.screenShareMaxFps, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.maxStreamViewers, c);
+            FfiConverterOptionalBoolean.writeIntoCursor(value.cameraAllowed, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.maxCameraParticipants, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.maxVoiceBitrate, c);
+            FfiConverterOptionalString.writeIntoCursor(value.afkChannelId, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.afkTimeoutS, c);
+            FfiConverterOptionalBoolean.writeIntoCursor(value.soundboardEnabled, c);
+            FfiConverterOptionalBoolean.writeIntoCursor(value.allowDefaultSounds, c);
+            FfiConverterOptionalBoolean.writeIntoCursor(value.allowExternalSounds, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.soundCooldownS, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.maxSounds, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterOptionalTypeScreenShareResolution.allocationSize(value.screenShareMaxResolution) +
+             FfiConverterOptionalUInt32.allocationSize(value.screenShareMaxFps) +
+             FfiConverterOptionalUInt32.allocationSize(value.maxStreamViewers) +
+             FfiConverterOptionalBoolean.allocationSize(value.cameraAllowed) +
+             FfiConverterOptionalUInt32.allocationSize(value.maxCameraParticipants) +
+             FfiConverterOptionalUInt32.allocationSize(value.maxVoiceBitrate) +
+             FfiConverterOptionalString.allocationSize(value.afkChannelId) +
+             FfiConverterOptionalUInt32.allocationSize(value.afkTimeoutS) +
+             FfiConverterOptionalBoolean.allocationSize(value.soundboardEnabled) +
+             FfiConverterOptionalBoolean.allocationSize(value.allowDefaultSounds) +
+             FfiConverterOptionalBoolean.allocationSize(value.allowExternalSounds) +
+             FfiConverterOptionalUInt32.allocationSize(value.soundCooldownS) +
+             FfiConverterOptionalUInt32.allocationSize(value.maxSounds);
             
         }
     };
@@ -13205,6 +14682,9 @@ const FfiConverterSequenceUInt16 = new FfiConverterArray(FfiConverterUInt16);
 // FfiConverter for string | undefined
 const FfiConverterOptionalString = new FfiConverterOptional(FfiConverterString);
 
+// FfiConverter for boolean | undefined
+const FfiConverterOptionalBoolean = new FfiConverterOptional(FfiConverterBool);
+
 // FfiConverter for Array<OverwriteRecord>
 const FfiConverterSequenceTypeOverwriteRecord = new FfiConverterArray(FfiConverterTypeOverwriteRecord);
 
@@ -13244,6 +14724,9 @@ const FfiConverterSequenceTypeMusicQueueItemRecord = new FfiConverterArray(FfiCo
 // FfiConverter for Array<OwnDeviceRecord>
 const FfiConverterSequenceTypeOwnDeviceRecord = new FfiConverterArray(FfiConverterTypeOwnDeviceRecord);
 
+// FfiConverter for PermissionSet | undefined
+const FfiConverterOptionalTypePermissionSet = new FfiConverterOptional(FfiConverterTypePermissionSet);
+
 // FfiConverter for Array<ChannelRecord>
 const FfiConverterSequenceTypeChannelRecord = new FfiConverterArray(FfiConverterTypeChannelRecord);
 
@@ -13277,11 +14760,20 @@ const FfiConverterSequenceTypePluginActivityRecord = new FfiConverterArray(FfiCo
 // FfiConverter for Array<ActivitySessionRecord>
 const FfiConverterSequenceTypeActivitySessionRecord = new FfiConverterArray(FfiConverterTypeActivitySessionRecord);
 
+// FfiConverter for Array<number>
+const FfiConverterSequenceFloat32 = new FfiConverterArray(FfiConverterFloat32);
+
+// FfiConverter for ScreenShareResolution | undefined
+const FfiConverterOptionalTypeScreenShareResolution = new FfiConverterOptional(FfiConverterTypeScreenShareResolution);
+
 // FfiConverter for Array<SpeakingChangeRecord>
 const FfiConverterSequenceTypeSpeakingChangeRecord = new FfiConverterArray(FfiConverterTypeSpeakingChangeRecord);
 
 // FfiConverter for Array<CommandOptionValueRecord>
 const FfiConverterSequenceTypeCommandOptionValueRecord = new FfiConverterArray(FfiConverterTypeCommandOptionValueRecord);
+
+// FfiConverter for Array<BanRecord>
+const FfiConverterSequenceTypeBanRecord = new FfiConverterArray(FfiConverterTypeBanRecord);
 
 // FfiConverter for Array<InviteRecord>
 const FfiConverterSequenceTypeInviteRecord = new FfiConverterArray(FfiConverterTypeInviteRecord);
@@ -13294,9 +14786,6 @@ const FfiConverterSequenceTypeMessageRecord = new FfiConverterArray(FfiConverter
 
 // FfiConverter for MusicRepeat | undefined
 const FfiConverterOptionalTypeMusicRepeat = new FfiConverterOptional(FfiConverterTypeMusicRepeat);
-
-// FfiConverter for boolean | undefined
-const FfiConverterOptionalBoolean = new FfiConverterOptional(FfiConverterBool);
 
 // FfiConverter for Array<MobileEvent>
 const FfiConverterSequenceTypeMobileEvent = new FfiConverterArray(FfiConverterTypeMobileEvent);
@@ -13313,6 +14802,9 @@ const FfiConverterSequenceTypePrivateMessageRecord = new FfiConverterArray(FfiCo
 // FfiConverter for Array<SharedServerRecord>
 const FfiConverterSequenceTypeSharedServerRecord = new FfiConverterArray(FfiConverterTypeSharedServerRecord);
 
+// FfiConverter for Array<ChannelPositionRecord>
+const FfiConverterSequenceTypeChannelPositionRecord = new FfiConverterArray(FfiConverterTypeChannelPositionRecord);
+
 // FfiConverter for Array<ServerEntry>
 const FfiConverterSequenceTypeServerEntry = new FfiConverterArray(FfiConverterTypeServerEntry);
 
@@ -13321,6 +14813,9 @@ const FfiConverterSequenceTypeDefaultSoundRecord = new FfiConverterArray(FfiConv
 
 // FfiConverter for ExternalSoundRecord | undefined
 const FfiConverterOptionalTypeExternalSoundRecord = new FfiConverterOptional(FfiConverterTypeExternalSoundRecord);
+
+// FfiConverter for Array<string> | undefined
+const FfiConverterOptionalSequenceString = new FfiConverterOptional(FfiConverterSequenceString);
 
 
 /**
@@ -13347,6 +14842,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_activity_start() !== 43582) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_activity_start");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_add_member_role() !== 18359) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_add_member_role");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_attachment_file() !== 48188) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_attachment_file");
     }
@@ -13362,6 +14860,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_avatar_upload() !== 5534) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_avatar_upload");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_ban_member() !== 63747) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_ban_member");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_cache_clear() !== 17714) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_cache_clear");
     }
@@ -13374,17 +14875,41 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_command_execute() !== 21499) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_command_execute");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_command_settings() !== 46568) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_command_settings");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_core_init() !== 41967) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_core_init");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_core_version() !== 18957) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_core_version");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_create_channel() !== 36224) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_create_channel");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_create_role() !== 47804) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_create_role");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_cue_play() !== 14304) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_cue_play");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_delete_channel() !== 62107) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_delete_channel");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_delete_channel_overwrite() !== 3140) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_delete_channel_overwrite");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_delete_role() !== 6474) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_delete_role");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_delete_soundboard_sound() !== 51056) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_delete_soundboard_sound");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_events_attach() !== 31392) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_events_attach");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_fetch_bans() !== 51871) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_fetch_bans");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_friend_remove() !== 18175) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_friend_remove");
@@ -13421,6 +14946,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_invites_fetch() !== 56745) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_invites_fetch");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_kick_member() !== 48034) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_kick_member");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_level_meter_set() !== 26489) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_level_meter_set");
@@ -13614,6 +15142,15 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_profile_update() !== 3083) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_profile_update");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_remove_member_role() !== 64079) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_remove_member_role");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_reorder_channels() !== 46945) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_reorder_channels");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_reorder_roles() !== 11801) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_reorder_roles");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_send_cancel() !== 62858) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_send_cancel");
     }
@@ -13632,8 +15169,14 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_servers_list() !== 23974) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_servers_list");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_set_channel_overwrite() !== 8867) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_set_channel_overwrite");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_set_plugin_features() !== 62981) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_set_plugin_features");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_set_server_icon() !== 24936) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_set_server_icon");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_settings_get() !== 26422) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_settings_get");
@@ -13641,8 +15184,14 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_settings_set() !== 54285) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_settings_set");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_soundboard_close_draft() !== 15158) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_soundboard_close_draft");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_soundboard_default_sounds() !== 38140) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_soundboard_default_sounds");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_soundboard_open_draft() !== 38764) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_soundboard_open_draft");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_soundboard_play() !== 51961) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_soundboard_play");
@@ -13650,11 +15199,44 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_soundboard_preview() !== 11762) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_soundboard_preview");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_soundboard_preview_draft() !== 32443) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_soundboard_preview_draft");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_soundboard_set_listening() !== 38894) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_soundboard_set_listening");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_soundboard_upload() !== 55019) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_soundboard_upload");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_typing_start() !== 34177) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_typing_start");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_unban_member() !== 49167) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_unban_member");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_update_channel() !== 20107) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_update_channel");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_update_command_settings() !== 23062) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_update_command_settings");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_update_private_settings() !== 51744) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_update_private_settings");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_update_role() !== 10982) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_update_role");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_update_server() !== 36626) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_update_server");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_update_soundboard_sound() !== 33233) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_update_soundboard_sound");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_update_upload_settings() !== 42994) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_update_upload_settings");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_update_voice_settings() !== 5900) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_update_voice_settings");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_view_close() !== 46504) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_view_close");
@@ -13737,8 +15319,11 @@ export default Object.freeze({
     FfiConverterTypeAttachmentKind,
     FfiConverterTypeAttachmentRecord,
     FfiConverterTypeAttachmentVariant,
+    FfiConverterTypeBanRecord,
     FfiConverterTypeChannelAccess,
+    FfiConverterTypeChannelChangesRecord,
     FfiConverterTypeChannelKind,
+    FfiConverterTypeChannelPositionRecord,
     FfiConverterTypeChannelRecord,
     FfiConverterTypeCommandChoiceRecord,
     FfiConverterTypeCommandListRecord,
@@ -13748,6 +15333,7 @@ export default Object.freeze({
     FfiConverterTypeCommandOutcomeRecord,
     FfiConverterTypeCommandRecord,
     FfiConverterTypeCommandRunStateRecord,
+    FfiConverterTypeCommandSettingsChangesRecord,
     FfiConverterTypeConnectionRecord,
     FfiConverterTypeConversationStatus,
     FfiConverterTypeDefaultSoundRecord,
@@ -13803,14 +15389,19 @@ export default Object.freeze({
     FfiConverterTypePrivateSendState,
     FfiConverterTypePrivateSettingsRecord,
     FfiConverterTypePrivateVerification,
+    FfiConverterTypeRoleChangesRecord,
     FfiConverterTypeRoleRecord,
     FfiConverterTypeScreenShareResolution,
     FfiConverterTypeServerAccess,
+    FfiConverterTypeServerChangesRecord,
     FfiConverterTypeServerEntry,
     FfiConverterTypeServerSnapshot,
     FfiConverterTypeSharedServerRecord,
+    FfiConverterTypeSoundDraftRecord,
     FfiConverterTypeSoundEffectRecord,
+    FfiConverterTypeSoundSelectionRecord,
     FfiConverterTypeSoundboardSettingsRecord,
+    FfiConverterTypeSoundboardSoundChangesRecord,
     FfiConverterTypeSoundboardSoundRecord,
     FfiConverterTypeSpeakingChangeRecord,
     FfiConverterTypeUploadPhaseRecord,
@@ -13820,6 +15411,7 @@ export default Object.freeze({
     FfiConverterTypeVoiceCueKind,
     FfiConverterTypeVoiceDraftRecord,
     FfiConverterTypeVoiceLinkState,
+    FfiConverterTypeVoiceSettingsChangesRecord,
     FfiConverterTypeVoiceSettingsRecord,
     FfiConverterTypeVoiceStateRecord,
   }

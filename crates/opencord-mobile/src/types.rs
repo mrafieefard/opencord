@@ -853,3 +853,113 @@ pub struct ViewOutputRecord {
     pub view_id: String,
     pub json: String,
 }
+
+/// What to change about the server itself; a field left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct ServerChangesRecord {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub open_join: Option<bool>,
+}
+
+/// What to change about a channel; a field left out stays as it is.
+/// `parent_id` `"0"` moves the channel out of its category
+/// (`requests.proto`); a category's own id moves it under that category.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelChangesRecord {
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub parent_id: Option<String>,
+    /// Bits per second.
+    pub bitrate: Option<u32>,
+    pub user_limit: Option<u32>,
+    pub text_in_voice: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelPositionRecord {
+    pub channel_id: String,
+    pub position: i32,
+}
+
+/// What to change about a role; a field left out stays as it is.
+/// `permissions` is the whole set, built with `permission_set_with` from the
+/// set the page read, so bits the page doesn't show survive.
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct RoleChangesRecord {
+    pub name: Option<String>,
+    pub color: Option<u32>,
+    pub permissions: Option<PermissionSet>,
+    pub hoist: Option<bool>,
+    pub mentionable: Option<bool>,
+    /// Bytes; `0` removes the role's own limit.
+    pub max_upload_bytes: Option<f64>,
+}
+
+/// What to change about the voice settings; a field left out stays as it
+/// is. `afk_channel_id` `"0"` clears the AFK channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceSettingsChangesRecord {
+    pub screen_share_max_resolution: Option<ScreenShareResolution>,
+    pub screen_share_max_fps: Option<u32>,
+    pub max_stream_viewers: Option<u32>,
+    pub camera_allowed: Option<bool>,
+    pub max_camera_participants: Option<u32>,
+    pub max_voice_bitrate: Option<u32>,
+    pub afk_channel_id: Option<String>,
+    pub afk_timeout_s: Option<u32>,
+    pub soundboard_enabled: Option<bool>,
+    pub allow_default_sounds: Option<bool>,
+    pub allow_external_sounds: Option<bool>,
+    pub sound_cooldown_s: Option<u32>,
+    pub max_sounds: Option<u32>,
+}
+
+/// A command switched on or off on the Commands page. `source` is empty
+/// for Opencord's commands and `plugin:<id>` for a plugin's.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CommandSettingsChangesRecord {
+    pub source: String,
+    pub name: String,
+    pub enabled: Option<bool>,
+}
+
+/// What to change about a sound; a field left out stays. An empty `emoji`
+/// clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SoundboardSoundChangesRecord {
+    pub name: Option<String>,
+    pub emoji: Option<String>,
+    /// 0–100 %.
+    pub volume: Option<u32>,
+}
+
+/// A file opened for the trim editor; closed with `soundboard_close_draft`.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SoundDraftRecord {
+    pub draft_id: f64,
+    pub duration_ms: f64,
+    /// The loudest sample of each equal slice of the file, 0–1.
+    pub waveform: Vec<f32>,
+}
+
+/// The window of a draft to preview or upload, and how.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SoundSelectionRecord {
+    pub draft_id: f64,
+    pub start_ms: u32,
+    /// At most the server's limit (5 seconds).
+    pub length_ms: u32,
+    pub normalize: bool,
+    /// 0–100 %.
+    pub volume: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct BanRecord {
+    pub user: UserRecord,
+    pub reason: Option<String>,
+    /// `None` when the banner is gone.
+    pub banned_by: Option<String>,
+    pub created_at_ms: f64,
+}

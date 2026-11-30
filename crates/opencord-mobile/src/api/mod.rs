@@ -1,6 +1,7 @@
 //! The functions JavaScript calls (design §5.2). Call `core_init` first,
 //! then `events_attach` and `identity_load`.
 
+pub mod admin;
 pub mod chat;
 pub mod commands;
 pub mod files;

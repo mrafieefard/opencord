@@ -1072,6 +1072,206 @@ pub(crate) fn core_privacy_settings(settings: PrivacySettingsRecord) -> core::Pr
     }
 }
 
+// ---- Admin calls (P4 Task 2): what JavaScript sends, in the core's types ----
+
+/// A size from JavaScript: a whole number of bytes, not negative.
+fn whole_number(value: f64, what: &str) -> Result<u64, crate::MobileError> {
+    if value.is_finite() && value >= 0.0 && value.fract() == 0.0 && value <= 9_007_199_254_740_991.0
+    {
+        Ok(value as u64)
+    } else {
+        Err(crate::MobileError::InvalidInput {
+            message: format!("not a {what}: {value}"),
+        })
+    }
+}
+
+pub(crate) fn core_server_changes(changes: ServerChangesRecord) -> core::ServerChanges {
+    core::ServerChanges {
+        name: changes.name,
+        description: changes.description,
+        open_join: changes.open_join,
+    }
+}
+
+/// A channel kind the phone may create; plugin channels are another call.
+pub(crate) fn core_creatable_kind(
+    kind: ChannelKind,
+) -> Result<core::ChannelKind, crate::MobileError> {
+    match kind {
+        ChannelKind::Text => Ok(core::ChannelKind::Text),
+        ChannelKind::Voice => Ok(core::ChannelKind::Voice),
+        ChannelKind::Category => Ok(core::ChannelKind::Category),
+        ChannelKind::Plugin => Err(crate::MobileError::InvalidInput {
+            message: "plugin channels aren't made here".to_owned(),
+        }),
+    }
+}
+
+pub(crate) fn core_channel_changes(
+    changes: ChannelChangesRecord,
+) -> Result<core::ChannelChanges, crate::MobileError> {
+    Ok(core::ChannelChanges {
+        name: changes.name,
+        topic: changes.topic,
+        // "0" is 0: out of every category.
+        parent_id: changes
+            .parent_id
+            .as_deref()
+            .map(crate::parse_id)
+            .transpose()?,
+        bitrate: changes.bitrate,
+        user_limit: changes.user_limit,
+        text_in_voice: changes.text_in_voice,
+    })
+}
+
+pub(crate) fn core_channel_positions(
+    positions: Vec<ChannelPositionRecord>,
+) -> Result<Vec<core::ChannelPosition>, crate::MobileError> {
+    positions
+        .into_iter()
+        .map(|position| {
+            Ok(core::ChannelPosition {
+                channel_id: crate::parse_id(&position.channel_id)?,
+                position: position.position,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn core_overwrite_target(target: OverwriteTarget) -> core::OverwriteTargetKind {
+    match target {
+        OverwriteTarget::Role => core::OverwriteTargetKind::Role,
+        OverwriteTarget::Member => core::OverwriteTargetKind::Member,
+    }
+}
+
+pub(crate) fn core_overwrite(
+    overwrite: OverwriteRecord,
+) -> Result<core::PermissionOverwrite, crate::MobileError> {
+    Ok(core::PermissionOverwrite {
+        target_kind: core_overwrite_target(overwrite.target_kind),
+        target_id: crate::parse_id(&overwrite.target_id)?,
+        allow: permission_bits(&overwrite.allow)?,
+        deny: permission_bits(&overwrite.deny)?,
+    })
+}
+
+pub(crate) fn core_role_changes(
+    changes: RoleChangesRecord,
+) -> Result<core::RoleChanges, crate::MobileError> {
+    Ok(core::RoleChanges {
+        name: changes.name,
+        color: changes.color,
+        permissions: changes
+            .permissions
+            .as_ref()
+            .map(permission_bits)
+            .transpose()?,
+        hoist: changes.hoist,
+        mentionable: changes.mentionable,
+        max_upload_bytes: changes
+            .max_upload_bytes
+            .map(|bytes| whole_number(bytes, "size in bytes"))
+            .transpose()?,
+    })
+}
+
+/// A size limit for a new role: bytes, or none.
+pub(crate) fn core_max_upload(bytes: Option<f64>) -> Result<Option<u64>, crate::MobileError> {
+    bytes
+        .map(|bytes| whole_number(bytes, "size in bytes"))
+        .transpose()
+}
+
+pub(crate) fn core_resolution(resolution: ScreenShareResolution) -> core::ScreenShareResolution {
+    match resolution {
+        ScreenShareResolution::P480 => core::ScreenShareResolution::P480,
+        ScreenShareResolution::P720 => core::ScreenShareResolution::P720,
+        ScreenShareResolution::P1080 => core::ScreenShareResolution::P1080,
+        ScreenShareResolution::P1440 => core::ScreenShareResolution::P1440,
+        ScreenShareResolution::Source => core::ScreenShareResolution::Source,
+    }
+}
+
+pub(crate) fn core_voice_changes(
+    changes: VoiceSettingsChangesRecord,
+) -> Result<core::VoiceSettingsChanges, crate::MobileError> {
+    Ok(core::VoiceSettingsChanges {
+        screen_share_max_resolution: changes.screen_share_max_resolution.map(core_resolution),
+        screen_share_max_fps: changes.screen_share_max_fps,
+        max_stream_viewers: changes.max_stream_viewers,
+        camera_allowed: changes.camera_allowed,
+        max_camera_participants: changes.max_camera_participants,
+        max_voice_bitrate: changes.max_voice_bitrate,
+        // "0" is 0: no AFK channel.
+        afk_channel_id: changes
+            .afk_channel_id
+            .as_deref()
+            .map(crate::parse_id)
+            .transpose()?,
+        afk_timeout_s: changes.afk_timeout_s,
+        soundboard_enabled: changes.soundboard_enabled,
+        allow_default_sounds: changes.allow_default_sounds,
+        allow_external_sounds: changes.allow_external_sounds,
+        sound_cooldown_s: changes.sound_cooldown_s,
+        max_sounds: changes.max_sounds,
+    })
+}
+
+pub(crate) fn core_command_changes(
+    changes: CommandSettingsChangesRecord,
+) -> core::CommandSettingsChanges {
+    core::CommandSettingsChanges {
+        source: changes.source,
+        name: changes.name,
+        enabled: changes.enabled,
+        // The Commands page of the phone changes the switch only.
+        channel_ids: None,
+        results_public: None,
+    }
+}
+
+pub(crate) fn core_sound_changes(
+    changes: SoundboardSoundChangesRecord,
+) -> core::SoundboardSoundChanges {
+    core::SoundboardSoundChanges {
+        name: changes.name,
+        emoji: changes.emoji,
+        volume: changes.volume,
+    }
+}
+
+pub(crate) fn sound_draft(draft: core::SoundDraft) -> SoundDraftRecord {
+    SoundDraftRecord {
+        draft_id: unsigned(draft.draft_id),
+        duration_ms: f64::from(draft.duration_ms),
+        waveform: draft.waveform,
+    }
+}
+
+pub(crate) fn core_sound_selection(
+    selection: SoundSelectionRecord,
+) -> Result<core::SoundSelection, crate::MobileError> {
+    Ok(core::SoundSelection {
+        draft_id: draft_id(selection.draft_id)?,
+        start_ms: selection.start_ms,
+        length_ms: selection.length_ms,
+        normalize: selection.normalize,
+        volume: selection.volume,
+    })
+}
+
+pub(crate) fn ban(ban: core::Ban) -> BanRecord {
+    BanRecord {
+        user: user(ban.user),
+        reason: ban.reason,
+        banned_by: opt_id(ban.banned_by),
+        created_at_ms: number(ban.created_at_ms),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2108,6 +2308,209 @@ mod tests {
             sound_cooldown_s: 7,
             max_sounds: 99,
         }
+    }
+
+    // Fails if a `None` in a record becomes a value in the core's changes
+    // (an empty name, `false`, 0): every field left out must stay `None`.
+    #[test]
+    fn changes_left_out_stay_none() {
+        assert_eq!(
+            core_server_changes(ServerChangesRecord::default()),
+            core::ServerChanges::default()
+        );
+        assert_eq!(
+            core_channel_changes(ChannelChangesRecord::default()).unwrap(),
+            core::ChannelChanges::default()
+        );
+        assert_eq!(
+            core_role_changes(RoleChangesRecord::default()).unwrap(),
+            core::RoleChanges::default()
+        );
+        assert_eq!(
+            core_voice_changes(VoiceSettingsChangesRecord::default()).unwrap(),
+            core::VoiceSettingsChanges::default()
+        );
+        assert_eq!(
+            core_sound_changes(SoundboardSoundChangesRecord::default()),
+            core::SoundboardSoundChanges::default()
+        );
+        let one = core_command_changes(CommandSettingsChangesRecord {
+            source: String::new(),
+            name: "play".to_owned(),
+            enabled: None,
+        });
+        assert_eq!(one.enabled, None);
+        assert_eq!(one.channel_ids, None);
+        assert_eq!(one.results_public, None);
+        // One field set sets that field only.
+        let named = core_channel_changes(ChannelChangesRecord {
+            name: Some("general".to_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            named,
+            core::ChannelChanges {
+                name: Some("general".to_owned()),
+                ..Default::default()
+            }
+        );
+    }
+
+    // Fails if "0" stops reaching the core as 0 (the protocol's "no
+    // category" and "no AFK channel"), or a bad id is let through.
+    #[test]
+    fn a_zero_parent_reaches_the_core_as_zero() {
+        let moved = core_channel_changes(ChannelChangesRecord {
+            parent_id: Some("0".to_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(moved.parent_id, Some(0));
+        let voice = core_voice_changes(VoiceSettingsChangesRecord {
+            afk_channel_id: Some("0".to_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(voice.afk_channel_id, Some(0));
+        assert!(
+            core_channel_changes(ChannelChangesRecord {
+                parent_id: Some("x".to_owned()),
+                ..Default::default()
+            })
+            .is_err()
+        );
+    }
+
+    // Fails if a role's set is sent as anything but the same bits, or a size
+    // that isn't a whole number of bytes is let through.
+    #[test]
+    fn a_role_change_keeps_its_bits_and_checks_its_size() {
+        let high = permission_set_of(i64::MIN | 1 << 40 | 1 << 33 | 1);
+        let changes = core_role_changes(RoleChangesRecord {
+            permissions: Some(high.clone()),
+            max_upload_bytes: Some(0.0),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(changes.permissions, Some(i64::MIN | 1 << 40 | 1 << 33 | 1));
+        assert_eq!(changes.max_upload_bytes, Some(0));
+        for wrong in [f64::NAN, f64::INFINITY, -1.0, 1.5, 1e300] {
+            assert!(
+                core_max_upload(Some(wrong)).is_err(),
+                "{wrong} was let through"
+            );
+        }
+        assert!(
+            core_role_changes(RoleChangesRecord {
+                permissions: Some(PermissionSet {
+                    bits: "1.0".to_owned()
+                }),
+                ..Default::default()
+            })
+            .is_err()
+        );
+    }
+
+    // Fails if a draft's id changes on the way out and back, or a number
+    // that isn't a draft id reaches the core.
+    #[test]
+    fn a_draft_id_round_trips() {
+        let draft = sound_draft(core::SoundDraft {
+            draft_id: 9_007_199_254_740_991,
+            duration_ms: 4_321,
+            waveform: vec![0.25, 1.0],
+        });
+        assert_eq!(draft.draft_id, 9_007_199_254_740_991.0);
+        assert_eq!(draft.duration_ms, 4_321.0);
+        assert_eq!(draft.waveform, vec![0.25, 1.0]);
+        let selection = core_sound_selection(SoundSelectionRecord {
+            draft_id: draft.draft_id,
+            start_ms: 100,
+            length_ms: 5_000,
+            normalize: true,
+            volume: 80,
+        })
+        .unwrap();
+        assert_eq!(selection.draft_id, 9_007_199_254_740_991);
+        assert_eq!(
+            (
+                selection.start_ms,
+                selection.length_ms,
+                selection.normalize,
+                selection.volume
+            ),
+            (100, 5_000, true, 80)
+        );
+        for wrong in [f64::NAN, -1.0, 0.5, 1e19] {
+            assert!(
+                core_sound_selection(SoundSelectionRecord {
+                    draft_id: wrong,
+                    start_ms: 0,
+                    length_ms: 1,
+                    normalize: false,
+                    volume: 100,
+                })
+                .is_err(),
+                "{wrong} was let through"
+            );
+        }
+    }
+
+    // Fails if a ban loses its user, its reason or who banned.
+    #[test]
+    fn a_ban_crosses_with_its_user_and_reason() {
+        let record = ban(core::Ban {
+            user: core::User {
+                id: 42,
+                public_key_hex: "PK".to_owned(),
+                display_name: "Alice".to_owned(),
+                avatar_hash: None,
+                fingerprint: "FP".to_owned(),
+            },
+            reason: Some("spam".to_owned()),
+            banned_by: Some(7),
+            created_at_ms: 1_761_500_000_123,
+        });
+        assert_eq!(record.user.id, "42");
+        assert_eq!(record.user.display_name, "Alice");
+        assert_eq!(record.reason.as_deref(), Some("spam"));
+        assert_eq!(record.banned_by.as_deref(), Some("7"));
+        assert_eq!(record.created_at_ms, 1_761_500_000_123.0);
+        let gone = ban(core::Ban {
+            user: core::User {
+                id: 43,
+                public_key_hex: "PK".to_owned(),
+                display_name: "Bob".to_owned(),
+                avatar_hash: None,
+                fingerprint: "FP".to_owned(),
+            },
+            reason: None,
+            banned_by: None,
+            created_at_ms: 0,
+        });
+        assert_eq!((gone.reason, gone.banned_by), (None, None));
+    }
+
+    // Fails if a plugin channel can be made through `create_channel`, or an
+    // overwrite loses a bit of either set.
+    #[test]
+    fn creating_and_overwriting_cross_as_planned() {
+        assert_eq!(
+            core_creatable_kind(ChannelKind::Category).unwrap(),
+            core::ChannelKind::Category
+        );
+        assert!(core_creatable_kind(ChannelKind::Plugin).is_err());
+        let overwrite = core_overwrite(OverwriteRecord {
+            target_kind: OverwriteTarget::Member,
+            target_id: "5".to_owned(),
+            allow: permission_set_of(i64::MIN | 1),
+            deny: permission_set_of(1 << 40),
+        })
+        .unwrap();
+        assert_eq!(overwrite.target_kind, core::OverwriteTargetKind::Member);
+        assert_eq!(overwrite.target_id, 5);
+        assert_eq!((overwrite.allow, overwrite.deny), (i64::MIN | 1, 1 << 40));
     }
 
     // Fails if the snapshot drops or mixes up any server setting the admin
