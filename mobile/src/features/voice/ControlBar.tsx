@@ -7,12 +7,18 @@
 // their glyph shows it; Leave is the recording colour with a white glyph.
 // Activities is on while an activity runs in the call: pressed then, it
 // offers a menu (open it, change it, close it); off, it opens the picker.
+//
+// With PRIORITY_SPEAKER in the channel, a long press on Mute holds priority
+// speaker while the finger is down, labelled above the button
+// (usePrioritySpeaker).
 import { useCallback, useRef, type ReactNode } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { Touchable } from 'react-native-gesture-handler';
 
-import { Icon, Menu, onHue, type IconName, type MenuAction, type MenuHandle } from '@/ui';
+import { Icon, Menu, onHue, radius, space, Text, useTheme, type IconName, type MenuAction, type MenuHandle } from '@/ui';
 
-import { ControlCircle, ControlFrame, type ControlTone } from './controlLook';
+import { BUTTON_SIZE, ControlCircle, ControlFrame, type ControlTone } from './controlLook';
+import { usePrioritySpeaker } from './usePrioritySpeaker';
 
 export interface ControlBarProps {
   muted: boolean;
@@ -36,14 +42,19 @@ interface ControlProps {
   /** A toggle's state, for VoiceOver and TalkBack. */
   selected?: boolean;
   onPress?: () => void;
+  /** Given, a long press calls it, and the finger coming up `onPressOut`. */
+  onLongPress?: () => void;
+  onPressOut?: () => void;
   testID: string;
 }
 
 /** One round control: its glass (iOS) or fill (Android), and its glyph. */
-function Control({ icon, label, tone = 'plain', selected, onPress, testID }: ControlProps) {
+function Control({ icon, label, tone = 'plain', selected, onPress, onLongPress, onPressOut, testID }: ControlProps) {
   return (
     <Touchable
       onPress={onPress}
+      onLongPress={onLongPress}
+      onPressOut={onPressOut}
       accessible
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -96,15 +107,23 @@ export function ControlBar({
   onActivityAction,
   onLeave,
 }: ControlBarProps) {
+  const priority = usePrioritySpeaker();
   return (
     <ControlFrame>
-      <Control
-        icon={muted ? 'micOff' : 'mic'}
-        label={muted ? 'Unmute' : 'Mute'}
-        tone={muted ? 'on' : 'plain'}
-        onPress={onToggleMute}
-        testID="control-mute"
-      />
+      <View>
+        {priority.held && <PrioritySpeakerLabel />}
+        <Control
+          icon={muted ? 'micOff' : 'mic'}
+          label={muted ? 'Unmute' : 'Mute'}
+          tone={muted ? 'on' : 'plain'}
+          onPress={() => priority.tap(onToggleMute)}
+          // Released on the finger coming up, and on a cancelled press,
+          // which ends in a press-out too.
+          onLongPress={priority.allowed ? priority.hold : undefined}
+          onPressOut={priority.allowed ? priority.release : undefined}
+          testID="control-mute"
+        />
+      </View>
       <Control
         icon={deafened ? 'deafen' : 'listen'}
         label={deafened ? 'Undeafen' : 'Deafen'}
@@ -120,3 +139,35 @@ export function ControlBar({
     </ControlFrame>
   );
 }
+
+/** Over Mute while priority speaker is held. */
+function PrioritySpeakerLabel() {
+  const { colors } = useTheme();
+  return (
+    <View style={styles.labelSlot} pointerEvents="none">
+      <View style={[styles.label, { backgroundColor: colors.accent }]}>
+        <Text variant="footnote" color="onAccent" numberOfLines={1}>
+          Priority speaker
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+/** Wider than the button, centred on it. */
+const LABEL_WIDTH = 160;
+
+const styles = StyleSheet.create({
+  labelSlot: {
+    position: 'absolute',
+    bottom: BUTTON_SIZE + space.md,
+    left: (BUTTON_SIZE - LABEL_WIDTH) / 2,
+    width: LABEL_WIDTH,
+    alignItems: 'center',
+  },
+  label: {
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xs,
+    borderRadius: radius.row,
+  },
+});
