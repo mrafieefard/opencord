@@ -354,7 +354,7 @@ Run one on this machine with `cargo run -p opencord-server`. The emulator reache
 
 Certain features require manual verification on physical iOS hardware:
 - **Priority speaker and the Swift that makes it:** `modules/voice-service/ios/HoldGestureModifier.swift` and the ExpoUI pod dependency were written on Linux and never compiled. Build on the Mac; then, with the right permission, hold the mute button (it must hold while the finger is down, let go on lift and on a swipe away, and not toggle mute afterwards), put the app in the background while holding.
-- **The reconnect bar:** in a call, kill the app, open it again: the bar offers the call once; **Reconnect** rejoins. In a chat on iOS the bar waits until the chat is left (the chat's pill doesn't show it).
+- **The reconnect bar:** in a call, kill the app, open it again: the bar offers the call once; **Reconnect** rejoins.  On iOS the bar floats above the tab bar (its place is a guess, never seen).
 - **Photo picker and crop:** select a picture from the camera and Photos library, verify the 1:1 square crop interface, and check that the resulting avatar uploads and scales correctly.
 - **Microphone test with audio routing:** verify the microphone loopback test works through the built-in speaker/earpiece, and test switching between AirPods or Bluetooth audio devices (audio session activation and switching).
 - **High noise suppression on older iPhones:** verify audio performance and frame latency with High noise suppression on older hardware (e.g., iPhone 11), ensuring graceful fallback to Standard if audio threads lag.
