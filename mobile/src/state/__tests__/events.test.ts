@@ -45,7 +45,7 @@ describe('applying events', () => {
       state,
       new MobileEvent.ChannelUpserted({
         serverKey: NIGHT_OWLS,
-        channel: { id: '99', kind: ChannelKind.Text, name: 'new', position: 9, userLimit: 0, textInVoice: false },
+        channel: { id: '99', kind: ChannelKind.Text, name: 'new', position: 9, userLimit: 0, textInVoice: false, overwrites: [], bitrate: 64_000 },
       }),
     );
     expect(state.servers[NIGHT_OWLS]?.snapshot?.channels.some((channel) => channel.id === '99')).toBe(true);

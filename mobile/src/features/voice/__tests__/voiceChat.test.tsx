@@ -103,7 +103,7 @@ describe('Text chat in voice channels (Task 10)', () => {
       name: 'Lounge',
       position: 0,
       userLimit: 0,
-      textInVoice: true,
+      textInVoice: true, overwrites: [], bitrate: 64_000,
     };
 
     const { getByTestId, queryByTestId, rerender } = await render(

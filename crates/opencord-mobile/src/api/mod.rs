@@ -7,6 +7,7 @@ pub mod files;
 pub mod identity;
 pub mod invites;
 pub mod music;
+pub mod permissions;
 pub mod plugins;
 pub mod private;
 pub mod servers;

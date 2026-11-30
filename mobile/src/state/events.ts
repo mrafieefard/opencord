@@ -306,8 +306,27 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
       return withServer(state, event.inner.serverKey, (current) => ({
         ...current,
         entry: { ...current.entry, name: event.inner.name },
-        snapshot: current.snapshot && { ...current.snapshot, name: event.inner.name, iconHash: event.inner.iconHash },
+        snapshot: current.snapshot && {
+          ...current.snapshot,
+          name: event.inner.name,
+          description: event.inner.description,
+          iconHash: event.inner.iconHash,
+          openJoin: event.inner.openJoin,
+          everyoneRoleId: event.inner.everyoneRoleId,
+        },
       }));
+    case MobileEvent_Tags.VoiceSettingsChanged:
+      return withServer(state, event.inner.serverKey, (current) =>
+        current.snapshot ? { ...current, snapshot: { ...current.snapshot, voiceSettings: event.inner.settings } } : current,
+      );
+    case MobileEvent_Tags.UploadSettingsChanged:
+      return withServer(state, event.inner.serverKey, (current) =>
+        current.snapshot ? { ...current, snapshot: { ...current.snapshot, uploadSettings: event.inner.settings } } : current,
+      );
+    case MobileEvent_Tags.PrivateSettingsChanged:
+      return withServer(state, event.inner.serverKey, (current) =>
+        current.snapshot ? { ...current, snapshot: { ...current.snapshot, privateSettings: event.inner.settings } } : current,
+      );
     case MobileEvent_Tags.VoiceStateChanged:
       return voiceStateChanged(state, event.inner.serverKey, event.inner.state);
     case MobileEvent_Tags.VoiceLink: {

@@ -25,7 +25,7 @@ describe('SuggestionList', () => {
         topic: 'chat about anything',
         position: 0,
         userLimit: 0,
-        textInVoice: false,
+        textInVoice: false, overwrites: [], bitrate: 64_000,
       },
       insert: '#random ',
     },

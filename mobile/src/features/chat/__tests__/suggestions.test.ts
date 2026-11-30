@@ -7,6 +7,7 @@ import {
   type ServerAccess,
   type ServerSnapshot,
   type UserRecord,
+  ScreenShareResolution,
 } from '@opencord/core-native';
 import { applySuggestion, maxSuggestions, suggest, type Suggestion } from '../suggestions';
 
@@ -62,6 +63,7 @@ describe('suggestions', () => {
       position,
       hoist: false,
       mentionable: false,
+      permissions: { bits: '0' },
       access: defaultServerAccess,
     };
   }
@@ -101,9 +103,9 @@ describe('suggestions', () => {
   ];
 
   const channels: ChannelRecord[] = [
-    { id: '100', kind: ChannelKind.Text, name: 'general', position: 0, userLimit: 0, textInVoice: false },
-    { id: '200', kind: ChannelKind.Text, name: 'random', position: 1, userLimit: 0, textInVoice: false },
-    { id: '300', kind: ChannelKind.Voice, name: 'lounge', position: 2, userLimit: 0, textInVoice: false },
+    { id: '100', kind: ChannelKind.Text, name: 'general', position: 0, userLimit: 0, textInVoice: false, overwrites: [], bitrate: 64_000 },
+    { id: '200', kind: ChannelKind.Text, name: 'random', position: 1, userLimit: 0, textInVoice: false, overwrites: [], bitrate: 64_000 },
+    { id: '300', kind: ChannelKind.Voice, name: 'lounge', position: 2, userLimit: 0, textInVoice: false, overwrites: [], bitrate: 64_000 },
   ];
 
   const snapshot: ServerSnapshot = {
@@ -121,6 +123,25 @@ describe('suggestions', () => {
     soundboard: { enabled: true, allowDefaultSounds: true, allowExternalSounds: true, cooldownMs: 0 },
     soundboardSounds: [],
     voiceMessageMaxSeconds: 300,
+    openJoin: false,
+    everyoneRoleId: '1',
+    voiceSettings: {
+      screenShareMaxResolution: ScreenShareResolution.P1080,
+      screenShareMaxFps: 30,
+      maxStreamViewers: 10,
+      cameraAllowed: true,
+      maxCameraParticipants: 8,
+      maxVoiceBitrate: 96_000,
+      afkChannelId: undefined,
+      afkTimeoutS: 300,
+      soundboardEnabled: true,
+      allowDefaultSounds: true,
+      allowExternalSounds: true,
+      soundCooldownS: 0,
+      maxSounds: 8,
+    },
+    uploadSettings: { blockedExtensions: [], voiceMessageMaxSeconds: 300, maxFileBytes: 1, maxAttachments: 1 },
+    privateSettings: { enabled: true, friendsOnly: false, allowedByConfig: true },
     pluginUsers: [],
     commands: { commands: [], resultsPublic: true },
     pluginChannelTypes: [],
@@ -176,7 +197,7 @@ describe('suggestions', () => {
       name: 'secret-rabbit',
       position: 3,
       userLimit: 0,
-      textInVoice: false,
+      textInVoice: false, overwrites: [], bitrate: 64_000,
     };
     const snapWithHidden: ServerSnapshot = {
       ...snapshot,

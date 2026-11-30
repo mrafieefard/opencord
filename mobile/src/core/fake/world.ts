@@ -30,6 +30,7 @@ import {
   type ServerAccess,
   type RoleRecord,
   type PresenceRecord,
+  ScreenShareResolution,
 } from '@opencord/core-native';
 
 import { KAI_PEER, MIRA_PEER } from './privateWorld';
@@ -92,7 +93,7 @@ function channel(
   parentId?: string,
   topic?: string,
 ): ChannelRecord {
-  return { id, kind, name, topic, parentId, position, userLimit: 0, textInVoice: false, plugin: undefined };
+  return { id, kind, name, topic, parentId, position, userLimit: 0, textInVoice: false, plugin: undefined, overwrites: [], bitrate: 64_000 };
 }
 
 /** A plugin channel of [typeKey] (plugins M4): available, or its plugin stopped. */
@@ -219,6 +220,7 @@ export function nightOwlsRoles(): RoleRecord[] {
       mentionable: true,
       maxUploadBytes: undefined,
       pluginId: undefined,
+      permissions: { bits: '0' },
       access: {
         ...emptyServerAccess(),
         kickMembers: true,
@@ -234,6 +236,8 @@ export function nightOwlsRoles(): RoleRecord[] {
       mentionable: true,
       maxUploadBytes: undefined,
       pluginId: undefined,
+      // ADMINISTRATOR is bit 63, the core's i64 minimum.
+      permissions: { bits: '-9223372036854775808' },
       access: {
         manageServer: true,
         manageChannels: true,
@@ -319,6 +323,25 @@ export function snapshot(serverKey: string): ServerSnapshot {
     soundboard: { enabled: true, allowDefaultSounds: true, allowExternalSounds: true, cooldownMs: 3_000 },
     soundboardSounds: soundboardSounds(serverKey),
     voiceMessageMaxSeconds: 300,
+    openJoin: false,
+    everyoneRoleId: '2000',
+    voiceSettings: {
+      screenShareMaxResolution: ScreenShareResolution.P1080,
+      screenShareMaxFps: 30,
+      maxStreamViewers: 10,
+      cameraAllowed: true,
+      maxCameraParticipants: 8,
+      maxVoiceBitrate: 96_000,
+      afkChannelId: undefined,
+      afkTimeoutS: 300,
+      soundboardEnabled: true,
+      allowDefaultSounds: true,
+      allowExternalSounds: true,
+      soundCooldownS: 3,
+      maxSounds: 8,
+    },
+    uploadSettings: { blockedExtensions: [], voiceMessageMaxSeconds: 300, maxFileBytes: 25_000_000, maxAttachments: 10 },
+    privateSettings: { enabled: true, friendsOnly: false, allowedByConfig: true },
     pluginUsers:
       serverKey === NIGHT_OWLS
         ? [

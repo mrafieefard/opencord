@@ -26,6 +26,10 @@ use crate::types::*;
 /// The most one batch holds.
 pub const BATCH_MAX: u32 = 1024;
 
+// `Ready` carries the whole snapshot. UniFFI can't cross a `Box`ed record,
+// and an event lives only from the core's stream to the next batch, so the
+// size is paid once per event in flight.
+#[expect(clippy::large_enum_variant, reason = "UniFFI enums can't box a record")]
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum MobileEvent {
     /// The commands this user can use changed.
@@ -101,7 +105,10 @@ pub enum MobileEvent {
     ServerInfoChanged {
         server_key: String,
         name: String,
+        description: String,
         icon_hash: Option<String>,
+        open_join: bool,
+        everyone_role_id: String,
     },
     VoiceStateChanged {
         server_key: String,
@@ -152,9 +159,24 @@ pub enum MobileEvent {
         server_key: String,
         settings: MusicSettingsRecord,
     },
+    /// The soundboard's part of the voice settings, sent with every
+    /// `VoiceSettingsChanged`.
     SoundboardSettingsChanged {
         server_key: String,
         settings: SoundboardSettingsRecord,
+    },
+    VoiceSettingsChanged {
+        server_key: String,
+        settings: VoiceSettingsRecord,
+    },
+    /// Sent with every `VoiceMessageLimitChanged`.
+    UploadSettingsChanged {
+        server_key: String,
+        settings: UploadSettingsRecord,
+    },
+    PrivateSettingsChanged {
+        server_key: String,
+        settings: PrivateSettingsRecord,
     },
     SoundboardSoundUpserted {
         server_key: String,
@@ -406,8 +428,9 @@ impl EventPump {
     }
 
     /// Waits for at least one event, then returns what is ready, up to
-    /// `max`. Empty only when a newer generation has attached, or the core
-    /// has stopped.
+    /// `max`, or one more when the last core event read became two (see
+    /// `core_event`). Empty only when a newer generation has attached, or
+    /// the core has stopped.
     pub async fn next(&self, generation: u64, max: u32) -> Vec<MobileEvent> {
         let max = max.clamp(1, BATCH_MAX) as usize;
         // Registered before the generation is read, so an `attach` between
@@ -446,13 +469,13 @@ impl EventPump {
     }
 }
 
-fn convert_incoming(incoming: Incoming) -> Option<MobileEvent> {
+fn convert_incoming(incoming: Incoming) -> Vec<MobileEvent> {
     match incoming {
         Incoming::Core(event) => core_event(*event),
-        Incoming::Media(event) => media_event(event),
-        Incoming::Private(event) => Some(MobileEvent::Private {
+        Incoming::Media(event) => media_event(event).into_iter().collect(),
+        Incoming::Private(event) => vec![MobileEvent::Private {
             event: private_event(event),
-        }),
+        }],
     }
 }
 
@@ -486,12 +509,14 @@ pub(crate) fn private_event(event: PrivateEvent) -> PrivateEventRecord {
     }
 }
 
-/// The core's event as JavaScript sees it, or `None` for the kinds the
-/// phone apps don't use yet. No catch-all arm: a new core event fails to
-/// compile here until it is mapped or listed as dropped.
-pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
+/// The core's event as JavaScript sees it: one event, two where an older
+/// event stays for the screens that use it beside a newer, fuller one, or
+/// none for the kinds the phone apps don't use yet. No catch-all arm: a
+/// new core event fails to compile here until it is mapped or listed as
+/// dropped.
+pub(crate) fn core_event(event: CoreEvent) -> Vec<MobileEvent> {
     let server_key = event.server_key;
-    Some(match event.payload {
+    let single = match event.payload {
         CoreEventPayload::ConnectionState(state) => MobileEvent::Connection {
             server_key,
             state: convert::connection(state),
@@ -516,9 +541,12 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
             message_id: id(message_id),
         },
         CoreEventPayload::ChannelCreate(channel) | CoreEventPayload::ChannelUpdate(channel) => {
+            let Some(channel) = convert::channel(channel) else {
+                return Vec::new();
+            };
             MobileEvent::ChannelUpserted {
                 server_key,
-                channel: convert::channel(channel)?,
+                channel,
             }
         }
         CoreEventPayload::PluginChannelTypesUpdate(types) => {
@@ -604,7 +632,10 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
         CoreEventPayload::ServerUpdate(info) => MobileEvent::ServerInfoChanged {
             server_key,
             name: info.name,
+            description: info.description,
             icon_hash: info.icon_hash,
+            open_join: info.open_join,
+            everyone_role_id: id(info.everyone_role_id),
         },
         CoreEventPayload::VoiceStateUpdate(state) => MobileEvent::VoiceStateChanged {
             server_key,
@@ -664,10 +695,18 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
             title: notice.title,
             body: notice.body,
         },
-        CoreEventPayload::VoiceSettingsUpdate(settings) => MobileEvent::SoundboardSettingsChanged {
-            server_key,
-            settings: convert::soundboard_settings(&settings),
-        },
+        CoreEventPayload::VoiceSettingsUpdate(settings) => {
+            return vec![
+                MobileEvent::SoundboardSettingsChanged {
+                    server_key: server_key.clone(),
+                    settings: convert::soundboard_settings(&settings),
+                },
+                MobileEvent::VoiceSettingsChanged {
+                    server_key,
+                    settings: convert::voice_settings(settings),
+                },
+            ];
+        }
         CoreEventPayload::SoundboardSoundCreate(sound)
         | CoreEventPayload::SoundboardSoundUpdate(sound) => MobileEvent::SoundboardSoundUpserted {
             server_key,
@@ -683,9 +722,21 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
             server_key,
             effect: convert::sound_effect(effect),
         },
-        CoreEventPayload::UploadSettingsUpdate(settings) => MobileEvent::VoiceMessageLimitChanged {
+        CoreEventPayload::UploadSettingsUpdate(settings) => {
+            return vec![
+                MobileEvent::VoiceMessageLimitChanged {
+                    server_key: server_key.clone(),
+                    max_seconds: settings.voice_message_max_seconds,
+                },
+                MobileEvent::UploadSettingsChanged {
+                    server_key,
+                    settings: convert::upload_settings(settings),
+                },
+            ];
+        }
+        CoreEventPayload::PrivateSettingsUpdate(settings) => MobileEvent::PrivateSettingsChanged {
             server_key,
-            max_seconds: settings.voice_message_max_seconds,
+            settings: convert::private_settings(settings),
         },
         CoreEventPayload::CommandsUpdate(list) => MobileEvent::CommandsUpdated {
             server_key,
@@ -709,7 +760,6 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
         | CoreEventPayload::LavalinkNodeRemoved { .. }
         | CoreEventPayload::LavalinkNodeEvent(_)
         | CoreEventPayload::LavalinkTestProgress(_)
-        | CoreEventPayload::PrivateSettingsUpdate(_)
         | CoreEventPayload::StorageUpdate(_)
         | CoreEventPayload::VoiceRejoinFailed { .. }
         | CoreEventPayload::StagedUploadProgress { .. }
@@ -718,8 +768,9 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
         | CoreEventPayload::PluginRemove { .. }
         | CoreEventPayload::PluginReviewUpdate(_)
         | CoreEventPayload::PluginReviewRemove { .. }
-        | CoreEventPayload::PluginLogAppend { .. } => return None,
-    })
+        | CoreEventPayload::PluginLogAppend { .. } => return Vec::new(),
+    };
+    vec![single]
 }
 
 /// Voice media's event, or `None` for the kinds the phone apps don't use.
@@ -1101,12 +1152,17 @@ mod tests {
         }
     }
 
-    fn incoming(payload: CoreEventPayload) -> MobileEvent {
+    fn incoming_all(payload: CoreEventPayload) -> Vec<MobileEvent> {
         core_event(CoreEvent {
             server_key: "s".to_owned(),
             payload,
         })
-        .expect("the event reaches JavaScript")
+    }
+
+    fn incoming(payload: CoreEventPayload) -> MobileEvent {
+        let mut events = incoming_all(payload);
+        assert_eq!(events.len(), 1, "one event reaches JavaScript: {events:?}");
+        events.remove(0)
     }
 
     // Fails if one of the plugin events is dropped again, or a field is lost
@@ -1243,7 +1299,7 @@ mod tests {
         fed.core
             .send(CoreEvent {
                 server_key: "s".to_owned(),
-                payload: CoreEventPayload::PrivateSettingsUpdate(core::PrivateSettings::default()),
+                payload: CoreEventPayload::ServerAddressesUpdate(core::ServerAddresses::default()),
             })
             .unwrap();
         let pump = Arc::clone(&fed.pump);
@@ -1430,5 +1486,151 @@ mod tests {
             }
             other => panic!("expected AccessChanged, got {other:?}"),
         }
+    }
+
+    // Fails if a settings event is dropped, the older event the current
+    // screens read stops coming beside the new one, or a field is lost or
+    // changed on the way (ids as strings, sizes as numbers).
+    #[test]
+    fn settings_events_reach_javascript() {
+        let server_key = || "s".to_owned();
+        assert_eq!(
+            incoming(CoreEventPayload::ServerUpdate(core::ServerInfo {
+                server_id_hex: "02".repeat(16),
+                name: "Home".to_owned(),
+                description: "About".to_owned(),
+                owner_id: Some(1),
+                open_join: true,
+                everyone_role_id: 9_000_000_000_000_000_007,
+                icon_hash: Some("ab".to_owned()),
+            })),
+            MobileEvent::ServerInfoChanged {
+                server_key: server_key(),
+                name: "Home".to_owned(),
+                description: "About".to_owned(),
+                icon_hash: Some("ab".to_owned()),
+                open_join: true,
+                everyone_role_id: "9000000000000000007".to_owned(),
+            }
+        );
+
+        let voice = core::VoiceSettings {
+            screen_share_max_resolution: core::ScreenShareResolution::P720,
+            screen_share_max_fps: 15,
+            max_stream_viewers: 3,
+            camera_allowed: true,
+            max_camera_participants: 4,
+            max_voice_bitrate: 96_000,
+            afk_channel_id: Some(20),
+            afk_timeout_s: 600,
+            soundboard_enabled: true,
+            allow_default_sounds: false,
+            allow_external_sounds: true,
+            sound_cooldown_s: 2,
+            max_sounds: 10,
+        };
+        assert_eq!(
+            incoming_all(CoreEventPayload::VoiceSettingsUpdate(voice)),
+            vec![
+                MobileEvent::SoundboardSettingsChanged {
+                    server_key: server_key(),
+                    settings: SoundboardSettingsRecord {
+                        enabled: true,
+                        allow_default_sounds: false,
+                        allow_external_sounds: true,
+                        cooldown_ms: 2_000,
+                    },
+                },
+                MobileEvent::VoiceSettingsChanged {
+                    server_key: server_key(),
+                    settings: VoiceSettingsRecord {
+                        screen_share_max_resolution: ScreenShareResolution::P720,
+                        screen_share_max_fps: 15,
+                        max_stream_viewers: 3,
+                        camera_allowed: true,
+                        max_camera_participants: 4,
+                        max_voice_bitrate: 96_000,
+                        afk_channel_id: Some("20".to_owned()),
+                        afk_timeout_s: 600,
+                        soundboard_enabled: true,
+                        allow_default_sounds: false,
+                        allow_external_sounds: true,
+                        sound_cooldown_s: 2,
+                        max_sounds: 10,
+                    },
+                },
+            ]
+        );
+
+        assert_eq!(
+            incoming_all(CoreEventPayload::UploadSettingsUpdate(
+                core::UploadSettings {
+                    blocked_extensions: vec!["sh".to_owned()],
+                    voice_message_max_seconds: 30,
+                    max_file_bytes: 25_000_000,
+                    max_attachments: 6,
+                }
+            )),
+            vec![
+                MobileEvent::VoiceMessageLimitChanged {
+                    server_key: server_key(),
+                    max_seconds: 30,
+                },
+                MobileEvent::UploadSettingsChanged {
+                    server_key: server_key(),
+                    settings: UploadSettingsRecord {
+                        blocked_extensions: vec!["sh".to_owned()],
+                        voice_message_max_seconds: 30,
+                        max_file_bytes: 25e6,
+                        max_attachments: 6,
+                    },
+                },
+            ]
+        );
+
+        assert_eq!(
+            incoming(CoreEventPayload::PrivateSettingsUpdate(
+                core::PrivateSettings {
+                    enabled: true,
+                    friends_only: false,
+                    allowed_by_config: true,
+                }
+            )),
+            MobileEvent::PrivateSettingsChanged {
+                server_key: server_key(),
+                settings: PrivateSettingsRecord {
+                    enabled: true,
+                    friends_only: false,
+                    allowed_by_config: true,
+                },
+            }
+        );
+    }
+
+    // Fails if the two events one core event becomes are split up, lost
+    // or reordered on their way through a batch.
+    #[tokio::test]
+    async fn both_events_of_one_reach_the_batch() {
+        let fed = fed();
+        let generation = fed.pump.attach();
+        fed.core
+            .send(CoreEvent {
+                server_key: "s".to_owned(),
+                payload: CoreEventPayload::UploadSettingsUpdate(core::UploadSettings {
+                    blocked_extensions: Vec::new(),
+                    voice_message_max_seconds: 30,
+                    max_file_bytes: 1,
+                    max_attachments: 1,
+                }),
+            })
+            .unwrap();
+        let batch = pull(&fed.pump, generation, 2).await;
+        assert!(matches!(
+            batch.as_slice(),
+            [
+                MobileEvent::VoiceMessageLimitChanged { .. },
+                MobileEvent::UploadSettingsChanged { .. }
+            ]
+        ));
     }
 }

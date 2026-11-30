@@ -123,6 +123,9 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_fn_func_next_events(generation: bigint, max: number): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_next_view_outputs(generation: bigint, max: number): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_own_avatar(uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    ubrn_uniffi_opencord_mobile_fn_func_permission_names(set: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    ubrn_uniffi_opencord_mobile_fn_func_permission_set(names: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    ubrn_uniffi_opencord_mobile_fn_func_permission_set_with(base: Uint8Array, add: Uint8Array, remove: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ubrn_uniffi_opencord_mobile_fn_func_plugin_asset_file(serverKey: Uint8Array, pluginId: Uint8Array, path: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_plugin_image_file(serverKey: Uint8Array, pluginId: Uint8Array, sourceJson: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_presence_update(serverKey: Uint8Array, status: Uint8Array): bigint;
@@ -249,6 +252,9 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_checksum_func_next_events(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_next_view_outputs(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_own_avatar(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_permission_names(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_permission_set(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_permission_set_with(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_plugin_asset_file(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_plugin_image_file(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_presence_update(): number;

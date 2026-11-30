@@ -127,12 +127,61 @@ pub(crate) fn channel(channel: core::Channel) -> Option<ChannelRecord> {
         },
         name: channel.name,
         topic: channel.topic,
-        parent_id: opt_id(channel.parent_id),
+        parent_id: channel_id_or_none(channel.parent_id),
         position: channel.position,
+        overwrites: channel.overwrites.into_iter().map(overwrite).collect(),
+        bitrate: channel.bitrate,
         user_limit: channel.user_limit,
         text_in_voice: channel.text_in_voice,
         plugin,
     })
+}
+
+/// A channel id where 0 means none, as the protocol's `parent_id` and
+/// `afk_channel_id` do in a change (`requests.proto`): a 0 that ever
+/// arrives reads as no category, or no AFK channel, never as a channel "0".
+fn channel_id_or_none(value: Option<i64>) -> Option<String> {
+    value.filter(|&channel_id| channel_id != 0).map(id)
+}
+
+fn overwrite(overwrite: core::PermissionOverwrite) -> OverwriteRecord {
+    OverwriteRecord {
+        target_kind: match overwrite.target_kind {
+            core::OverwriteTargetKind::Role => OverwriteTarget::Role,
+            core::OverwriteTargetKind::Member => OverwriteTarget::Member,
+        },
+        target_id: id(overwrite.target_id),
+        allow: permission_set_of(overwrite.allow),
+        deny: permission_set_of(overwrite.deny),
+    }
+}
+
+/// The core's bits as JavaScript holds them: every bit, known or not. Never
+/// through `permissions()`, which drops the bits this build doesn't know.
+pub(crate) fn permission_set_of(bits: i64) -> PermissionSet {
+    PermissionSet {
+        bits: bits.to_string(),
+    }
+}
+
+/// A set back from JavaScript, exactly as `permission_set_of` writes one:
+/// an optional `-` and digits, in range, nothing else (no `+`, spaces or
+/// leading zeros).
+pub(crate) fn permission_bits(set: &PermissionSet) -> Result<i64, crate::MobileError> {
+    let text = set.bits.as_str();
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let bits = if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        None
+    } else {
+        text.parse::<i64>().ok()
+    };
+    // Written back the same, or it isn't one: "01" and "-0" are refused.
+    match bits {
+        Some(bits) if bits.to_string() == text => Ok(bits),
+        _ => Err(crate::MobileError::InvalidInput {
+            message: format!("not a permission set: {text:?}"),
+        }),
+    }
 }
 
 fn plugin_channel_state(state: core::PluginChannelState) -> PluginChannelState {
@@ -267,6 +316,7 @@ pub(crate) fn role(r: core::Role) -> RoleRecord {
         max_upload_bytes: r.max_upload_bytes.map(unsigned),
         plugin_id: r.plugin_id,
         access: server_access(r.permissions),
+        permissions: permission_set_of(r.permissions),
     }
 }
 
@@ -303,6 +353,8 @@ pub(crate) fn snapshot(server_key: String, ready: core::ReadySnapshot) -> Server
         description: ready.server.description,
         owner_id: opt_id(ready.server.owner_id),
         icon_hash: ready.server.icon_hash,
+        open_join: ready.server.open_join,
+        everyone_role_id: id(ready.server.everyone_role_id),
         channels: ready.channels.into_iter().filter_map(channel).collect(),
         access: access_list(ready.channel_permissions),
         roles: ready.roles.into_iter().map(role).collect(),
@@ -318,6 +370,9 @@ pub(crate) fn snapshot(server_key: String, ready: core::ReadySnapshot) -> Server
             .map(soundboard_sound)
             .collect(),
         voice_message_max_seconds: ready.upload_settings.voice_message_max_seconds,
+        voice_settings: voice_settings(ready.voice_settings),
+        upload_settings: upload_settings(ready.upload_settings),
+        private_settings: private_settings(ready.private_settings),
         plugin_users: ready.plugin_users.into_iter().map(plugin_user).collect(),
         commands: command_list(ready.commands),
         plugin_channel_types: ready
@@ -496,6 +551,47 @@ pub(crate) fn soundboard_settings(settings: &core::VoiceSettings) -> SoundboardS
         allow_default_sounds: settings.allow_default_sounds,
         allow_external_sounds: settings.allow_external_sounds,
         cooldown_ms: settings.sound_cooldown_s.saturating_mul(1000),
+    }
+}
+
+pub(crate) fn voice_settings(settings: core::VoiceSettings) -> VoiceSettingsRecord {
+    VoiceSettingsRecord {
+        screen_share_max_resolution: match settings.screen_share_max_resolution {
+            core::ScreenShareResolution::P480 => ScreenShareResolution::P480,
+            core::ScreenShareResolution::P720 => ScreenShareResolution::P720,
+            core::ScreenShareResolution::P1080 => ScreenShareResolution::P1080,
+            core::ScreenShareResolution::P1440 => ScreenShareResolution::P1440,
+            core::ScreenShareResolution::Source => ScreenShareResolution::Source,
+        },
+        screen_share_max_fps: settings.screen_share_max_fps,
+        max_stream_viewers: settings.max_stream_viewers,
+        camera_allowed: settings.camera_allowed,
+        max_camera_participants: settings.max_camera_participants,
+        max_voice_bitrate: settings.max_voice_bitrate,
+        afk_channel_id: channel_id_or_none(settings.afk_channel_id),
+        afk_timeout_s: settings.afk_timeout_s,
+        soundboard_enabled: settings.soundboard_enabled,
+        allow_default_sounds: settings.allow_default_sounds,
+        allow_external_sounds: settings.allow_external_sounds,
+        sound_cooldown_s: settings.sound_cooldown_s,
+        max_sounds: settings.max_sounds,
+    }
+}
+
+pub(crate) fn upload_settings(settings: core::UploadSettings) -> UploadSettingsRecord {
+    UploadSettingsRecord {
+        blocked_extensions: settings.blocked_extensions,
+        voice_message_max_seconds: settings.voice_message_max_seconds,
+        max_file_bytes: unsigned(settings.max_file_bytes),
+        max_attachments: settings.max_attachments,
+    }
+}
+
+pub(crate) fn private_settings(settings: core::PrivateSettings) -> PrivateSettingsRecord {
+    PrivateSettingsRecord {
+        enabled: settings.enabled,
+        friends_only: settings.friends_only,
+        allowed_by_config: settings.allowed_by_config,
     }
 }
 
@@ -1150,10 +1246,8 @@ mod tests {
         );
     }
 
-    // Fails if ReadySnapshot drops roles, presences, or server_access when converting to ServerSnapshot.
-    #[test]
-    fn the_snapshot_carries_roles_presences_and_server_access() {
-        let ready = core::ReadySnapshot {
+    fn ready_snapshot() -> core::ReadySnapshot {
+        core::ReadySnapshot {
             self_user: core::User {
                 id: 1,
                 public_key_hex: "01".repeat(32),
@@ -1246,7 +1340,13 @@ mod tests {
             plugin_channel_types: Vec::new(),
             plugin_activities: Vec::new(),
             activity_sessions: Vec::new(),
-        };
+        }
+    }
+
+    // Fails if ReadySnapshot drops roles, presences, or server_access when converting to ServerSnapshot.
+    #[test]
+    fn the_snapshot_carries_roles_presences_and_server_access() {
+        let ready = ready_snapshot();
 
         let snapshot = snapshot("srv".to_owned(), ready);
         assert_eq!(snapshot.roles.len(), 2);
@@ -1840,5 +1940,267 @@ mod tests {
         assert_eq!(record.peer_user_id, "9000000000000000003");
         assert_eq!(record.server_key, "a.example:7700");
         assert!(record.private_messages && !record.friends_only);
+    }
+
+    /// `ADMINISTRATOR`, `START_ACTIVITIES` (bit 33), `VIEW_CHANNEL` (bit 0)
+    /// and bit 40, which no permission names yet: a cast through `f64`
+    /// loses bit 0, one through `i32` or `u32` bits 33, 40 and 63, and
+    /// `from_bits_truncate` bit 40.
+    const HIGH_BITS: i64 = i64::MIN | 1 << 40 | 1 << 33 | 1;
+
+    // Fails if a role's or an overwrite's bits cross as anything but every
+    // bit of the core's `i64` in decimal (through an `f64`, an `i32`, or
+    // `Permissions::from_bits_truncate`), or don't come back the same: a
+    // saved role would gain or lose ADMINISTRATOR.
+    #[test]
+    fn bit_63_round_trips_as_a_string() {
+        let role = super::role(core::Role {
+            id: 1,
+            name: "Admin".to_owned(),
+            color: 0,
+            position: 1,
+            permissions: HIGH_BITS,
+            hoist: false,
+            mentionable: false,
+            max_upload_bytes: None,
+            plugin_id: None,
+        });
+        assert_eq!(role.permissions.bits, "-9223370928753213439");
+        assert_eq!(permission_bits(&role.permissions).unwrap(), HIGH_BITS);
+        assert!(role.access.administrator);
+        for bits in [0, 1, i64::MIN, i64::MAX, -1, HIGH_BITS] {
+            assert_eq!(permission_bits(&permission_set_of(bits)).unwrap(), bits);
+        }
+    }
+
+    // Fails if a set that isn't exactly what `permission_set_of` writes is
+    // read as some other set instead of refused.
+    #[test]
+    fn a_bad_permission_set_is_refused() {
+        for bad in [
+            "",
+            "-",
+            "+1",
+            " 1",
+            "1 ",
+            "01",
+            "-0",
+            "1.0",
+            "1e3",
+            "0x10",
+            "9223372036854775808",
+            "-9223372036854775809",
+        ] {
+            let set = PermissionSet {
+                bits: bad.to_owned(),
+            };
+            match permission_bits(&set) {
+                Err(crate::MobileError::InvalidInput { message }) => {
+                    assert!(message.contains("permission set"), "{bad:?}: {message}");
+                }
+                other => panic!("{bad:?} gave {other:?}"),
+            }
+        }
+    }
+
+    fn overwrite_of(
+        target_kind: core::OverwriteTargetKind,
+        target_id: i64,
+        allow: i64,
+        deny: i64,
+    ) -> core::PermissionOverwrite {
+        core::PermissionOverwrite {
+            target_kind,
+            target_id,
+            allow,
+            deny,
+        }
+    }
+
+    // Fails if a channel's overwrites, bitrate or voice fields are dropped,
+    // an overwrite's target is swapped, or its allow and deny sets are
+    // swapped, merged or cut short.
+    #[test]
+    fn an_overwrite_crosses_with_both_sets() {
+        let mut voice = plugin_channel(core::PluginChannelState::Available);
+        voice.kind = core::ChannelKind::Voice;
+        voice.plugin_id = None;
+        voice.type_key = None;
+        voice.plugin_state = None;
+        voice.bitrate = 96_000;
+        voice.user_limit = 5;
+        voice.text_in_voice = true;
+        voice.overwrites = vec![
+            overwrite_of(
+                core::OverwriteTargetKind::Role,
+                9_000_000_000_000_000_001,
+                HIGH_BITS,
+                bits(Permissions::SEND_MESSAGES),
+            ),
+            overwrite_of(
+                core::OverwriteTargetKind::Member,
+                42,
+                0,
+                bits(Permissions::VIEW_CHANNEL | Permissions::ADMINISTRATOR),
+            ),
+        ];
+        let record = channel(voice).unwrap();
+        assert_eq!((record.bitrate, record.user_limit), (96_000, 5));
+        assert!(record.text_in_voice);
+        assert_eq!(
+            record.overwrites,
+            vec![
+                OverwriteRecord {
+                    target_kind: OverwriteTarget::Role,
+                    target_id: "9000000000000000001".to_owned(),
+                    allow: PermissionSet {
+                        bits: "-9223370928753213439".to_owned()
+                    },
+                    deny: PermissionSet {
+                        bits: "2".to_owned()
+                    },
+                },
+                OverwriteRecord {
+                    target_kind: OverwriteTarget::Member,
+                    target_id: "42".to_owned(),
+                    allow: PermissionSet {
+                        bits: "0".to_owned()
+                    },
+                    deny: PermissionSet {
+                        bits: "-9223372036854775807".to_owned()
+                    },
+                },
+            ]
+        );
+    }
+
+    // Fails if a channel the core gives `parent_id` 0, or an AFK channel 0,
+    // reads as sitting in a category or AFK channel "0" instead of none
+    // (0 is the protocol's "none" in a change: `requests.proto`).
+    // Writing `"0"` back to move a channel out of its category is Task 2's
+    // `update_channel`.
+    #[test]
+    fn parent_zero_leaves_the_category() {
+        let mut text = plugin_channel(core::PluginChannelState::Available);
+        text.parent_id = Some(0);
+        assert_eq!(channel(text.clone()).unwrap().parent_id, None);
+        text.parent_id = Some(3);
+        assert_eq!(channel(text).unwrap().parent_id.as_deref(), Some("3"));
+
+        let mut settings = voice_settings_fixture();
+        settings.afk_channel_id = Some(0);
+        assert_eq!(voice_settings(settings).afk_channel_id, None);
+    }
+
+    fn voice_settings_fixture() -> core::VoiceSettings {
+        core::VoiceSettings {
+            screen_share_max_resolution: core::ScreenShareResolution::P1440,
+            screen_share_max_fps: 60,
+            max_stream_viewers: 25,
+            camera_allowed: false,
+            max_camera_participants: 8,
+            max_voice_bitrate: 128_000,
+            afk_channel_id: Some(9_000_000_000_000_000_005),
+            afk_timeout_s: 900,
+            soundboard_enabled: false,
+            allow_default_sounds: true,
+            allow_external_sounds: false,
+            sound_cooldown_s: 7,
+            max_sounds: 99,
+        }
+    }
+
+    // Fails if the snapshot drops or mixes up any server setting the admin
+    // pages show: open join, the @everyone role, a voice, upload or private
+    // message setting.
+    #[test]
+    fn the_snapshot_carries_every_server_setting() {
+        let mut ready = ready_snapshot();
+        ready.server.open_join = true;
+        ready.server.everyone_role_id = 9_000_000_000_000_000_007;
+        ready.voice_settings = voice_settings_fixture();
+        ready.upload_settings = core::UploadSettings {
+            blocked_extensions: vec!["exe".to_owned(), "tar.gz".to_owned()],
+            voice_message_max_seconds: 120,
+            max_file_bytes: 9_000_000_000,
+            max_attachments: 4,
+        };
+        ready.private_settings = core::PrivateSettings {
+            enabled: true,
+            friends_only: true,
+            allowed_by_config: false,
+        };
+        let snapshot = snapshot("srv".to_owned(), ready);
+        assert!(snapshot.open_join);
+        assert_eq!(snapshot.everyone_role_id, "9000000000000000007");
+        assert_eq!(
+            snapshot.voice_settings,
+            VoiceSettingsRecord {
+                screen_share_max_resolution: ScreenShareResolution::P1440,
+                screen_share_max_fps: 60,
+                max_stream_viewers: 25,
+                camera_allowed: false,
+                max_camera_participants: 8,
+                max_voice_bitrate: 128_000,
+                afk_channel_id: Some("9000000000000000005".to_owned()),
+                afk_timeout_s: 900,
+                soundboard_enabled: false,
+                allow_default_sounds: true,
+                allow_external_sounds: false,
+                sound_cooldown_s: 7,
+                max_sounds: 99,
+            }
+        );
+        assert_eq!(
+            snapshot.upload_settings,
+            UploadSettingsRecord {
+                blocked_extensions: vec!["exe".to_owned(), "tar.gz".to_owned()],
+                voice_message_max_seconds: 120,
+                max_file_bytes: 9e9,
+                max_attachments: 4,
+            }
+        );
+        assert_eq!(
+            snapshot.private_settings,
+            PrivateSettingsRecord {
+                enabled: true,
+                friends_only: true,
+                allowed_by_config: false,
+            }
+        );
+        // The older fields stay for the screens that read them.
+        assert_eq!(snapshot.voice_message_max_seconds, 120);
+        assert_eq!(snapshot.soundboard.cooldown_ms, 7_000);
+    }
+
+    // Fails if a screen-share resolution crosses as another one.
+    #[test]
+    fn every_resolution_maps() {
+        for (core_value, value) in [
+            (
+                core::ScreenShareResolution::P480,
+                ScreenShareResolution::P480,
+            ),
+            (
+                core::ScreenShareResolution::P720,
+                ScreenShareResolution::P720,
+            ),
+            (
+                core::ScreenShareResolution::P1080,
+                ScreenShareResolution::P1080,
+            ),
+            (
+                core::ScreenShareResolution::P1440,
+                ScreenShareResolution::P1440,
+            ),
+            (
+                core::ScreenShareResolution::Source,
+                ScreenShareResolution::Source,
+            ),
+        ] {
+            let mut settings = voice_settings_fixture();
+            settings.screen_share_max_resolution = core_value;
+            assert_eq!(voice_settings(settings).screen_share_max_resolution, value);
+        }
     }
 }

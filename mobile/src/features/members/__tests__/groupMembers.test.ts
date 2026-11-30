@@ -55,6 +55,7 @@ describe('groupMembers (ported from desktop member_sections_test.dart)', () => {
       hoist: true,
       mentionable: false,
       maxUploadBytes: undefined,
+      permissions: { bits: '0' },
       pluginId: undefined,
       access: defaultAccess,
     },

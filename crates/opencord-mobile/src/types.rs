@@ -125,12 +125,43 @@ pub struct ChannelRecord {
     /// The category it sits in.
     pub parent_id: Option<String>,
     pub position: i32,
+    /// What roles and members may do here, beside what their roles say.
+    pub overwrites: Vec<OverwriteRecord>,
+    /// Voice: bits per second, before the server's cap.
+    pub bitrate: u32,
     /// Voice: 0 for no limit.
     pub user_limit: u32,
     /// Voice: has a chat of its own.
     pub text_in_voice: bool,
     /// Plugin channels only.
     pub plugin: Option<PluginChannelRecord>,
+}
+
+/// Permission bits as JavaScript holds them: the core's `i64` (the
+/// protocol's `u64` flags, bit for bit) as a decimal string, so
+/// `ADMINISTRATOR` (bit 63) alone is `"-9223372036854775808"`. Only
+/// `permission_names`, `permission_set` and `permission_set_with` read or
+/// make one; JavaScript compares them as strings and never does arithmetic
+/// on them (a JavaScript number keeps 53 bits).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct PermissionSet {
+    pub bits: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OverwriteTarget {
+    Role,
+    Member,
+}
+
+/// One role's or member's permissions in one channel: `allow` grants,
+/// `deny` takes away, and a bit in neither is inherited.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OverwriteRecord {
+    pub target_kind: OverwriteTarget,
+    pub target_id: String,
+    pub allow: PermissionSet,
+    pub deny: PermissionSet,
 }
 
 /// What a plugin channel is: the plugin, the type it registered, and
@@ -260,6 +291,9 @@ pub struct RoleRecord {
     pub max_upload_bytes: Option<f64>,
     pub plugin_id: Option<String>,
     pub access: ServerAccess,
+    /// Every bit the role holds, those `access` doesn't name too: what a
+    /// role page edits and sends back.
+    pub permissions: PermissionSet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -285,6 +319,9 @@ pub struct ServerSnapshot {
     pub description: String,
     pub owner_id: Option<String>,
     pub icon_hash: Option<String>,
+    /// Anyone with the address may join, without an invite.
+    pub open_join: bool,
+    pub everyone_role_id: String,
     pub channels: Vec<ChannelRecord>,
     pub access: Vec<ChannelAccess>,
     pub roles: Vec<RoleRecord>,
@@ -297,11 +334,65 @@ pub struct ServerSnapshot {
     pub soundboard_sounds: Vec<SoundboardSoundRecord>,
     /// The longest voice message this server takes.
     pub voice_message_max_seconds: u32,
+    pub voice_settings: VoiceSettingsRecord,
+    pub upload_settings: UploadSettingsRecord,
+    pub private_settings: PrivateSettingsRecord,
     pub plugin_users: Vec<PluginUserRecord>,
     pub commands: CommandListRecord,
     pub plugin_channel_types: Vec<PluginChannelTypeRecord>,
     pub plugin_activities: Vec<PluginActivityRecord>,
     pub activity_sessions: Vec<ActivitySessionRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ScreenShareResolution {
+    P480,
+    P720,
+    P1080,
+    P1440,
+    /// As the screen is, uncapped.
+    Source,
+}
+
+/// The server's voice and video settings, every one of the core's.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceSettingsRecord {
+    pub screen_share_max_resolution: ScreenShareResolution,
+    pub screen_share_max_fps: u32,
+    pub max_stream_viewers: u32,
+    pub camera_allowed: bool,
+    pub max_camera_participants: u32,
+    /// Bits per second.
+    pub max_voice_bitrate: u32,
+    /// `None`: no AFK channel.
+    pub afk_channel_id: Option<String>,
+    pub afk_timeout_s: u32,
+    pub soundboard_enabled: bool,
+    pub allow_default_sounds: bool,
+    pub allow_external_sounds: bool,
+    pub sound_cooldown_s: u32,
+    pub max_sounds: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct UploadSettingsRecord {
+    /// Lowercase, without the dot; may hold inner dots ("tar.gz").
+    pub blocked_extensions: Vec<String>,
+    pub voice_message_max_seconds: u32,
+    /// The server's ceiling: the owner's limit and the most any role allows.
+    pub max_file_bytes: f64,
+    pub max_attachments: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct PrivateSettingsRecord {
+    /// The server relays private messages.
+    pub enabled: bool,
+    /// Only between two members who are each other's friends.
+    pub friends_only: bool,
+    /// False when the server's config file turns them off: the owner then
+    /// can't turn them on.
+    pub allowed_by_config: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

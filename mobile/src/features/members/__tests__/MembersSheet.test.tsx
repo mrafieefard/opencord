@@ -47,6 +47,7 @@ const TEST_ROLES: RoleRecord[] = [
     hoist: true,
     mentionable: true,
     maxUploadBytes: undefined,
+    permissions: { bits: '0' },
     pluginId: undefined,
     access: defaultAccess,
   },
