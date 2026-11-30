@@ -108,6 +108,15 @@ function serverSentence(code: string, message: string): string {
   }
 }
 
+/**
+ * A refusal in the server's own words, as the desktop shows them (a
+ * command's reply, an admin page's toast); any other error as describeError
+ * says it.
+ */
+export function refusalSentence(error: unknown): string {
+  return MobileError.Server.instanceOf(error) ? error.inner.message : describeError(error);
+}
+
 export function describeError(error: unknown): string {
   if (!MobileError.instanceOf(error)) return 'Something went wrong.';
   switch (error.tag) {

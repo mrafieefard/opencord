@@ -44,6 +44,7 @@ export {
   describePrivateError,
   errorKind,
   failureSentence,
+  refusalSentence,
   type PrivateAction,
   type PrivateErrorContext,
 } from './errors';
