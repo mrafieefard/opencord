@@ -453,8 +453,11 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
     case MobileEvent_Tags.Notice:
     case MobileEvent_Tags.InputLevel:
     case MobileEvent_Tags.NoiseSuppressionFellBack:
+    case MobileEvent_Tags.ConnectionStats:
+    case MobileEvent_Tags.VoiceRejoinFailed:
       // Shown, not kept: store.ts hands them on (toasts; Voice & audio's
-      // level, fallback and microphone problem to actions/audio.ts).
+      // level, fallback and microphone problem to actions/audio.ts; the
+      // call's numbers to voiceStats.ts and a refused rejoin to rejoin.ts).
       return state;
     case MobileEvent_Tags.Private:
       return applyPrivateEvent(state, event.inner.event, nowMs);

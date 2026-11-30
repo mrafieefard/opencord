@@ -75,7 +75,9 @@ import {
   type SharedServerRecord,
   type UserRecord,
   type ViewOutputRecord,
+  type ServerSnapshot,
   type VoiceStateRecord,
+  type MusicBlockRecord,
 } from '@opencord/core-native';
 
 import type { CoreApi, PresenceStatusInput } from '../api';
@@ -159,6 +161,8 @@ export interface FakeOptions {
   uploadStepMs?: number;
   /** Speaking that changes by itself, for the running app. */
   live?: boolean;
+  /** Time between a call's connection stats; none unless set, or `live` (1000). */
+  statsMs?: number;
   /** This person's other devices; the fake world's one offering device by default. */
   ownDevices?: OwnDevicesRecord;
 }
@@ -237,6 +241,11 @@ export class FakeCore implements CoreApi {
   private uploads = new Map<string, Upload>();
   private voice: VoiceStateRecord | null = null;
   private voiceServer: string | null = null;
+  private readonly statsMs: number;
+  private statsTimer: ReturnType<typeof setInterval> | null = null;
+  /** Other people's voice states, as moderation changes them; read from the world first. */
+  private others = new Map<string, Map<string, VoiceStateRecord>>();
+  private musicBlocked = new Map<string, MusicBlockRecord[]>();
   private nextId = 900_000;
   private name = 'Ava';
   private loaded = false;
@@ -258,6 +267,7 @@ export class FakeCore implements CoreApi {
 
   constructor(options: FakeOptions = {}) {
     this.live = options.live ?? false;
+    this.statsMs = options.statsMs ?? (options.live ? 1000 : 0);
     this.now = options.now ?? Date.now;
     this.scenario = options.scenario ?? 'default';
     this.files = options.files;
@@ -1119,7 +1129,7 @@ export class FakeCore implements CoreApi {
     }
     this.emit(
       new MobileEvent.Connection({ serverKey, state: new ConnectionRecord.Connected() }),
-      new MobileEvent.Ready({ snapshot: { ...snapshot(serverKey), ...this.admin.overlay(serverKey), selfUser: { ...user(SELF_ID), displayName: this.name } } }),
+      new MobileEvent.Ready({ snapshot: { ...snapshot(serverKey), ...this.admin.overlay(serverKey), ...this.voiceOverlay(serverKey), selfUser: { ...user(SELF_ID), displayName: this.name } } }),
     );
     if (this.live && serverKey === NIGHT_OWLS && this.scenario === 'default') {
       this.emit(
@@ -1352,6 +1362,7 @@ export class FakeCore implements CoreApi {
       new MobileEvent.VoiceLink({ serverKey, channelId, state: new VoiceLinkState.AwaitingEndpoint() }),
       new MobileEvent.VoiceLink({ serverKey, channelId, state: new VoiceLinkState.Connected() }),
     );
+    this.startStats(serverKey, channelId);
     return state;
   }
 
@@ -1362,7 +1373,109 @@ export class FakeCore implements CoreApi {
     const serverKey = this.voiceServer;
     this.voice = null;
     this.voiceServer = null;
+    this.stopStats();
     this.emit(new MobileEvent.VoiceStateChanged({ serverKey, state }));
+  }
+
+  /** What a Ready after moderation carries: the others' voice states as changed. */
+  private voiceOverlay(serverKey: string): Partial<ServerSnapshot> {
+    const map = this.others.get(serverKey);
+    return map ? { voiceStates: [...map.values()] } : {};
+  }
+
+  private startStats(serverKey: string, channelId: string): void {
+    this.stopStats();
+    if (this.statsMs <= 0) return;
+    this.statsTimer = setInterval(() => {
+      this.emit(
+        new MobileEvent.ConnectionStats({
+          serverKey,
+          channelId,
+          stats: {
+            pingMs: 30 + Math.floor(Math.random() * 61),
+            jitterMs: 2,
+            lossInPercent: 0,
+            lossOutPercent: 0,
+            bitrateIn: 48_000,
+            bitrateOut: 32_000,
+            voiceNode: 'voice.fake:7000',
+          },
+        }),
+      );
+    }, this.statsMs);
+  }
+
+  private stopStats(): void {
+    if (this.statsTimer) clearInterval(this.statsTimer);
+    this.statsTimer = null;
+  }
+
+  // Moderating a call (phone P5): the fake doesn't check who may; the phone hides what its user may not.
+
+  private voiceOf(serverKey: string, userId: string): VoiceStateRecord {
+    let map = this.others.get(serverKey);
+    if (!map) {
+      map = new Map(snapshot(serverKey).voiceStates.map((state) => [state.userId, state]));
+      this.others.set(serverKey, map);
+    }
+    const state = map.get(userId);
+    if (!state || state.channelId === undefined) {
+      throw new MobileError.Server({ code: 'not_in_voice', message: 'that member is not in a voice channel', retryAfterMs: undefined });
+    }
+    return state;
+  }
+
+  private changeOther(serverKey: string, userId: string, change: Partial<VoiceStateRecord>): void {
+    const state = { ...this.voiceOf(serverKey, userId), ...change };
+    this.others.get(serverKey)?.set(userId, state);
+    this.emit(new MobileEvent.VoiceStateChanged({ serverKey, state }));
+  }
+
+  async serverMute(serverKey: string, userId: string, value: boolean): Promise<void> {
+    this.enter('serverMute', [serverKey, userId, value]);
+    this.requireConnected(serverKey);
+    this.changeOther(serverKey, userId, { serverMute: value });
+  }
+
+  async serverDeafen(serverKey: string, userId: string, value: boolean): Promise<void> {
+    this.enter('serverDeafen', [serverKey, userId, value]);
+    this.requireConnected(serverKey);
+    this.changeOther(serverKey, userId, { serverDeaf: value });
+  }
+
+  async moveMember(serverKey: string, userId: string, channelId: string): Promise<void> {
+    this.enter('moveMember', [serverKey, userId, channelId]);
+    this.requireConnected(serverKey);
+    this.changeOther(serverKey, userId, { channelId });
+  }
+
+  async disconnectMember(serverKey: string, userId: string): Promise<void> {
+    this.enter('disconnectMember', [serverKey, userId]);
+    this.requireConnected(serverKey);
+    this.changeOther(serverKey, userId, { channelId: undefined });
+  }
+
+  prioritySpeakerSet(held: boolean): void {
+    this.enter('prioritySpeakerSet', [held]);
+    this.prioritySpeakerHeld = held;
+  }
+
+  /** What the last `prioritySpeakerSet` said; tests read it. */
+  prioritySpeakerHeld = false;
+
+  async musicBlocks(serverKey: string): Promise<MusicBlockRecord[]> {
+    this.enter('musicBlocks', [serverKey]);
+    this.requireConnected(serverKey);
+    return this.musicBlocked.get(serverKey) ?? [];
+  }
+
+  async blockFromMusic(serverKey: string, userId: string, blocked: boolean, reason: string): Promise<MusicBlockRecord[]> {
+    this.enter('blockFromMusic', [serverKey, userId, blocked, reason]);
+    this.requireConnected(serverKey);
+    const rest = (this.musicBlocked.get(serverKey) ?? []).filter((block) => block.userId !== userId);
+    const next = blocked ? [...rest, { userId, reason, blockedBy: SELF_ID, createdAtMs: this.now() }] : rest;
+    this.musicBlocked.set(serverKey, next);
+    return next;
   }
 
   voiceSetMute(muted: boolean): void {

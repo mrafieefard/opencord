@@ -55,6 +55,7 @@ import type {
   ServerEntry,
   UserRecord,
   VoiceStateRecord,
+  MusicBlockRecord,
   ViewOutputRecord,
   PresenceStatus,
 } from '@opencord/core-native';
@@ -135,6 +136,16 @@ export interface CoreApi {
   voiceSetDeaf(deafened: boolean): void;
   voiceSetUserVolume(serverKey: string, userId: string, volume: number): void;
   voiceSetUserLocalMute(serverKey: string, userId: string, muted: boolean): void;
+
+  // Moderating a call (phone P5). The server decides who may; a refusal is the error.
+  serverMute(serverKey: string, userId: string, value: boolean): Promise<void>;
+  serverDeafen(serverKey: string, userId: string, value: boolean): Promise<void>;
+  moveMember(serverKey: string, userId: string, channelId: string): Promise<void>;
+  disconnectMember(serverKey: string, userId: string): Promise<void>;
+  /** Holds priority speaker while true. */
+  prioritySpeakerSet(held: boolean): void;
+  musicBlocks(serverKey: string): Promise<MusicBlockRecord[]>;
+  blockFromMusic(serverKey: string, userId: string, blocked: boolean, reason: string): Promise<MusicBlockRecord[]>;
 
   audioSettingsApply(settings: PhoneAudioSettings): void;
   micTestSet(on: boolean): Promise<void>;

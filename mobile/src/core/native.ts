@@ -79,6 +79,14 @@ export const NativeCore: CoreApi = {
   voiceSetUserVolume: (key, user, volume) => native.voiceSetUserVolume(key, user, volume),
   voiceSetUserLocalMute: (key, user, muted) => native.voiceSetUserLocalMute(key, user, muted),
 
+  serverMute: (key, user, value) => native.serverMute(key, user, value),
+  serverDeafen: (key, user, value) => native.serverDeafen(key, user, value),
+  moveMember: (key, user, channel) => native.moveMember(key, user, channel),
+  disconnectMember: (key, user) => native.disconnectMember(key, user),
+  prioritySpeakerSet: (held) => native.prioritySpeakerSet(held),
+  musicBlocks: (key) => native.musicBlocks(key),
+  blockFromMusic: (key, user, blocked, reason) => native.blockFromMusic(key, user, blocked, reason),
+
   audioSettingsApply: (settings) => native.audioSettingsApply(settings),
   micTestSet: (on) => native.micTestSet(on),
   levelMeterSet: (on) => native.levelMeterSet(on),

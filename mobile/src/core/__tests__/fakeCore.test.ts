@@ -236,4 +236,61 @@ describe('FakeCore answers as the core does', () => {
     const afterRevoke = await core.invitesFetch(NIGHT_OWLS);
     expect(afterRevoke).toHaveLength(0);
   });
+
+  // Fails if a moderation call stops changing the fake's voice states, or
+  // stops sending the change as an event as the core does.
+  it("the fake's moderation changes voice states", async () => {
+    const core = new FakeCore();
+    await core.serverMute(NIGHT_OWLS, '1001', true);
+    await core.serverDeafen(NIGHT_OWLS, '1001', true);
+    await core.moveMember(NIGHT_OWLS, '1001', CHANNELS.quiet);
+    await core.disconnectMember(NIGHT_OWLS, '1001');
+    const states = (await drain(core)).filter(MobileEvent.VoiceStateChanged.instanceOf).map((event) => event.inner.state);
+    expect(states).toMatchObject([
+      { userId: '1001', serverMute: true },
+      { userId: '1001', serverDeaf: true },
+      { userId: '1001', channelId: CHANNELS.quiet, serverMute: true, serverDeaf: true },
+      { userId: '1001', channelId: undefined },
+    ]);
+    await core.serverMute(NIGHT_OWLS, '1001', false).then(
+      () => {
+        throw new Error('someone not in voice was muted');
+      },
+      (error) => expect(error).toMatchObject({ tag: 'Server' }),
+    );
+  });
+
+  // Fails if blocking from music stops returning the list after, or an
+  // unblock leaves the person in it.
+  it('the fake blocks and unblocks from music', async () => {
+    const core = new FakeCore();
+    expect(await core.musicBlocks(NIGHT_OWLS)).toEqual([]);
+    const blocked = await core.blockFromMusic(NIGHT_OWLS, '1001', true, 'spam');
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]).toMatchObject({ userId: '1001', reason: 'spam', blockedBy: SELF_ID });
+    expect(await core.blockFromMusic(NIGHT_OWLS, '1001', false, '')).toEqual([]);
+  });
+
+  // Fails if the call stops sending its numbers once a second, or the ping
+  // leaves 30–90 ms, or numbers go on after leaving.
+  it('a call sends connection stats once a second, until it is left', async () => {
+    jest.useFakeTimers();
+    try {
+      const core = new FakeCore({ statsMs: 1000 });
+      await core.voiceJoin(NIGHT_OWLS, CHANNELS.lounge);
+      await jest.advanceTimersByTimeAsync(3000);
+      await core.voiceLeave();
+      await jest.advanceTimersByTimeAsync(3000);
+      jest.useRealTimers();
+      const stats = (await drain(core)).filter(MobileEvent.ConnectionStats.instanceOf);
+      expect(stats).toHaveLength(3);
+      for (const event of stats) {
+        expect(event.inner.channelId).toBe(CHANNELS.lounge);
+        expect(event.inner.stats.pingMs).toBeGreaterThanOrEqual(30);
+        expect(event.inner.stats.pingMs).toBeLessThanOrEqual(90);
+      }
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
