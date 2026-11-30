@@ -12,6 +12,7 @@ import type { FakeCore } from '@/core/fake/FakeCore';
 import { CHANNELS, emptyServerAccess, NIGHT_OWLS, snapshot } from '@/core/fake/world';
 import { LOST_ACCESS, openPageKey, serverSheetRows, useOpenPageGuard } from '@/features/serverMenu/serverRows';
 import { moveChannel } from '@/state/actions/channels';
+import { planDrop } from '../channelOrder';
 import { toast } from '@/state/actions/ui';
 import { onEvents, useAppStore } from '@/state/store';
 import { freshStore, settle } from '@/test/store';
@@ -264,14 +265,50 @@ describe('the list', () => {
 });
 
 describe('a drop is worked out when it is sent', () => {
+  /** What the page works out from the list it shows when a finger lifts. */
+  function dropOf(channelId: string, to: number) {
+    const plan = planDrop(useAppStore.getState().servers[NIGHT_OWLS]?.snapshot?.channels ?? [], channelId, to);
+    if (!plan) throw new Error(`dropping ${channelId} at ${to} was no plan`);
+    return plan;
+  }
+
   // Fails if a channel deleted since the list was drawn is still sent (the server would refuse the whole drop).
   it('a channel deleted mid-drag is not sent', async () => {
     await seed();
+    const drop = dropOf(general, 3);
     await remotely(() => core.deleteChannel(NIGHT_OWLS, musicRequests));
-    await moveChannel(NIGHT_OWLS, general, 3);
+    await moveChannel(NIGHT_OWLS, general, drop);
     const sent = callsOf('reorderChannels')[0]?.[1] as { channelId: string }[];
     expect(sent.map((entry) => entry.channelId)).not.toContain(musicRequests);
     expect(sent.map((entry) => entry.channelId)).toContain(general);
+  });
+
+  // Fails if a drop is applied by its index to a list that changed since: the channel then lands under another category than the one chosen.
+  it('a channel lands where it was dropped when the list changed meanwhile', async () => {
+    await seed();
+    // Lounge (in Voice) dropped between music-requests and the Text category: loose.
+    const drop = dropOf(lounge, 2);
+    expect(drop.parentId).toBeUndefined();
+    // general, the row above, is deleted before the drop is sent: the same index would now be under Text.
+    await remotely(() => core.deleteChannel(NIGHT_OWLS, general));
+    await moveChannel(NIGHT_OWLS, lounge, drop);
+    expect(callsOf('updateChannel')).toEqual([[NIGHT_OWLS, lounge, { parentId: '0' }]]);
+    expect(storeChannel(lounge)?.parentId).toBeUndefined();
+    const sent = callsOf('reorderChannels')[0]?.[1] as { channelId: string; position: number }[];
+    expect(sent.map((entry) => entry.channelId)).not.toContain(general);
+    // Loose channels in order: music-requests, then lounge.
+    expect(sent.find((entry) => entry.channelId === musicRequests)?.position).toBe(0);
+    expect(sent.find((entry) => entry.channelId === lounge)?.position).toBe(1);
+  });
+
+  // Fails if a drop under a category that is deleted before it is sent goes under another category instead of out of every one.
+  it('a drop under a category that is gone takes the channel out of every category', async () => {
+    await seed();
+    const drop = dropOf(general, 3);
+    expect(drop.parentId).toBe(textCategory);
+    await remotely(() => core.deleteChannel(NIGHT_OWLS, textCategory));
+    await moveChannel(NIGHT_OWLS, general, drop);
+    expect(storeChannel(general)?.parentId).toBeUndefined();
   });
 
   // Fails if a channel deleted while the parent change is on its way is still
@@ -284,7 +321,7 @@ describe('a drop is worked out when it is sent', () => {
       await core.deleteChannel(NIGHT_OWLS, musicRequests);
       await settle();
     });
-    await moveChannel(NIGHT_OWLS, general, 3);
+    await moveChannel(NIGHT_OWLS, general, dropOf(general, 3));
     expect(storeChannel(musicRequests)).toBeUndefined();
     const sent = callsOf('reorderChannels')[0]?.[1] as { channelId: string }[];
     expect(sent.map((entry) => entry.channelId)).not.toContain(musicRequests);
@@ -294,11 +331,12 @@ describe('a drop is worked out when it is sent', () => {
   // Fails if a channel added since the list was drawn is left out, or put before the channels already in its category.
   it('a channel added mid-drag is in the list, after its siblings', async () => {
     await seed();
+    const drop = dropOf(general, 3);
     let added = '';
     await remotely(async () => {
       added = (await core.createChannel(NIGHT_OWLS, ChannelKind.Text, 'added', undefined, textCategory)).id;
     });
-    await moveChannel(NIGHT_OWLS, general, 3);
+    await moveChannel(NIGHT_OWLS, general, drop);
     const sent = callsOf('reorderChannels')[0]?.[1] as { channelId: string; position: number }[];
     // off-topic 0, general 1, help-desk 2, old-board 3, then the new one.
     expect(sent.find((entry) => entry.channelId === added)?.position).toBe(4);
@@ -307,8 +345,10 @@ describe('a drop is worked out when it is sent', () => {
   // Fails if a second drop is worked out from the list as it was drawn, not as the first left it.
   it('two drops in a row each start from the one before', async () => {
     await seed();
+    const first = dropOf(general, 3);
+    const second = dropOf(musicRequests, 3);
     await act(async () => {
-      await Promise.all([moveChannel(NIGHT_OWLS, general, 3), moveChannel(NIGHT_OWLS, musicRequests, 3)]);
+      await Promise.all([moveChannel(NIGHT_OWLS, general, first), moveChannel(NIGHT_OWLS, musicRequests, second)]);
     });
     await flush();
     const lists = callsOf('reorderChannels').map((args) => args[1] as { channelId: string; position: number }[]);

@@ -19,6 +19,7 @@ import { DragList, EmptyState, Icon, Row, SettingsList, SettingsRow, SettingsSec
 
 import { roleColorHex } from './roleColors';
 import { canManageRole, countLabel, dropOrder, orderedRoles, roleMemberCount, roleRank } from './roleRules';
+import { useLive } from './useLive';
 
 /** A role row's height: the list counts a drag in rows. */
 export const ROLE_ROW_HEIGHT = 52;
@@ -38,6 +39,7 @@ export function RolesPage({ serverKey }: { serverKey: string }) {
   const [order, setOrder] = useState<string[] | null>(null);
   const drops = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const live = useLive();
   const [creating, setCreating] = useState(false);
 
   const list = useMemo(() => {
@@ -72,7 +74,9 @@ export function RolesPage({ serverKey }: { serverKey: string }) {
     setCreating(true);
     report(
       createRole(serverKey)
-        .then((role) => router.push(roleRoute(serverKey, role.id)))
+        .then((role) => {
+          if (live.current) router.push(roleRoute(serverKey, role.id));
+        })
         .finally(() => setCreating(false)),
       'create role',
       refusalSentence,

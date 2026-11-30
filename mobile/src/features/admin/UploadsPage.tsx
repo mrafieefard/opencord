@@ -29,8 +29,12 @@ export function UploadsPage({ serverKey }: { serverKey: string }) {
       return;
     }
     setError(null);
-    setText('');
-    report(changeBlockedExtensions(serverKey, (current) => withExtensions(current, [extension])), 'block extension', refusalSentence);
+    // The text stays until the server has taken it: a refusal leaves it to try again.
+    report(
+      changeBlockedExtensions(serverKey, (current) => withExtensions(current, [extension])).then(() => setText((now) => (normalizeExtension(now) === extension ? '' : now))),
+      'block extension',
+      refusalSentence,
+    );
   };
   const remove = (extension: string) =>
     report(changeBlockedExtensions(serverKey, (current) => current.filter((entry) => entry !== extension)), 'unblock extension', refusalSentence);

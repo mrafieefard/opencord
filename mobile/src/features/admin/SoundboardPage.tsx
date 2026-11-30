@@ -15,6 +15,7 @@ import { useAppStore } from '@/state/store';
 import { EmptyState, IconButton, Row, SettingsList, SettingsRow, SettingsSection, space, Text } from '@/ui';
 
 import { GONE } from './RolePage';
+import { useLive } from './useLive';
 import { usePending } from './usePending';
 
 export const SOUNDBOARD_FOOTER = 'Sounds play for everyone in a voice channel, on their own devices. Cooldowns and the limit of three at once keep it bearable.';
@@ -35,6 +36,7 @@ export function SoundboardPage({ serverKey }: { serverKey: string }) {
   const snapshot = useAppStore((state) => state.servers[serverKey]?.snapshot);
   const { shown, preview, touch } = usePending();
   const [opening, setOpening] = useState(false);
+  const live = useLive();
   if (!snapshot) return <EmptyState title={GONE} />;
   const voice = snapshot.voiceSettings;
   const manageServer = Boolean(snapshot.serverAccess.manageServer);
@@ -51,6 +53,11 @@ export function SoundboardPage({ serverKey }: { serverKey: string }) {
           const file = files[0];
           if (!file) return;
           const draftId = await openSoundDraft(file);
+          // The page went (back, access lost) while the file was chosen and read: nothing opens the trim screen, so nothing would close the draft.
+          if (!live.current) {
+            closeSoundDraft(draftId);
+            return;
+          }
           try {
             router.push(newSoundRoute(serverKey, draftId));
           } catch (failure) {

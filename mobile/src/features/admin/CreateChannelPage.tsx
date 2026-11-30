@@ -15,6 +15,7 @@ import { Button, SettingsList, SettingsRow, SettingsSection, space } from '@/ui'
 
 import { cleanChannelName, kebabName } from './kebab';
 import type { NewKind } from './ChannelsPage';
+import { useLive } from './useLive';
 
 const NAME_MAX = 100;
 const TOPIC_MAX = 1024;
@@ -26,6 +27,7 @@ export function CreateChannelPage({ serverKey, kind }: { serverKey: string; kind
   const [topic, setTopic] = useState('');
   const [parentId, setParentId] = useState('0');
   const [busy, setBusy] = useState(false);
+  const live = useLive();
 
   const category = kind === 'category';
   const channelKind = category ? ChannelKind.Category : voice ? ChannelKind.Voice : ChannelKind.Text;
@@ -38,8 +40,12 @@ export function CreateChannelPage({ serverKey, kind }: { serverKey: string; kind
     setBusy(true);
     report(
       createChannel(serverKey, channelKind, clean, textLike && topic.trim() !== '' ? topic.trim() : undefined, category || parentId === '0' ? undefined : parentId)
-        .then(() => router.back())
-        .finally(() => setBusy(false)),
+        .then(() => {
+          if (live.current) router.back();
+        })
+        .finally(() => {
+          if (live.current) setBusy(false);
+        }),
       'create channel',
       refusalSentence,
     );

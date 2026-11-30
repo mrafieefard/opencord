@@ -263,6 +263,19 @@ describe('Upload settings', () => {
     expect(stored()?.uploadSettings.blockedExtensions).toEqual(['exe', 'sh']);
   });
 
+  // Fails if the typed extension is wiped when the server refuses it (the user would have to type it again).
+  it('a refusal keeps what was typed', async () => {
+    await seed();
+    await open();
+    core.failNext('updateUploadSettings', refused());
+    await type('exe');
+    await press('Add');
+    expect(screen.getByLabelText('Add extension').props.value).toBe('exe');
+    await press('Add');
+    expect(stored()?.uploadSettings.blockedExtensions).toEqual(['exe']);
+    expect(screen.getByLabelText('Add extension').props.value).toBe('');
+  });
+
   // Fails if a refused change is kept in the list, or its words are lost.
   it('a refusal leaves the list as it was', async () => {
     await seed();

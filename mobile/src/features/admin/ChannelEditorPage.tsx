@@ -29,6 +29,7 @@ import { confirm, EmptyState, SettingsList, SettingsRow, SettingsSection, useSav
 import { permissionsRoute } from './channelPermissionsData';
 import { FieldError, GONE } from './RolePage';
 import { cleanChannelName, kebabName } from './kebab';
+import { useLive } from './useLive';
 
 export const NAME_REQUIRED = 'The channel needs a name.';
 export const BITRATE_FOOTER = (maxKbps: number) => `Higher bitrates sound clearer and use more bandwidth. This server allows up to ${maxKbps} kbps.`;
@@ -54,6 +55,7 @@ interface Pending {
 }
 
 export function ChannelEditorPage({ serverKey, channelId }: { serverKey: string; channelId: string }) {
+  const live = useLive();
   const snapshot = useAppStore((state) => state.servers[serverKey]?.snapshot);
   const channel = snapshot?.channels.find((entry) => entry.id === channelId);
 
@@ -167,7 +169,9 @@ export function ChannelEditorPage({ serverKey, channelId }: { serverKey: string;
     deleting.current = true;
     report(
       deleteChannel(serverKey, channelId).then(
-        () => router.back(),
+        () => {
+          if (live.current) router.back();
+        },
         (error: unknown) => {
           deleting.current = false;
           throw error;

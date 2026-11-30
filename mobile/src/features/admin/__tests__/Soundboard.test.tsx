@@ -205,6 +205,25 @@ describe('the page', () => {
     expect([...core.admin.openDrafts]).toEqual([]);
   });
 
+  // Fails if the trim screen opens (or a draft stays open with nothing to close it) when the page went while the file was being chosen.
+  it('a page that went while the file was chosen opens nothing and leaves no draft', async () => {
+    await seed();
+    let choose: (files: unknown[]) => void = () => {};
+    (pickAudio as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        choose = resolve;
+      }),
+    );
+    const view = await open();
+    await fireEvent.press(screen.getByText('Upload sound'));
+    await view.unmount();
+    await act(async () => choose([file]));
+    await flush();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(openSoundDraftCount()).toBe(0);
+    expect([...core.admin.openDrafts]).toEqual([]);
+  });
+
   // Fails if choosing no file opens a draft.
   it('cancelling the file picker opens nothing', async () => {
     await seed();
@@ -455,6 +474,64 @@ describe('the trim screen', () => {
     expect(uploadProblem(refused('sound_invalid', 'x'))).toBe("The server couldn't use this sound.");
     expect(uploadProblem(refused('forbidden', 'x'))).toBe('You need Manage soundboard to upload sounds.');
     expect(uploadProblem(refused('soundboard_full', 'the soundboard is full'))).toBe('the soundboard is full');
+  });
+
+  // Fails if Cancel can be pressed while the upload runs, or leaving during it still goes back once more when it ends.
+  it('leaving while the upload runs does not go back again when it ends', async () => {
+    const { view } = await trim();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const upload = core.soundboardUpload.bind(core);
+    jest.spyOn(core, 'soundboardUpload').mockImplementationOnce(async (...args) => {
+      await gate;
+      return upload(...args);
+    });
+    await fireEvent.press(screen.getByText('Upload'));
+    expect(screen.getByLabelText('Cancel').props.accessibilityState?.disabled).toBe(true);
+    // Back (the screen unmounts) while it goes.
+    await view.unmount();
+    release();
+    await flush();
+    // However it ended (the real core finishes the upload it started; the fake refuses a closed draft), the user is told once and nothing goes back.
+    expect(toasts()).toHaveLength(1);
+    expect(router.back).not.toHaveBeenCalled();
+    expect([...core.admin.openDrafts]).toEqual([]);
+  });
+
+  // Fails if an upload that succeeds after the user left still goes back once more (and pops the screen they went back to).
+  it('leaving while the upload runs, then it succeeds: told once, no second back', async () => {
+    const { view } = await trim();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const made = stored()?.soundboardSounds[0];
+    if (!made) throw new Error('no sound');
+    jest.spyOn(core, 'soundboardUpload').mockImplementationOnce(async () => {
+      await gate;
+      return made;
+    });
+    await fireEvent.press(screen.getByText('Upload'));
+    await view.unmount();
+    release();
+    await flush();
+    expect(toasts()).toEqual([`${made.name} added`]);
+    expect(router.back).not.toHaveBeenCalled();
+  });
+
+  // Fails if a core that can't close the file throws out of the screen's unmount.
+  it('a failure to close the draft is shown, not thrown', async () => {
+    await seed();
+    const draftId = await openSoundDraft(file);
+    jest.spyOn(core, 'soundboardCloseDraft').mockImplementationOnce(() => {
+      throw new MobileError.NotInitialized();
+    });
+    expect(() => closeSoundDraft(draftId)).not.toThrow();
+    await flush();
+    expect(toasts()).toHaveLength(1);
+    expect(openSoundDraftCount()).toBe(0);
   });
 
   describe('the draft is closed on every way out', () => {

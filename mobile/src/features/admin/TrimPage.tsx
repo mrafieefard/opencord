@@ -20,6 +20,7 @@ import { Button, EmptyState, SettingsList, SettingsRow, SettingsSection, space, 
 
 import { FieldError, GONE } from './RolePage';
 import { TrimWaveform } from './TrimWaveform';
+import { useLive } from './useLive';
 import { clock, firstWindow, nameProblem, seconds, type SoundWindow } from './trimMath';
 
 /** How long the app may be away before the open file is let go. */
@@ -54,6 +55,7 @@ export function TrimPage({ serverKey, draftId }: { serverKey: string; draftId: n
   const [error, setError] = useState<string | null>(null);
 
   // Every way out lets the file go: upload, Cancel, back (the screen unmounts).
+  const live = useLive();
   useEffect(() => () => closeSoundDraft(draftId), [draftId]);
 
   // Away for more than a minute: let it go and say so.
@@ -94,11 +96,16 @@ export function TrimPage({ serverKey, draftId }: { serverKey: string; draftId: n
     uploadSoundDraft(serverKey, selection(), name, emoji).then(
       (sound) => {
         toast(`${sound.name} added`);
-        router.back();
+        // The user may have left while it went (Cancel, back, away): going back now would pop the screen they went back to.
+        if (live.current) router.back();
       },
       (failure: unknown) => {
-        setUploading(false);
-        setError(uploadProblem(failure));
+        if (live.current) {
+          setUploading(false);
+          setError(uploadProblem(failure));
+        } else {
+          toast(uploadProblem(failure));
+        }
       },
     );
   };
@@ -130,7 +137,7 @@ export function TrimPage({ serverKey, draftId }: { serverKey: string; draftId: n
 
       {error !== null && <FieldError text={error} />}
       <View style={styles.buttons}>
-        <Button title="Cancel" variant="secondary" onPress={() => router.back()} />
+        <Button title="Cancel" variant="secondary" disabled={uploading} onPress={() => router.back()} />
         <Button title="Upload" variant="primary" loading={uploading} onPress={() => report(Promise.resolve(upload()), 'upload sound')} />
       </View>
       <EmojiPicker

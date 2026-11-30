@@ -8,7 +8,7 @@
 // - The server decides: its refusal is the returned promise's error.
 import type { SoundDraftRecord, SoundSelectionRecord, SoundboardSoundChangesRecord, SoundboardSoundRecord } from '@opencord/core-native';
 
-import { getCore } from '@/core';
+import { getCore, refusalSentence, report } from '@/core';
 import { useAppStore } from '@/state/store';
 import type { PickedFile } from '@/state/types';
 
@@ -43,7 +43,12 @@ export function soundDraft(draftId: number): OpenSoundDraft | undefined {
 /** Closes the draft; one already closed is no error. */
 export function closeSoundDraft(draftId: number): void {
   if (!open.delete(draftId)) return;
-  getCore().soundboardCloseDraft(draftId);
+  try {
+    getCore().soundboardCloseDraft(draftId);
+  } catch (failure) {
+    // Called from a screen's unmount, where a throw would take the app down: the failure is shown instead.
+    report(Promise.reject(failure), 'close sound draft', refusalSentence);
+  }
 }
 
 /** How many drafts are open: a test checks it is 0 after every way out. */

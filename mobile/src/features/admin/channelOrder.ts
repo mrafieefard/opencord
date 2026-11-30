@@ -46,6 +46,8 @@ export function channelRows(channels: readonly ChannelRecord[]): ChannelRow[] {
 export interface DropPlan {
   /** The moved channel's category after the drop (undefined: none, or it is a category). */
   parentId: string | undefined;
+  /** Every channel's id in the new list's order: what the drop means once the list has changed. */
+  order: string[];
   /** Whether a channel moved to another category: the one thing `update_channel` is for. */
   parentChanged: boolean;
   /** Every channel with its position in its group, in the new order. */
@@ -118,7 +120,7 @@ export function planDrop(channels: readonly ChannelRecord[], movedId: string, to
   const shown = channelRows(channels);
   const same = rows.every((row, index) => row.channel.id === shown[index]?.channel.id);
   if (!parentChanged && same) return null;
-  return { parentId: after.parentId, parentChanged, positions };
+  return { parentId: after.parentId, order: rows.map((row) => row.channel.id), parentChanged, positions };
 }
 
 /** `channels` as they look once `plan` (from dropping `movedId`) has happened. */
@@ -129,4 +131,46 @@ export function applyDrop(channels: readonly ChannelRecord[], movedId: string, p
     position: position.get(channel.id) ?? channel.position,
     parentId: channel.id === movedId && plan.parentChanged ? plan.parentId : channel.parentId,
   }));
+}
+
+/**
+ * The drop as the server should get it, from what the drop meant (the moved
+ * channel's category, and the order of the list it was dropped in) applied to
+ * the channels as they are now, not to an index into a list that may have
+ * changed: a channel deleted meanwhile is left out; one added meanwhile
+ * keeps its category and goes after those already in it; the moved channel
+ * goes under its category if that is still there and out of every category
+ * if it isn't. Null when that changes nothing.
+ */
+export function planFromOrder(channels: readonly ChannelRecord[], movedId: string, parentId: string | undefined, order: readonly string[]): DropPlan | null {
+  const moved = channels.find((channel) => channel.id === movedId);
+  if (!moved) return null;
+  const categoryIds = new Set(channels.filter((channel) => channel.kind === ChannelKind.Category).map((channel) => channel.id));
+  const wanted = moved.kind !== ChannelKind.Category && parentId !== undefined && categoryIds.has(parentId) ? parentId : undefined;
+  const parentNow = (channel: ChannelRecord): string | undefined => (channel.kind === ChannelKind.Category ? undefined : channel.id === movedId ? wanted : parentOf(channel, categoryIds));
+  const place = new Map(order.map((id, index) => [id, index]));
+  const rank = (channel: ChannelRecord) => place.get(channel.id) ?? Number.MAX_SAFE_INTEGER;
+  const groups = new Map<string, ChannelRecord[]>();
+  for (const channel of channels) {
+    const key = channel.kind === ChannelKind.Category ? '\u0000categories' : (parentNow(channel) ?? '\u0000loose');
+    groups.set(key, [...(groups.get(key) ?? []), channel]);
+  }
+  const positions: ChannelPositionRecord[] = [];
+  for (const group of groups.values()) {
+    group.sort((a, b) => rank(a) - rank(b) || byPosition(a, b));
+    group.forEach((channel, index) => {
+      positions.push({ channelId: channel.id, position: index });
+    });
+  }
+  // In the list's order (a channel added meanwhile last), as the plan of the list itself is.
+  positions.sort((a, b) => (place.get(a.channelId) ?? Number.MAX_SAFE_INTEGER) - (place.get(b.channelId) ?? Number.MAX_SAFE_INTEGER) || compareIds(a.channelId, b.channelId));
+  const parentChanged = moved.kind !== ChannelKind.Category && wanted !== parentOf(moved, categoryIds);
+  // Nothing moved: every group in the order it shows now.
+  const shown = channelRows(channels);
+  const unchanged = [...groups.values()].every((group) => {
+    const before = shown.filter((row) => group.some((channel) => channel.id === row.channel.id)).map((row) => row.channel.id);
+    return group.every((channel, index) => channel.id === before[index]);
+  });
+  if (!parentChanged && unchanged) return null;
+  return { parentId: wanted, order: [...order], parentChanged, positions };
 }

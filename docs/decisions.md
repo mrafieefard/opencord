@@ -2108,12 +2108,17 @@ The owner's beta install kept downloading `0.0.1-canary.4` from October 26 after
   - **Saving.** The desktop's save bar becomes the design's rule: switches, choices, sliders (on lift), the icon, adding or removing a blocked extension and role colours save on touch; names, descriptions and topics save with **Save**.
   - **No `canSetState` on channel permissions.** The phone has no per-channel permission bits (only a named subset), so the Permissions page is open to Manage roles or Administrator and the server re-checks what may be granted. A role's page does gate each switch on what you hold (`roleRules.ts`).
   - **The kick and ban reason** is a field above the two buttons, sent with whichever is confirmed: the app's `confirm` has no text input, and changing both dialog hosts can't be checked on iOS here.
-  - **Words new on the phone:** the role colour swatches (`ROLE_COLORS`, twelve; the desktop has no colour control), `Copy address`, `Copy fingerprint`, `Address copied`, `Fingerprint copied`, `Edit roles`, `Move <name>`, `The sound was closed while you were away.`
+  - **Words new on the phone:** the role colour swatches (`ROLE_COLORS`, twelve; the desktop has no colour control), `Copy address`, `Copy fingerprint`, `Address copied`, `Fingerprint copied`, `Edit roles`, `Move <name>`, `You don't have every permission this role carries`, `Reset to inherit?` with `Every permission here goes back to Inherit.` and `Every permission here goes back to what their roles say.`, `No colour`, `Its own colour` and the swatch names, `On` and `Off` for a read-only switch, `The invites could not be loaded.` and its two kin, `The sound was closed while you were away.`
   - **The upload settings** use an inline field with **Add** instead of a text prompt, and a trailing **Remove <extension>** button instead of an iOS swipe.
   - **One commit for the three settings pages** (Voice & video, Upload settings, Private messages), not three.
   - **Not ported:** the Commands page's **Results go to** and per-command **Allowed in**, the channel editor's **Push-to-talk required**, the create dialog's **Private channel**, the stale `later versions` note on Channels (kept on Voice & video, as the plan says).
 - **Known gaps:**
-  - The Soundboard page, the trim screen and the Bans page, the Create channel form and a profile with Kick and Ban were not seen on a device: the trim screen needs the system file picker. The drags were never tried on the emulator or an iPhone.
+  - The trim screen, the Bans page, the Create channel form and a profile with Kick and Ban were not seen on a device: the trim screen needs the system file picker. The drags were never tried on the emulator or an iPhone.
+  - The away rule runs when the app comes back (it has been away more than a minute), not after a minute in the background: the draft stays in the core's memory meanwhile.
+  - Bans don't show who banned (the plan listed it; the desktop doesn't show it either). The Channels list sorts text and voice together by position, as the phone's own channel list does; the desktop puts text before voice in each group.
+  - `usePending.ts` and `ChannelEditorPage.tsx` use an `as T` cast, and `serverSettings.ts` one `as keyof VoiceSettingsRecord`.
+  - A plain back drops unsaved text without asking (the desktop asks first).
+  - An upload that is already running when the user leaves the trim screen still finishes in the real core (it read its window before closing the draft) and says `<name> added`; the screen no longer goes back a second time.
   - Light theme and tablet screenshots were taken or planned but not each opened; nothing ran on the tablet emulator or an iPhone.
   - A role's colour is not shown by the desktop (`user.dart`), while the phone draws it in `MemberProfile` and `MemberRow`.
   - The sheet row for Plugins (P6) is still unregistered, so it doesn't show.

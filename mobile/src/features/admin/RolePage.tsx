@@ -34,6 +34,7 @@ import { permissionGroups, permissionTitle } from './permissionInfo';
 import { roleColorChoices, roleColorHex, roleColorName } from './roleColors';
 import { initialLimit, limitBytes, limitDigits, limitError, ownUploadLimit, sameLimit, type LimitDraft, type LimitUnit } from './roleLimit';
 import { canChangePermission, canManageRole, roleRank } from './roleRules';
+import { useLive } from './useLive';
 
 export const GONE = "That's gone. It may have been deleted.";
 export const NAME_REQUIRED = 'The role needs a name.';
@@ -64,6 +65,7 @@ interface Pending {
 }
 
 export function RolePage({ serverKey, roleId }: { serverKey: string; roleId: string }) {
+  const live = useLive();
   const snapshot = useAppStore((state) => state.servers[serverKey]?.snapshot);
   const role = snapshot?.roles.find((entry) => entry.id === roleId);
 
@@ -180,7 +182,9 @@ export function RolePage({ serverKey, roleId }: { serverKey: string; roleId: str
         deleting.current = true;
         report(
           deleteRole(serverKey, roleId).then(
-            () => router.back(),
+            () => {
+              if (live.current) router.back();
+            },
             (error: unknown) => {
               deleting.current = false;
               throw error;

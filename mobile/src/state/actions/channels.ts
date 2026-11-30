@@ -15,7 +15,7 @@
 import type { ChannelChangesRecord, ChannelKind, ChannelRecord } from '@opencord/core-native';
 
 import { getCore } from '@/core';
-import { planDrop } from '@/features/admin/channelOrder';
+import { planFromOrder, type DropPlan } from '@/features/admin/channelOrder';
 import { useAppStore } from '@/state/store';
 
 import { inTurn } from './inTurn';
@@ -88,12 +88,18 @@ export function deleteChannel(serverKey: string, channelId: string): Promise<voi
   return inChannelsTurn(serverKey, () => getCore().deleteChannel(serverKey, channelId));
 }
 
-/** What a drop of `channelId` at index `to` of the Channels list does, worked out from the channels as they are now. */
-export function moveChannel(serverKey: string, channelId: string, to: number): Promise<void> {
+/**
+ * A drop of `channelId`: its category and the order of the list it was
+ * dropped in (`DropPlan.parentId` and `order`). What goes to the server is
+ * worked out when its turn comes, from the channels as they are then
+ * (`planFromOrder`), so a list that changed meanwhile can't send the channel
+ * somewhere else.
+ */
+export function moveChannel(serverKey: string, channelId: string, drop: Pick<DropPlan, 'parentId' | 'order'>): Promise<void> {
   return inChannelsTurn(serverKey, async () => {
     const channels = channelsOf(serverKey);
     if (!channels) return;
-    const plan = planDrop(channels, channelId, to);
+    const plan = planFromOrder(channels, channelId, drop.parentId, drop.order);
     if (!plan) return;
     const core = getCore();
     if (plan.parentChanged) {
@@ -110,4 +116,3 @@ export function moveChannel(serverKey: string, channelId: string, to: number): P
     writeChannels(serverKey, (all) => all.map((entry) => ({ ...entry, position: position.get(entry.id) ?? entry.position })));
   });
 }
-

@@ -75,7 +75,7 @@ export function ChannelsPage({ serverKey }: { serverKey: string }) {
     const mine = drops.current;
     setPreview(applyDrop(shown, key, plan));
     report(
-      moveChannel(serverKey, key, to).finally(() => {
+      moveChannel(serverKey, key, plan).finally(() => {
         // A later drop keeps its own order shown.
         if (drops.current === mine) setPreview(null);
       }),

@@ -17,8 +17,10 @@ import { confirm, EmptyState, SettingsList, SettingsRow, SettingsSection, useSav
 import { FieldError, GONE } from './RolePage';
 import { NAME_PROBLEM, nameProblem } from './trimMath';
 import { usePending } from './usePending';
+import { useLive } from './useLive';
 
 export function SoundEditPage({ serverKey, soundId }: { serverKey: string; soundId: string }) {
+  const live = useLive();
   const sound = useAppStore((state) => state.servers[serverKey]?.snapshot?.soundboardSounds.find((entry) => entry.id === soundId));
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -73,7 +75,9 @@ export function SoundEditPage({ serverKey, soundId }: { serverKey: string; sound
         deleting.current = true;
         report(
           deleteSound(serverKey, soundId).then(
-            () => router.back(),
+            () => {
+              if (live.current) router.back();
+            },
             (error: unknown) => {
               deleting.current = false;
               throw error;

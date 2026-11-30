@@ -16,6 +16,7 @@ import { confirm, EmptyState, Segmented, SettingsList, SettingsRow, SettingsSect
 import { channelLabel, targetName, useChannelPermissionsData, type ChannelPermissionsData } from './channelPermissionsData';
 import { findOverwrite, OVERWRITE_CHOICES, overwriteState, type OverwriteChoice, type OverwriteTargetRef } from './overwrites';
 import { permissionGroups, permissionTitle, type PermissionInfo } from './permissionInfo';
+import { useLive } from './useLive';
 
 /** The desktop's groups with only what a channel can allow or deny; groups left empty go. */
 const CHANNEL_GROUPS = permissionGroups
@@ -54,6 +55,7 @@ export function ChannelOverwritePage({ serverKey, channelId, target }: ChannelOv
   const data = useChannelPermissionsData(serverKey, channelId);
   const [pending, setPending] = useState<ReadonlyMap<string, Pending>>(new Map());
   const touches = useRef(0);
+  const live = useLive();
 
   const choose = useCallback(
     (name: string, choice: OverwriteChoice) => {
@@ -88,7 +90,7 @@ export function ChannelOverwritePage({ serverKey, channelId, target }: ChannelOv
       report(
         removeOverwrite(serverKey, channelId, target).then(() => {
           // Gone from the list: back to it. @everyone stays listed, all Inherit.
-          if (!everyone) router.back();
+          if (!everyone && live.current) router.back();
         }),
         'remove channel overwrite',
         refusalSentence,
