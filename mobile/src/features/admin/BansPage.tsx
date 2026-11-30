@@ -117,8 +117,8 @@ function BanRow({ serverKey, ban, onUnban }: { serverKey: string; ban: BanRecord
 }
 
 const styles = StyleSheet.create({
-  row: { paddingHorizontal: space.lg, gap: space.md },
-  text: { flex: 1 },
+  row: { paddingHorizontal: space.lg },
+  text: { flex: 1, marginHorizontal: space.md },
   pad: { padding: space.lg, gap: space.md },
   center: { padding: space.xxl, alignItems: 'center' },
 });

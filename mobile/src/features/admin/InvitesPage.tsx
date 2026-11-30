@@ -149,8 +149,8 @@ export function InvitesPage({ serverKey }: { serverKey: string }) {
 }
 
 const styles = StyleSheet.create({
-  row: { paddingHorizontal: space.lg, gap: space.md },
-  text: { flex: 1, gap: space.xs },
+  row: { paddingHorizontal: space.lg },
+  text: { flex: 1, marginRight: space.md },
   error: { padding: space.lg, gap: space.md },
   center: { padding: space.xxl, alignItems: 'center' },
   empty: { paddingHorizontal: space.lg, paddingVertical: space.lg },

@@ -104,8 +104,9 @@ function MemberLine({ serverKey, member, owner, rolesById, everyoneRoleId }: { s
 const styles = StyleSheet.create({
   page: { flex: 1 },
   search: { paddingHorizontal: space.lg, paddingVertical: space.sm },
-  row: { paddingHorizontal: space.lg, gap: space.md },
-  text: { flex: 1 },
+  row: { paddingHorizontal: space.lg },
+  // Row draws its children in a line without a gap: the room before the name is the name's own.
+  text: { flex: 1, marginLeft: space.md },
   nameLine: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   name: { flexShrink: 1 },
 });

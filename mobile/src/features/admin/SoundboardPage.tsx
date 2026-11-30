@@ -143,8 +143,8 @@ export function SoundboardPage({ serverKey }: { serverKey: string }) {
 }
 
 const styles = StyleSheet.create({
-  row: { paddingLeft: space.lg, paddingRight: space.sm, gap: space.md },
-  emoji: { width: 28, textAlign: 'center' },
+  row: { paddingLeft: space.lg, paddingRight: space.sm },
+  emoji: { width: 28, textAlign: 'center', marginRight: space.md },
   text: { flex: 1 },
   empty: { paddingHorizontal: space.lg, paddingVertical: space.lg },
 });
