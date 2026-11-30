@@ -13,6 +13,8 @@ import { useMemberColor, usePresence, useRoles, useServer } from '@/state/select
 import { useAppStore } from '@/state/store';
 import { Avatar, Button, Text, presenceLabel, radius, space, useTheme } from '@/ui';
 
+import { MemberModeration } from './MemberModeration';
+
 export interface MemberProfileProps {
   serverKey: string;
   userId: string;
@@ -240,6 +242,8 @@ export function MemberProfile({ serverKey, userId }: MemberProfileProps) {
           </View>
         </View>
       )}
+
+      <MemberModeration serverKey={serverKey} userId={userId} />
     </View>
   );
 }

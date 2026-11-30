@@ -44,6 +44,9 @@ registerServerPage('voice', { label: 'Voice & video', route: (key) => `/server/$
 registerServerPage('uploads', { label: 'Upload settings', route: (key) => `/server/${key}/settings/uploads` });
 registerServerPage('privateMessages', { label: 'Private messages', route: (key) => `/server/${key}/settings/private-messages` });
 registerServerPage('commands', { label: 'Commands', route: (key) => `/server/${key}/settings/commands` });
+registerServerPage('members', { label: 'Members', route: (key) => `/server/${key}/settings/members` });
+registerServerPage('invites', { label: 'Invites', route: (key) => `/server/${key}/settings/invites` });
+registerServerPage('bans', { label: 'Bans', route: (key) => `/server/${key}/settings/bans` });
 registerServerPage('channels', { label: 'Channels', route: (key) => `/server/${key}/settings/channels` });
 
 /** Whether this snapshot's user may invite people to the server (§8.6). */
