@@ -104,6 +104,18 @@ None of these has been run on a real phone, and **none on an iPhone**. "Emulator
 | Private messages, Scenario 6: blocking | emulator | not run |
 | Private messages, Scenario 7: both apps killed mid-conversation | emulator | not run |
 | The private messages key after a reinstall, and after the app's data is cleared: what the Messages tab and any notice show | emulator | not run |
+| Running a server: Roles list and a role's page (colour swatches, switches, Not set) | fake world | not run |
+| Running a server: drag a role to reorder it; only roles below yours have a handle | not run | not run |
+| Running a server: Channels list, a text and a voice channel's page, Permissions and one overwrite | fake world | not run |
+| Running a server: drag a channel under another category, out of every category, and a category as a block | not run | not run |
+| Running a server: Overview, Voice & video, Commands | fake world | not run |
+| Running a server: Upload settings (add, remove, Block programs), Private messages | not run | not run |
+| Running a server: Soundboard settings and sounds, a sound's page | fake world | not run |
+| Running a server: the trim screen (system file picker, waveform, window handles, Play, Upload) | not run | not run |
+| Running a server: Members, Invites | fake world | not run |
+| Running a server: Bans, Unban, and Kick and Ban from a profile with a reason | not run | not run |
+| Running a server: a change on the phone seen on the desktop as another admin, and the reverse (roles, channels) | not run | not run |
+| Running a server: the pages in the light theme and at tablet width | not run | not run |
 
 ## Using the app
 
@@ -146,6 +158,37 @@ The first screen offers **Create an identity**, which asks only what people shou
 - **Voice messages:** hold the mic beside the field to record, and let go to send. Slide left to cancel, or slide up to lock the recording and keep both hands free; a locked recording can be stopped and heard before it is sent. Voice messages play in the chat at 1×, 1.5× or 2×.
 - **Members:** tap the people button in the chat header (or view the 280 pt right column on tablet width ≥ 1000 pt). Members are grouped with voice participants first (`In this voice channel`), followed by hoisted roles in hierarchy order, then `Online` and `Offline` (collapsed after 30). Tapping a member opens their profile with their avatar, status badge, role chips, `Member since` date, identity key fingerprint with copy button, and local volume and mute controls.
 - **The server button and settings:** on Android, tap the three-dots menu button in the header (or tap the server's name in the channel list). On iOS, while inside a server, the tab bar's Search tab transforms into the `Server` tab. Both open the server settings sheet with server icon, name, member and online counts, the Hosting row (`Open on a computer` for the owner, or, with voice on, a member who can manage the server or the music; later plans register additional admin rows), and `Leave server`.
+
+### Running a server
+
+The server sheet (the server button, then a row) has a page for each part of running a server. A row shows only to someone who may open it, the desktop's rule; the server checks every change again, and its refusal is a toast with its own words, with the control back where it was. A setting that is a switch, a choice or a slider saves when you touch it (a slider when your finger lifts); text (names, descriptions, topics) saves with **Save** in the header. Losing the permission closes the page with `You no longer have access to this.`
+
+| Row | Who sees it | What it holds |
+|---|---|---|
+| Overview | Manage server | The icon (**Add a picture**, **Change**, **Remove**), name and description, **Open to anyone with the address**, and the address and fingerprint with **Copy address** and **Copy fingerprint**. |
+| Voice & video | The server has voice, and Manage server | The screen share cap (resolution, frame rate, viewers per stream), cameras (allowed, how many at once), **Highest voice bitrate**, and the AFK channel and **Move idle people after**. |
+| Commands | Manage server | Every command on or off, grouped by where it comes from. |
+| Soundboard | The server has voice, and Manage server or Manage soundboard | With Manage server, the soundboard's switches, cooldown and **Most sounds**. With Manage soundboard, the sounds, **Upload sound** and **Preview**. A sound's page has its name, emoji, volume and **Delete sound**. |
+| Private messages | Manage server | **Private messages** and **Only between friends**; when the server's config file turns them off, the first switch is off and disabled. |
+| Channels | Manage channels | See below. |
+| Roles | Manage roles | See below. |
+| Members | Kick members, Ban members or Manage roles | Everyone on the server, searched by name; a tap opens their profile. |
+| Upload settings | Manage server | The blocked file types: add one, remove one, **Block programs**. |
+| Invites | Manage server | The invites with who made each, its uses and when it ends; **Create invite** opens the invite sheet; a row's menu has **Copy link**, **Copy code** and **Revoke invite**. |
+| Bans | Ban members | Who is banned, since when and why, with **Unban**. |
+
+Hosting stays on the desktop (its row says `Open on a computer`), and there is no Plugins row yet.
+
+- **Channels:**
+  - The list is the channel list's order (channels with no category, then each category with its channels), a handle on every row. Dropping a channel under another category moves it there, then every channel's position is sent from the list as it is then; a category moves with its channels and only to another category's edge.
+  - **+** in the header makes a channel (text or voice, its name, a topic for text, its category) or a category. A channel's page has its name, topic, category, for a voice channel the bitrate, user limit and **Text chat in this channel**, then **Permissions** and **Delete channel** (asked first).
+  - **Permissions** lists the roles and members with their own settings (`@everyone` first) and **Add role or member**; one of them lists the permissions a channel can allow or deny, each **Deny**, **Inherit** or **Allow**. A setting that becomes empty is removed, not saved.
+- **Roles:**
+  - The list shows each role's colour and member count, `@everyone` last. A role below your own highest (all, for the owner) has a handle; dropping one sends the new order of the roles you may move. `@everyone`, a plugin's role and a role at or above yours can't be moved or edited.
+  - A role's page has its name, **Colour** (a set of twelve swatches, new on the phone), **Display separately**, **Allow anyone to @mention it**, **Maximum file size**, **Copy role ID**, every permission as a switch and **Delete role**. A permission you don't hold is disabled.
+  - A role's permissions are kept as the exact bits the server holds (a decimal string; the phone never does arithmetic on them), so a role saved from the phone keeps bits it has no name for.
+- **Members:** under a profile, wherever it opens, **Edit roles** (the roles you may give: below your own, not `@everyone`, not a plugin's; giving one also needs every permission it carries), a **Reason (optional)** field and **Kick** and **Ban**, each asked first with the desktop's words and sent with the reason. Nothing shows for yourself, the owner, or someone whose highest role is at or above yours.
+- **Trimming a sound:** **Upload sound** picks an audio file and opens it in the trim screen: its waveform with a window of up to 5 seconds, dragged by its body or either edge, **Play**, **Normalize loudness**, **Volume**, a name of 2 to 32 characters, an emoji and **Upload**. The file is closed on upload, on **Cancel**, on back, and when the app has been away for more than a minute (`The sound was closed while you were away.`).
 
 ### Private messages
 
@@ -215,7 +258,7 @@ The upload button sends audio files from the phone for the server to play, with 
 | Notifications when the app is closed | A later plan, with a push relay on the server. Private messages too. |
 | Moving a private chat to another server from the phone | Later: the phone answers a move with **Move too** but has no relay menu to start one. Move it from the desktop. |
 | A private chat's unsent text kept when the app is killed | Later: the phone's field doesn't keep a draft across a restart (the desktop's does). A message already sent and waiting is kept by the core and goes after the next start. |
-| Server administration: managing channels, roles, bans | Later plans (P4 settings). P0 added the server button and sheet, P2 added invites. |
+| Hosting settings (domains, Lavalink, local songs, storage), the Plugins page, and the voice actions on a member (mute, deafen, move) | The desktop for hosting; the plugins page and the voice actions are later plans. |
 | A list of your own uploaded songs | Later: the server can't list a member's uploads yet. |
 | Trusting a server again after its certificate changed | Later. Until then, forget the server from the identity changed warning and add it again. |
 
