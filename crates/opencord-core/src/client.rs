@@ -2195,6 +2195,65 @@ impl Client {
         let _ = engine_handle;
     }
 
+    /// What this device can do with video: on phones, what their native
+    /// side registered (phone P7); elsewhere, each system's back ends.
+    pub fn video_support(&self) -> crate::api::types::VideoSupport {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Some(support) = self
+            .inner
+            .media
+            .get()
+            .and_then(|media| media.video().native_support())
+        {
+            return crate::api::types::VideoSupport {
+                receive: support.receive,
+                camera: support.camera,
+                screen: support.screen,
+                screen_reason: (!support.screen)
+                    .then(|| "Screen sharing is not available on this system yet".to_owned()),
+                own_screen_picker: false,
+            };
+        }
+        crate::api::client::video_support()
+    }
+
+    /// Video goes through the phone's own codecs from now on (phone P7).
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn set_native_video(&self, native: Arc<dyn crate::video::external::NativeVideo>) {
+        match self.inner.media.get() {
+            Some(media) => media.video().set_native_video(native),
+            None => tracing::warn!("native video set before media: ignored"),
+        }
+    }
+
+    /// One picture a native encoder made, sent on the call.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn video_push_encoded(
+        &self,
+        sender_id: i64,
+        picture: crate::video::external::NativePicture,
+    ) {
+        if let Some(media) = self.inner.media.get() {
+            media.video().push_encoded(sender_id, picture);
+        }
+    }
+
+    /// A native sender (the camera, the screen) ended by itself.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn video_sender_stopped(&self, sender_id: i64, message: String) {
+        if let Some(media) = self.inner.media.get() {
+            media.video().native_sender_stopped(sender_id, message);
+        }
+    }
+
+    /// A native tile view's decoder needs a keyframe.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn video_view_needs_keyframe(&self, view_id: i64) {
+        if let Some(media) = self.inner.media.get() {
+            media.video().view_needs_keyframe(view_id);
+        }
+    }
+
     /// Turns this device's camera on in its voice channel.
     pub async fn camera_start(
         &self,

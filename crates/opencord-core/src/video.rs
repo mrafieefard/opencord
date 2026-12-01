@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::api::types::{CameraProblem, CoreError, MediaEvent, VideoTrackKind, VideoWant};
 
+pub mod external;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub mod flutter;
 #[cfg(target_os = "linux")]
@@ -142,6 +143,13 @@ struct Hub {
     wants: HashMap<String, (u32, u32)>,
     camera: Option<camera::Camera>,
     screen: Option<screen::Share>,
+    /// The phone's own codecs, once its native side is there (phone P7).
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    native: Option<Arc<dyn external::NativeVideo>>,
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    native_camera: Option<external::Outgoing>,
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    native_screen: Option<external::Outgoing>,
 }
 
 impl Hub {
@@ -167,6 +175,9 @@ struct Remote {
     screen: bool,
     texture: Option<Arc<dyn FrameSink>>,
     receiver: Option<opencord_media::video::receiver::VideoReceiver>,
+    /// On phones, the native decoder in place of `receiver`.
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    external: Option<external::ExternalReceiver>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -264,6 +275,13 @@ impl Video {
             .iter()
             .map(|camera| camera.request.clone())
             .chain(hub.screen.iter().map(|share| share.request.clone()));
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        let requests = requests.chain(
+            hub.native_camera
+                .iter()
+                .chain(hub.native_screen.iter())
+                .map(|outgoing| outgoing.request.clone()),
+        );
         for request in requests {
             let connection = Arc::clone(&connection);
             self.runtime.spawn(async move {
@@ -302,6 +320,12 @@ impl Video {
                 self.track_removed(*user_id, track_id)
             }
             VoiceEvent::Video(video) => {
+                // On phones the native decoder is called outside the lock.
+                #[cfg(any(target_os = "android", target_os = "ios", test))]
+                if let Some(receiver) = self.external_receiver(&video.track_id) {
+                    receiver.push(video);
+                    return true;
+                }
                 if let Some(receiver) = lock(&self.hub)
                     .tracks
                     .get(&video.track_id)
@@ -319,6 +343,11 @@ impl Video {
             } => {
                 // The camera's or the screen share's: only the layers
                 // someone watches, within the uplink.
+                #[cfg(any(target_os = "android", target_os = "ios", test))]
+                if let Some(sender) = self.native_sender_of(track_id) {
+                    sender.encode(layers, bitrates, *fps_scale, *size_scale);
+                    return true;
+                }
                 if let Some(sender) = lock(&self.hub).sender_of(track_id) {
                     sender.encode(layers, bitrates, *fps_scale, *size_scale);
                 }
@@ -326,6 +355,11 @@ impl Video {
             // A viewer that starts watching asks for a keyframe: without
             // one the node sends it nothing.
             VoiceEvent::KeyframeRequested { track_id, layer } => {
+                #[cfg(any(target_os = "android", target_os = "ios", test))]
+                if let Some(sender) = self.native_sender_of(track_id) {
+                    sender.keyframe(*layer);
+                    return true;
+                }
                 if let Some(sender) = lock(&self.hub).sender_of(track_id) {
                     sender.keyframe(*layer);
                 }
@@ -333,6 +367,18 @@ impl Video {
             VoiceEvent::TrackStopped {
                 track_id, message, ..
             } => {
+                #[cfg(any(target_os = "android", target_os = "ios", test))]
+                {
+                    let screen = lock(&self.hub)
+                        .native_screen
+                        .as_ref()
+                        .filter(|share| share.request.track_id == *track_id)
+                        .map(|share| share.sender.clone());
+                    if let Some(sender) = screen {
+                        sender.stopped_by_itself("The screen share was stopped".to_owned());
+                        return true;
+                    }
+                }
                 if let Some(share) = lock(&self.hub)
                     .screen
                     .as_mut()
@@ -355,6 +401,24 @@ impl Video {
     }
 
     fn track(&self, user_id: i64, track: &RemoteTrack) {
+        // On phones the track's view is made by the native side, outside
+        // the lock; one made for a track another call added meanwhile is
+        // released, outside it too.
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        if let Some(native) = self.native() {
+            if lock(&self.hub).tracks.contains_key(&track.track_id) {
+                return;
+            }
+            let view = self.native_view(&native, &track.track_id);
+            let mut hub = lock(&self.hub);
+            if hub.tracks.contains_key(&track.track_id) {
+                drop(hub);
+                drop(view);
+                return;
+            }
+            self.add_track(&mut hub, user_id, track, view);
+            return;
+        }
         let mut hub = lock(&self.hub);
         if hub.tracks.contains_key(&track.track_id) {
             return;
@@ -364,6 +428,17 @@ impl Video {
             .as_ref()
             .and_then(|textures| textures.create())
             .map(|sink| self.measured(&track.track_id, sink));
+        self.add_track(&mut hub, user_id, track, texture);
+    }
+
+    /// Someone's track, drawn into `texture`, announced to the app.
+    fn add_track(
+        &self,
+        hub: &mut Hub,
+        user_id: i64,
+        track: &RemoteTrack,
+        texture: Option<Arc<dyn FrameSink>>,
+    ) {
         let texture_id = texture.as_ref().map(|texture| texture.id());
         hub.tracks.insert(
             track.track_id.clone(),
@@ -372,6 +447,8 @@ impl Video {
                 screen: track.kind == TrackKind::Screen,
                 texture,
                 receiver: None,
+                #[cfg(any(target_os = "android", target_os = "ios", test))]
+                external: None,
             },
         );
         if let Some((server_key, channel_id)) = hub.place.clone() {
@@ -391,14 +468,15 @@ impl Video {
                 height,
             });
         }
-        self.apply_wants(&mut hub);
+        self.apply_wants(hub);
     }
 
     fn track_removed(&self, user_id: i64, track_id: &str) {
         let mut hub = lock(&self.hub);
-        if hub.tracks.remove(track_id).is_none() {
+        // Dropped after the lock: on phones it releases the native view.
+        let Some(removed) = hub.tracks.remove(track_id) else {
             return;
-        }
+        };
         if let Some((server_key, channel_id)) = hub.place.clone() {
             let _ = self.events.send(MediaEvent::VideoTrackRemoved {
                 server_key,
@@ -408,6 +486,8 @@ impl Video {
             });
         }
         self.apply_wants(&mut hub);
+        drop(hub);
+        drop(removed);
     }
 
     /// The tiles the app shows, and their sizes.
@@ -430,6 +510,11 @@ impl Video {
 
     /// Decodes what is shown, at its size; tells the node what to send.
     fn apply_wants(&self, hub: &mut Hub) {
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        let native = hub.native.clone();
+        // New native decoders wait for a keyframe.
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        let mut keyframes: Vec<String> = Vec::new();
         let Hub {
             tracks,
             wants,
@@ -447,6 +532,26 @@ impl Video {
                     track_id: track_id.clone(),
                     max_height: height,
                 });
+            }
+            // On phones the view decodes and scales: no receiver here.
+            #[cfg(any(target_os = "android", target_os = "ios", test))]
+            if let Some(native) = &native {
+                match (size, remote.texture.clone()) {
+                    (Some(_), Some(texture)) => {
+                        if remote.external.is_none() {
+                            // The view shows each keyframe's size, which
+                            // the measured texture reports.
+                            remote.external = Some(external::ExternalReceiver::new(
+                                Arc::clone(native),
+                                texture.id(),
+                                move |width, height| texture.present(width, height, Vec::new()),
+                            ));
+                            keyframes.push(track_id.clone());
+                        }
+                    }
+                    _ => remote.external = None,
+                }
+                continue;
             }
             match (size, remote.texture.clone()) {
                 (Some((width, height)), Some(texture)) => {
@@ -486,11 +591,24 @@ impl Video {
         }
         if let Some(connection) = lock(&self.outlet).as_ref() {
             connection.set_sink_wants(sink_wants);
+            #[cfg(any(target_os = "android", target_os = "ios", test))]
+            for track_id in &keyframes {
+                connection.request_keyframe(track_id);
+            }
         }
     }
 
     /// Turns the camera off; whether it was on.
     pub fn stop_camera(&self) -> bool {
+        // The phone's: stopped outside the lock.
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        if let Some(camera) = self.take_native_camera() {
+            if let Some(connection) = lock(&self.outlet).as_ref() {
+                connection.unpublish_track(&camera.request.track_id);
+            }
+            drop(camera);
+            return true;
+        }
         let camera = lock(&self.hub).camera.take();
         let Some(camera) = camera else {
             return false;
@@ -534,6 +652,15 @@ impl Video {
 
     /// Ends the screen share here; its server and stream key, if it was on.
     pub fn stop_screen(&self) -> Option<(String, String)> {
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        if let Some(share) = self.take_native_screen() {
+            if let Some(connection) = lock(&self.outlet).as_ref() {
+                connection.unpublish_track(&share.request.track_id);
+            }
+            let keys = share.stream.clone();
+            drop(share);
+            return keys;
+        }
         let share = lock(&self.hub).screen.take()?;
         if let Some(connection) = lock(&self.outlet).as_ref() {
             connection.unpublish_track(&share.request.track_id);
@@ -545,6 +672,14 @@ impl Video {
 
     /// The live screen share's server and stream key.
     pub fn screen_share(&self) -> Option<(String, String)> {
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        if let Some(keys) = lock(&self.hub)
+            .native_screen
+            .as_ref()
+            .and_then(|share| share.stream.clone())
+        {
+            return Some(keys);
+        }
         lock(&self.hub)
             .screen
             .as_ref()
@@ -555,6 +690,23 @@ impl Video {
     /// went, the node stopped it) is stopped here and reported; returns its
     /// server and stream key, for the server.
     pub fn screen_ended(&self) -> Option<(String, String)> {
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        {
+            let stopped = lock(&self.hub)
+                .native_screen
+                .as_ref()
+                .and_then(|share| share.sender.stopped());
+            if let Some(message) = stopped {
+                let keys = self.stop_screen()?;
+                let message = if message.is_empty() {
+                    "The shared screen is no longer available".to_owned()
+                } else {
+                    message
+                };
+                let _ = self.events.send(MediaEvent::ScreenShareStopped { message });
+                return Some(keys);
+            }
+        }
         let message = lock(&self.hub).screen.as_ref().and_then(screen::ended)?;
         let keys = self.stop_screen()?;
         let _ = self.events.send(MediaEvent::ScreenShareStopped {
@@ -577,12 +729,26 @@ impl Video {
     }
 
     pub fn camera_on(&self) -> bool {
-        lock(&self.hub).camera.is_some()
+        let hub = lock(&self.hub);
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        if hub.native_camera.is_some() {
+            return true;
+        }
+        hub.camera.is_some()
     }
 
     /// The encoders of this device's camera and screen share, while on.
     pub fn encoders(&self) -> (Option<String>, Option<String>) {
         let hub = lock(&self.hub);
+        // The phone's own hardware encoders.
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        if hub.native_camera.is_some() || hub.native_screen.is_some() {
+            let native = || Some("native".to_owned());
+            return (
+                hub.native_camera.as_ref().and_then(|_| native()),
+                hub.native_screen.as_ref().and_then(|_| native()),
+            );
+        }
         (
             hub.camera
                 .as_ref()
@@ -593,6 +759,10 @@ impl Video {
 
     /// Whether the camera is on but has stopped by itself (unplugged).
     pub fn camera_ended(&self) -> bool {
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        if let Some(camera) = &lock(&self.hub).native_camera {
+            return camera.sender.stopped().is_some();
+        }
         lock(&self.hub)
             .camera
             .as_ref()
@@ -604,6 +774,11 @@ impl Video {
         &self,
         device_id: Option<String>,
     ) -> Result<crate::api::types::CameraStarted, CoreError> {
+        // On phones the native side picks the camera (Task 9).
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        if let Some(native) = self.native() {
+            return self.start_native_camera(native).await;
+        }
         camera::start(self, device_id).await
     }
 }

@@ -41,6 +41,9 @@ impl Mobile {
         // Plugins see the phone as a phone (§11.4).
         client.set_view_platform(opencord_core::views::ViewPlatform::Phone);
         let media_events = client.enable_media(MediaOptions { open_devices });
+        // Video through the phone's own codecs (phone P7).
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        crate::video_bridge::attach(&client);
         Ok(Self {
             client,
             events: EventPump::new(core_events, media_events),

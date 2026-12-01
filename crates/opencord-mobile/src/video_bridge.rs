@@ -19,7 +19,9 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use opencord_media::transport::Layer;
+use opencord_core::api::types::{CameraProblem, CoreError, ScreenProblem};
+use opencord_core::video::external::{NativeSupport, NativeVideo, SenderKind};
+use opencord_media::transport::{Layer, ReceivedVideo};
 use opencord_media::video::codec::annexb;
 
 /// `support` bits in [`OcVideoCallbacks`]: what the native side can do.
@@ -146,18 +148,7 @@ impl Callbacks {
     }
 }
 
-/// One encoded picture of one layer, from a native encoder.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EncodedPicture {
-    pub layer: u8,
-    pub keyframe: bool,
-    pub width: u16,
-    pub height: u16,
-    /// When it was captured, on the native side's monotonic clock.
-    pub captured_ns: i64,
-    /// Its NAL units, without start codes.
-    pub nal_units: Vec<Vec<u8>>,
-}
+pub use opencord_core::video::external::NativePicture as EncodedPicture;
 
 /// Where what native code hands over goes: the core, on phones.
 pub trait VideoSink: Send + Sync {
@@ -403,7 +394,7 @@ impl Bridge {
     }
 
     /// What the native side said it can do; nothing before it registered.
-    pub fn support(&self) -> u32 {
+    pub fn support_bits(&self) -> u32 {
         self.callbacks().map_or(0, |callbacks| callbacks.support)
     }
 
@@ -440,6 +431,91 @@ impl Bridge {
             );
         }
     }
+}
+
+/// The core's view of the native side (phone P7 Task 2): the callbacks.
+impl NativeVideo for Bridge {
+    fn support(&self) -> NativeSupport {
+        let bits = self.support_bits();
+        NativeSupport {
+            receive: bits & OC_VIDEO_RECEIVE != 0,
+            camera: bits & OC_VIDEO_CAMERA != 0,
+            screen: bits & OC_VIDEO_SCREEN != 0,
+        }
+    }
+
+    fn create_view(&self) -> Option<i64> {
+        Bridge::create_view(self)
+    }
+
+    fn release_view(&self, id: i64) {
+        Bridge::release_view(self, id);
+    }
+
+    fn decode(&self, view_id: i64, video: &ReceivedVideo) {
+        self.decode_units(view_id, video.keyframe, video.timestamp, &video.nal_units);
+    }
+
+    fn start_sender(&self, id: i64, kind: SenderKind, layers: &[Layer]) -> Result<(), CoreError> {
+        let code = match kind {
+            SenderKind::Camera => OC_VIDEO_SENDER_CAMERA,
+            SenderKind::Screen => OC_VIDEO_SENDER_SCREEN,
+        };
+        let started = Bridge::start_sender(self, id, code, layers);
+        if started == OC_VIDEO_OK {
+            return Ok(());
+        }
+        let message = format!("the phone could not start encoding ({started})");
+        Err(match kind {
+            SenderKind::Camera => CoreError::Camera {
+                problem: CameraProblem::Failed,
+                message,
+            },
+            SenderKind::Screen => CoreError::Screen {
+                problem: ScreenProblem::Failed,
+                message,
+            },
+        })
+    }
+
+    fn encode(&self, id: i64, rids: &[String], bitrates: &[u32], fps_scale: f32, size_scale: f32) {
+        Bridge::encode(self, id, rids, bitrates, fps_scale, size_scale);
+    }
+
+    fn keyframe(&self, id: i64, layer: u8) {
+        Bridge::keyframe(self, id, layer);
+    }
+
+    fn stop_sender(&self, id: i64) {
+        Bridge::stop_sender(self, id);
+    }
+}
+
+/// What native code hands over goes to the core's client.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+struct ClientSink(opencord_core::client::Client);
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl VideoSink for ClientSink {
+    fn encoded(&self, sender_id: i64, picture: EncodedPicture) {
+        self.0.video_push_encoded(sender_id, picture);
+    }
+
+    fn sender_stopped(&self, sender_id: i64, _reason: i32, message: String) {
+        self.0.video_sender_stopped(sender_id, message);
+    }
+
+    fn keyframe_needed(&self, view_id: i64) {
+        self.0.video_view_needs_keyframe(view_id);
+    }
+}
+
+/// Joins the process's bridge and the core's client, both ways.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn attach(client: &opencord_core::client::Client) {
+    let bridge = bridge();
+    client.set_native_video(Arc::clone(bridge) as Arc<dyn NativeVideo>);
+    bridge.set_sink(Arc::new(ClientSink(client.clone())));
 }
 
 /// The process's bridge.
@@ -816,6 +892,7 @@ mod tests {
         Encode(i64, u32, Vec<u32>, f32, f32),
         Keyframe(i64, u8),
         Stop(i64),
+        Decode(i64, bool, u32, Vec<u8>),
     }
 
     unsafe fn calls_of<'a>(context: *mut c_void) -> &'a Mutex<Vec<Call>> {
@@ -875,6 +952,24 @@ mod tests {
             sender_id, layer_mask, bitrates, fps_scale, size_scale,
         ));
     }
+    unsafe extern "C" fn recording_decode(
+        context: *mut c_void,
+        view_id: i64,
+        keyframe: bool,
+        timestamp_90k: u32,
+        data: *const u8,
+        len: usize,
+    ) {
+        // SAFETY: the bridge passes `len` bytes, alive for the call.
+        let data = unsafe { borrowed(data, len) }.to_vec();
+        // SAFETY: the test's record.
+        lock(unsafe { calls_of(context) }).push(Call::Decode(
+            view_id,
+            keyframe,
+            timestamp_90k,
+            data,
+        ));
+    }
     unsafe extern "C" fn recording_keyframe(context: *mut c_void, sender_id: i64, layer: u8) {
         // SAFETY: the test's record.
         lock(unsafe { calls_of(context) }).push(Call::Keyframe(sender_id, layer));
@@ -893,7 +988,7 @@ mod tests {
             support,
             create_view: Some(recording_create_view),
             release_view: Some(recording_release_view),
-            decode: Some(decode),
+            decode: Some(recording_decode),
             start_sender: Some(recording_start_sender),
             encode: Some(recording_encode),
             keyframe: Some(recording_keyframe),
@@ -954,7 +1049,7 @@ mod tests {
                 Call::Stop(12),
             ]
         );
-        assert_eq!(bridge.support(), OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA);
+        assert_eq!(bridge.support_bits(), OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA);
     }
 
     #[test]
@@ -991,6 +1086,88 @@ mod tests {
         assert!(!bridge.is_ready(41), "a released view is fed no more");
         assert_eq!(*lock(&calls), vec![Call::CreateView, Call::ReleaseView(41)]);
         assert_eq!(Bridge::default().create_view(), None, "nothing registered");
+    }
+
+    #[test]
+    fn the_bridge_is_the_cores_native_video() {
+        let (bridge, calls) = recording(OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA);
+        let native: &dyn NativeVideo = &bridge;
+        let video = |keyframe: bool, timestamp: u32| ReceivedVideo {
+            user_id: 9,
+            track_id: "camera-9".to_owned(),
+            layer: 1,
+            keyframe,
+            size: keyframe.then_some((640, 360)),
+            timestamp,
+            nal_units: vec![vec![0x67, 1], vec![0x68, 2], vec![0x65, 3]],
+            arrived: std::time::Instant::now(),
+        };
+
+        let view = native.create_view().unwrap();
+        // Before its surface exists, a view is given nothing.
+        native.decode(view, &video(true, 3_000));
+        bridge.view_ready(view);
+        native.decode(view, &video(true, 6_000));
+        let layers = [
+            layer("l", 320, 180, 15, 150_000),
+            layer("m", 640, 360, 30, 500_000),
+        ];
+        let started = native.start_sender(30, SenderKind::Camera, &layers);
+        native.encode(30, &["l".to_owned()], &[100_000], 1.0, 1.0);
+        native.keyframe(30, 0);
+        native.stop_sender(30);
+        let refused = native.start_sender(666, SenderKind::Screen, &layers);
+        native.release_view(view);
+
+        assert!(started.is_ok());
+        assert!(
+            matches!(
+                refused,
+                Err(CoreError::Screen {
+                    problem: ScreenProblem::Failed,
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(
+            native.support(),
+            NativeSupport {
+                receive: true,
+                camera: true,
+                screen: false
+            }
+        );
+        let start = |id: i64, kind: i32| {
+            Call::Start(
+                id,
+                kind,
+                vec![
+                    ("l".to_owned(), 320, 180, 15, 150_000),
+                    ("m".to_owned(), 640, 360, 30, 500_000),
+                ],
+            )
+        };
+        assert_eq!(
+            *lock(&calls),
+            vec![
+                Call::CreateView,
+                Call::Decode(
+                    41,
+                    true,
+                    6_000,
+                    vec![
+                        0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, 3
+                    ]
+                ),
+                start(30, OC_VIDEO_SENDER_CAMERA),
+                Call::Encode(30, 0b01, vec![100_000, 0], 1.0, 1.0),
+                Call::Keyframe(30, 0),
+                Call::Stop(30),
+                start(666, OC_VIDEO_SENDER_SCREEN),
+                Call::ReleaseView(41),
+            ]
+        );
     }
 
     #[test]

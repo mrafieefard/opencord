@@ -43,6 +43,14 @@ pub fn camera_layers(width: u32, height: u32) -> Vec<Layer> {
     layers
 }
 
+/// A phone's camera layers (phone P7): 180p and 360p, never 720p, for the
+/// phone's battery and heat. The core asks for them on Android and iOS.
+pub fn phone_camera_layers(width: u32, height: u32) -> Vec<Layer> {
+    let mut layers = camera_layers(width, height);
+    layers.retain(|layer| layer.rid != "h");
+    layers
+}
+
 /// A screen share's quality (plan §9.2): its preset's pixel count and its
 /// frame rate, both maxima.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +190,25 @@ mod tests {
         }
         assert_eq!(camera_layers(1920, 1080).last().unwrap().width, 1280);
         assert_eq!(camera_layers(640, 480).last().unwrap().height, 480);
+    }
+
+    #[test]
+    fn phone_camera_layers_are_l_and_m_only() {
+        assert_eq!(
+            shape_of(&phone_camera_layers(640, 360)),
+            [("l", 320, 180, 15, 150_000), ("m", 640, 360, 30, 500_000)]
+        );
+        for (width, height) in [(1280, 720), (1920, 1080)] {
+            let layers = phone_camera_layers(width, height);
+            let names: Vec<&str> = layers.iter().map(|layer| layer.rid.as_str()).collect();
+            assert_eq!(names, ["l", "m"], "{width}×{height}");
+            assert!(layers.iter().all(|layer| layer.height <= 360));
+        }
+        // A camera smaller than 360p keeps what it has, as on the desktop.
+        assert_eq!(
+            shape_of(&phone_camera_layers(320, 180)),
+            [("l", 320, 180, 15, 150_000)]
+        );
     }
 
     fn shape_of(layers: &[Layer]) -> Vec<(&str, u32, u32, u32, u32)> {
