@@ -1,4 +1,4 @@
-// Video tiles (phone P7, Task 3). The native module registers the phone's
+// Video tiles (phone P7, Tasks 3 and 4). The native module registers the phone's
 // decoders with the core when the app starts; JavaScript only places tiles
 // and gives each the view id the core announced with its track.
 import { requireOptionalNativeModule } from 'expo';

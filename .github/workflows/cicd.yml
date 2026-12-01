@@ -942,6 +942,14 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # The video tiles' logic (H.264 into samples, the feed, the tile
+      # registry) is a Swift package too: XCTest on the Mac itself, no
+      # simulator. After the upload, so a failing test doesn't cost the IPA.
+      # It runs even when the app build failed: it needs only the checkout.
+      - name: Video tiles' tests
+        if: ${{ !cancelled() }}
+        run: swift test --package-path mobile/modules/video-view/ios
+
   docker-publish:
     name: Docker
     needs: [version, docker, server-linux, server-windows, server-macos, client-linux, client-windows, client-macos]

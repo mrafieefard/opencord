@@ -16,7 +16,7 @@ const NativeView: ComponentType<NativeProps> | null =
 
 /**
  * One track's video, decoded by the phone's hardware into the tile. Without
- * the native module (jest, iOS until its task) it draws nothing, and the
+ * the native module (jest, a build without it) it draws nothing, and the
  * caller shows the avatar instead (`available`).
  */
 export function VideoTile({ viewId, fit = 'cover', style }: VideoTileProps) {

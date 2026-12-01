@@ -1,0 +1,6 @@
+// opencord_video.h as a Clang module, for Swift (ios/Bridge.swift; the
+// podspec puts this folder on SWIFT_INCLUDE_PATHS).
+module OpencordVideoC {
+    header "opencord_video.h"
+    export *
+}

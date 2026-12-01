@@ -1,3 +1,6 @@
 # Gradle and CMake output from building the app.
 android/build/
 android/.cxx/
+# `swift test` output (ios/Package.swift).
+ios/.build/
+ios/.swiftpm/
