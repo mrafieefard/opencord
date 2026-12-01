@@ -38,8 +38,9 @@ class TileDecoderTest : TestCase() {
   }
 
   // Fails if pictures before the first keyframe reach the codec, if the
-  // keyframe is asked for more than once per gap, or if a keyframe isn't
-  // taken when it comes.
+  // keyframe is asked for more than once a second while waiting (or never
+  // again, when a request was lost), or if a keyframe isn't taken when it
+  // comes.
   fun test_until_a_keyframe_pictures_are_dropped_and_one_keyframe_is_asked_for() {
     val output = Streams.Output()
     val surface = output.surface
@@ -49,11 +50,15 @@ class TileDecoderTest : TestCase() {
       assertNull(decoder.obtain(false, 100))
       assertNull(decoder.obtain(false, 100))
       assertEquals(1, asked.get())
+      // The request may have been lost: still waiting a second later, it asks again.
+      Thread.sleep(TileDecoder.ASK_AGAIN_NS / 1_000_000 + 100)
+      assertNull(decoder.obtain(false, 100))
+      assertEquals(2, asked.get())
       val units = Streams.encode(320, 240, 3)
       assertTrue(units.first().keyframe)
       Streams.feed(decoder, units)
       assertTrue(Streams.waitFor { decoder.rendered >= 2 })
-      assertEquals(1, asked.get())
+      assertEquals(2, asked.get())
     } finally {
       decoder.stop()
       output.close()

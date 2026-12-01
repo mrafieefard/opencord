@@ -54,7 +54,10 @@ internal class TileDecoder(
   private val queued = ArrayDeque<Entry>(POOL)
   private val timestamps = Timestamps()
   private var waitingForKeyframe = true
-  private var keyframeAsked = false
+  // When a keyframe was last asked for in this gap; 0 when none was. A
+  // request can be lost, so a decoder still waiting asks again, at most
+  // once in ASK_AGAIN_NS (the desktop's receiver asks on every lost picture).
+  private var keyframeAskedNs = 0L
   private var stopped = false
 
   // The decoder's thread only.
@@ -99,16 +102,14 @@ internal class TileDecoder(
       } else if (waitingForKeyframe || free.isEmpty()) {
         if (!waitingForKeyframe) Log.w(TAG, "a tile's pictures backed up: it waits for a keyframe")
         waitingForKeyframe = true
-        ask = !keyframeAsked
-        keyframeAsked = true
+        ask = askNow()
       }
       entry = if (keyframe || !waitingForKeyframe) free.poll() else null
       if (entry == null && keyframe) {
         // Every buffer is lent: even this keyframe is lost.
         Log.w(TAG, "a tile's pictures backed up: a keyframe was lost")
         waitingForKeyframe = true
-        ask = !keyframeAsked
-        keyframeAsked = true
+        ask = askNow()
       }
       if (entry != null) {
         if (entry.buffer.capacity() < size) entry.buffer = ByteBuffer.allocateDirect(roundUp(size))
@@ -135,7 +136,7 @@ internal class TileDecoder(
       entry.presentationUs = timestamps.micros(timestamp90k)
       if (keyframe) {
         waitingForKeyframe = false
-        keyframeAsked = false
+        keyframeAskedNs = 0L
       }
       queued.add(entry)
     }
@@ -261,13 +262,20 @@ internal class TileDecoder(
     dropUntilKeyframe()
   }
 
+  // Under the lock: whether to ask for a keyframe now.
+  private fun askNow(): Boolean {
+    val now = System.nanoTime()
+    if (keyframeAskedNs != 0L && now - keyframeAskedNs < ASK_AGAIN_NS) return false
+    keyframeAskedNs = now
+    return true
+  }
+
   private fun dropUntilKeyframe() {
     var ask: Boolean
     synchronized(lock) {
       while (queued.isNotEmpty()) free.add(queued.poll()!!)
       waitingForKeyframe = true
-      ask = !keyframeAsked && !stopped
-      keyframeAsked = true
+      ask = !stopped && askNow()
     }
     if (ask) onKeyframeNeeded()
   }
@@ -336,6 +344,7 @@ internal class TileDecoder(
      */
     const val POOL = 32
     private const val INPUTS = 32
+    const val ASK_AGAIN_NS = 1_000_000_000L
     private const val STOP_WAIT_MS = 2000L
     private const val CROP_LEFT = "crop-left"
     private const val CROP_RIGHT = "crop-right"
