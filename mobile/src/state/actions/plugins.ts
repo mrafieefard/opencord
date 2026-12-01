@@ -15,7 +15,7 @@ import { describeError, getCore, refusalSentence } from '@/core';
 import { errorKind } from '@/core/errors';
 import { filePath } from '@/core/paths';
 
-import { loaded, upsertReview } from '../pluginsAdmin';
+import { loaded, removePlugin, upsertPlugin, upsertReview } from '../pluginsAdmin';
 import { useAppStore } from '../store';
 import { toast } from './ui';
 
@@ -121,4 +121,31 @@ export async function discardReview(serverKey: string, reviewId: string): Promis
   } catch (error: unknown) {
     console.warn(`discard plugin review failed: ${errorKind(error)}`);
   }
+}
+
+// A plugin's page (phone P6): each call answers with the plugin as the core
+// now has it, which goes into the store at once (the core's event says the
+// same a moment later).
+
+function keep(serverKey: string, plugin: PluginRecord): PluginRecord {
+  useAppStore.setState((state) => ({ pluginsAdmin: { ...state.pluginsAdmin, [serverKey]: upsertPlugin(state.pluginsAdmin[serverKey], plugin) } }));
+  return plugin;
+}
+
+/** Grants exactly [granted] of the plugin's permissions. */
+export async function grantPermissions(serverKey: string, pluginId: string, granted: string[]): Promise<void> {
+  keep(serverKey, await getCore().setPluginPermissions(serverKey, pluginId, granted));
+}
+
+export async function runPlugin(serverKey: string, pluginId: string, running: boolean): Promise<void> {
+  keep(serverKey, await getCore().setPluginRunning(serverKey, pluginId, running));
+}
+
+export async function restartPluginNow(serverKey: string, pluginId: string): Promise<void> {
+  keep(serverKey, await getCore().restartPlugin(serverKey, pluginId));
+}
+
+export async function uninstallPluginNow(serverKey: string, pluginId: string, deleteData: boolean): Promise<void> {
+  await getCore().uninstallPlugin(serverKey, pluginId, deleteData);
+  useAppStore.setState((state) => ({ pluginsAdmin: { ...state.pluginsAdmin, [serverKey]: removePlugin(state.pluginsAdmin[serverKey], pluginId) } }));
 }

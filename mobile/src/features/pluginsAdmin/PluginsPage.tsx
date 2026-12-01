@@ -29,6 +29,10 @@ export function pluginsRoute(serverKey: string): Href {
   return `/server/${serverKey}/settings/plugins`;
 }
 
+export function pluginRoute(serverKey: string, pluginId: string): Href {
+  return `/server/${serverKey}/settings/plugins/${pluginId}`;
+}
+
 export function reviewRoute(serverKey: string, reviewId: string): Href {
   return `/server/${serverKey}/settings/plugins/review/${reviewId}`;
 }
@@ -159,7 +163,7 @@ export function PluginsPage({ serverKey }: { serverKey: string }) {
       ) : (
         <SettingsSection title="Installed plugins">
           {plugins.map((plugin) => (
-            <PluginRow key={plugin.id} plugin={plugin} />
+            <PluginRow key={plugin.id} plugin={plugin} onPress={() => router.push(pluginRoute(serverKey, plugin.id))} />
           ))}
         </SettingsSection>
       )}
