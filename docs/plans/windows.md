@@ -1435,7 +1435,10 @@ For the Linux session, and for the user:
   deserves a decision before release: either fetch Cisco's DLL, or accept
   Media Foundation's latency as a last resort, or say the feature needs a GPU
   from this decade. (2026-12-01: that latency may be gone with FFmpeg's
-  low-delay flag, which W3 never set; see the reopened ruling above.)
+  low-delay flag, which W3 never set; see the reopened ruling above. Also
+  2026-12-01, D100: the app now downloads Cisco's OpenH264 on Linux and
+  Windows while a switch in Voice & audio is on, which it is by default; so
+  the gap is left only for someone who turns it off.)
 - W3: **The FFmpeg DLLs are 120.0 MB** — avcodec alone is 91.1 MB — and the
   release folder is 195.8 MB. The plan guessed 25–40 MB. BtbN's build carries
   every LGPL codec; the engine uses H.264 and MJPEG. A minimal build like

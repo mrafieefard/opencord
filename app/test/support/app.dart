@@ -16,6 +16,7 @@ import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/window/native_window.dart';
 import 'package:opencord/features/window/window_providers.dart';
 import 'package:opencord/features/links/app_links.dart';
+import 'package:opencord/features/desktop/cisco_openh264.dart';
 import 'package:opencord/features/desktop/hotkey_binding.dart';
 import 'package:opencord/features/desktop/tray_binding.dart';
 import 'package:opencord/features/desktop/notification_binding.dart';
@@ -87,6 +88,7 @@ class MockApp {
     container.read(hotkeyBindingProvider);
     container.read(notificationBindingProvider);
     container.read(loginItemBindingProvider);
+    container.read(ciscoOpenH264BindingProvider);
     for (final link in links) {
       container.read(appLinkInboxProvider.notifier).add(link);
     }

@@ -50,6 +50,7 @@ The release is a zip of the `Release` folder (W8, D35).
 
 - **Carried:** the five FFmpeg 9.0.2 LGPL DLLs (avcodec, avformat, avutil, swresample, swscale; 120 MB) with FFmpeg's license, and Microsoft's C++ runtime (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`), so no redistributable is needed.
 - **Needs:** Windows 10 21H2 or newer, for everything, sharing a screen's sound included (process loopback works from build 19041).
+- **Downloaded on first run, not carried:** Cisco's OpenH264 (`openh264-2.6.0-win64.dll`, under 1 MB), the video encoder used when the graphics card has none, while its switch in Voice & audio is on (D100). Cisco's patent licence covers it only when each computer downloads it from Cisco, so no build or installer may include it. Linux does the same with `libopenh264-2.6.0-linux64.8.so`.
 - **Not done:**
   - **Code signing:** unsigned, so SmartScreen warns on every download (an OV or EV certificate, or Azure Trusted Signing, plus a signing step in CI).
   - **A smaller FFmpeg:** a build with only what the app uses, as Linux has, should take the download under 100 MB.

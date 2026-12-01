@@ -1172,6 +1172,17 @@ Future<void> soundboardPreview({
 bool audioAttenuationSupported() =>
     RustLib.instance.api.crateApiClientAudioAttenuationSupported();
 
+/// Whether this computer can use Cisco's OpenH264 (D100); its switch is
+/// hidden where it cannot.
+bool ciscoOpenH264Supported() =>
+    RustLib.instance.api.crateApiClientCiscoOpenH264Supported();
+
+/// The switch for Cisco's OpenH264 (D100), which Cisco's licence asks for.
+/// On downloads it from Cisco if this computer lacks it; off stops new
+/// video encoders using it. Call it once [`init`] has run.
+void setCiscoOpenH264({required bool enabled}) =>
+    RustLib.instance.api.crateApiClientSetCiscoOpenH264(enabled: enabled);
+
 /// Plays a voice event's sound on this device only (Phase 2 §12), at
 /// `volume` (0–1).
 void playCue({required VoiceCue cue, required double volume}) =>

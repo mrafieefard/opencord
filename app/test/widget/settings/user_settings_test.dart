@@ -13,6 +13,7 @@ import 'package:opencord/core/settings/key_value_store.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/channels/user_panel.dart';
 import 'package:opencord/core/model/channel.dart';
+import 'package:opencord/features/desktop/cisco_openh264.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/desktop/tray_menu.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
@@ -432,6 +433,41 @@ void main() {
     await app.dispose(tester);
   });
 
+  testWidgets("Cisco's OpenH264 is on from the start and its switch waits "
+      'for the save bar', (tester) async {
+    final codec = _RecordingCiscoOpenH264();
+    final app = await MockApp.pump(
+      tester,
+      overrides: [ciscoOpenH264Provider.overrideWithValue(codec)],
+    );
+    expect(codec.sent, [true]);
+
+    await _openSettings(tester);
+    await _page(tester, 'Voice & audio');
+    final row = _inPage(find.text(ciscoOpenH264Credit));
+    await tester.ensureVisible(row);
+    await tester.pump();
+    await tester.tap(row);
+    await tester.pump();
+    expect(codec.sent, [true], reason: 'not before the save bar');
+    await _saveChanges(tester);
+
+    expect(codec.sent, [true, false]);
+    expect(app.container.read(appSettingsProvider).ciscoOpenH264, isFalse);
+    await app.dispose(tester);
+  });
+
+  testWidgets("where Cisco's OpenH264 isn't used there is no switch", (
+    tester,
+  ) async {
+    final app = await MockApp.pump(tester);
+    await _openSettings(tester);
+    await _page(tester, 'Voice & audio');
+
+    expect(_inPage(find.text(ciscoOpenH264Credit)), findsNothing);
+    await app.dispose(tester);
+  });
+
   testWidgets('a presence chosen in settings waits for the save bar', (
     tester,
   ) async {
@@ -823,4 +859,14 @@ class _FakeInstallation extends Installation {
 
   @override
   Future<void> restart() async => restarted = true;
+}
+
+class _RecordingCiscoOpenH264 implements CiscoOpenH264 {
+  final sent = <bool>[];
+
+  @override
+  bool get supported => true;
+
+  @override
+  void setEnabled(bool enabled) => sent.add(enabled);
 }

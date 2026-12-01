@@ -1988,3 +1988,24 @@ The owner's beta install kept downloading `0.0.1-canary.4` from October 26 after
 - **Logs.** Voice now logs who joins and leaves the call, the voice connection's close code, a connection attempt replaced by a newer one, and audio that keeps coming from someone the node never named (nobody hears them).
 - **Tests:** `crates/opencord-voicebot/latency-lab.sh` (the bots' `--playout` report runs every packet through the app's jitter buffer); `a_certificate_nobody_vouches_for_in_an_authority_servers_place_is_retried`, `after_a_certificate_change_the_right_certificate_connects_again_by_itself`; the dialog's widget test.
 - **The lab and the unheard bug:** the lab's joins, simultaneous joins, a member leaving and joining again, and 4 s and 12 s outages at 20 and 150 ms all worked, because the bots never change their mute; the core tests above reproduce it. The log lines stay, for anything else of the kind.
+
+## D100: Cisco's OpenH264 is downloaded, so there is always a video encoder (2026-12-01)
+
+(Branch `feat/openh264-download`, on top of #59.)
+
+**Decision:** on Linux and Windows the app downloads Cisco's build of OpenH264 from `ciscobinary.openh264.org` into its data folder, as Discord and Firefox do, while a switch in Settings → Voice & audio is on; it is on by default. It is the encoder tried last, after the graphics card's.
+
+- **Why.** A Windows PC whose only graphics card is an RX 580 sent black video: none of NVENC, AMF and Quick Sync opened, and there was no software encoder (#59). Every app that shares video reliably has one that always opens: Chrome and Discord have VP8 and OpenH264, OBS has x264. x264 is GPL and was ruled out (Codecs, above); OpenH264's loader was already here, but nothing fetched the library (W3 step 4 left it to the owner).
+- **Cisco's licence** (`openh264.org/BINARY_LICENSE.txt`, kept word for word in `app/assets/licenses/`) covers the H.264 patents only if:
+  - the binary is downloaded to the user's computer separately, never shipped in the app: no installer, release or image carries it;
+  - the user can enable, disable and re-enable its use: the switch. Off, encoders don't load it (`set_cisco_enabled`); the file stays, so turning it on again doesn't download it again;
+  - "OpenH264 Video Codec provided by Cisco Systems, Inc." is shown where it is switched: it is the switch's title;
+  - the licence text is where licences are shown: Settings → About → Open-source licenses.
+  Cisco's FAQ says to download it "at the time the product … is installed". The app does it at its first start with the switch on, the closest it can, as Firefox does.
+- **How.**
+  - `opencord-media` (`video/codec/openh264.rs`) knows Cisco's build for each computer (Linux and Windows, x86-64 and ARM64: URL, file name, SHA-256), unpacks a download (bzip2, pure Rust), and keeps it only if its SHA-256 is Cisco's, under a temporary name until it is whole. One already there is never replaced: Windows can't replace a loaded library. Loading it checks the hash again (`openh264`'s `from_blob_path`).
+  - `opencord_core` (`openh264.rs`) downloads it when the switch is on and the folder lacks it, through public certificate authorities only, at most 8 MB; a failure is tried again after 30 s, 2 and 10 minutes, then at the next start or turn of the switch. The session log says whether it was downloaded, already there, or why not.
+  - It lives in the app's data folder, `openh264/`, which updates leave alone.
+  - macOS has VideoToolbox, which always opens, and the phones don't use this encoder: no switch there.
+- **Not chosen:** Media Foundation's software encoder as the fallback (its delay with the low-delay flag is still to be measured, `check-windows.md` §9; it can still go last in `ALL` if it answers at once); VP8 (every client and the server would need a second codec); libwebrtc whole (it would replace the media path).
+- **Tests:** a download that isn't Cisco's, isn't bzip2, or is refused saves nothing; a whole copy is kept and a damaged one replaced; off, the build isn't loaded; `cisco_s_build_downloads_and_loads` (ignored: it downloads) fetched Cisco's real Linux build here, loaded it as 2.6 and didn't fetch it twice. The switch's widget test, and the licence page's. The Windows download and an encode through it are checked by hand (`check-windows.md` §9).

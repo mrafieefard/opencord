@@ -26,6 +26,7 @@ import 'package:opencord/core/rust/rust_repository.dart';
 import 'package:opencord/core/settings/app_settings.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
+import 'package:opencord/features/desktop/cisco_openh264.dart';
 import 'package:opencord/features/desktop/hotkey_binding.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/desktop/linux_notifications.dart';
@@ -154,6 +155,8 @@ Future<ProviderContainer> startApp({
         mediaWindowServiceProvider.overrideWithValue(ChannelMediaWindow()),
       if (notifications != null)
         notificationServiceProvider.overrideWithValue(notifications),
+      if (!mock && desktop)
+        ciscoOpenH264Provider.overrideWithValue(const CoreCiscoOpenH264()),
       // Profiles are for testing and leave the login item alone.
       loginItemProvider.overrideWithValue(switch (defaultTargetPlatform) {
         _ when profile.isNotEmpty || !desktop => const NoLoginItem(),
@@ -175,6 +178,7 @@ Future<ProviderContainer> startApp({
   container.read(hotkeyBindingProvider);
   container.read(notificationBindingProvider);
   container.read(loginItemBindingProvider);
+  container.read(ciscoOpenH264BindingProvider);
   // Links the app was started with (§15); later launches pass theirs on
   // through the window, which the inbox listens to from now.
   final inbox = container.read(appLinkInboxProvider.notifier);
