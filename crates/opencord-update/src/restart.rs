@@ -13,11 +13,19 @@ use crate::layout::Layout;
 /// How long a restart note stays fresh.
 pub const RESTART_FOR: Duration = Duration::from_secs(2 * 60);
 
-/// Voice state to rejoin across a restart.
+/// Voice state to rejoin across a restart. Mute and deafen go with it:
+/// nothing else keeps them across a restart. A note without them (written
+/// before they were added) reads as neither.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceNote {
     pub server_key: String,
     pub channel_id: i64,
+    /// Muted before deafening, when [`deafened`](Self::deafened): what
+    /// undeafening goes back to.
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub deafened: bool,
 }
 
 /// Window placement in physical pixels to restore across a restart.
@@ -89,6 +97,8 @@ mod tests {
             Some(VoiceNote {
                 server_key: "srv123".to_owned(),
                 channel_id: 456,
+                muted: true,
+                deafened: false,
             })
         );
         assert_eq!(
@@ -101,5 +111,15 @@ mod tests {
             })
         );
         assert!(note.cover);
+    }
+
+    // Fails if `muted` or `deafened` lose `#[serde(default)]`: a note an
+    // app wrote before they were added would no longer read.
+    #[test]
+    fn a_voice_note_without_mute_reads_as_unmuted() {
+        let note: VoiceNote =
+            serde_json::from_str(r#"{"server_key":"srv123","channel_id":456}"#).unwrap();
+        assert!(!note.muted);
+        assert!(!note.deafened);
     }
 }

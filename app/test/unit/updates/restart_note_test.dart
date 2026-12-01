@@ -23,6 +23,8 @@ void main() {
     expect(note.at, 1700000000000);
     expect(note.voice?.serverKey, 'srv123');
     expect(note.voice?.channelId, 456);
+    expect(note.voice?.muted, isTrue);
+    expect(note.voice?.deafened, isFalse);
     expect(note.window?.width, 1280);
     expect(note.cover, isTrue);
     expect(note.toJson(), json);

@@ -890,6 +890,22 @@ class VoiceSessionNotifier extends Notifier<VoiceSession> {
     _left();
   }
 
+  /// Mute and deafen as an update restart left them, before rejoining: the
+  /// core keeps them for the next join, which then starts with them.
+  /// [muted] is the user's own mute, under a deafen when [deafened].
+  Future<void> restoreSelf({
+    required bool muted,
+    required bool deafened,
+  }) async {
+    state = deafened
+        ? state.copyWith(deafened: true, muted: true, mutedBeforeDeafen: muted)
+        : state.copyWith(deafened: false, muted: muted);
+    await _repository.setVoiceSelf(
+      muted: state.muted,
+      deafened: state.deafened,
+    );
+  }
+
   void _left() => state = state.copyWith(
     serverKey: () => null,
     channelId: () => null,

@@ -14,31 +14,52 @@ const restartFor = Duration(minutes: 2);
 /// The voice channel to rejoin after the restart:
 /// `opencord_update::restart::VoiceNote`.
 class VoiceNote {
-  const VoiceNote({required this.serverKey, required this.channelId});
+  const VoiceNote({
+    required this.serverKey,
+    required this.channelId,
+    this.muted = false,
+    this.deafened = false,
+  });
 
   static VoiceNote? fromJson(Object? json) {
     if (json is! Map) return null;
     final (serverKey, channelId) = (json['server_key'], json['channel_id']);
     if (serverKey is! String || channelId is! int) return null;
-    return VoiceNote(serverKey: serverKey, channelId: channelId);
+    return VoiceNote(
+      serverKey: serverKey,
+      channelId: channelId,
+      // An older app's note has neither: unmuted, as Rust's
+      // `#[serde(default)]` reads it.
+      muted: json['muted'] == true,
+      deafened: json['deafened'] == true,
+    );
   }
 
   final String serverKey;
   final int channelId;
 
+  /// The mic's mute before the restart. Under a deafen, the mute to go
+  /// back to when undeafened.
+  final bool muted;
+  final bool deafened;
+
   Map<String, Object?> toJson() => {
     'server_key': serverKey,
     'channel_id': channelId,
+    'muted': muted,
+    'deafened': deafened,
   };
 
   @override
   bool operator ==(Object other) =>
       other is VoiceNote &&
       other.serverKey == serverKey &&
-      other.channelId == channelId;
+      other.channelId == channelId &&
+      other.muted == muted &&
+      other.deafened == deafened;
 
   @override
-  int get hashCode => Object.hash(serverKey, channelId);
+  int get hashCode => Object.hash(serverKey, channelId, muted, deafened);
 }
 
 /// The window's place and size in physical pixels, where the launcher

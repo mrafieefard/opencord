@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/logs/app_log.dart';
+import 'package:opencord/core/mock/mock_world.dart';
+import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/rust/update_core.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/updates/launcher_process.dart';
@@ -19,6 +21,9 @@ import '../../support/fake_updates.dart';
 
 /// The fake install's version (`FakeUpdateInstallation`).
 const _installed = '0.0.2-beta.5';
+
+/// The mock's server that is always there.
+const _dev = 'opencord.example:7710';
 
 void main() {
   late Directory root;
@@ -41,19 +46,40 @@ void main() {
 
   /// Leaves the note a restart onto [to] would, [age] ago, with the cover
   /// files the launcher and the old app leave.
-  void restartedOnto(String to, {Duration age = Duration.zero}) {
+  void restartedOnto(
+    String to, {
+    Duration age = Duration.zero,
+    VoiceNote? voice,
+    bool cover = true,
+  }) {
     files.writeNote(
       RestartNote(
         from: '0.0.2-beta.4',
         to: to,
         at: DateTime.now().subtract(age).millisecondsSinceEpoch,
-        window: const WindowNote(x: 0, y: 0, width: 1280, height: 800),
-        cover: true,
+        voice: voice,
+        window: cover
+            ? const WindowNote(x: 0, y: 0, width: 1280, height: 800)
+            : null,
+        cover: cover,
       ),
     );
+    if (!cover) return;
     files.writeWhole(files.coverImage, const [1, 2, 3]);
     files.writeWhole(files.coverShown, const []);
   }
+
+  /// The mock dev server's voice channel the restart left.
+  VoiceNote general({bool muted = false}) => VoiceNote(
+    serverKey: _dev,
+    channelId: buildMockWorld(DateTime.now()).servers
+        .firstWhere((s) => s.key == _dev)
+        .channels
+        .values
+        .firstWhere((c) => c.name == 'General')
+        .id,
+    muted: muted,
+  );
 
   /// The app's first frame on the screen: the test binding never reports
   /// it, so the tests say when it comes. Unless a test holds it, at once.
@@ -253,13 +279,64 @@ void main() {
     await app.dispose(tester);
   });
 
+  testWidgets('a_covered_start_rejoins_the_call_muted_as_it_was', (
+    tester,
+  ) async {
+    // Fails if `finishCovered` doesn't rejoin the call in the note, or
+    // rejoins it unmuted.
+    final voice = general(muted: true);
+    restartedOnto(_installed, voice: voice);
+    final app = await start(tester);
+    await untilUncovered(tester, app);
+    final session = app.read(voiceSessionProvider);
+    expect((session.serverKey, session.channelId), (_dev, voice.channelId));
+    expect(session.muted, isTrue);
+    expect(logs.join('\n'), contains('rejoined voice'));
+    await app.read(voiceSessionProvider.notifier).leave();
+    await app.dispose(tester);
+  });
+
+  testWidgets('an_uncovered_restart_rejoins_too', (tester) async {
+    // Fails if only the covered path rejoins: on Wayland the launcher
+    // gets no `--cover`, and the note says `cover: false`.
+    final voice = general();
+    restartedOnto(_installed, voice: voice, cover: false);
+    final app = await start(tester);
+    await untilUncovered(tester, app);
+    final session = app.read(voiceSessionProvider);
+    expect((session.serverKey, session.channelId), (_dev, voice.channelId));
+    expect(session.muted, isFalse);
+    await app.read(voiceSessionProvider.notifier).leave();
+    await app.dispose(tester);
+  });
+
+  testWidgets('an_ordinary_start_never_rejoins', (tester) async {
+    // Fails if a start rejoins from a note older than 2 minutes: an
+    // ordinary start would put the user in a call they left long ago.
+    restartedOnto(
+      _installed,
+      age: const Duration(minutes: 3),
+      voice: general(),
+    );
+    final app = await start(tester);
+    await tester.pump(const Duration(seconds: 6));
+    expect(app.read(voiceSessionProvider).connected, isFalse);
+    expect(logs.join('\n'), isNot(contains('rejoin')));
+    await app.dispose(tester);
+  });
+
   test('the note the old app writes is the one the start reads', () {
     // Fails if `RestartNote.toJson` and `fromJson` disagree on a field.
     final note = RestartNote(
       from: '0.0.2-beta.4',
       to: _installed,
       at: 1700000000000,
-      voice: const VoiceNote(serverKey: 'opencord.example:7710', channelId: 3),
+      voice: const VoiceNote(
+        serverKey: 'opencord.example:7710',
+        channelId: 3,
+        muted: true,
+        deafened: true,
+      ),
       window: const WindowNote(x: -20, y: 40, width: 1280, height: 800),
       cover: true,
     );

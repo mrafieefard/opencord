@@ -14,6 +14,7 @@ import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/updates/restart_note.dart';
 import 'package:opencord/features/updates/update_cover.dart';
 import 'package:opencord/features/updates/update_service.dart';
+import 'package:opencord/features/updates/voice_rejoin.dart';
 import 'package:opencord/features/window/window_providers.dart';
 import 'package:opencord/src/rust/api/logs.dart' show LogLevel;
 
@@ -235,7 +236,13 @@ class RestartHandoff {
     final session = _ref.read(voiceSessionProvider);
     final (serverKey, channelId) = (session.serverKey, session.channelId);
     if (serverKey == null || channelId == null) return null;
-    return VoiceNote(serverKey: serverKey, channelId: channelId);
+    return VoiceNote(
+      serverKey: serverKey,
+      channelId: channelId,
+      // Under a deafen the mic is muted by it: keep the user's own mute.
+      muted: session.deafened ? session.mutedBeforeDeafen : session.muted,
+      deafened: session.deafened,
+    );
   }
 
   Future<void> _leaveVoice() async {
@@ -287,8 +294,8 @@ class RestartHandoff {
 
   /// The start after an update restart (design: "The launcher holds the
   /// cover", steps 5–7, and "A failed update"): the app opened covered.
-  /// Takes the cover from the launcher, plays it back, and removes the
-  /// hand-off's files. Whatever happens, the cover goes and the square is
+  /// Takes the cover from the launcher, plays it back, rejoins the call
+  /// the restart left (Task 16), and removes the hand-off's files. Whatever happens, the cover goes and the square is
   /// let go.
   Future<void> finishCovered(RestartNote note) async {
     final installation = _ref.read(installationProvider);
@@ -296,6 +303,10 @@ class RestartHandoff {
     final files = HandoffFiles(installation.root);
     final cover = _ref.read(updateCoverControllerProvider);
     final updated = installation.version == note.to;
+    // Alongside the cover: it waits for the call's server, not for it.
+    if (note.voice case final voice?) {
+      unawaited(_ref.read(voiceRejoinProvider).rejoin(voice));
+    }
     Stopwatch? taken;
     try {
       final drawn = await _ref

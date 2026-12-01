@@ -165,7 +165,7 @@ void main() {
 
   testWidgets('the_call_is_noted_and_left', (tester) async {
     // Fails if the hand-off doesn't record the voice channel in the note
-    // (Task 16 rejoins it) or stays in the call.
+    // (the next start rejoins it), loses the mute, or stays in the call.
     final app = await pump(tester);
     final channel = app
         .read(serverProvider(_dev))
@@ -174,12 +174,48 @@ void main() {
         .values
         .firstWhere((channel) => channel.name == 'General')
         .id;
-    await app.read(voiceSessionProvider.notifier).join(_dev, channel);
+    final voice = app.read(voiceSessionProvider.notifier);
+    await voice.join(_dev, channel);
     await tester.pump(const Duration(milliseconds: 300));
+    await voice.toggleMute();
+    await tester.pump(const Duration(milliseconds: 100));
     await click(tester);
     expect(app.read(voiceSessionProvider).connected, isFalse);
     final note = jsonDecode(files.restart.readAsStringSync()) as Map;
-    expect(note['voice'], {'server_key': _dev, 'channel_id': channel});
+    expect(note['voice'], {
+      'server_key': _dev,
+      'channel_id': channel,
+      'muted': true,
+      'deafened': false,
+    });
+    await tester.pump(const Duration(seconds: 4));
+    await app.dispose(tester);
+  });
+
+  testWidgets('a_deafened_call_keeps_the_mute_from_before_the_deafen', (
+    tester,
+  ) async {
+    // Fails if the hand-off records the deafen's mute instead of the
+    // user's own (undeafening after the restart would leave them muted
+    // when they weren't), or drops the deafen.
+    final app = await pump(tester);
+    final channel = app
+        .read(serverProvider(_dev))
+        .data!
+        .channels
+        .values
+        .firstWhere((channel) => channel.name == 'General')
+        .id;
+    final voice = app.read(voiceSessionProvider.notifier);
+    await voice.join(_dev, channel);
+    await tester.pump(const Duration(milliseconds: 300));
+    await voice.toggleDeafen();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(app.read(voiceSessionProvider).muted, isTrue);
+    await click(tester);
+    final note = jsonDecode(files.restart.readAsStringSync()) as Map;
+    expect((note['voice'] as Map)['muted'], isFalse);
+    expect((note['voice'] as Map)['deafened'], isTrue);
     await tester.pump(const Duration(seconds: 4));
     await app.dispose(tester);
   });
