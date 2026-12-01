@@ -12,11 +12,13 @@ import { refusalSentence, report } from '@/core';
 import { FieldError } from '@/features/admin/RolePage';
 import { longDate } from '@/features/servers/formatTime';
 import { grantPermissions, loadPlugins, restartPluginNow, runPlugin, uninstallPluginNow } from '@/state/actions/plugins';
+import { dropLog } from '@/state/actions/pluginLog';
 import { toast } from '@/state/actions/ui';
 import { useAppStore } from '@/state/store';
 import { Button, confirm, EmptyState, Row, SettingsList, SettingsRow, SettingsSection, space, Text } from '@/ui';
 
 import { DomainList, grantedToSend, initialGrants, PermissionSwitches, signatureLabel, SignatureNotice, githubPath } from './pluginParts';
+import { PluginLog } from './PluginLog';
 import { PluginSettings } from './PluginSettings';
 import { pluginsRoute } from './PluginsPage';
 
@@ -97,7 +99,10 @@ export function PluginPage({ serverKey, pluginId, children }: { serverKey: strin
       onConfirm: () => {
         setBusy(true);
         uninstallPluginNow(serverKey, plugin.id, deleteData)
-          .then(() => router.replace(pluginsRoute(serverKey)))
+          .then(() => {
+            dropLog(serverKey, plugin.id);
+            router.replace(pluginsRoute(serverKey));
+          })
           .catch((failure: unknown) => setError(refusalSentence(failure)))
           .finally(() => setBusy(false));
       },
@@ -155,6 +160,8 @@ export function PluginPage({ serverKey, pluginId, children }: { serverKey: strin
           <Button title="Restart" variant="secondary" disabled={busy} onPress={() => run(restartPluginNow(serverKey, plugin.id), 'restart plugin', 'Plugin restarted')} />
         </View>
       </SettingsSection>
+
+      <PluginLog serverKey={serverKey} pluginId={plugin.id} />
 
       <SettingsSection title="Uninstall">
         <SettingsRow kind="switch" label="Also delete its data and files" value={deleteData} onChange={setDeleteData} />
