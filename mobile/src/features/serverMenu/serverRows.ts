@@ -49,6 +49,8 @@ registerServerPage('invites', { label: 'Invites', route: (key) => `/server/${key
 registerServerPage('bans', { label: 'Bans', route: (key) => `/server/${key}/settings/bans` });
 registerServerPage('soundboard', { label: 'Soundboard', route: (key) => `/server/${key}/settings/soundboard` });
 registerServerPage('channels', { label: 'Channels', route: (key) => `/server/${key}/settings/channels` });
+// Phone P6, Task 3 (features/pluginsAdmin/PluginsPage.tsx): for who has Manage plugins.
+registerServerPage('plugins', { label: 'Plugins', route: (key) => `/server/${key}/settings/plugins` });
 
 /** Whether this snapshot's user may invite people to the server (§8.6). */
 export function canInvite(snapshot: ServerSnapshot | null | undefined): boolean {

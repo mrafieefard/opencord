@@ -34,7 +34,7 @@ const alertSpy = jest.spyOn(Alert, 'alert');
 
 // P0 builds no admin page: this file registers four, each opening a route
 // that exists, so a press can be followed. P4 registers the rest of the
-// server's own pages (serverRows.ts); Plugins (P6) stays unregistered.
+// server's own pages and P6 Plugins (serverRows.ts).
 registerServerPage('overview', { label: 'Overview', route: (key) => `/server/${key}/member/overview` });
 registerServerPage('channels', { label: 'Channels', route: (key) => `/server/${key}/member/channels` });
 registerServerPage('roles', { label: 'Roles', route: (key) => `/server/${key}/member/roles` });
@@ -77,19 +77,18 @@ describe('ServerSheet', () => {
   });
 
   // Fails if a row shows without its permission (Rust Club: a plain
-  // member), or without a page (Plugins: permitted, never registered), if the
-  // owner's Hosting row is missing or pressable, or a row doesn't open its
-  // page each time.
+  // member), if the owner's Hosting row is missing or pressable, or a row
+  // doesn't open its page each time. (Every row has a page since phone P6
+  // registered Plugins.)
   it('rows follow permissions', async () => {
     await seed();
     const view = await draw(<ServerSheet serverKey={NIGHT_OWLS} />);
     expect(screen.getByText('Night Owls')).toBeTruthy();
     // 8 members; two of them (the 4th and 8th) are offline in the fake world.
     expect(screen.getByText('8 members · 6 online')).toBeTruthy();
-    for (const label of ['Mark as read', 'Overview', 'Channels', 'Roles', 'Members', 'Leave server']) {
+    for (const label of ['Mark as read', 'Overview', 'Channels', 'Roles', 'Plugins', 'Members', 'Leave server']) {
       expect(screen.getByRole('button', { name: label })).toBeTruthy();
     }
-    expect(screen.queryByText('Plugins')).toBeNull();
     expect(screen.getByText('Hosting')).toBeTruthy();
     expect(screen.getByText('Open on a computer')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Hosting' })).toBeNull();

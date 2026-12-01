@@ -1,10 +1,21 @@
 // Activities on this device (plugins M4 Task 8): starting one in this
 // device's call and ending one for everyone. A refusal shows the desktop's
-// words as a toast.
-import { MobileError, MobileError_Tags, type ActivitySessionRecord } from '@opencord/core-native';
+// words as a toast. Below them, managing a server's plugins (phone P6).
+import {
+  MobileError,
+  MobileError_Tags,
+  type ActivitySessionRecord,
+  type PluginConfigValueRecord,
+  type PluginRecord,
+  type PluginReviewRecord,
+} from '@opencord/core-native';
+import * as DocumentPicker from 'expo-document-picker';
 
-import { describeError, getCore } from '@/core';
+import { describeError, getCore, refusalSentence } from '@/core';
+import { errorKind } from '@/core/errors';
+import { filePath } from '@/core/paths';
 
+import { loaded, upsertReview } from '../pluginsAdmin';
 import { useAppStore } from '../store';
 import { toast } from './ui';
 
@@ -52,4 +63,62 @@ export async function endActivity(serverKey: string, sessionId: string): Promise
 /** Opens an activity on this device (Task 15 draws it); another open one closes. */
 export function openActivity(serverKey: string, channelId: string, sessionId: string): void {
   useAppStore.setState({ openActivity: { serverKey, channelId, sessionId } });
+}
+
+// Managing a server's plugins (phone P6): the list and the install review.
+// The desktop's Plugins page (plugins_page.dart, review_dialog.dart).
+
+/** Fetches the installed plugins and the pending reviews into the store; throws when either fails. */
+export async function loadPlugins(serverKey: string): Promise<void> {
+  const core = getCore();
+  const [plugins, reviews] = await Promise.all([core.fetchPlugins(serverKey), core.fetchPluginReviews(serverKey)]);
+  useAppStore.setState((state) => ({ pluginsAdmin: { ...state.pluginsAdmin, [serverKey]: loaded(plugins, reviews) } }));
+}
+
+/** A package from Files, any type (the server says what isn't one); its path, or null when cancelled. */
+export async function pickPackage(): Promise<string | null> {
+  const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
+  const asset = result.canceled ? undefined : result.assets?.[0];
+  return asset ? filePath(asset.uri) : null;
+}
+
+export type UploadResult = { review: PluginReviewRecord } | { error: string };
+
+/**
+ * Sends a picked package to the server for review. The facade reads the
+ * file from its path, and refuses one over the server's limit before
+ * reading it; a refusal comes back in its own words (or the server's).
+ */
+export async function uploadPackage(serverKey: string, path: string): Promise<UploadResult> {
+  try {
+    const review = await getCore().uploadPluginPackageFile(serverKey, path);
+    useAppStore.setState((state) => ({ pluginsAdmin: { ...state.pluginsAdmin, [serverKey]: upsertReview(state.pluginsAdmin[serverKey], review) } }));
+    return { review };
+  } catch (error: unknown) {
+    console.warn(`upload plugin package failed: ${errorKind(error)}`);
+    return { error: refusalSentence(error) };
+  }
+}
+
+/** Installs (or updates) what a review holds, with the permissions and settings given. */
+export async function confirmReview(
+  serverKey: string,
+  reviewId: string,
+  granted: string[],
+  config: PluginConfigValueRecord[],
+  acceptLicense: boolean,
+): Promise<PluginRecord> {
+  return getCore().confirmPluginReview(serverKey, reviewId, granted, config, acceptLicense);
+}
+
+/**
+ * Throws a review away on the server, as the desktop's Cancel and close do.
+ * Never fails: a review the server already let go (expired) is gone anyway.
+ */
+export async function discardReview(serverKey: string, reviewId: string): Promise<void> {
+  try {
+    await getCore().discardPluginReview(serverKey, reviewId);
+  } catch (error: unknown) {
+    console.warn(`discard plugin review failed: ${errorKind(error)}`);
+  }
 }
