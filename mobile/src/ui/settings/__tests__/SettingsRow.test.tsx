@@ -140,6 +140,16 @@ describe.each(ROWS)('SettingsRow on %s', (system, SettingsRow) => {
     expect(screen.queryByTestId('settings-chevron')).toBeNull();
   });
 
+  // Fails if a numeric row's keyboard can't type a minus sign (iOS's decimal pad has none), or a secure row shows what is typed.
+  it('a numeric text row has a keyboard that types a number, and a secure one hides the text', async () => {
+    await draw(<SettingsRow kind="text" label="Limit" value="" maxLength={10} numeric onChange={jest.fn()} />);
+    const keyboard = screen.getByLabelText('Limit').props.keyboardType;
+    expect(keyboard).toBe(system === 'iOS' ? 'numbers-and-punctuation' : 'numeric');
+    await draw(<SettingsRow kind="text" label="Token" value="" maxLength={10} secure onChange={jest.fn()} />);
+    expect(screen.getByLabelText('Token').props.secureTextEntry).toBe(true);
+    expect(screen.getByLabelText('Token').props.autoCorrect).toBe(false);
+  });
+
   it('a text row edits its value within its limit', async () => {
     const onChange = jest.fn();
     await draw(<SettingsRow kind="text" label="Server name" value="Night Owls" placeholder="Name" maxLength={100} onChange={onChange} />);

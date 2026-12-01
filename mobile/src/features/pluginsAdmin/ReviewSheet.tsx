@@ -7,8 +7,10 @@
 // A review lives on the server until it's confirmed or discarded. Closing
 // this page in any way but Install (Cancel, back, swiping the sheet down,
 // the page going because access went) discards it, exactly once, as the
-// desktop's close does; never once Install has been pressed. One left over
-// by a killed app is in the Plugins list with Review and Retry. A review
+// desktop's close does, but only a review this app uploaded (Cancel always
+// discards; another admin's is left for them); never once Install has been
+// pressed. One left over by a killed app is in the Plugins list with Review
+// and Retry. A review
 // that goes by itself (expired, or confirmed on another device) closes the
 // page without a discard.
 import type { PluginReviewRecord } from '@opencord/core-native';
@@ -19,7 +21,7 @@ import { StyleSheet, View } from 'react-native';
 import { refusalSentence } from '@/core';
 import { errorKind } from '@/core/errors';
 import { FieldError } from '@/features/admin/RolePage';
-import { confirmReview, discardReview } from '@/state/actions/plugins';
+import { confirmReview, discardReview, ownsReview } from '@/state/actions/plugins';
 import { useAppStore } from '@/state/store';
 import { Button, EmptyState, Icon, SettingsList, SettingsRow, SettingsSection, space, Text } from '@/ui';
 
@@ -65,11 +67,16 @@ function ReviewBody({ serverKey, review, present }: { serverKey: string; review:
     navigation.setOptions({ title: reviewTitle(review) });
   }, [navigation, review]);
 
-  const discard = useCallback(() => {
-    if (phase.current !== 'open') return;
-    phase.current = 'done';
-    void discardReview(serverKey, review.reviewId);
-  }, [serverKey, review.reviewId]);
+  // [asked] is the person pressing Cancel; any other way out only discards a review this app uploaded,
+  // since another admin's (or a dev push) isn't this app's to throw away.
+  const discard = useCallback(
+    (asked = false) => {
+      if (phase.current !== 'open') return;
+      phase.current = 'done';
+      if (asked || ownsReview(serverKey, review.reviewId)) void discardReview(serverKey, review.reviewId);
+    },
+    [serverKey, review.reviewId],
+  );
 
   // Gone by itself (expired, installed elsewhere): close, nothing to discard.
   useEffect(() => {
@@ -88,7 +95,7 @@ function ReviewBody({ serverKey, review, present }: { serverKey: string; review:
   }, [discard]);
 
   const cancel = () => {
-    discard();
+    discard(true);
     router.back();
   };
 

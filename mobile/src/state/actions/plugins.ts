@@ -10,10 +10,11 @@ import {
   type PluginReviewRecord,
 } from '@opencord/core-native';
 import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 
 import { describeError, getCore, refusalSentence } from '@/core';
 import { errorKind } from '@/core/errors';
-import { filePath } from '@/core/paths';
+import { fileUri, filePath } from '@/core/paths';
 
 import { loaded, removePlugin, upsertPlugin, upsertReview } from '../pluginsAdmin';
 import { useAppStore } from '../store';
@@ -82,6 +83,21 @@ export async function pickPackage(): Promise<string | null> {
   return asset ? filePath(asset.uri) : null;
 }
 
+// Reviews on the server belong to nobody: any admin sees every one. Only a
+// review this app uploaded in this run is thrown away when its page closes;
+// one it merely opened (another admin's on the desktop, a dev push, one left
+// by a killed run) is left for its owner to finish or for the server to expire.
+const uploadedHere = new Set<string>();
+
+export function ownsReview(serverKey: string, reviewId: string): boolean {
+  return uploadedHere.has(`${serverKey}/${reviewId}`);
+}
+
+/** For tests: forget which reviews this run uploaded. */
+export function forgetOwnReviews(): void {
+  uploadedHere.clear();
+}
+
 export type UploadResult = { review: PluginReviewRecord } | { error: string };
 
 /**
@@ -92,11 +108,23 @@ export type UploadResult = { review: PluginReviewRecord } | { error: string };
 export async function uploadPackage(serverKey: string, path: string): Promise<UploadResult> {
   try {
     const review = await getCore().uploadPluginPackageFile(serverKey, path);
+    uploadedHere.add(`${serverKey}/${review.reviewId}`);
     useAppStore.setState((state) => ({ pluginsAdmin: { ...state.pluginsAdmin, [serverKey]: upsertReview(state.pluginsAdmin[serverKey], review) } }));
     return { review };
   } catch (error: unknown) {
     console.warn(`upload plugin package failed: ${errorKind(error)}`);
     return { error: refusalSentence(error) };
+  } finally {
+    deleteCopy(path);
+  }
+}
+
+/** The picker copied the package into the cache; once it is sent (or refused) nothing needs the copy. */
+function deleteCopy(path: string): void {
+  try {
+    new File(fileUri(path)).delete();
+  } catch {
+    // Already gone, or not a file this app may remove.
   }
 }
 

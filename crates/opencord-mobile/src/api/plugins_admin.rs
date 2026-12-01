@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::MobileError;
 use crate::convert;
@@ -21,16 +22,31 @@ use crate::types::{
     ChannelRecord, PluginConfigValueRecord, PluginLogLineRecord, PluginRecord, PluginReviewRecord,
 };
 
-/// Each server's package limit in MB, once a refusal has said it. Nothing
-/// else tells the phone `max_package_mb`.
-static PACKAGE_LIMITS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+/// Each server's package limit in MB, once a refusal has said it, and when.
+/// Nothing else tells the phone `max_package_mb`.
+static PACKAGE_LIMITS: Mutex<Option<HashMap<String, (u32, Instant)>>> = Mutex::new(None);
+
+/// How long a learned limit is believed. An admin can raise it, and a phone
+/// that refuses locally never asks the server again, so it asks afresh now and then.
+const LIMIT_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// The most any server's `max_package_mb` can be (`config.rs` caps it); the
+/// ceiling for a file while the server's own limit isn't known, so a huge
+/// file is never read whole into memory.
+const MAX_PACKAGE_MB: u32 = 500;
 
 fn known_limit(server_key: &str) -> Option<u32> {
+    known_limit_at(server_key, Instant::now())
+}
+
+fn known_limit_at(server_key: &str, now: Instant) -> Option<u32> {
     PACKAGE_LIMITS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
         .and_then(|limits| limits.get(server_key).copied())
+        .filter(|(_, learned)| now.saturating_duration_since(*learned) < LIMIT_TTL)
+        .map(|(mb, _)| mb)
 }
 
 fn learn_limit(server_key: &str, mb: u32) {
@@ -38,7 +54,13 @@ fn learn_limit(server_key: &str, mb: u32) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get_or_insert_with(HashMap::new)
-        .insert(server_key.to_owned(), mb);
+        .insert(server_key.to_owned(), (mb, Instant::now()));
+}
+
+/// The limit a file is checked against before it is read: what a refusal
+/// taught, else the most a server allows.
+fn limit_for(server_key: &str) -> u32 {
+    known_limit(server_key).unwrap_or(MAX_PACKAGE_MB)
 }
 
 fn over_limit(mb: u32) -> String {
@@ -84,14 +106,12 @@ fn refusal_with_limit(server_key: &str, error: MobileError) -> MobileError {
 
 /// The package at `path`, refused from its size alone when it is over
 /// `limit_mb` (MB of 2^20 bytes, as the server counts).
-fn read_package(path: &str, limit_mb: Option<u32>) -> Result<Vec<u8>, MobileError> {
+fn read_package(path: &str, limit_mb: u32) -> Result<Vec<u8>, MobileError> {
     let file = std::fs::File::open(path).map_err(|error| storage(&error))?;
     let size = file.metadata().map_err(|error| storage(&error))?.len();
-    if let Some(mb) = limit_mb
-        && size > u64::from(mb) << 20
-    {
+    if size > u64::from(limit_mb) << 20 {
         return Err(MobileError::InvalidInput {
-            message: over_limit(mb),
+            message: over_limit(limit_mb),
         });
     }
     let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
@@ -135,7 +155,7 @@ pub async fn upload_plugin_package_file(
     path: String,
 ) -> Result<PluginReviewRecord, MobileError> {
     let mobile = mobile()?;
-    let limit = known_limit(&server_key);
+    let limit = limit_for(&server_key);
     let bytes = mobile.blocking(move || read_package(&path, limit)).await?;
     let key = server_key.clone();
     let uploaded =
@@ -339,8 +359,11 @@ mod tests {
         let path = dir.path().join("tickets.zip");
         std::fs::write(&path, b"PK\x03\x04zip").unwrap();
         let text = path.to_string_lossy().into_owned();
-        assert_eq!(read_package(&text, None).unwrap(), b"PK\x03\x04zip");
-        assert_eq!(read_package(&text, Some(1)).unwrap(), b"PK\x03\x04zip");
+        assert_eq!(
+            read_package(&text, MAX_PACKAGE_MB).unwrap(),
+            b"PK\x03\x04zip"
+        );
+        assert_eq!(read_package(&text, 1).unwrap(), b"PK\x03\x04zip");
 
         // Sparse: 1 MB and one byte, refused from its size alone.
         let big = dir.path().join("big.zip");
@@ -350,7 +373,7 @@ mod tests {
             .unwrap();
         let big = big.to_string_lossy().into_owned();
         assert_eq!(
-            read_package(&big, Some(1)),
+            read_package(&big, 1),
             Err(MobileError::InvalidInput {
                 message: "This package is over the server's limit of 1 MB.".to_owned(),
             })
@@ -362,11 +385,11 @@ mod tests {
             .set_len(1 << 20)
             .unwrap();
         let exact = exact.to_string_lossy().into_owned();
-        assert_eq!(read_package(&exact, Some(1)).unwrap().len(), 1 << 20);
+        assert_eq!(read_package(&exact, 1).unwrap().len(), 1 << 20);
 
         let missing = dir.path().join("gone.zip").to_string_lossy().into_owned();
         assert!(matches!(
-            read_package(&missing, None),
+            read_package(&missing, MAX_PACKAGE_MB),
             Err(MobileError::Storage { .. })
         ));
     }
@@ -409,5 +432,20 @@ mod tests {
         };
         assert_eq!(refusal_with_limit("limit.test:3", other.clone()), other);
         assert_eq!(known_limit("limit.test:3"), None);
+    }
+
+    // Fails if the limit a file is checked against isn't what a refusal taught
+    // (or the 500 MB ceiling while nothing is known), or a learned one is
+    // believed for ever so a raised limit is never noticed.
+    #[test]
+    fn the_limit_a_file_is_checked_against() {
+        assert_eq!(limit_for("limit.test:4"), MAX_PACKAGE_MB);
+        learn_limit("limit.test:4", 7);
+        assert_eq!(limit_for("limit.test:4"), 7);
+        let later = Instant::now() + LIMIT_TTL + Duration::from_secs(1);
+        assert_eq!(known_limit_at("limit.test:4", later), None);
+        // Learned afresh (the server's answer to a bigger file once the admin raised it).
+        learn_limit("limit.test:4", 100);
+        assert_eq!(limit_for("limit.test:4"), 100);
     }
 }

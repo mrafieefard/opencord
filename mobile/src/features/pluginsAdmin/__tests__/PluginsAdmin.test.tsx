@@ -3,6 +3,7 @@
 // out here so a changed word fails.
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 import { router } from 'expo-router';
 import type { ReactElement } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -12,6 +13,7 @@ import { setErrorShower, startEventLoop, type EventLoop } from '@/core';
 import type { FakeCore } from '@/core/fake/FakeCore';
 import { CHANNELS, emptyServerAccess, NIGHT_OWLS, snapshot } from '@/core/fake/world';
 import { openPageKey, serverSheetRows } from '@/features/serverMenu/serverRows';
+import { forgetOwnReviews, uploadPackage } from '@/state/actions/plugins';
 import { toast } from '@/state/actions/ui';
 import { onEvents, useAppStore } from '@/state/store';
 import { freshStore, settle } from '@/test/store';
@@ -90,6 +92,7 @@ function at(text: string): number {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  forgetOwnReviews();
   setErrorShower((text) => toast(text, 'error'));
 });
 
@@ -361,6 +364,23 @@ describe('closing the review discards it', () => {
     expect(callsOf('discardPluginReview')).toHaveLength(0);
   });
 
+  // Fails if backing out of someone else's review (another admin's on the desktop, a dev push) throws it away, or Cancel doesn't.
+  it("a review this app didn't upload is left alone when the page goes, and discarded by Cancel", async () => {
+    await seed();
+    const theirs = await core.uploadPluginPackageFile(NIGHT_OWLS, '/files/dice.zip');
+    onEvents([new MobileEvent.PluginReviewUpserted({ serverKey: NIGHT_OWLS, review: theirs })]);
+    await flush();
+    const sheet = await draw(<ReviewSheet serverKey={NIGHT_OWLS} reviewId={theirs.reviewId} />);
+    await flush();
+    await act(async () => sheet.unmount());
+    expect(callsOf('discardPluginReview')).toEqual([]);
+    await draw(<ReviewSheet serverKey={NIGHT_OWLS} reviewId={theirs.reviewId} />);
+    await flush();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    await flush();
+    expect(callsOf('discardPluginReview')).toEqual([[NIGHT_OWLS, theirs.reviewId]]);
+  });
+
   it('a review left over (the app was killed) shows in the list with Review and Retry', async () => {
     await seed();
     await act(async () => {
@@ -387,6 +407,19 @@ describe('closing the review discards it', () => {
 
 // Fails if a package over the server's limit is sent on as a review, or the refusal isn't shown.
 // The facade refuses it before reading the file (crates/opencord-mobile's
+// Fails if the picker's copy of the package stays in the cache after it was sent or refused.
+it('the picked copy is deleted once sent or refused', async () => {
+  await seed();
+  const removed = jest.spyOn(File.prototype, 'delete');
+  await upload('dice.zip');
+  expect(removed).toHaveBeenCalledTimes(1);
+  removed.mockClear();
+  const failing = await uploadPackage(NIGHT_OWLS, '/cache/big-one.zip');
+  expect('error' in failing).toBe(true);
+  expect(removed).toHaveBeenCalledTimes(1);
+  removed.mockRestore();
+});
+
 // a_package_is_read_from_its_path covers the reading); the phone shows its words.
 it('a big file is refused before reading', async () => {
   await seed();

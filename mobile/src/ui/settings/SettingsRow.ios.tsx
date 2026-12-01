@@ -198,7 +198,7 @@ function TextRow(props: TextRowProps) {
       secureTextEntry={props.secure}
       autoCapitalize={props.secure ? 'none' : undefined}
       autoCorrect={props.secure ? false : undefined}
-      keyboardType={props.numeric ? 'numeric' : undefined}
+      keyboardType={props.numeric ? 'numbers-and-punctuation' : undefined}
       maxFontSizeMultiplier={MAX_FONT_SCALE}
       accessibilityLabel={props.label}
       selectionColor={colors.text}
