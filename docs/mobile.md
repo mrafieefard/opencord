@@ -116,6 +116,10 @@ None of these has been run on a real phone, and **none on an iPhone**. "Emulator
 | Running a server: Bans, Unban, and Kick and Ban from a profile with a reason | not run | not run |
 | Running a server: a change on the phone seen on the desktop as another admin, and the reverse (roles, channels) | not run | not run |
 | Running a server: the pages in the light theme and at tablet width | not run | not run |
+| Plugins: the list, a plugin's page, its settings and log, installing from a package on the phone | fake world | not run |
+| Plugins: install `examples/plugins/` packages from a file pushed to the emulator, configure one, crash and restart it, read its log, create its channel, uninstall it with its data | not run | not run |
+| Plugins: as another admin on the desktop, a review opened and backed out of on the phone is left alone; a permission only the desktop admin can grant stays on after the phone changes another | not run | not run |
+| Plugins: the log scrolls up to load older lines and follows new ones only at the bottom | not run | not run |
 
 ## Using the app
 
@@ -176,8 +180,9 @@ The server sheet (the server button, then a row) has a page for each part of run
 | Upload settings | Manage server | The blocked file types: add one, remove one, **Block programs**. |
 | Invites | Manage server | The invites with who made each, its uses and when it ends; **Create invite** opens the invite sheet; a row's menu has **Copy link**, **Copy code** and **Revoke invite**. |
 | Bans | Ban members | Who is banned, since when and why, with **Unban**. |
+| Plugins | Manage plugins | See below. |
 
-Hosting stays on the desktop (its row says `Open on a computer`), and there is no Plugins row yet.
+Hosting stays on the desktop (its row says `Open on a computer`), and so do dev tokens.
 
 - **Channels:**
   - The list is the channel list's order (channels with no category, then each category with its channels), a handle on every row. Dropping a channel under another category moves it there, then every channel's position is sent from the list as it is then; a category moves with its channels and only to another category's edge.
@@ -212,6 +217,17 @@ The phone has the desktop's end-to-end encrypted private messages and friends (d
   - A device is named `Your device` and the first four characters of its id.
 - **Privacy:** **You → Privacy** has **Friend requests** and **Message requests**. Each switch saves when you touch it.
 - **The keys stay on the phone.** The private messages are kept in a database sealed with a 32-byte key in the phone's keystore (Android, through expo-secure-store's encrypted storage) or keychain (iOS, `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`), under the desktop's name for it, `opencord.private.key`. If that key can't open the database, the phone says once `Your private messages on this device couldn't be opened, so this device starts fresh. New messages will arrive normally.` Your identity is kept; this phone's chat history is lost. What a reinstall does to the key on each system is a hand check (below).
+
+### Plugins
+
+The **Plugins** row (Manage plugins) is the desktop's Plugins page, in the desktop's words.
+
+- **The list:** **Installed plugins** (icon, name, version, whether it is running, stopped or crashed), then any reviews **Waiting for review**, each with **Review** and **Retry**. **Choose a file** in the header picks a package from Files (any file type; the server says what isn't a plugin). The phone refuses one over the server's limit before reading it: `This package is over the server's limit of <N> MB.` The phone learns that limit from the server's first refusal, so until then it only refuses over 500 MB, and the limit is asked about afresh every ten minutes.
+- **The review** shows what is being installed (`Install <name>` or `Update <name>`, with `This replaces <name> <version> by <author>`), who signed it (`Verified: github.com/…`, `Signed`, `Unsigned: anyone could have changed this plugin. Install it only if you trust where it came from.`, or `GitHub publishes a different key`, always above the button), its permissions as switches, the hosts it may reach, its settings and its licence (`I accept the licence` first when it has one). A permission you can't grant yourself shows with a note and can't be turned on. One the plugin already holds stays on and is sent, because the server replaces the whole list. Closing the review any way but **Install** (Cancel, back, swiping it down) throws it away on the server, but only a review this app uploaded; another admin's, or a dev push, is left for them. **Cancel** always discards. **Retry** on a waiting review discards it and picks the package again.
+- **A plugin's page** is one page: **Overview** (version, author, GitHub, licence, signature, key fingerprint, installed and updated, storage), **Permissions** (a switch each; each switch sends the whole granted list), **Settings**, **Running** (a switch) and **Restart**, **Log**, and **Uninstall** (a switch **Also delete its data and files**, then a question). A plugin that crashed says `Plugin has crashed` with **Start again**.
+- **Settings** has a row for each kind of field: text, number (`Must be a valid number`), switch, a choice, a role, a channel or a member (`Select role...`, `Select channel...`, `Select user...`) and a secret. A required one is marked `*` and keeps **Save** (or **Install**) off until it is filled. Only what changed is sent. A secret is never shown or kept on the phone: a saved one shows as `••••••` with **Replace**, and saving other settings leaves it alone. In an update's review the settings start from the installed plugin's.
+- **The log** shows the newest 100 lines (older ones load as you scroll up), new ones as they are written while the page is open and the app is in front, at most 1,000. It follows new lines only while it is scrolled to the bottom. **Share** sends the lines as text.
+- **Plugin channels:** **+** in Channels also offers each plugin channel type (under Voice) with its description; one chosen makes the channel through its plugin, with a name and a category.
 
 ### Voice
 
@@ -262,7 +278,7 @@ The upload button sends audio files from the phone for the server to play, with 
 | Notifications when the app is closed | A later plan, with a push relay on the server. Private messages too. |
 | Moving a private chat to another server from the phone | Later: the phone answers a move with **Move too** but has no relay menu to start one. Move it from the desktop. |
 | A private chat's unsent text kept when the app is killed | Later: the phone's field doesn't keep a draft across a restart (the desktop's does). A message already sent and waiting is kept by the core and goes after the next start. |
-| Hosting settings (domains, Lavalink, local songs, storage), and the Plugins page | The desktop for hosting; the plugins page is a later plan. |
+| Hosting settings (domains, Lavalink, local songs, storage), and dev tokens | The desktop. |
 | A list of your own uploaded songs | Later: the server can't list a member's uploads yet. |
 | Trusting a server again after its certificate changed | Later. Until then, forget the server from the identity changed warning and add it again. |
 
@@ -353,6 +369,7 @@ Run one on this machine with `cargo run -p opencord-server`. The emulator reache
 ### iPhone hand checks
 
 Certain features require manual verification on physical iOS hardware:
+- **Installing a plugin from Files:** on Plugins, **Choose a file** opens Files; a package picked there (including one with spaces or non-ASCII letters in its name, and one from iCloud Drive) reaches the review. A **Number** setting's keypad has a minus sign (`numbers-and-punctuation`), and a secret's field offers no AutoFill or suggestions.
 - **Priority speaker and the Swift that makes it:** `modules/voice-service/ios/HoldGestureModifier.swift` and the ExpoUI pod dependency were written on Linux and never compiled. Build on the Mac; then, with the right permission, hold the mute button (it must hold while the finger is down, let go on lift and on a swipe away, and not toggle mute afterwards), put the app in the background while holding.
 - **The reconnect bar:** in a call, kill the app, open it again: the bar offers the call once; **Reconnect** rejoins.  On iOS the bar floats above the tab bar (its place is a guess, never seen).
 - **Photo picker and crop:** select a picture from the camera and Photos library, verify the 1:1 square crop interface, and check that the resulting avatar uploads and scales correctly.

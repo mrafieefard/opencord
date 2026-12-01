@@ -294,6 +294,10 @@ Watches the plugin directory for file changes (polling every 300 ms). On start a
 
 ---
 
+## Managing plugins from the phone
+
+Someone with **Manage plugins** can do from the phone what the desktop's Plugins page does, bar dev tokens: install a package (**Choose a file** picks it from Files and the server inspects it), read the review (signature, the licence, the permissions asked, the hosts and settings), install or update it, grant or revoke permissions, set its settings, start, stop and restart it, read its log and uninstall it (with or without its data). Plugin channels are made from the channel create page. The words are the desktop's; docs/mobile.md says where the phone differs (a secret setting is shown as dots with **Replace**; a review is thrown away when its page closes only if the phone uploaded it).
+
 ## Client Scripts and Custom Channels
 
 Plugins can register custom channel types and provide interactive user interfaces using client-side scripts. Client scripts run on member devices inside Opencord's core (`opencord-core`), executing in dedicated Luau virtual machines sandboxed with strict memory and CPU limits.
