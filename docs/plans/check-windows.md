@@ -38,7 +38,7 @@ gh run download <run-id> -n opencord-server-windows-x64.zip -D C:\oc\server
 | 4 | #23 | `feat/private-message-keys` |
 | 5 to 7 | #25, #26 | `feat/media-viewer-player` (it carries #22, #24 and #25) |
 | 8 | #28, #29 | `fix/compact-full-width`, `fix/private-chat-scroll` |
-| 9 | the video encoder fix | `fix/no-video-encoder` |
+| 9 | #59 | `fix/no-video-encoder` |
 
 ### 0.2 Two clients on one PC
 
@@ -288,7 +288,7 @@ Nothing in these is Windows code. A short pass is enough.
   - the same for a private chat, and each chat keeps its own place;
   - quit from the tray, start again: both the channel and the chat open where you left them, even far back in the history.
 
-## 9. Video encoders (`fix/no-video-encoder`)
+## 9. Video encoders (#59)
 
 A PC whose only graphics card is an AMD RX 580 shared its screen and camera as black (a session log from 2026-11-30). No H.264 encoder opened there:
 - NVENC: no NVIDIA card;
