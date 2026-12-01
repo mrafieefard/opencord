@@ -9,6 +9,7 @@ import 'package:opencord/core/model/server.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/features/members/member_avatar.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
+import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
@@ -141,7 +142,16 @@ class RailPopover extends ConsumerWidget {
     final Map<int, String> voiceNames;
     final String? serverKey;
 
-    if (id == 'add') {
+    if (id == 'update') {
+      // The update square under the rail (background updates plan, Task 12).
+      final version = ref.watch(updateReadyProvider);
+      if (version == null) return const SizedBox.shrink();
+      name = 'Update ready';
+      subtitle = 'Click to restart on $version';
+      voiceUserIds = const [];
+      voiceNames = const {};
+      serverKey = null;
+    } else if (id == 'add') {
       name = 'Add a server';
       subtitle = null;
       voiceUserIds = const [];

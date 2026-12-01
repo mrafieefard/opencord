@@ -35,6 +35,7 @@ import 'package:opencord/features/shell/pane_button.dart';
 import 'package:opencord/features/shell/pane_switch.dart';
 import 'package:opencord/features/shell/shell_drawer.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
+import 'package:opencord/features/updates/update_square.dart';
 import 'package:opencord/features/shell/shell_layout.dart';
 import 'package:opencord/features/shell/shell_splitter.dart';
 import 'package:opencord/features/shell/shortcuts.dart';
@@ -665,11 +666,24 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
                                             children: [
+                                              // The rail gives the update
+                                              // square its room while an
+                                              // update waits.
                                               const SizedBox(
                                                 width: OcSize.railWidth,
-                                                child: OcFloat(
-                                                  key: ShellKeys.rail,
-                                                  child: ServerRail(),
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment
+                                                          .stretch,
+                                                  children: [
+                                                    Expanded(
+                                                      child: OcFloat(
+                                                        key: ShellKeys.rail,
+                                                        child: ServerRail(),
+                                                      ),
+                                                    ),
+                                                    UpdateSquare(),
+                                                  ],
                                                 ),
                                               ),
                                               if (layout.sidebarInline) ...[

@@ -1989,6 +1989,59 @@ The owner's beta install kept downloading `0.0.1-canary.4` from October 26 after
 - **Tests:** `crates/opencord-voicebot/latency-lab.sh` (the bots' `--playout` report runs every packet through the app's jitter buffer); `a_certificate_nobody_vouches_for_in_an_authority_servers_place_is_retried`, `after_a_certificate_change_the_right_certificate_connects_again_by_itself`; the dialog's widget test.
 - **The lab and the unheard bug:** the lab's joins, simultaneous joins, a member leaving and joining again, and 4 s and 12 s outages at 20 and 150 ms all worked, because the bots never change their mute; the core tests above reproduce it. The log lines stay, for anything else of the kind.
 
+## D99: Signed releases and background updates (2026-12-01)
+
+(The design `docs/superpowers/specs/2026-11-12-background-updates-design.md` and the plan `docs/superpowers/plans/2026-11-15-background-updates.md`; branch `feat/background-updates`, pull request #56, commits `eab71e3a` to the Stage E review. How it works: `docs/updater.md`. Turning signing on: `docs/releasing.md` and `docs/updater.md` → "Turning it on".)
+
+**Decision:** updates are no longer forced at start. The app opens at once, checks 15 s after it starts and then every 4 hours, downloads in the background, and offers the update with a square under the server rail. A waiting update installs at the next start anyway. Clicking the square restarts onto it behind a cover the launcher holds, and the app rejoins the call it left. Releases can be signed with Ed25519, and a launcher or app built with the public key accepts only signed releases.
+
+- **Signing (Stage 0):**
+  - CI signs `release.json` into `release.json.sig` with the `UPDATE_SIGNING_KEY` secret, which lives in the `release` environment and is open only to the release branches.
+  - `UPDATE_PUBLIC_KEY`, a repository variable, is built into the launcher and the core. The launcher's build checks its shape.
+  - Without the key, trust comes from HTTPS to github.com, as before.
+  - The key is set only once the workflow changes are on `beta`, `canary` and `main`. Otherwise a branch still on the old workflow would publish unsigned releases that its own new launchers refuse.
+- **The shared crate:** `opencord-update` holds what the launcher and the core both need:
+  - the install-folder layout and prune;
+  - `pending.json` (`FRESH_FOR`, 24 h from preparing or the app's last confirmation);
+  - the start markers `launching.json` and `started.json`;
+  - `restart.json` (`RESTART_FOR`, 2 min);
+  - `app.lock` and `prepare.lock`;
+  - the release and track rules (D91).
+
+  Every file is written whole through `.partial` and a rename.
+- **The launcher:**
+  - It starts the installed version at once, switching first to a fresh waiting update. It goes online first only for a first install, the installer, a track switch owed, or a start that crashed (`launching.json` without `started.json`).
+  - `--prepare` unpacks a download the app hands over, on every system.
+  - `--cover` holds a borderless, always-on-top window showing the app's last frame (`cover.rgba`) across the restart, until the new app writes `cover.taken`, or for 30 s at most.
+- **The core:**
+  - Checking for updates and a resumable download in ranged chunks of about 1 MiB, with the hash checked over the whole file and the signature checked with the built-in key.
+  - A voice throttle: while the user is in a call, the download starts at 256 KiB/s, halves when ping rises 30 ms over its baseline or incoming loss passes 2 %, pauses at 32 KiB/s, and grows by a quarter after 2 calm readings.
+- **The app:**
+  - The update service only checks when the app runs from an install whose launcher lists `prepare` (`OPENCORD_LAUNCHER_FEATURES`).
+  - The square is design C3 on Apple's spring presets, built in Flutter.
+  - The cover animation: the square moves to the middle and a gradient wave covers the window.
+  - The hand-off:
+    - leaves the call, noting the channel, the user's own mute (kept under a deafen) and the deafen in `restart.json`;
+    - writes `cover.rgba` in physical pixels;
+    - starts the launcher with `--after-pid` and `--cover`;
+    - exits after the launcher's `cover.shown`, or after 3 s.
+  - The next start reads a fresh `restart.json` before configuring its window and opens covered. On Windows and Linux the window shows only with its first frame; on macOS the window and its view take the cover's colour. Once its first frame is up (or after 5 s) it writes `cover.taken`, then plays "Updated to <version>" into the square's place, or brings the square back when the version didn't change.
+  - It rejoins the call once the server connects, for up to 30 s, setting mute and deafen before the join. It doesn't rejoin if the user has joined a call of their own meanwhile.
+  - Rust's `VoiceNote` gained `muted` and `deafened` with `#[serde(default)]`.
+- **Wayland** can't place windows, so the runner reports no place, the note says `"cover": false`, and the launcher shows no cover. The new app still opens covered.
+- **macOS keeps its launcher** from the disk image it was installed from, so Macs get background updates only after installing a disk image from a release that has them.
+- **Tests:**
+  - every task's tests drive the shipped entry points, and each test's comment names the change that makes it fail;
+  - mutations were run one at a time for every task and every one was caught;
+  - the hand-off's JSON and the cover's bytes are checked against the same fixtures in Dart and Rust.
+- **Checked live** on Linux under X11 (XWayland), in a throwaway install folder with the owner clicking, over 7 restarts:
+  - the cover lay exactly over the window, maximized and floating, including GTK's 14 px shadow margin;
+  - the new window opened where the old one was, with nothing jumping;
+  - the new app took the cover after its first frame;
+  - the call was rejoined;
+  - nothing of the hand-off was left behind.
+- **Not tested here, skipped by the owner for now:** Windows and macOS by hand (`docs/plans/check-windows.md` §10, `docs/plans/check-macos.md` §13), native Wayland, and signing turned on.
+
 ## D100: Cisco's OpenH264 is downloaded, so there is always a video encoder (2026-12-01)
 
 (Branch `feat/openh264-download`, on top of #59.)

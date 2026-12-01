@@ -146,12 +146,48 @@ final class WindowChannel: NSObject, NSWindowDelegate {
     if args["hidden"] as? Bool ?? false {
       window.orderOut(nil)
     }
+    // After an update restart (Task 14): the window has been on screen since
+    // launch, under the launcher's cover, so it isn't hidden now; it takes
+    // the cover's fill in case anything shows before the first frame.
+    if args["showOnFirstFrame"] as? Bool ?? false,
+      let background = args["background"] as? Int
+    {
+      let color = Self.color(argb: background)
+      window.backgroundColor = color
+      (window.contentViewController as? FlutterViewController)?.backgroundColor = color
+    }
     return [
       "chrome": "custom",
       "transparent": false,
       "frameMargin": 0,
       "buttonLayout": "",
       "status": status(),
+    ]
+  }
+
+  private static func color(argb: Int) -> NSColor {
+    NSColor(
+      srgbRed: CGFloat((argb >> 16) & 0xFF) / 255,
+      green: CGFloat((argb >> 8) & 0xFF) / 255,
+      blue: CGFloat(argb & 0xFF) / 255,
+      alpha: CGFloat((argb >> 24) & 0xFF) / 255)
+  }
+
+  /// Where the Flutter view is on the screen, in physical pixels with the
+  /// origin at the top left of the first screen, as the launcher's winit
+  /// window places itself: what the app captures for the update cover
+  /// (Task 14). The view fills the window (`fullSizeContentView`).
+  private func physicalBounds() -> [String: Any]? {
+    guard let window, let content = window.contentView,
+      let primary = NSScreen.screens.first
+    else { return nil }
+    let frame = window.convertToScreen(content.convert(content.bounds, to: nil))
+    let scale = window.backingScaleFactor
+    return [
+      "x": Int((frame.minX * scale).rounded()),
+      "y": Int(((primary.frame.maxY - frame.maxY) * scale).rounded()),
+      "width": Int((frame.width * scale).rounded()),
+      "height": Int((frame.height * scale).rounded()),
     ]
   }
 
@@ -246,6 +282,9 @@ final class WindowChannel: NSObject, NSWindowDelegate {
       }
     case "status":
       result(status())
+      return
+    case "physicalBounds":
+      result(physicalBounds())
       return
     case "showWindowMenu", "startResize":
       // macOS has neither a title bar menu nor custom resize handles.
