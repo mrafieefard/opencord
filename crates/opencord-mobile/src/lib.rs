@@ -21,6 +21,7 @@ mod ids;
 mod mobile;
 mod private_types;
 mod types;
+pub mod video_bridge;
 mod views;
 
 #[cfg(test)]

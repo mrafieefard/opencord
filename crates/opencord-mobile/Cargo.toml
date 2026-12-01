@@ -18,6 +18,8 @@ getrandom.workspace = true
 hex.workspace = true
 opencord-common.workspace = true
 opencord-core.workspace = true
+# Annex B and the transport's video types, for the native video bridge.
+opencord-media.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
