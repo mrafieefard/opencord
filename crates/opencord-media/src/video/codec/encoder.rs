@@ -43,7 +43,8 @@ impl Backend {
     /// holds pictures back is unmeasured, and
     /// `media_foundation_holds_pictures_back` is the measurement that
     /// decides it. Until then a Windows PC without NVENC, AMF or Quick Sync
-    /// sends no video.
+    /// sends video through Cisco's OpenH264, which the app downloads while
+    /// its switch is on (D100), and none while it is off.
     #[cfg(target_os = "linux")]
     pub const ALL: [Backend; 3] = [Backend::VaApi, Backend::Nvenc, Backend::OpenH264];
     #[cfg(windows)]

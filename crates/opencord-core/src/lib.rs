@@ -23,6 +23,10 @@ mod music;
 pub(crate) mod music_listening;
 mod network;
 pub(crate) mod now_playing;
+// Cisco's OpenH264 is the fallback encoder only where the codec layer
+// uses it (macOS has VideoToolbox).
+#[cfg(any(target_os = "linux", windows))]
+mod openh264;
 pub(crate) mod output_sink;
 pub mod private;
 mod server_clock;

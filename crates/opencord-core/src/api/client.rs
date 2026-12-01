@@ -70,6 +70,10 @@ pub fn init(app_data_dir: String) -> Result<(), CoreError> {
             RUNTIME.get_or_init(|| runtime)
         }
     };
+    #[cfg(any(target_os = "linux", windows))]
+    opencord_media::video::codec::openh264::set_library_dir(crate::openh264::library_dir(
+        Path::new(&app_data_dir),
+    ));
     let (client, mut events) = Client::new(Path::new(&app_data_dir), runtime.handle().clone())?;
     let media_events = client.enable_media(MediaOptions { open_devices: true });
     if CLIENT.set(client).is_err() {
@@ -1485,6 +1489,29 @@ pub async fn soundboard_preview(server_key: String, sound_ref: String) -> Result
 #[frb(sync)]
 pub fn audio_attenuation_supported() -> bool {
     opencord_media::attenuation::supported()
+}
+
+/// Whether this computer can use Cisco's OpenH264 (D100); its switch is
+/// hidden where it cannot.
+#[frb(sync)]
+pub fn cisco_open_h264_supported() -> bool {
+    #[cfg(any(target_os = "linux", windows))]
+    return crate::openh264::supported();
+    #[cfg(not(any(target_os = "linux", windows)))]
+    false
+}
+
+/// The switch for Cisco's OpenH264 (D100), which Cisco's licence asks for.
+/// On downloads it from Cisco if this computer lacks it; off stops new
+/// video encoders using it. Call it once [`init`] has run.
+#[frb(sync)]
+pub fn set_cisco_open_h264(enabled: bool) {
+    #[cfg(any(target_os = "linux", windows))]
+    if let Some(runtime) = RUNTIME.get() {
+        crate::openh264::set_enabled(enabled, runtime.handle());
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = enabled;
 }
 
 /// Plays a voice event's sound on this device only (Phase 2 §12), at
