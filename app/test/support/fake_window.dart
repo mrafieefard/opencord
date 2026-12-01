@@ -41,9 +41,26 @@ class FakeNativeWindow implements NativeWindow {
     WindowGeometry? restore,
     bool interceptClose = false,
     bool hidden = false,
+    bool showOnFirstFrame = false,
   }) async {
-    calls.add('configure${hidden ? ':hidden' : ''}');
+    calls.add(
+      'configure${hidden ? ':hidden' : ''}'
+      '${showOnFirstFrame ? ':showOnFirstFrame' : ''}',
+    );
+    configuredBackground = background;
     return WindowInfo.none;
+  }
+
+  /// The background the last [configure] asked for.
+  int? configuredBackground;
+
+  /// What [physicalBounds] answers.
+  WindowBounds? bounds;
+
+  @override
+  Future<WindowBounds?> physicalBounds() async {
+    calls.add('physicalBounds');
+    return bounds;
   }
 
   @override

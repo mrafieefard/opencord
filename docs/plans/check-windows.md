@@ -292,7 +292,24 @@ Nothing in these is Windows code. A short pass is enough.
 - **Notifications on Windows** (through the tray icon's balloon): planned, not built. Their checks will be added here.
 - **Windows 11 only:** sharing a screen's sound needs build 20348 or later. It was never live-tested, because this PC runs Windows 10 (`docs/plans/windows.md`).
 
-## 10. Report
+## 10. Background updates (#56)
+
+The app downloads updates in the background, the launcher (`--prepare`) unpacks them, and the update square restarts onto them under a cover (`docs/updater.md`).
+
+- [ ] **Antivirus during the rename.** With Windows Defender's real-time protection on, an update's `--prepare` unpacks into `app-<version>.partial` and renames it. The rename succeeds (the square appears), and no `.error` file stays in `downloads/`. Try it twice, once with a full scan running.
+- [ ] **The cover's place on a high-DPI screen** (150 % or more): the launcher's cover lands exactly over the app's window, not shifted or scaled. Again on a **second monitor** with another scale, and with the window **maximized**.
+- [ ] **No flash at either hand-off:** old window → launcher's cover, and launcher's cover → new window. Record the screen if you can (Xbox Game Bar), and look at it frame by frame.
+- [ ] **The full update, click to reopen.** This needs two signed releases on one track that both carry #56 (the signing key is set, design: "Turning it on"). Install the older one with its installer and start it from its shortcut, so the launcher starts it (Settings → About shows "Check for updates", not "Check for updates now"). Join a voice channel. Within 4 h, or with **Check for updates**, the update square rises under the server list. Click it:
+  - the square glides to the middle and the wave covers the window, with "Updating Opencord" under it;
+  - the window never disappears or flashes between the two versions: the launcher's cover window sits exactly over it until the new version is up;
+  - the new version plays the check mark and "Updated to <version>", folds the wave back, and the square folds away;
+  - it rejoins the voice channel within a few seconds, with mute and deafen as they were and camera and screen share off;
+  - the new session's log (Settings → About → Logs → Export this session's log) has `update <version> prepared`, and `launcher.log` in the install folder has `showing the cover` and `the new app took the cover`.
+- [ ] **The same with reduce motion on** (the system setting): nothing moves, the cover fades in and out over 0.2 s.
+- [ ] **A failed prepare** (rename the downloaded archive in `downloads/` while it says "Checking…"): no square, and Settings doesn't say "up to date".
+- [ ] **An old launcher with a new app:** start the new `opencord.exe` from an install whose launcher is from before #56 (copy an old `opencord-launcher.exe` over). No square ever appears, Settings shows the old "Check for updates now / Restarts Opencord" row, and no second Opencord starts.
+
+## 11. Report
 
 - Post the ticked list in the batch's thread, with the failures, screenshots and session logs.
 - Fixes for Windows-only problems go in a pull request from a branch off the one under test, into `beta` (see the top of this file). Name the step each fix is for.

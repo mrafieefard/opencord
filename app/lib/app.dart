@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/app_router.dart';
 import 'package:opencord/core/settings/app_settings.dart';
 import 'package:opencord/core/smooth_scroll.dart';
+import 'package:opencord/features/updates/restart_handoff.dart';
 import 'package:opencord/features/window/window_frame.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
@@ -29,7 +30,10 @@ class OpencordApp extends ConsumerWidget {
         ThemePreference.light => ThemeMode.light,
       },
       themeAnimationDuration: Duration.zero,
-      builder: (context, child) => _AppMedia(child: WindowFrame(child: child!)),
+      // The update cover over everything the window shows, inside its frame.
+      builder: (context, child) => _AppMedia(
+        child: WindowFrame(child: UpdateCoverLayer(child: child!)),
+      ),
     );
   }
 }

@@ -39,6 +39,9 @@ import 'package:opencord/features/desktop/tray_binding.dart';
 import 'package:opencord/features/links/app_links.dart';
 import 'package:opencord/features/media_window/media_window_service.dart';
 import 'package:opencord/features/onboarding/startup_failed_app.dart';
+import 'package:opencord/features/updates/restart_handoff.dart';
+import 'package:opencord/features/updates/restart_note.dart';
+import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/features/window/native_window.dart';
 import 'package:opencord/features/window/window_providers.dart';
 import 'package:opencord/features/window/window_startup.dart';
@@ -113,10 +116,13 @@ Future<ProviderContainer> startApp({
   };
   final notifications = linux ? await LinuxNotifications.start() : null;
   final window = ChannelNativeWindow();
+  // Before the window: after an update restart it opens covered.
+  final restartNote = takeRestartNote(installation, DateTime.now());
   final windowInfo = await startWindow(
     window: window,
     store: store,
     settings: settings,
+    covered: restartNote != null,
     hidden: startsHidden(
       atLogin: atLogin,
       settings: settings,
@@ -138,6 +144,7 @@ Future<ProviderContainer> startApp({
   final container = ProviderContainer(
     overrides: [
       installationProvider.overrideWithValue(installation),
+      restartNoteProvider.overrideWithValue(restartNote),
       sessionLogProvider.overrideWithValue(sessionLog),
       keyValueStoreProvider.overrideWithValue(store),
       coreVersionProvider.overrideWithValue(coreVersion()),
@@ -197,9 +204,11 @@ Future<Widget> startupWidget(
     final container = await start();
     return UncontrolledProviderScope(
       container: container,
-      child: multiView
-          ? const AppViews(app: OpencordApp())
-          : const OpencordApp(),
+      child: _Started(
+        child: multiView
+            ? const AppViews(app: OpencordApp())
+            : const OpencordApp(),
+      ),
     );
   } on Exception catch (error, stack) {
     appLog(
@@ -224,6 +233,45 @@ Future<Widget> startupWidget(
       view: WidgetsBinding.instance.platformDispatcher.implicitView!,
       child: failed,
     );
+  }
+}
+
+/// Tells the update service once the app has started: `app_start` has
+/// finished and the first frame after `runWidget` is drawn (design:
+/// "Started"). Above the shell and onboarding, and drawn whether the window
+/// shows or starts hidden in the tray, so every start counts.
+class _Started extends ConsumerStatefulWidget {
+  const _Started({required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<_Started> createState() => _StartedState();
+}
+
+class _StartedState extends ConsumerState<_Started> {
+  @override
+  void initState() {
+    super.initState();
+    // Opened covered after an update restart: take the cover from the
+    // launcher and play it back.
+    if (ref.read(restartNoteProvider) case final note?) {
+      unawaited(ref.read(restartHandoffProvider).finishCovered(note));
+    }
+    unawaited(_afterFirstFrame());
+  }
+
+  Future<void> _afterFirstFrame() async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    await ref.read(updateServiceProvider)?.started();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Watched, so the service lives as long as the app.
+    ref.watch(updateServiceProvider);
+    return widget.child;
   }
 }
 
