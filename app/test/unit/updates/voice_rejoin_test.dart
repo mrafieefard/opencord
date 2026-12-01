@@ -219,6 +219,39 @@ void main() {
     });
   });
 
+  test('a_call_the_user_joined_meanwhile_is_left_alone', () {
+    // Fails if `rejoin` doesn't check for a call once its wait ends: it
+    // would change the mute of the call the user chose in the meantime and
+    // move them out of it.
+    withApp((async, container, repo, connect) {
+      connect();
+      async.elapse(const Duration(seconds: 2));
+      final server = repo.servers.first.key;
+      final voice = container
+          .read(serverProvider(server))
+          .data!
+          .channels
+          .values
+          .where((c) => c.kind == ChannelKind.voice)
+          .toList();
+      expect(voice.length, greaterThan(1), reason: 'two voice channels');
+      final (chosen, noted) = (voice[0].id, voice[1].id);
+      container.read(voiceSessionProvider.notifier).join(server, chosen);
+      async.elapse(const Duration(milliseconds: 500));
+      repo.calls.clear();
+
+      container
+          .read(voiceRejoinProvider)
+          .rejoin(VoiceNote(serverKey: server, channelId: noted, muted: true));
+      async.elapse(const Duration(seconds: 1));
+      final session = container.read(voiceSessionProvider);
+      expect((session.serverKey, session.channelId), (server, chosen));
+      expect(session.muted, isFalse);
+      expect(repo.calls, isEmpty);
+      expect(logs.join('\n'), contains('already in a call'));
+    });
+  });
+
   test('unmuted_stays_unmuted', () {
     // Fails if `rejoin` mutes someone who wasn't.
     withApp((async, container, repo, connect) {

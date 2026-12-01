@@ -54,6 +54,15 @@ class VoiceRejoin {
       );
       return;
     }
+    // After the wait: by now the user may have joined a call of their own,
+    // whose mute and channel are theirs to keep.
+    if (_ref.read(voiceSessionProvider).connected) {
+      appLog(
+        'not rejoining voice: already in a call the user chose',
+        name: 'updates',
+      );
+      return;
+    }
     final session = _ref.read(voiceSessionProvider.notifier);
     try {
       // First: the core keeps them for the next join, which then starts
