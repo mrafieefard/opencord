@@ -16,6 +16,7 @@ import {
 } from '@opencord/core-native';
 
 import { applyPrivateEvent } from './private';
+import { appendLog, logKey, removePlugin, removeReview, upsertPlugin, upsertReview } from './pluginsAdmin';
 import { addSample } from './voiceStats';
 import {
   channelKey,
@@ -480,6 +481,18 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
       return { ...state, reconnect: { serverKey: event.inner.serverKey, channelId: event.inner.channelId, reason: 'refused', message: event.inner.message } };
     case MobileEvent_Tags.Private:
       return applyPrivateEvent(state, event.inner.event, nowMs);
+    case MobileEvent_Tags.PluginUpserted:
+      return { ...state, pluginsAdmin: { ...state.pluginsAdmin, [event.inner.serverKey]: upsertPlugin(state.pluginsAdmin[event.inner.serverKey], event.inner.plugin) } };
+    case MobileEvent_Tags.PluginRemoved:
+      return { ...state, pluginsAdmin: { ...state.pluginsAdmin, [event.inner.serverKey]: removePlugin(state.pluginsAdmin[event.inner.serverKey], event.inner.pluginId) } };
+    case MobileEvent_Tags.PluginReviewUpserted:
+      return { ...state, pluginsAdmin: { ...state.pluginsAdmin, [event.inner.serverKey]: upsertReview(state.pluginsAdmin[event.inner.serverKey], event.inner.review) } };
+    case MobileEvent_Tags.PluginReviewRemoved:
+      return { ...state, pluginsAdmin: { ...state.pluginsAdmin, [event.inner.serverKey]: removeReview(state.pluginsAdmin[event.inner.serverKey], event.inner.reviewId) } };
+    case MobileEvent_Tags.PluginLogAppended: {
+      const key = logKey(event.inner.serverKey, event.inner.pluginId);
+      return { ...state, pluginLogs: { ...state.pluginLogs, [key]: appendLog(state.pluginLogs[key], event.inner.lines) } };
+    }
     case MobileEvent_Tags.PluginChannelTypesUpdated:
       return withSnapshot(state, event.inner.serverKey, (snapshot) => ({ ...snapshot, pluginChannelTypes: event.inner.types }));
     case MobileEvent_Tags.PluginActivitiesUpdated:

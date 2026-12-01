@@ -78,6 +78,10 @@ import {
   type ServerSnapshot,
   type VoiceStateRecord,
   type MusicBlockRecord,
+  type PluginConfigValueRecord,
+  type PluginLogLineRecord,
+  type PluginRecord,
+  type PluginReviewRecord,
 } from '@opencord/core-native';
 
 import type { CoreApi, PresenceStatusInput } from '../api';
@@ -91,6 +95,7 @@ import {
   MIRA_PEER,
   wordsForSeed,
 } from './privateWorld';
+import { FakePlugins } from './pluginsFake';
 import { FakeAdmin } from './adminFake';
 import {
   CHANNELS,
@@ -259,6 +264,12 @@ export class FakeCore implements CoreApi {
   private privateSharedServersData: SharedServerRecord[] = createFakeSharedServers();
   private readonly live: boolean;
   /** The server-running calls (phone P4); its open trim drafts are `admin.openDrafts`. */
+  /** The plugin-management calls (phone P6). */
+  readonly plugins = new FakePlugins(
+    (...events) => this.emit(...events),
+    () => this.id(),
+    () => this.now(),
+  );
   readonly admin = new FakeAdmin(
     (...events) => this.emit(...events),
     () => this.id(),
@@ -1476,6 +1487,85 @@ export class FakeCore implements CoreApi {
     const next = blocked ? [...rest, { userId, reason, blockedBy: SELF_ID, createdAtMs: this.now() }] : rest;
     this.musicBlocked.set(serverKey, next);
     return next;
+  }
+
+  // Managing plugins (phone P6) -------------------------------------------
+
+  async fetchPlugins(serverKey: string): Promise<PluginRecord[]> {
+    this.enter('fetchPlugins', [serverKey]);
+    this.requireConnected(serverKey);
+    return this.plugins.fetchPlugins(serverKey);
+  }
+
+  async fetchPluginReviews(serverKey: string): Promise<PluginReviewRecord[]> {
+    this.enter('fetchPluginReviews', [serverKey]);
+    this.requireConnected(serverKey);
+    return this.plugins.fetchPluginReviews(serverKey);
+  }
+
+  async uploadPluginPackageFile(serverKey: string, path: string): Promise<PluginReviewRecord> {
+    this.enter('uploadPluginPackageFile', [serverKey, path]);
+    this.requireConnected(serverKey);
+    return this.plugins.uploadPluginPackageFile(serverKey, path);
+  }
+
+  async confirmPluginReview(serverKey: string, reviewId: string, granted: string[], config: PluginConfigValueRecord[], acceptLicense: boolean): Promise<PluginRecord> {
+    this.enter('confirmPluginReview', [serverKey, reviewId, granted, config, acceptLicense]);
+    this.requireConnected(serverKey);
+    return this.plugins.confirmPluginReview(serverKey, reviewId, granted, config, acceptLicense);
+  }
+
+  async discardPluginReview(serverKey: string, reviewId: string): Promise<void> {
+    this.enter('discardPluginReview', [serverKey, reviewId]);
+    this.requireConnected(serverKey);
+    return this.plugins.discardPluginReview(serverKey, reviewId);
+  }
+
+  async setPluginPermissions(serverKey: string, pluginId: string, granted: string[]): Promise<PluginRecord> {
+    this.enter('setPluginPermissions', [serverKey, pluginId, granted]);
+    this.requireConnected(serverKey);
+    return this.plugins.setPluginPermissions(serverKey, pluginId, granted);
+  }
+
+  async setPluginConfig(serverKey: string, pluginId: string, config: PluginConfigValueRecord[]): Promise<PluginRecord> {
+    this.enter('setPluginConfig', [serverKey, pluginId, config]);
+    this.requireConnected(serverKey);
+    return this.plugins.setPluginConfig(serverKey, pluginId, config);
+  }
+
+  async setPluginRunning(serverKey: string, pluginId: string, running: boolean): Promise<PluginRecord> {
+    this.enter('setPluginRunning', [serverKey, pluginId, running]);
+    this.requireConnected(serverKey);
+    return this.plugins.setPluginRunning(serverKey, pluginId, running);
+  }
+
+  async restartPlugin(serverKey: string, pluginId: string): Promise<PluginRecord> {
+    this.enter('restartPlugin', [serverKey, pluginId]);
+    this.requireConnected(serverKey);
+    return this.plugins.restartPlugin(serverKey, pluginId);
+  }
+
+  async uninstallPlugin(serverKey: string, pluginId: string, deleteData: boolean): Promise<void> {
+    this.enter('uninstallPlugin', [serverKey, pluginId, deleteData]);
+    this.requireConnected(serverKey);
+    return this.plugins.uninstallPlugin(serverKey, pluginId, deleteData);
+  }
+
+  async fetchPluginLog(serverKey: string, pluginId: string, before: number | undefined, limit: number): Promise<PluginLogLineRecord[]> {
+    this.enter('fetchPluginLog', [serverKey, pluginId, before, limit]);
+    this.requireConnected(serverKey);
+    return this.plugins.fetchPluginLog(serverKey, pluginId, before, limit);
+  }
+
+  async watchPluginLog(serverKey: string, pluginId: string, watch: boolean): Promise<void> {
+    this.enter('watchPluginLog', [serverKey, pluginId, watch]);
+    return this.plugins.watchPluginLog(serverKey, pluginId, watch);
+  }
+
+  async createPluginChannel(serverKey: string, pluginId: string, typeKey: string, name: string, topic: string | undefined, parentId: string | undefined): Promise<ChannelRecord> {
+    this.enter('createPluginChannel', [serverKey, pluginId, typeKey, name, topic, parentId]);
+    this.requireConnected(serverKey);
+    return this.plugins.createPluginChannel(serverKey, pluginId, typeKey, name, topic, parentId);
   }
 
   voiceSetMute(muted: boolean): void {

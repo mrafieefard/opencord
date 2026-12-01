@@ -56,6 +56,10 @@ import type {
   UserRecord,
   VoiceStateRecord,
   MusicBlockRecord,
+  PluginConfigValueRecord,
+  PluginLogLineRecord,
+  PluginRecord,
+  PluginReviewRecord,
   ViewOutputRecord,
   PresenceStatus,
 } from '@opencord/core-native';
@@ -146,6 +150,24 @@ export interface CoreApi {
   prioritySpeakerSet(held: boolean): void;
   musicBlocks(serverKey: string): Promise<MusicBlockRecord[]>;
   blockFromMusic(serverKey: string, userId: string, blocked: boolean, reason: string): Promise<MusicBlockRecord[]>;
+
+  // Managing plugins (phone P6). The server decides who may (Manage plugins).
+  fetchPlugins(serverKey: string): Promise<PluginRecord[]>;
+  fetchPluginReviews(serverKey: string): Promise<PluginReviewRecord[]>;
+  /** [path] is a plain path (paths.ts), read in Rust; a package over the limit is refused unread. */
+  uploadPluginPackageFile(serverKey: string, path: string): Promise<PluginReviewRecord>;
+  confirmPluginReview(serverKey: string, reviewId: string, granted: string[], config: PluginConfigValueRecord[], acceptLicense: boolean): Promise<PluginRecord>;
+  discardPluginReview(serverKey: string, reviewId: string): Promise<void>;
+  setPluginPermissions(serverKey: string, pluginId: string, granted: string[]): Promise<PluginRecord>;
+  /** A Secret's value is "" to keep the stored one. */
+  setPluginConfig(serverKey: string, pluginId: string, config: PluginConfigValueRecord[]): Promise<PluginRecord>;
+  setPluginRunning(serverKey: string, pluginId: string, running: boolean): Promise<PluginRecord>;
+  restartPlugin(serverKey: string, pluginId: string): Promise<PluginRecord>;
+  uninstallPlugin(serverKey: string, pluginId: string, deleteData: boolean): Promise<void>;
+  /** Oldest first; [before] is a line's seq. */
+  fetchPluginLog(serverKey: string, pluginId: string, before: number | undefined, limit: number): Promise<PluginLogLineRecord[]>;
+  watchPluginLog(serverKey: string, pluginId: string, watch: boolean): Promise<void>;
+  createPluginChannel(serverKey: string, pluginId: string, typeKey: string, name: string, topic: string | undefined, parentId: string | undefined): Promise<ChannelRecord>;
 
   audioSettingsApply(settings: PhoneAudioSettings): void;
   micTestSet(on: boolean): Promise<void>;

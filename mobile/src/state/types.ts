@@ -10,6 +10,7 @@ import type {
   MusicSessionRecord,
   MusicSettingsRecord,
   PhoneAudioSettings,
+  PluginLogLineRecord,
   PluginUserRecord,
   ServerEntry,
   ServerSnapshot,
@@ -20,6 +21,7 @@ import type {
 
 import type { SelfInfo } from '@/core/boot';
 import type { PrivateState } from './private';
+import type { ServerPlugins } from './pluginsAdmin';
 import type { StatsHistory } from './voiceStats';
 
 export interface ChannelActivity {
@@ -219,6 +221,10 @@ export interface AppState {
   voiceStats: StatsHistory | null;
   /** The call the reconnect bar offers (actions/rejoin.ts). */
   reconnect: VoiceDrop | null;
+  /** Keyed by server: the plugins list and pending reviews (pluginsAdmin.ts). */
+  pluginsAdmin: Record<string, ServerPlugins>;
+  /** Keyed `serverKey/pluginId`: the plugin's log, at most 1,000 lines, oldest first. */
+  pluginLogs: Record<string, PluginLogLineRecord[]>;
   /** Keyed `serverKey/channelId`: who speaks now. */
   speaking: Record<string, string[]>;
   /** Keyed `serverKey/channelId`. */

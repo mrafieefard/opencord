@@ -47,6 +47,8 @@ export function initialState(): AppState {
     myVoice: null,
     voiceStats: null,
     reconnect: null,
+    pluginsAdmin: {},
+    pluginLogs: {},
     speaking: {},
     music: {},
     uploads: {},
