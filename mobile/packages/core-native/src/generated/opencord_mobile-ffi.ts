@@ -82,18 +82,24 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_fn_func_command_autocomplete(serverKey: Uint8Array, channelId: Uint8Array, name: Uint8Array, source: Uint8Array, option: Uint8Array, value: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_command_execute(serverKey: Uint8Array, channelId: Uint8Array, name: Uint8Array, source: Uint8Array, options: Uint8Array, nonce: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_command_settings(serverKey: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_confirm_plugin_review(serverKey: Uint8Array, reviewId: Uint8Array, granted: Uint8Array, config: Uint8Array, acceptLicense: number): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_core_init(dataDir: Uint8Array, cacheDir: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_core_version(uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ubrn_uniffi_opencord_mobile_fn_func_create_channel(serverKey: Uint8Array, kind: Uint8Array, name: Uint8Array, topic: Uint8Array, parentId: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_create_plugin_channel(serverKey: Uint8Array, pluginId: Uint8Array, typeKey: Uint8Array, name: Uint8Array, topic: Uint8Array, parentId: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_create_role(serverKey: Uint8Array, name: Uint8Array, color: number, permissions: Uint8Array, hoist: number, mentionable: number, maxUploadBytes: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_cue_play(cue: Uint8Array, volume: number, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_delete_channel(serverKey: Uint8Array, channelId: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_delete_channel_overwrite(serverKey: Uint8Array, channelId: Uint8Array, targetKind: Uint8Array, targetId: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_delete_role(serverKey: Uint8Array, roleId: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_delete_soundboard_sound(serverKey: Uint8Array, soundId: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_discard_plugin_review(serverKey: Uint8Array, reviewId: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_disconnect_member(serverKey: Uint8Array, userId: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_events_attach(uniffi_out_err: UniffiRustCallStatus): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_fetch_bans(serverKey: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_fetch_plugin_log(serverKey: Uint8Array, pluginId: Uint8Array, before: Uint8Array, limit: number): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_fetch_plugin_reviews(serverKey: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_fetch_plugins(serverKey: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_friend_remove(peer: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_friend_request_answer(peer: Uint8Array, accept: number): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_friend_request_cancel(peer: Uint8Array): bigint;
@@ -177,6 +183,7 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_fn_func_remove_member_role(serverKey: Uint8Array, userId: Uint8Array, roleId: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_reorder_channels(serverKey: Uint8Array, positions: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_reorder_roles(serverKey: Uint8Array, roleIds: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_restart_plugin(serverKey: Uint8Array, pluginId: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_send_cancel(serverKey: Uint8Array, nonce: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_server_add(linkOrAddress: Uint8Array, claimToken: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_server_deafen(serverKey: Uint8Array, userId: Uint8Array, value: number): bigint;
@@ -186,7 +193,10 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_fn_func_server_trust(address: Uint8Array, fingerprint: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_servers_list(uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ubrn_uniffi_opencord_mobile_fn_func_set_channel_overwrite(serverKey: Uint8Array, channelId: Uint8Array, overwrite: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_set_plugin_config(serverKey: Uint8Array, pluginId: Uint8Array, config: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_set_plugin_features(features: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
+    ubrn_uniffi_opencord_mobile_fn_func_set_plugin_permissions(serverKey: Uint8Array, pluginId: Uint8Array, granted: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_set_plugin_running(serverKey: Uint8Array, pluginId: Uint8Array, running: number): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_set_server_icon(serverKey: Uint8Array, source: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_settings_get(key: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ubrn_uniffi_opencord_mobile_fn_func_settings_set(key: Uint8Array, value: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
@@ -200,6 +210,7 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_fn_func_soundboard_upload(serverKey: Uint8Array, selection: Uint8Array, name: Uint8Array, emoji: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_typing_start(serverKey: Uint8Array, channelId: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_unban_member(serverKey: Uint8Array, userId: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_uninstall_plugin(serverKey: Uint8Array, pluginId: Uint8Array, deleteData: number): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_update_channel(serverKey: Uint8Array, channelId: Uint8Array, changes: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_update_command_settings(serverKey: Uint8Array, changes: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_update_private_settings(serverKey: Uint8Array, enabled: Uint8Array, friendsOnly: Uint8Array): bigint;
@@ -208,6 +219,7 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_fn_func_update_soundboard_sound(serverKey: Uint8Array, soundId: Uint8Array, changes: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_update_upload_settings(serverKey: Uint8Array, blockedExtensions: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_update_voice_settings(serverKey: Uint8Array, changes: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_upload_plugin_package_file(serverKey: Uint8Array, path: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_view_close(viewId: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_view_input(viewId: Uint8Array, json: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_view_open(serverKey: Uint8Array, channelId: Uint8Array, contextJson: Uint8Array): bigint;
@@ -231,6 +243,7 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_fn_func_voice_set_user_local_mute(serverKey: Uint8Array, userId: Uint8Array, muted: number, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_voice_set_user_volume(serverKey: Uint8Array, userId: Uint8Array, volume: number, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_voice_stop(uniffi_out_err: UniffiRustCallStatus): void;
+    ubrn_uniffi_opencord_mobile_fn_func_watch_plugin_log(serverKey: Uint8Array, pluginId: Uint8Array, watch: number): bigint;
     ubrn_ffi_opencord_mobile_uniffi_contract_version(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_activity_end(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_activity_start(): number;
@@ -247,18 +260,24 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_checksum_func_command_autocomplete(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_command_execute(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_command_settings(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_confirm_plugin_review(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_core_init(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_core_version(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_create_channel(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_create_plugin_channel(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_create_role(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_cue_play(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_delete_channel(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_delete_channel_overwrite(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_delete_role(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_delete_soundboard_sound(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_discard_plugin_review(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_disconnect_member(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_events_attach(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_fetch_bans(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_fetch_plugin_log(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_fetch_plugin_reviews(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_fetch_plugins(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_friend_remove(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_friend_request_answer(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_friend_request_cancel(): number;
@@ -342,6 +361,7 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_checksum_func_remove_member_role(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_reorder_channels(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_reorder_roles(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_restart_plugin(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_send_cancel(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_server_add(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_server_deafen(): number;
@@ -351,7 +371,10 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_checksum_func_server_trust(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_servers_list(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_set_channel_overwrite(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_set_plugin_config(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_set_plugin_features(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_set_plugin_permissions(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_set_plugin_running(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_set_server_icon(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_settings_get(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_settings_set(): number;
@@ -365,6 +388,7 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_checksum_func_soundboard_upload(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_typing_start(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_unban_member(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_uninstall_plugin(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_update_channel(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_update_command_settings(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_update_private_settings(): number;
@@ -373,6 +397,7 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_checksum_func_update_soundboard_sound(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_update_upload_settings(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_update_voice_settings(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_upload_plugin_package_file(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_view_close(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_view_input(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_view_open(): number;
@@ -396,6 +421,7 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_checksum_func_voice_set_user_local_mute(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_voice_set_user_volume(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_voice_stop(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_watch_plugin_log(): number;
     // Codegen call sites use these via `nativeModule().rustbuffer_alloc(...)`
     // and `nativeModule().rustbuffer_free(...)`. The JSI host object exposes
     // them as properties; see `props["rustbuffer_alloc"]` / `props["rustbuffer_free"]`

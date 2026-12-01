@@ -10,6 +10,7 @@ pub mod invites;
 pub mod music;
 pub mod permissions;
 pub mod plugins;
+pub mod plugins_admin;
 pub mod private;
 pub mod servers;
 pub mod setup;

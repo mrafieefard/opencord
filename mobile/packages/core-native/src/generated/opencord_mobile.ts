@@ -544,6 +544,51 @@ export async function commandSettings(serverKey: string, asyncOpts_?: { signal: 
     }
 
 /**
+ * Installs the reviewed package: `granted` are the permission names given,
+ * `config` the first settings, and `accept_license` must be true when the
+ * review's `license_needs_acceptance` is.
+ */
+export async function confirmPluginReview(serverKey: string, reviewId: string, granted: Array<string>, config: Array<PluginConfigValueRecord>, acceptLicense: boolean, asyncOpts_?: { signal: AbortSignal }): Promise<PluginRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_confirm_plugin_review(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(reviewId, nativeModule().rustbuffer_alloc),FfiConverterSequenceString.lower(granted, nativeModule().rustbuffer_alloc),FfiConverterSequenceTypePluginConfigValueRecord.lower(config, nativeModule().rustbuffer_alloc),FfiConverterBool.lower(acceptLicense, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypePluginRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
  * Opens the core's local data in `data_dir` and keeps attachments in
  * `cache_dir`. Safe to call again (after a JavaScript reload); later calls
  * do nothing.
@@ -584,6 +629,50 @@ export async function createChannel(serverKey: string, kind: ChannelKind, name: 
             /*rustCaller:*/ uniffiCaller,
             /*rustFutureFunc:*/ () => {
                 return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_create_channel(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterTypeChannelKind.lower(kind, nativeModule().rustbuffer_alloc),FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),FfiConverterOptionalString.lower(topic, nativeModule().rustbuffer_alloc),FfiConverterOptionalString.lower(parentId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeChannelRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * A channel of the type `type_key` the running plugin `plugin_id`
+ * registered (`PluginChannelTypesUpdated`). Needs Manage channels.
+ */
+export async function createPluginChannel(serverKey: string, pluginId: string, typeKey: string, name: string, topic: string | undefined, parentId: string | undefined, asyncOpts_?: { signal: AbortSignal }): Promise<ChannelRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_create_plugin_channel(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(pluginId, nativeModule().rustbuffer_alloc),FfiConverterString.lower(typeKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),FfiConverterOptionalString.lower(topic, nativeModule().rustbuffer_alloc),FfiConverterOptionalString.lower(parentId, nativeModule().rustbuffer_alloc)
                 );
             },
             /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
@@ -779,6 +868,36 @@ export async function deleteSoundboardSound(serverKey: string, soundId: string, 
     }
     }
 
+/**
+ * Throws the review away without installing, as closing the desktop's
+ * review does.
+ */
+export async function discardPluginReview(serverKey: string, reviewId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_discard_plugin_review(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(reviewId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
 export async function disconnectMember(serverKey: string, userId: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
     const __stack = uniffiIsDebug ? new Error().stack : undefined;
     try {
@@ -844,6 +963,136 @@ export async function fetchBans(serverKey: string, asyncOpts_?: { signal: AbortS
             /*liftFunc:*/ (__rb) => {
                 try {
                     return FfiConverterSequenceTypeBanRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Up to `limit` log lines, oldest first: the newest, or those before the
+ * line whose `seq` is `before`.
+ */
+export async function fetchPluginLog(serverKey: string, pluginId: string, before: number | undefined, limit: number, asyncOpts_?: { signal: AbortSignal }): Promise<Array<PluginLogLineRecord>> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_fetch_plugin_log(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(pluginId, nativeModule().rustbuffer_alloc),FfiConverterOptionalFloat64.lower(before, nativeModule().rustbuffer_alloc),FfiConverterUInt32.lower(limit, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterSequenceTypePluginLogLineRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * The packages waiting in review, a killed app's too.
+ */
+export async function fetchPluginReviews(serverKey: string, asyncOpts_?: { signal: AbortSignal }): Promise<Array<PluginReviewRecord>> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_fetch_plugin_reviews(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterSequenceTypePluginReviewRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Every plugin installed on the server.
+ */
+export async function fetchPlugins(serverKey: string, asyncOpts_?: { signal: AbortSignal }): Promise<Array<PluginRecord>> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_fetch_plugins(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterSequenceTypePluginRecord.lift(__rb);
                 } finally {
                     nativeModule().rustbuffer_free(__rb);
                 }
@@ -3490,6 +3739,46 @@ export async function reorderRoles(serverKey: string, roleIds: Array<string>, as
     }
     }
 
+export async function restartPlugin(serverKey: string, pluginId: string, asyncOpts_?: { signal: AbortSignal }): Promise<PluginRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_restart_plugin(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(pluginId, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypePluginRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
 /**
  * Stops a send that is still uploading; it then fails with `Cancelled`.
  */
@@ -3717,6 +4006,51 @@ export async function setChannelOverwrite(serverKey: string, channelId: string, 
     }
 
 /**
+ * Saves settings. An empty value clears a setting, except a `Secret`'s:
+ * sent empty, the stored secret is kept, so a secret nobody retyped is
+ * sent as `""` and never resent.
+ */
+export async function setPluginConfig(serverKey: string, pluginId: string, config: Array<PluginConfigValueRecord>, asyncOpts_?: { signal: AbortSignal }): Promise<PluginRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_set_plugin_config(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(pluginId, nativeModule().rustbuffer_alloc),FfiConverterSequenceTypePluginConfigValueRecord.lower(config, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypePluginRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
  * What `Identify` lists in `features` from the next connection on;
  * `["plugin_users"]` until called. The phone adds `"plugin_channels"` and
  * `"activities"` when its renderer is in the build.
@@ -3729,6 +4063,92 @@ export function setPluginFeatures(features: Array<string>): void /*throws*/ {uni
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     );
+    }
+
+/**
+ * The permissions the plugin has from now on, by name.
+ */
+export async function setPluginPermissions(serverKey: string, pluginId: string, granted: Array<string>, asyncOpts_?: { signal: AbortSignal }): Promise<PluginRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_set_plugin_permissions(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(pluginId, nativeModule().rustbuffer_alloc),FfiConverterSequenceString.lower(granted, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypePluginRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Starts the plugin, or stops it.
+ */
+export async function setPluginRunning(serverKey: string, pluginId: string, running: boolean, asyncOpts_?: { signal: AbortSignal }): Promise<PluginRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_set_plugin_running(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(pluginId, nativeModule().rustbuffer_alloc),FfiConverterBool.lower(running, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypePluginRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
     }
 
 /**
@@ -4062,6 +4482,35 @@ export async function unbanMember(serverKey: string, userId: string, asyncOpts_?
     }
     }
 
+/**
+ * Removes the plugin; `delete_data` deletes its database and files too.
+ */
+export async function uninstallPlugin(serverKey: string, pluginId: string, deleteData: boolean, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_uninstall_plugin(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(pluginId, nativeModule().rustbuffer_alloc),FfiConverterBool.lower(deleteData, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
 export async function updateChannel(serverKey: string, channelId: string, changes: ChannelChangesRecord, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
     const __stack = uniffiIsDebug ? new Error().stack : undefined;
     try {
@@ -4292,6 +4741,54 @@ export async function updateVoiceSettings(serverKey: string, changes: VoiceSetti
             /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
             /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
             /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Uploads the plugin package (a zip) at `path`, a plain path, not a
+ * `file://` URI; the review it now waits in. The file is read here, so
+ * its bytes never cross to JavaScript. One over the server's limit is
+ * refused before it is read once the limit is known, and the server's own
+ * refusal says it: either way `This package is over the server's limit of
+ * <N> MB.`
+ */
+export async function uploadPluginPackageFile(serverKey: string, path: string, asyncOpts_?: { signal: AbortSignal }): Promise<PluginReviewRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_upload_plugin_package_file(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(path, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypePluginReviewRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
             /*asyncOpts:*/ asyncOpts_,
             /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
@@ -4766,6 +5263,36 @@ export function voiceStop(): void /*throws*/ {uniffiCaller.rustCallWithError(
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     );
+    }
+
+/**
+ * While `watch` is true, new lines arrive as `PluginLogAppended`. Stop
+ * watching when the log closes.
+ */
+export async function watchPluginLog(serverKey: string, pluginId: string, watch: boolean, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_watch_plugin_log(FfiConverterString.lower(serverKey, nativeModule().rustbuffer_alloc),FfiConverterString.lower(pluginId, nativeModule().rustbuffer_alloc),FfiConverterBool.lower(watch, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
     }
 
 // Hermes (React Native ≥ 0.74) ships TextEncoder and encodeInto, but not
@@ -7894,6 +8421,665 @@ const FfiConverterTypePluginChannelTypeRecord = (() => {
              FfiConverterString.allocationSize(value.description) +
              FfiConverterString.allocationSize(value.icon) +
              FfiConverterString.allocationSize(value.pluginName);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+export enum PluginConfigKind {
+    Text,
+    /**
+     * Never sent back by the server: its value arrives empty, with
+     * `has_value` saying whether one is stored.
+     */
+    Secret,
+    Number,
+    Boolean,
+    Choice,
+    /**
+     * The value is a role's id.
+     */
+    Role,
+    /**
+     * The value is a channel's id.
+     */
+    Channel,
+    /**
+     * The value is a member's id.
+     */
+    User
+}
+
+const FfiConverterTypePluginConfigKind = (() => {
+    type TypeName = PluginConfigKind;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return PluginConfigKind.Text;
+                case 2: return PluginConfigKind.Secret;
+                case 3: return PluginConfigKind.Number;
+                case 4: return PluginConfigKind.Boolean;
+                case 5: return PluginConfigKind.Choice;
+                case 6: return PluginConfigKind.Role;
+                case 7: return PluginConfigKind.Channel;
+                case 8: return PluginConfigKind.User;
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            switch (value) {
+                case PluginConfigKind.Text: return c.writeI32(1);
+                case PluginConfigKind.Secret: return c.writeI32(2);
+                case PluginConfigKind.Number: return c.writeI32(3);
+                case PluginConfigKind.Boolean: return c.writeI32(4);
+                case PluginConfigKind.Choice: return c.writeI32(5);
+                case PluginConfigKind.Role: return c.writeI32(6);
+                case PluginConfigKind.Channel: return c.writeI32(7);
+                case PluginConfigKind.User: return c.writeI32(8);
+            }
+        }
+        allocationSize(value: TypeName): number {
+            return 4;
+        }
+    }
+    return new FFIConverter();
+})();
+
+/**
+ * A setting the plugin's manifest declares.
+ */
+export type PluginConfigFieldRecord = {
+    key: string,
+    label: string,
+    kind: PluginConfigKind,
+    /**
+     * A `Choice` field's options.
+     */
+    choices: Array<string>,
+    required: boolean
+}
+
+/**
+ * Generated factory for {@link PluginConfigFieldRecord} record objects.
+ */
+export const PluginConfigFieldRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<PluginConfigFieldRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<PluginConfigFieldRecord>,
+    });
+})();
+
+const FfiConverterTypePluginConfigFieldRecord = (() => {
+    type TypeName = PluginConfigFieldRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                key: FfiConverterString.readFromCursor(c), 
+                label: FfiConverterString.readFromCursor(c), 
+                kind: FfiConverterTypePluginConfigKind.readFromCursor(c), 
+                choices: FfiConverterSequenceString.readFromCursor(c), 
+                required: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.key, c);
+            FfiConverterString.writeIntoCursor(value.label, c);
+            FfiConverterTypePluginConfigKind.writeIntoCursor(value.kind, c);
+            FfiConverterSequenceString.writeIntoCursor(value.choices, c);
+            FfiConverterBool.writeIntoCursor(value.required, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.key) +
+             FfiConverterString.allocationSize(value.label) +
+             FfiConverterTypePluginConfigKind.allocationSize(value.kind) +
+             FfiConverterSequenceString.allocationSize(value.choices) +
+             FfiConverterBool.allocationSize(value.required);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * A setting's value, as text whatever its kind. A `Secret`'s comes from
+ * the server empty; sent empty, the stored secret is kept. `Debug` never
+ * prints `value`: the record can't tell which values are secrets.
+ */
+export type PluginConfigValueRecord = {
+    key: string,
+    value: string,
+    hasValue: boolean
+}
+
+/**
+ * Generated factory for {@link PluginConfigValueRecord} record objects.
+ */
+export const PluginConfigValueRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<PluginConfigValueRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<PluginConfigValueRecord>,
+    });
+})();
+
+const FfiConverterTypePluginConfigValueRecord = (() => {
+    type TypeName = PluginConfigValueRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                key: FfiConverterString.readFromCursor(c), 
+                value: FfiConverterString.readFromCursor(c), 
+                hasValue: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.key, c);
+            FfiConverterString.writeIntoCursor(value.value, c);
+            FfiConverterBool.writeIntoCursor(value.hasValue, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.key) +
+             FfiConverterString.allocationSize(value.value) +
+             FfiConverterBool.allocationSize(value.hasValue);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+export enum PluginLogLevel {
+    Info,
+    Warn,
+    Error,
+    /**
+     * Something done to the plugin (started, stopped, config saved).
+     */
+    Action
+}
+
+const FfiConverterTypePluginLogLevel = (() => {
+    type TypeName = PluginLogLevel;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return PluginLogLevel.Info;
+                case 2: return PluginLogLevel.Warn;
+                case 3: return PluginLogLevel.Error;
+                case 4: return PluginLogLevel.Action;
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            switch (value) {
+                case PluginLogLevel.Info: return c.writeI32(1);
+                case PluginLogLevel.Warn: return c.writeI32(2);
+                case PluginLogLevel.Error: return c.writeI32(3);
+                case PluginLogLevel.Action: return c.writeI32(4);
+            }
+        }
+        allocationSize(value: TypeName): number {
+            return 4;
+        }
+    }
+    return new FFIConverter();
+})();
+
+export type PluginLogLineRecord = {
+    /**
+     * The line's position in the log; hand it back as `before` to fetch
+     * older lines.
+     */
+    seq: number,
+    atMs: number,
+    level: PluginLogLevel,
+    text: string
+}
+
+/**
+ * Generated factory for {@link PluginLogLineRecord} record objects.
+ */
+export const PluginLogLineRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<PluginLogLineRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<PluginLogLineRecord>,
+    });
+})();
+
+const FfiConverterTypePluginLogLineRecord = (() => {
+    type TypeName = PluginLogLineRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                seq: FfiConverterFloat64.readFromCursor(c), 
+                atMs: FfiConverterFloat64.readFromCursor(c), 
+                level: FfiConverterTypePluginLogLevel.readFromCursor(c), 
+                text: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterFloat64.writeIntoCursor(value.seq, c);
+            FfiConverterFloat64.writeIntoCursor(value.atMs, c);
+            FfiConverterTypePluginLogLevel.writeIntoCursor(value.level, c);
+            FfiConverterString.writeIntoCursor(value.text, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterFloat64.allocationSize(value.seq) +
+             FfiConverterFloat64.allocationSize(value.atMs) +
+             FfiConverterTypePluginLogLevel.allocationSize(value.level) +
+             FfiConverterString.allocationSize(value.text);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+export type PluginPermissionGrantRecord = {
+    name: string,
+    granted: boolean,
+    /**
+     * False for one the plugin can't be given on this server.
+     */
+    grantable: boolean
+}
+
+/**
+ * Generated factory for {@link PluginPermissionGrantRecord} record objects.
+ */
+export const PluginPermissionGrantRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<PluginPermissionGrantRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<PluginPermissionGrantRecord>,
+    });
+})();
+
+const FfiConverterTypePluginPermissionGrantRecord = (() => {
+    type TypeName = PluginPermissionGrantRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                name: FfiConverterString.readFromCursor(c), 
+                granted: FfiConverterBool.readFromCursor(c), 
+                grantable: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.name, c);
+            FfiConverterBool.writeIntoCursor(value.granted, c);
+            FfiConverterBool.writeIntoCursor(value.grantable, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.name) +
+             FfiConverterBool.allocationSize(value.granted) +
+             FfiConverterBool.allocationSize(value.grantable);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+export enum PluginSignature {
+    Unsigned,
+    Signed,
+    /**
+     * Pushed with a dev token.
+     */
+    Dev
+}
+
+const FfiConverterTypePluginSignature = (() => {
+    type TypeName = PluginSignature;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return PluginSignature.Unsigned;
+                case 2: return PluginSignature.Signed;
+                case 3: return PluginSignature.Dev;
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            switch (value) {
+                case PluginSignature.Unsigned: return c.writeI32(1);
+                case PluginSignature.Signed: return c.writeI32(2);
+                case PluginSignature.Dev: return c.writeI32(3);
+            }
+        }
+        allocationSize(value: TypeName): number {
+            return 4;
+        }
+    }
+    return new FFIConverter();
+})();
+
+/**
+ * Whether the key the package was signed with is the one its GitHub
+ * account publishes.
+ */
+export enum GithubCheck {
+    /**
+     * No GitHub account named, or not signed.
+     */
+    Unspecified,
+    Verified,
+    /**
+     * GitHub publishes a different key.
+     */
+    Mismatch,
+    /**
+     * GitHub couldn't be asked.
+     */
+    Failed
+}
+
+const FfiConverterTypeGithubCheck = (() => {
+    type TypeName = GithubCheck;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return GithubCheck.Unspecified;
+                case 2: return GithubCheck.Verified;
+                case 3: return GithubCheck.Mismatch;
+                case 4: return GithubCheck.Failed;
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            switch (value) {
+                case GithubCheck.Unspecified: return c.writeI32(1);
+                case GithubCheck.Verified: return c.writeI32(2);
+                case GithubCheck.Mismatch: return c.writeI32(3);
+                case GithubCheck.Failed: return c.writeI32(4);
+            }
+        }
+        allocationSize(value: TypeName): number {
+            return 4;
+        }
+    }
+    return new FFIConverter();
+})();
+
+export enum PluginState {
+    Starting,
+    Running,
+    Stopped,
+    /**
+     * It stopped by itself; `status_reason` says why.
+     */
+    Crashed
+}
+
+const FfiConverterTypePluginState = (() => {
+    type TypeName = PluginState;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return PluginState.Starting;
+                case 2: return PluginState.Running;
+                case 3: return PluginState.Stopped;
+                case 4: return PluginState.Crashed;
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            switch (value) {
+                case PluginState.Starting: return c.writeI32(1);
+                case PluginState.Running: return c.writeI32(2);
+                case PluginState.Stopped: return c.writeI32(3);
+                case PluginState.Crashed: return c.writeI32(4);
+            }
+        }
+        allocationSize(value: TypeName): number {
+            return 4;
+        }
+    }
+    return new FFIConverter();
+})();
+
+/**
+ * An installed plugin, or the one a review would install.
+ */
+export type PluginRecord = {
+    id: string,
+    name: string,
+    version: string,
+    author: string,
+    description: string,
+    /**
+     * `owner/repository`, or empty.
+     */
+    github: string,
+    /**
+     * The licence text, or empty.
+     */
+    license: string,
+    signature: PluginSignature,
+    keyFingerprint: string,
+    githubCheck: GithubCheck,
+    state: PluginState,
+    /**
+     * Why it crashed or stopped, or empty.
+     */
+    statusReason: string,
+    permissions: Array<PluginPermissionGrantRecord>,
+    domains: Array<string>,
+    configFields: Array<PluginConfigFieldRecord>,
+    config: Array<PluginConfigValueRecord>,
+    /**
+     * The plugin's own member.
+     */
+    userId: string,
+    /**
+     * The plugin's own role.
+     */
+    roleId: string,
+    installedAtMs: number,
+    updatedAtMs: number,
+    /**
+     * Thousandths of one core.
+     */
+    cpuPermille: number,
+    memoryBytes: number,
+    databaseBytes: number,
+    filesBytes: number
+}
+
+/**
+ * Generated factory for {@link PluginRecord} record objects.
+ */
+export const PluginRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<PluginRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<PluginRecord>,
+    });
+})();
+
+const FfiConverterTypePluginRecord = (() => {
+    type TypeName = PluginRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                id: FfiConverterString.readFromCursor(c), 
+                name: FfiConverterString.readFromCursor(c), 
+                version: FfiConverterString.readFromCursor(c), 
+                author: FfiConverterString.readFromCursor(c), 
+                description: FfiConverterString.readFromCursor(c), 
+                github: FfiConverterString.readFromCursor(c), 
+                license: FfiConverterString.readFromCursor(c), 
+                signature: FfiConverterTypePluginSignature.readFromCursor(c), 
+                keyFingerprint: FfiConverterString.readFromCursor(c), 
+                githubCheck: FfiConverterTypeGithubCheck.readFromCursor(c), 
+                state: FfiConverterTypePluginState.readFromCursor(c), 
+                statusReason: FfiConverterString.readFromCursor(c), 
+                permissions: FfiConverterSequenceTypePluginPermissionGrantRecord.readFromCursor(c), 
+                domains: FfiConverterSequenceString.readFromCursor(c), 
+                configFields: FfiConverterSequenceTypePluginConfigFieldRecord.readFromCursor(c), 
+                config: FfiConverterSequenceTypePluginConfigValueRecord.readFromCursor(c), 
+                userId: FfiConverterString.readFromCursor(c), 
+                roleId: FfiConverterString.readFromCursor(c), 
+                installedAtMs: FfiConverterFloat64.readFromCursor(c), 
+                updatedAtMs: FfiConverterFloat64.readFromCursor(c), 
+                cpuPermille: FfiConverterUInt32.readFromCursor(c), 
+                memoryBytes: FfiConverterFloat64.readFromCursor(c), 
+                databaseBytes: FfiConverterFloat64.readFromCursor(c), 
+                filesBytes: FfiConverterFloat64.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.id, c);
+            FfiConverterString.writeIntoCursor(value.name, c);
+            FfiConverterString.writeIntoCursor(value.version, c);
+            FfiConverterString.writeIntoCursor(value.author, c);
+            FfiConverterString.writeIntoCursor(value.description, c);
+            FfiConverterString.writeIntoCursor(value.github, c);
+            FfiConverterString.writeIntoCursor(value.license, c);
+            FfiConverterTypePluginSignature.writeIntoCursor(value.signature, c);
+            FfiConverterString.writeIntoCursor(value.keyFingerprint, c);
+            FfiConverterTypeGithubCheck.writeIntoCursor(value.githubCheck, c);
+            FfiConverterTypePluginState.writeIntoCursor(value.state, c);
+            FfiConverterString.writeIntoCursor(value.statusReason, c);
+            FfiConverterSequenceTypePluginPermissionGrantRecord.writeIntoCursor(value.permissions, c);
+            FfiConverterSequenceString.writeIntoCursor(value.domains, c);
+            FfiConverterSequenceTypePluginConfigFieldRecord.writeIntoCursor(value.configFields, c);
+            FfiConverterSequenceTypePluginConfigValueRecord.writeIntoCursor(value.config, c);
+            FfiConverterString.writeIntoCursor(value.userId, c);
+            FfiConverterString.writeIntoCursor(value.roleId, c);
+            FfiConverterFloat64.writeIntoCursor(value.installedAtMs, c);
+            FfiConverterFloat64.writeIntoCursor(value.updatedAtMs, c);
+            FfiConverterUInt32.writeIntoCursor(value.cpuPermille, c);
+            FfiConverterFloat64.writeIntoCursor(value.memoryBytes, c);
+            FfiConverterFloat64.writeIntoCursor(value.databaseBytes, c);
+            FfiConverterFloat64.writeIntoCursor(value.filesBytes, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.id) +
+             FfiConverterString.allocationSize(value.name) +
+             FfiConverterString.allocationSize(value.version) +
+             FfiConverterString.allocationSize(value.author) +
+             FfiConverterString.allocationSize(value.description) +
+             FfiConverterString.allocationSize(value.github) +
+             FfiConverterString.allocationSize(value.license) +
+             FfiConverterTypePluginSignature.allocationSize(value.signature) +
+             FfiConverterString.allocationSize(value.keyFingerprint) +
+             FfiConverterTypeGithubCheck.allocationSize(value.githubCheck) +
+             FfiConverterTypePluginState.allocationSize(value.state) +
+             FfiConverterString.allocationSize(value.statusReason) +
+             FfiConverterSequenceTypePluginPermissionGrantRecord.allocationSize(value.permissions) +
+             FfiConverterSequenceString.allocationSize(value.domains) +
+             FfiConverterSequenceTypePluginConfigFieldRecord.allocationSize(value.configFields) +
+             FfiConverterSequenceTypePluginConfigValueRecord.allocationSize(value.config) +
+             FfiConverterString.allocationSize(value.userId) +
+             FfiConverterString.allocationSize(value.roleId) +
+             FfiConverterFloat64.allocationSize(value.installedAtMs) +
+             FfiConverterFloat64.allocationSize(value.updatedAtMs) +
+             FfiConverterUInt32.allocationSize(value.cpuPermille) +
+             FfiConverterFloat64.allocationSize(value.memoryBytes) +
+             FfiConverterFloat64.allocationSize(value.databaseBytes) +
+             FfiConverterFloat64.allocationSize(value.filesBytes);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * An uploaded package waiting for Install or discard.
+ */
+export type PluginReviewRecord = {
+    reviewId: string,
+    plugin: PluginRecord,
+    /**
+     * The version installed now, when this one updates it.
+     */
+    installed?: PluginRecord,
+    /**
+     * Permissions the installed version doesn't have.
+     */
+    newPermissions: Array<string>,
+    /**
+     * Install needs `accept_license`.
+     */
+    licenseNeedsAcceptance: boolean,
+    expiresAtMs: number,
+    dev: boolean
+}
+
+/**
+ * Generated factory for {@link PluginReviewRecord} record objects.
+ */
+export const PluginReviewRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<PluginReviewRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<PluginReviewRecord>,
+    });
+})();
+
+const FfiConverterTypePluginReviewRecord = (() => {
+    type TypeName = PluginReviewRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                reviewId: FfiConverterString.readFromCursor(c), 
+                plugin: FfiConverterTypePluginRecord.readFromCursor(c), 
+                installed: FfiConverterOptionalTypePluginRecord.readFromCursor(c), 
+                newPermissions: FfiConverterSequenceString.readFromCursor(c), 
+                licenseNeedsAcceptance: FfiConverterBool.readFromCursor(c), 
+                expiresAtMs: FfiConverterFloat64.readFromCursor(c), 
+                dev: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.reviewId, c);
+            FfiConverterTypePluginRecord.writeIntoCursor(value.plugin, c);
+            FfiConverterOptionalTypePluginRecord.writeIntoCursor(value.installed, c);
+            FfiConverterSequenceString.writeIntoCursor(value.newPermissions, c);
+            FfiConverterBool.writeIntoCursor(value.licenseNeedsAcceptance, c);
+            FfiConverterFloat64.writeIntoCursor(value.expiresAtMs, c);
+            FfiConverterBool.writeIntoCursor(value.dev, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.reviewId) +
+             FfiConverterTypePluginRecord.allocationSize(value.plugin) +
+             FfiConverterOptionalTypePluginRecord.allocationSize(value.installed) +
+             FfiConverterSequenceString.allocationSize(value.newPermissions) +
+             FfiConverterBool.allocationSize(value.licenseNeedsAcceptance) +
+             FfiConverterFloat64.allocationSize(value.expiresAtMs) +
+             FfiConverterBool.allocationSize(value.dev);
             
         }
     };
@@ -12375,6 +13561,11 @@ export enum MobileEvent_Tags {
     SendProgress = "SendProgress",
     Notice = "Notice",
     PluginUsersUpdated = "PluginUsersUpdated",
+    PluginUpserted = "PluginUpserted",
+    PluginRemoved = "PluginRemoved",
+    PluginReviewUpserted = "PluginReviewUpserted",
+    PluginReviewRemoved = "PluginReviewRemoved",
+    PluginLogAppended = "PluginLogAppended",
     PluginChannelTypesUpdated = "PluginChannelTypesUpdated",
     PluginActivitiesUpdated = "PluginActivitiesUpdated",
     ActivitySessionCreated = "ActivitySessionCreated",
@@ -13887,6 +15078,175 @@ inner: {serverKey: string; pluginUsers: Array<PluginUserRecord> }): PluginUsersU
 
     }
 
+    type PluginUpserted__interface = {
+        tag: MobileEvent_Tags.PluginUpserted;
+        inner: 
+Readonly<{serverKey: string; plugin: PluginRecord}>
+    };
+    /**
+     * A plugin was installed, or changed: its state (a crash too), config,
+     * permissions or version.
+     */
+    class PluginUpserted_ extends UniffiEnum implements PluginUpserted__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "MobileEvent";
+        readonly tag = MobileEvent_Tags.PluginUpserted;
+        readonly inner: 
+Readonly<{serverKey: string; plugin: PluginRecord}>;
+        constructor(
+inner: {serverKey: string; plugin: PluginRecord }) {
+            super("MobileEvent", "PluginUpserted");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {serverKey: string; plugin: PluginRecord }): PluginUpserted_ {
+            return new PluginUpserted_(inner);
+        }
+
+        static instanceOf(obj: any): obj is PluginUpserted_ {
+            return obj.tag === MobileEvent_Tags.PluginUpserted;
+        }
+
+    }
+
+    type PluginRemoved__interface = {
+        tag: MobileEvent_Tags.PluginRemoved;
+        inner: 
+Readonly<{serverKey: string; pluginId: string}>
+    };
+    class PluginRemoved_ extends UniffiEnum implements PluginRemoved__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "MobileEvent";
+        readonly tag = MobileEvent_Tags.PluginRemoved;
+        readonly inner: 
+Readonly<{serverKey: string; pluginId: string}>;
+        constructor(
+inner: {serverKey: string; pluginId: string }) {
+            super("MobileEvent", "PluginRemoved");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {serverKey: string; pluginId: string }): PluginRemoved_ {
+            return new PluginRemoved_(inner);
+        }
+
+        static instanceOf(obj: any): obj is PluginRemoved_ {
+            return obj.tag === MobileEvent_Tags.PluginRemoved;
+        }
+
+    }
+
+    type PluginReviewUpserted__interface = {
+        tag: MobileEvent_Tags.PluginReviewUpserted;
+        inner: 
+Readonly<{serverKey: string; review: PluginReviewRecord}>
+    };
+    /**
+     * A package waits in review, or its review changed.
+     */
+    class PluginReviewUpserted_ extends UniffiEnum implements PluginReviewUpserted__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "MobileEvent";
+        readonly tag = MobileEvent_Tags.PluginReviewUpserted;
+        readonly inner: 
+Readonly<{serverKey: string; review: PluginReviewRecord}>;
+        constructor(
+inner: {serverKey: string; review: PluginReviewRecord }) {
+            super("MobileEvent", "PluginReviewUpserted");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {serverKey: string; review: PluginReviewRecord }): PluginReviewUpserted_ {
+            return new PluginReviewUpserted_(inner);
+        }
+
+        static instanceOf(obj: any): obj is PluginReviewUpserted_ {
+            return obj.tag === MobileEvent_Tags.PluginReviewUpserted;
+        }
+
+    }
+
+    type PluginReviewRemoved__interface = {
+        tag: MobileEvent_Tags.PluginReviewRemoved;
+        inner: 
+Readonly<{serverKey: string; reviewId: string}>
+    };
+    /**
+     * Installed, discarded or expired.
+     */
+    class PluginReviewRemoved_ extends UniffiEnum implements PluginReviewRemoved__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "MobileEvent";
+        readonly tag = MobileEvent_Tags.PluginReviewRemoved;
+        readonly inner: 
+Readonly<{serverKey: string; reviewId: string}>;
+        constructor(
+inner: {serverKey: string; reviewId: string }) {
+            super("MobileEvent", "PluginReviewRemoved");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {serverKey: string; reviewId: string }): PluginReviewRemoved_ {
+            return new PluginReviewRemoved_(inner);
+        }
+
+        static instanceOf(obj: any): obj is PluginReviewRemoved_ {
+            return obj.tag === MobileEvent_Tags.PluginReviewRemoved;
+        }
+
+    }
+
+    type PluginLogAppended__interface = {
+        tag: MobileEvent_Tags.PluginLogAppended;
+        inner: 
+Readonly<{serverKey: string; pluginId: string; lines: Array<PluginLogLineRecord>}>
+    };
+    /**
+     * New lines of a log this device watches (`watch_plugin_log`), oldest
+     * first.
+     */
+    class PluginLogAppended_ extends UniffiEnum implements PluginLogAppended__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "MobileEvent";
+        readonly tag = MobileEvent_Tags.PluginLogAppended;
+        readonly inner: 
+Readonly<{serverKey: string; pluginId: string; lines: Array<PluginLogLineRecord>}>;
+        constructor(
+inner: {serverKey: string; pluginId: string; lines: Array<PluginLogLineRecord> }) {
+            super("MobileEvent", "PluginLogAppended");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {serverKey: string; pluginId: string; lines: Array<PluginLogLineRecord> }): PluginLogAppended_ {
+            return new PluginLogAppended_(inner);
+        }
+
+        static instanceOf(obj: any): obj is PluginLogAppended_ {
+            return obj.tag === MobileEvent_Tags.PluginLogAppended;
+        }
+
+    }
+
     type PluginChannelTypesUpdated__interface = {
         tag: MobileEvent_Tags.PluginChannelTypesUpdated;
         inner: 
@@ -14138,6 +15498,11 @@ inner: {event: PrivateEventRecord }): Private_ {
   SendProgress: SendProgress_, 
   Notice: Notice_, 
   PluginUsersUpdated: PluginUsersUpdated_, 
+  PluginUpserted: PluginUpserted_, 
+  PluginRemoved: PluginRemoved_, 
+  PluginReviewUpserted: PluginReviewUpserted_, 
+  PluginReviewRemoved: PluginReviewRemoved_, 
+  PluginLogAppended: PluginLogAppended_, 
   PluginChannelTypesUpdated: PluginChannelTypesUpdated_, 
   PluginActivitiesUpdated: PluginActivitiesUpdated_, 
   ActivitySessionCreated: ActivitySessionCreated_, 
@@ -14148,7 +15513,7 @@ inner: {event: PrivateEventRecord }): Private_ {
 
 })();
 export type MobileEvent = InstanceType<
-    typeof MobileEvent['CommandsUpdated' | 'EphemeralReceived' | 'Connection' | 'Ready' | 'MessageCreated' | 'MessageUpdated' | 'MessageDeleted' | 'ChannelUpserted' | 'ChannelDeleted' | 'RoleUpserted' | 'RoleDeleted' | 'PresenceChanged' | 'AccessChanged' | 'MemberUpserted' | 'MemberLeft' | 'Typing' | 'ServerInfoChanged' | 'VoiceStateChanged' | 'VoiceLink' | 'ConnectionStats' | 'VoiceRejoinFailed' | 'Speaking' | 'AudioProblem' | 'SpeakingWhileMuted' | 'InputLevel' | 'NoiseSuppressionFellBack' | 'MusicSession' | 'MusicNowPlaying' | 'MusicNotice' | 'MusicSettingsChanged' | 'SoundboardSettingsChanged' | 'VoiceSettingsChanged' | 'UploadSettingsChanged' | 'PrivateSettingsChanged' | 'SoundboardSoundUpserted' | 'SoundboardSoundDeleted' | 'VoiceMessageLimitChanged' | 'VoiceRecordLevel' | 'VoiceRecordStopped' | 'Playback' | 'PlaybackEnded' | 'PlaybackFailed' | 'SoundPlayed' | 'MusicUpload' | 'SendProgress' | 'Notice' | 'PluginUsersUpdated' | 'PluginChannelTypesUpdated' | 'PluginActivitiesUpdated' | 'ActivitySessionCreated' | 'ActivitySessionUpdated' | 'ActivitySessionDeleted' | 'Private']
+    typeof MobileEvent['CommandsUpdated' | 'EphemeralReceived' | 'Connection' | 'Ready' | 'MessageCreated' | 'MessageUpdated' | 'MessageDeleted' | 'ChannelUpserted' | 'ChannelDeleted' | 'RoleUpserted' | 'RoleDeleted' | 'PresenceChanged' | 'AccessChanged' | 'MemberUpserted' | 'MemberLeft' | 'Typing' | 'ServerInfoChanged' | 'VoiceStateChanged' | 'VoiceLink' | 'ConnectionStats' | 'VoiceRejoinFailed' | 'Speaking' | 'AudioProblem' | 'SpeakingWhileMuted' | 'InputLevel' | 'NoiseSuppressionFellBack' | 'MusicSession' | 'MusicNowPlaying' | 'MusicNotice' | 'MusicSettingsChanged' | 'SoundboardSettingsChanged' | 'VoiceSettingsChanged' | 'UploadSettingsChanged' | 'PrivateSettingsChanged' | 'SoundboardSoundUpserted' | 'SoundboardSoundDeleted' | 'VoiceMessageLimitChanged' | 'VoiceRecordLevel' | 'VoiceRecordStopped' | 'Playback' | 'PlaybackEnded' | 'PlaybackFailed' | 'SoundPlayed' | 'MusicUpload' | 'SendProgress' | 'Notice' | 'PluginUsersUpdated' | 'PluginUpserted' | 'PluginRemoved' | 'PluginReviewUpserted' | 'PluginReviewRemoved' | 'PluginLogAppended' | 'PluginChannelTypesUpdated' | 'PluginActivitiesUpdated' | 'ActivitySessionCreated' | 'ActivitySessionUpdated' | 'ActivitySessionDeleted' | 'Private']
 >;
 
 // FfiConverter for enum MobileEvent
@@ -14204,12 +15569,17 @@ const FfiConverterTypeMobileEvent = (() => {
                 case 45: return new MobileEvent.SendProgress({serverKey: FfiConverterString.readFromCursor(c), nonce: FfiConverterString.readFromCursor(c), index: FfiConverterUInt32.readFromCursor(c), sentBytes: FfiConverterFloat64.readFromCursor(c), totalBytes: FfiConverterFloat64.readFromCursor(c), phase: FfiConverterTypeUploadPhaseRecord.readFromCursor(c) });
                 case 46: return new MobileEvent.Notice({serverKey: FfiConverterString.readFromCursor(c), key: FfiConverterString.readFromCursor(c), title: FfiConverterString.readFromCursor(c), body: FfiConverterString.readFromCursor(c) });
                 case 47: return new MobileEvent.PluginUsersUpdated({serverKey: FfiConverterString.readFromCursor(c), pluginUsers: FfiConverterSequenceTypePluginUserRecord.readFromCursor(c) });
-                case 48: return new MobileEvent.PluginChannelTypesUpdated({serverKey: FfiConverterString.readFromCursor(c), types: FfiConverterSequenceTypePluginChannelTypeRecord.readFromCursor(c) });
-                case 49: return new MobileEvent.PluginActivitiesUpdated({serverKey: FfiConverterString.readFromCursor(c), activities: FfiConverterSequenceTypePluginActivityRecord.readFromCursor(c) });
-                case 50: return new MobileEvent.ActivitySessionCreated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
-                case 51: return new MobileEvent.ActivitySessionUpdated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
-                case 52: return new MobileEvent.ActivitySessionDeleted({serverKey: FfiConverterString.readFromCursor(c), sessionId: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), reason: FfiConverterTypeActivityEndReason.readFromCursor(c) });
-                case 53: return new MobileEvent.Private({event: FfiConverterTypePrivateEventRecord.readFromCursor(c) });
+                case 48: return new MobileEvent.PluginUpserted({serverKey: FfiConverterString.readFromCursor(c), plugin: FfiConverterTypePluginRecord.readFromCursor(c) });
+                case 49: return new MobileEvent.PluginRemoved({serverKey: FfiConverterString.readFromCursor(c), pluginId: FfiConverterString.readFromCursor(c) });
+                case 50: return new MobileEvent.PluginReviewUpserted({serverKey: FfiConverterString.readFromCursor(c), review: FfiConverterTypePluginReviewRecord.readFromCursor(c) });
+                case 51: return new MobileEvent.PluginReviewRemoved({serverKey: FfiConverterString.readFromCursor(c), reviewId: FfiConverterString.readFromCursor(c) });
+                case 52: return new MobileEvent.PluginLogAppended({serverKey: FfiConverterString.readFromCursor(c), pluginId: FfiConverterString.readFromCursor(c), lines: FfiConverterSequenceTypePluginLogLineRecord.readFromCursor(c) });
+                case 53: return new MobileEvent.PluginChannelTypesUpdated({serverKey: FfiConverterString.readFromCursor(c), types: FfiConverterSequenceTypePluginChannelTypeRecord.readFromCursor(c) });
+                case 54: return new MobileEvent.PluginActivitiesUpdated({serverKey: FfiConverterString.readFromCursor(c), activities: FfiConverterSequenceTypePluginActivityRecord.readFromCursor(c) });
+                case 55: return new MobileEvent.ActivitySessionCreated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
+                case 56: return new MobileEvent.ActivitySessionUpdated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
+                case 57: return new MobileEvent.ActivitySessionDeleted({serverKey: FfiConverterString.readFromCursor(c), sessionId: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), reason: FfiConverterTypeActivityEndReason.readFromCursor(c) });
+                case 58: return new MobileEvent.Private({event: FfiConverterTypePrivateEventRecord.readFromCursor(c) });
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
             }
         }
@@ -14560,36 +15930,72 @@ const FfiConverterTypeMobileEvent = (() => {
                     FfiConverterSequenceTypePluginUserRecord.writeIntoCursor(inner.pluginUsers, c);
                     return;
                 }
-                case MobileEvent_Tags.PluginChannelTypesUpdated: {
+                case MobileEvent_Tags.PluginUpserted: {
                     c.writeI32(48);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.serverKey, c);
+                    FfiConverterTypePluginRecord.writeIntoCursor(inner.plugin, c);
+                    return;
+                }
+                case MobileEvent_Tags.PluginRemoved: {
+                    c.writeI32(49);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.serverKey, c);
+                    FfiConverterString.writeIntoCursor(inner.pluginId, c);
+                    return;
+                }
+                case MobileEvent_Tags.PluginReviewUpserted: {
+                    c.writeI32(50);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.serverKey, c);
+                    FfiConverterTypePluginReviewRecord.writeIntoCursor(inner.review, c);
+                    return;
+                }
+                case MobileEvent_Tags.PluginReviewRemoved: {
+                    c.writeI32(51);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.serverKey, c);
+                    FfiConverterString.writeIntoCursor(inner.reviewId, c);
+                    return;
+                }
+                case MobileEvent_Tags.PluginLogAppended: {
+                    c.writeI32(52);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.serverKey, c);
+                    FfiConverterString.writeIntoCursor(inner.pluginId, c);
+                    FfiConverterSequenceTypePluginLogLineRecord.writeIntoCursor(inner.lines, c);
+                    return;
+                }
+                case MobileEvent_Tags.PluginChannelTypesUpdated: {
+                    c.writeI32(53);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterSequenceTypePluginChannelTypeRecord.writeIntoCursor(inner.types, c);
                     return;
                 }
                 case MobileEvent_Tags.PluginActivitiesUpdated: {
-                    c.writeI32(49);
+                    c.writeI32(54);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterSequenceTypePluginActivityRecord.writeIntoCursor(inner.activities, c);
                     return;
                 }
                 case MobileEvent_Tags.ActivitySessionCreated: {
-                    c.writeI32(50);
+                    c.writeI32(55);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeActivitySessionRecord.writeIntoCursor(inner.session, c);
                     return;
                 }
                 case MobileEvent_Tags.ActivitySessionUpdated: {
-                    c.writeI32(51);
+                    c.writeI32(56);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeActivitySessionRecord.writeIntoCursor(inner.session, c);
                     return;
                 }
                 case MobileEvent_Tags.ActivitySessionDeleted: {
-                    c.writeI32(52);
+                    c.writeI32(57);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.sessionId, c);
@@ -14598,7 +16004,7 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.Private: {
-                    c.writeI32(53);
+                    c.writeI32(58);
                     const inner = value.inner;
                     FfiConverterTypePrivateEventRecord.writeIntoCursor(inner.event, c);
                     return;
@@ -14953,6 +16359,42 @@ const FfiConverterTypeMobileEvent = (() => {
                     size += FfiConverterSequenceTypePluginUserRecord.allocationSize(inner.pluginUsers);
                     return size;
                 }
+                case MobileEvent_Tags.PluginUpserted: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.serverKey);
+                    size += FfiConverterTypePluginRecord.allocationSize(inner.plugin);
+                    return size;
+                }
+                case MobileEvent_Tags.PluginRemoved: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.serverKey);
+                    size += FfiConverterString.allocationSize(inner.pluginId);
+                    return size;
+                }
+                case MobileEvent_Tags.PluginReviewUpserted: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.serverKey);
+                    size += FfiConverterTypePluginReviewRecord.allocationSize(inner.review);
+                    return size;
+                }
+                case MobileEvent_Tags.PluginReviewRemoved: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.serverKey);
+                    size += FfiConverterString.allocationSize(inner.reviewId);
+                    return size;
+                }
+                case MobileEvent_Tags.PluginLogAppended: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.serverKey);
+                    size += FfiConverterString.allocationSize(inner.pluginId);
+                    size += FfiConverterSequenceTypePluginLogLineRecord.allocationSize(inner.lines);
+                    return size;
+                }
                 case MobileEvent_Tags.PluginChannelTypesUpdated: {
                     const inner = value.inner;
                     let size = 4;
@@ -15189,6 +16631,18 @@ const FfiConverterSequenceTypeMusicQueueItemRecord = new FfiConverterArray(FfiCo
 // FfiConverter for Array<OwnDeviceRecord>
 const FfiConverterSequenceTypeOwnDeviceRecord = new FfiConverterArray(FfiConverterTypeOwnDeviceRecord);
 
+// FfiConverter for Array<PluginPermissionGrantRecord>
+const FfiConverterSequenceTypePluginPermissionGrantRecord = new FfiConverterArray(FfiConverterTypePluginPermissionGrantRecord);
+
+// FfiConverter for Array<PluginConfigFieldRecord>
+const FfiConverterSequenceTypePluginConfigFieldRecord = new FfiConverterArray(FfiConverterTypePluginConfigFieldRecord);
+
+// FfiConverter for Array<PluginConfigValueRecord>
+const FfiConverterSequenceTypePluginConfigValueRecord = new FfiConverterArray(FfiConverterTypePluginConfigValueRecord);
+
+// FfiConverter for PluginRecord | undefined
+const FfiConverterOptionalTypePluginRecord = new FfiConverterOptional(FfiConverterTypePluginRecord);
+
 // FfiConverter for PermissionSet | undefined
 const FfiConverterOptionalTypePermissionSet = new FfiConverterOptional(FfiConverterTypePermissionSet);
 
@@ -15237,6 +16691,9 @@ const FfiConverterOptionalFloat32 = new FfiConverterOptional(FfiConverterFloat32
 // FfiConverter for Array<SpeakingChangeRecord>
 const FfiConverterSequenceTypeSpeakingChangeRecord = new FfiConverterArray(FfiConverterTypeSpeakingChangeRecord);
 
+// FfiConverter for Array<PluginLogLineRecord>
+const FfiConverterSequenceTypePluginLogLineRecord = new FfiConverterArray(FfiConverterTypePluginLogLineRecord);
+
 // FfiConverter for Array<MusicBlockRecord>
 const FfiConverterSequenceTypeMusicBlockRecord = new FfiConverterArray(FfiConverterTypeMusicBlockRecord);
 
@@ -15245,6 +16702,12 @@ const FfiConverterSequenceTypeCommandOptionValueRecord = new FfiConverterArray(F
 
 // FfiConverter for Array<BanRecord>
 const FfiConverterSequenceTypeBanRecord = new FfiConverterArray(FfiConverterTypeBanRecord);
+
+// FfiConverter for Array<PluginReviewRecord>
+const FfiConverterSequenceTypePluginReviewRecord = new FfiConverterArray(FfiConverterTypePluginReviewRecord);
+
+// FfiConverter for Array<PluginRecord>
+const FfiConverterSequenceTypePluginRecord = new FfiConverterArray(FfiConverterTypePluginRecord);
 
 // FfiConverter for Array<InviteRecord>
 const FfiConverterSequenceTypeInviteRecord = new FfiConverterArray(FfiConverterTypeInviteRecord);
@@ -15352,6 +16815,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_command_settings() !== 46568) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_command_settings");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_confirm_plugin_review() !== 37351) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_confirm_plugin_review");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_core_init() !== 41967) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_core_init");
     }
@@ -15360,6 +16826,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_create_channel() !== 36224) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_create_channel");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_create_plugin_channel() !== 33236) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_create_plugin_channel");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_create_role() !== 47804) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_create_role");
@@ -15379,6 +16848,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_delete_soundboard_sound() !== 51056) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_delete_soundboard_sound");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_discard_plugin_review() !== 26916) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_discard_plugin_review");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_disconnect_member() !== 18831) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_disconnect_member");
     }
@@ -15387,6 +16859,15 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_fetch_bans() !== 51871) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_fetch_bans");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_fetch_plugin_log() !== 26045) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_fetch_plugin_log");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_fetch_plugin_reviews() !== 51733) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_fetch_plugin_reviews");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_fetch_plugins() !== 52530) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_fetch_plugins");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_friend_remove() !== 18175) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_friend_remove");
@@ -15637,6 +17118,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_reorder_roles() !== 11801) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_reorder_roles");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_restart_plugin() !== 36379) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_restart_plugin");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_send_cancel() !== 62858) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_send_cancel");
     }
@@ -15664,8 +17148,17 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_set_channel_overwrite() !== 8867) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_set_channel_overwrite");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_set_plugin_config() !== 50719) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_set_plugin_config");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_set_plugin_features() !== 62981) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_set_plugin_features");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_set_plugin_permissions() !== 36043) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_set_plugin_permissions");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_set_plugin_running() !== 22274) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_set_plugin_running");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_set_server_icon() !== 24936) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_set_server_icon");
@@ -15706,6 +17199,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_unban_member() !== 49167) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_unban_member");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_uninstall_plugin() !== 31528) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_uninstall_plugin");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_update_channel() !== 20107) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_update_channel");
     }
@@ -15729,6 +17225,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_update_voice_settings() !== 5900) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_update_voice_settings");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_upload_plugin_package_file() !== 1152) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_upload_plugin_package_file");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_view_close() !== 46504) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_view_close");
@@ -15799,6 +17298,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_voice_stop() !== 44760) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_voice_stop");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_watch_plugin_log() !== 1028) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_watch_plugin_log");
+    }
 
     }
 
@@ -15833,6 +17335,7 @@ export default Object.freeze({
     FfiConverterTypeExternalSoundRecord,
     FfiConverterTypeFailureKind,
     FfiConverterTypeFriendStatus,
+    FfiConverterTypeGithubCheck,
     FfiConverterTypeIdentityInfo,
     FfiConverterTypeInviteRecord,
     FfiConverterTypeKeyWordsRecord,
@@ -15870,6 +17373,16 @@ export default Object.freeze({
     FfiConverterTypePluginChannelRecord,
     FfiConverterTypePluginChannelState,
     FfiConverterTypePluginChannelTypeRecord,
+    FfiConverterTypePluginConfigFieldRecord,
+    FfiConverterTypePluginConfigKind,
+    FfiConverterTypePluginConfigValueRecord,
+    FfiConverterTypePluginLogLevel,
+    FfiConverterTypePluginLogLineRecord,
+    FfiConverterTypePluginPermissionGrantRecord,
+    FfiConverterTypePluginRecord,
+    FfiConverterTypePluginReviewRecord,
+    FfiConverterTypePluginSignature,
+    FfiConverterTypePluginState,
     FfiConverterTypePluginUserRecord,
     FfiConverterTypePresenceRecord,
     FfiConverterTypePresenceStatus,

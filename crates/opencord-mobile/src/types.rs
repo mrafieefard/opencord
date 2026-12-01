@@ -409,6 +409,164 @@ pub struct PluginUserRecord {
     pub avatar_hash: Option<String>,
 }
 
+// Plugin management (phone P6): what Manage plugins sees and changes.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PluginState {
+    Starting,
+    Running,
+    Stopped,
+    /// It stopped by itself; `status_reason` says why.
+    Crashed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PluginSignature {
+    Unsigned,
+    Signed,
+    /// Pushed with a dev token.
+    Dev,
+}
+
+/// Whether the key the package was signed with is the one its GitHub
+/// account publishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum GithubCheck {
+    /// No GitHub account named, or not signed.
+    Unspecified,
+    Verified,
+    /// GitHub publishes a different key.
+    Mismatch,
+    /// GitHub couldn't be asked.
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PluginConfigKind {
+    Text,
+    /// Never sent back by the server: its value arrives empty, with
+    /// `has_value` saying whether one is stored.
+    Secret,
+    Number,
+    Boolean,
+    Choice,
+    /// The value is a role's id.
+    Role,
+    /// The value is a channel's id.
+    Channel,
+    /// The value is a member's id.
+    User,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PluginLogLevel {
+    Info,
+    Warn,
+    Error,
+    /// Something done to the plugin (started, stopped, config saved).
+    Action,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PluginPermissionGrantRecord {
+    pub name: String,
+    pub granted: bool,
+    /// False for one the plugin can't be given on this server.
+    pub grantable: bool,
+}
+
+/// A setting the plugin's manifest declares.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PluginConfigFieldRecord {
+    pub key: String,
+    pub label: String,
+    pub kind: PluginConfigKind,
+    /// A `Choice` field's options.
+    pub choices: Vec<String>,
+    pub required: bool,
+}
+
+/// A setting's value, as text whatever its kind. A `Secret`'s comes from
+/// the server empty; sent empty, the stored secret is kept. `Debug` never
+/// prints `value`: the record can't tell which values are secrets.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PluginConfigValueRecord {
+    pub key: String,
+    pub value: String,
+    pub has_value: bool,
+}
+
+impl std::fmt::Debug for PluginConfigValueRecord {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PluginConfigValueRecord")
+            .field("key", &self.key)
+            .field("value", &"<hidden>")
+            .field("has_value", &self.has_value)
+            .finish()
+    }
+}
+
+/// An installed plugin, or the one a review would install.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PluginRecord {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    /// `owner/repository`, or empty.
+    pub github: String,
+    /// The licence text, or empty.
+    pub license: String,
+    pub signature: PluginSignature,
+    pub key_fingerprint: String,
+    pub github_check: GithubCheck,
+    pub state: PluginState,
+    /// Why it crashed or stopped, or empty.
+    pub status_reason: String,
+    pub permissions: Vec<PluginPermissionGrantRecord>,
+    pub domains: Vec<String>,
+    pub config_fields: Vec<PluginConfigFieldRecord>,
+    pub config: Vec<PluginConfigValueRecord>,
+    /// The plugin's own member.
+    pub user_id: String,
+    /// The plugin's own role.
+    pub role_id: String,
+    pub installed_at_ms: f64,
+    pub updated_at_ms: f64,
+    /// Thousandths of one core.
+    pub cpu_permille: u32,
+    pub memory_bytes: f64,
+    pub database_bytes: f64,
+    pub files_bytes: f64,
+}
+
+/// An uploaded package waiting for Install or discard.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PluginReviewRecord {
+    pub review_id: String,
+    pub plugin: PluginRecord,
+    /// The version installed now, when this one updates it.
+    pub installed: Option<PluginRecord>,
+    /// Permissions the installed version doesn't have.
+    pub new_permissions: Vec<String>,
+    /// Install needs `accept_license`.
+    pub license_needs_acceptance: bool,
+    pub expires_at_ms: f64,
+    pub dev: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PluginLogLineRecord {
+    /// The line's position in the log; hand it back as `before` to fetch
+    /// older lines.
+    pub seq: f64,
+    pub at_ms: f64,
+    pub level: PluginLogLevel,
+    pub text: String,
+}
+
 /// The server's soundboard settings (Phase 2 plan §11.2), from its voice
 /// settings.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

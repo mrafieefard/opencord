@@ -989,6 +989,144 @@ same_variants!(PrivateSendState {
 });
 same_variants!(OwnDeviceState { Other, Offering });
 
+same_variants!(PluginState {
+    Starting,
+    Running,
+    Stopped,
+    Crashed
+});
+same_variants!(PluginSignature {
+    Unsigned,
+    Signed,
+    Dev
+});
+same_variants!(GithubCheck {
+    Unspecified,
+    Verified,
+    Mismatch,
+    Failed
+});
+same_variants!(PluginConfigKind {
+    Text,
+    Secret,
+    Number,
+    Boolean,
+    Choice,
+    Role,
+    Channel,
+    User
+});
+same_variants!(PluginLogLevel {
+    Info,
+    Warn,
+    Error,
+    Action
+});
+
+pub(crate) fn plugin(plugin: core::Plugin) -> PluginRecord {
+    PluginRecord {
+        id: plugin.id,
+        name: plugin.name,
+        version: plugin.version,
+        author: plugin.author,
+        description: plugin.description,
+        github: plugin.github,
+        license: plugin.license,
+        signature: plugin.signature.into(),
+        key_fingerprint: plugin.key_fingerprint,
+        github_check: plugin.github_check.into(),
+        state: plugin.state.into(),
+        status_reason: plugin.status_reason,
+        permissions: plugin
+            .permissions
+            .into_iter()
+            .map(|grant| PluginPermissionGrantRecord {
+                name: grant.name,
+                granted: grant.granted,
+                grantable: grant.grantable,
+            })
+            .collect(),
+        domains: plugin.domains,
+        config_fields: plugin
+            .config_fields
+            .into_iter()
+            .map(|field| PluginConfigFieldRecord {
+                key: field.key,
+                label: field.label,
+                kind: field.kind.into(),
+                choices: field.choices,
+                required: field.required,
+            })
+            .collect(),
+        config: plugin
+            .config
+            .into_iter()
+            .map(|value| PluginConfigValueRecord {
+                key: value.key,
+                value: value.value,
+                has_value: value.has_value,
+            })
+            .collect(),
+        user_id: id(plugin.user_id),
+        role_id: id(plugin.role_id),
+        installed_at_ms: number(plugin.installed_at_ms),
+        updated_at_ms: number(plugin.updated_at_ms),
+        cpu_permille: plugin.cpu_permille,
+        memory_bytes: unsigned(plugin.memory_bytes),
+        database_bytes: unsigned(plugin.database_bytes),
+        files_bytes: unsigned(plugin.files_bytes),
+    }
+}
+
+pub(crate) fn plugin_review(review: core::PluginReview) -> PluginReviewRecord {
+    PluginReviewRecord {
+        review_id: review.review_id,
+        plugin: plugin(review.plugin),
+        installed: review.installed.map(plugin),
+        new_permissions: review.new_permissions,
+        license_needs_acceptance: review.license_needs_acceptance,
+        expires_at_ms: number(review.expires_at_ms),
+        dev: review.dev,
+    }
+}
+
+pub(crate) fn plugin_log_line(line: core::PluginLogLine) -> PluginLogLineRecord {
+    PluginLogLineRecord {
+        seq: unsigned(line.seq),
+        at_ms: number(line.at_ms),
+        level: line.level.into(),
+        text: line.text,
+    }
+}
+
+pub(crate) fn core_plugin_config_value(value: PluginConfigValueRecord) -> core::PluginConfigValue {
+    core::PluginConfigValue {
+        key: value.key,
+        value: value.value,
+        has_value: value.has_value,
+    }
+}
+
+/// A log line's `seq` back from JavaScript, as `draft_id` checks a draft's:
+/// a whole number from 0 to 2^53 - 1, or `InvalidInput`.
+pub(crate) fn plugin_log_seq(before: Option<f64>) -> Result<Option<u64>, crate::MobileError> {
+    before
+        .map(|value| {
+            if value.is_finite()
+                && value >= 0.0
+                && value.fract() == 0.0
+                && value <= 9_007_199_254_740_991.0
+            {
+                Ok(value as u64)
+            } else {
+                Err(crate::MobileError::InvalidInput {
+                    message: format!("not a log position: {value}"),
+                })
+            }
+        })
+        .transpose()
+}
+
 pub(crate) fn private_opened(opened: core::PrivateOpened) -> PrivateOpenedRecord {
     PrivateOpenedRecord {
         started_fresh: opened.started_fresh,
@@ -2673,5 +2811,191 @@ mod tests {
                 && admin.move_members
                 && admin.priority_speaker
         );
+    }
+
+    fn core_plugin(id: &str, state: core::PluginState) -> core::Plugin {
+        core::Plugin {
+            id: id.to_owned(),
+            name: "Tickets".to_owned(),
+            version: "1.2.0".to_owned(),
+            author: "Kai".to_owned(),
+            description: "Support tickets".to_owned(),
+            github: "kai/tickets".to_owned(),
+            license: "MIT".to_owned(),
+            signature: core::PluginSignature::Signed,
+            key_fingerprint: "ab:cd".to_owned(),
+            github_check: core::GithubCheck::Mismatch,
+            state,
+            status_reason: "out of memory".to_owned(),
+            permissions: vec![core::PluginPermissionGrant {
+                name: "messages.send".to_owned(),
+                granted: true,
+                grantable: false,
+            }],
+            domains: vec!["api.example.com".to_owned()],
+            config_fields: vec![core::PluginConfigField {
+                key: "token".to_owned(),
+                label: "API token".to_owned(),
+                kind: core::PluginConfigKind::Secret,
+                choices: Vec::new(),
+                required: true,
+            }],
+            config: vec![core::PluginConfigValue {
+                key: "token".to_owned(),
+                value: String::new(),
+                has_value: true,
+            }],
+            user_id: 9_007_199_254_740_993,
+            role_id: 9_007_199_254_740_995,
+            installed_at_ms: 1_700_000_000_000,
+            updated_at_ms: 1_700_000_000_500,
+            cpu_permille: 125,
+            memory_bytes: 64 << 20,
+            database_bytes: 4096,
+            files_bytes: 8192,
+        }
+    }
+
+    // Fails if a plugin enum's variant maps to another, either way (a
+    // crashed plugin shown as running, an unsigned one as signed, a secret
+    // field as text), or if a plugin's ids, times or sizes cross as
+    // anything but strings and numbers.
+    #[test]
+    fn every_plugin_enum_round_trips() {
+        round_trips(&[
+            (core::PluginState::Starting, PluginState::Starting),
+            (core::PluginState::Running, PluginState::Running),
+            (core::PluginState::Stopped, PluginState::Stopped),
+            (core::PluginState::Crashed, PluginState::Crashed),
+        ]);
+        round_trips(&[
+            (core::PluginSignature::Unsigned, PluginSignature::Unsigned),
+            (core::PluginSignature::Signed, PluginSignature::Signed),
+            (core::PluginSignature::Dev, PluginSignature::Dev),
+        ]);
+        round_trips(&[
+            (core::GithubCheck::Unspecified, GithubCheck::Unspecified),
+            (core::GithubCheck::Verified, GithubCheck::Verified),
+            (core::GithubCheck::Mismatch, GithubCheck::Mismatch),
+            (core::GithubCheck::Failed, GithubCheck::Failed),
+        ]);
+        round_trips(&[
+            (core::PluginConfigKind::Text, PluginConfigKind::Text),
+            (core::PluginConfigKind::Secret, PluginConfigKind::Secret),
+            (core::PluginConfigKind::Number, PluginConfigKind::Number),
+            (core::PluginConfigKind::Boolean, PluginConfigKind::Boolean),
+            (core::PluginConfigKind::Choice, PluginConfigKind::Choice),
+            (core::PluginConfigKind::Role, PluginConfigKind::Role),
+            (core::PluginConfigKind::Channel, PluginConfigKind::Channel),
+            (core::PluginConfigKind::User, PluginConfigKind::User),
+        ]);
+        round_trips(&[
+            (core::PluginLogLevel::Info, PluginLogLevel::Info),
+            (core::PluginLogLevel::Warn, PluginLogLevel::Warn),
+            (core::PluginLogLevel::Error, PluginLogLevel::Error),
+            (core::PluginLogLevel::Action, PluginLogLevel::Action),
+        ]);
+
+        // And inside the records that carry them.
+        let record = plugin(core_plugin("tickets", core::PluginState::Crashed));
+        assert_eq!(record.state, PluginState::Crashed);
+        assert_eq!(record.signature, PluginSignature::Signed);
+        assert_eq!(record.github_check, GithubCheck::Mismatch);
+        assert_eq!(record.config_fields[0].kind, PluginConfigKind::Secret);
+        assert_eq!(record.user_id, "9007199254740993");
+        assert_eq!(record.role_id, "9007199254740995");
+        assert_eq!(record.installed_at_ms, 1_700_000_000_000.0);
+        assert_eq!(record.updated_at_ms, 1_700_000_000_500.0);
+        assert_eq!(record.memory_bytes, (64u64 << 20) as f64);
+        assert_eq!(record.database_bytes, 4096.0);
+        assert_eq!(record.files_bytes, 8192.0);
+        assert_eq!(record.cpu_permille, 125);
+        assert_eq!(
+            record.permissions,
+            vec![PluginPermissionGrantRecord {
+                name: "messages.send".to_owned(),
+                granted: true,
+                grantable: false,
+            }]
+        );
+        assert_eq!(record.domains, vec!["api.example.com".to_owned()]);
+        assert_eq!(record.status_reason, "out of memory");
+
+        let review = plugin_review(core::PluginReview {
+            review_id: "r1".to_owned(),
+            plugin: core_plugin("tickets", core::PluginState::Stopped),
+            installed: Some(core_plugin("tickets", core::PluginState::Running)),
+            new_permissions: vec!["http".to_owned()],
+            license_needs_acceptance: true,
+            expires_at_ms: 1_700_000_900_000,
+            dev: false,
+        });
+        assert_eq!(review.review_id, "r1");
+        assert_eq!(review.plugin.state, PluginState::Stopped);
+        assert_eq!(
+            review.installed.as_ref().map(|p| p.state),
+            Some(PluginState::Running)
+        );
+        assert_eq!(review.new_permissions, vec!["http".to_owned()]);
+        assert!(review.license_needs_acceptance);
+        assert_eq!(review.expires_at_ms, 1_700_000_900_000.0);
+        assert!(!review.dev);
+
+        let line = plugin_log_line(core::PluginLogLine {
+            seq: 9_007_199_254_740_991,
+            at_ms: 1_700_000_000_000,
+            level: core::PluginLogLevel::Warn,
+            text: "slow".to_owned(),
+        });
+        assert_eq!(line.seq, 9_007_199_254_740_991.0);
+        assert_eq!(line.at_ms, 1_700_000_000_000.0);
+        assert_eq!(line.level, PluginLogLevel::Warn);
+        assert_eq!(
+            plugin_log_seq(Some(line.seq)),
+            Ok(Some(9_007_199_254_740_991))
+        );
+
+        let back = core_plugin_config_value(PluginConfigValueRecord {
+            key: "token".to_owned(),
+            value: "hunter2".to_owned(),
+            has_value: true,
+        });
+        assert_eq!(
+            back,
+            core::PluginConfigValue {
+                key: "token".to_owned(),
+                value: "hunter2".to_owned(),
+                has_value: true,
+            }
+        );
+    }
+
+    // Fails if a log position past 2^53, negative or fractional is sent on
+    // as some other line's.
+    #[test]
+    fn a_log_position_comes_back_whole() {
+        assert_eq!(plugin_log_seq(None), Ok(None));
+        assert_eq!(plugin_log_seq(Some(42.0)), Ok(Some(42)));
+        assert!(plugin_log_seq(Some(-1.0)).is_err());
+        assert!(plugin_log_seq(Some(1.5)).is_err());
+        assert!(plugin_log_seq(Some(f64::NAN)).is_err());
+        assert!(plugin_log_seq(Some(9_007_199_254_740_992.0)).is_err());
+    }
+
+    // Fails if a config value can reach a log line through `Debug`: a
+    // secret typed on the phone would be written to the device's logs.
+    #[test]
+    fn a_config_value_never_reaches_debug() {
+        let value = PluginConfigValueRecord {
+            key: "token".to_owned(),
+            value: "hunter2".to_owned(),
+            has_value: true,
+        };
+        let mut record = plugin(core_plugin("tickets", core::PluginState::Running));
+        record.config = vec![value.clone()];
+        for text in [format!("{value:?}"), format!("{record:?}")] {
+            assert!(!text.contains("hunter2"), "{text}");
+            assert!(text.contains("token"), "{text}");
+        }
     }
 }

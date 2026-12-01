@@ -26,10 +26,12 @@ use crate::types::*;
 /// The most one batch holds.
 pub const BATCH_MAX: u32 = 1024;
 
-// `Ready` carries the whole snapshot. UniFFI can't cross a `Box`ed record,
-// and an event lives only from the core's stream to the next batch, so the
-// size is paid once per event in flight.
-#[expect(clippy::large_enum_variant, reason = "UniFFI enums can't box a record")]
+// `Ready` carries the whole snapshot, and `PluginReviewUpserted` up to two
+// plugins. UniFFI can't cross a `Box`ed record, and an event lives only
+// from the core's stream to the next batch, so the size is paid once per
+// event in flight. `allow`, not `expect`: whether the lint fires depends
+// on how far the biggest variant is ahead of the next.
+#[allow(clippy::large_enum_variant, reason = "UniFFI enums can't box a record")]
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum MobileEvent {
     /// The commands this user can use changed.
@@ -261,6 +263,33 @@ pub enum MobileEvent {
     PluginUsersUpdated {
         server_key: String,
         plugin_users: Vec<PluginUserRecord>,
+    },
+    /// A plugin was installed, or changed: its state (a crash too), config,
+    /// permissions or version.
+    PluginUpserted {
+        server_key: String,
+        plugin: PluginRecord,
+    },
+    PluginRemoved {
+        server_key: String,
+        plugin_id: String,
+    },
+    /// A package waits in review, or its review changed.
+    PluginReviewUpserted {
+        server_key: String,
+        review: PluginReviewRecord,
+    },
+    /// Installed, discarded or expired.
+    PluginReviewRemoved {
+        server_key: String,
+        review_id: String,
+    },
+    /// New lines of a log this device watches (`watch_plugin_log`), oldest
+    /// first.
+    PluginLogAppended {
+        server_key: String,
+        plugin_id: String,
+        lines: Vec<PluginLogLineRecord>,
     },
     /// The channel types the server's running plugins register now.
     PluginChannelTypesUpdated {
@@ -772,6 +801,27 @@ pub(crate) fn core_event(event: CoreEvent) -> Vec<MobileEvent> {
             server_key,
             plugin_users: users.into_iter().map(convert::plugin_user).collect(),
         },
+        CoreEventPayload::PluginUpdate(plugin) => MobileEvent::PluginUpserted {
+            server_key,
+            plugin: convert::plugin(plugin),
+        },
+        CoreEventPayload::PluginRemove { plugin_id } => MobileEvent::PluginRemoved {
+            server_key,
+            plugin_id,
+        },
+        CoreEventPayload::PluginReviewUpdate(review) => MobileEvent::PluginReviewUpserted {
+            server_key,
+            review: convert::plugin_review(review),
+        },
+        CoreEventPayload::PluginReviewRemove { review_id } => MobileEvent::PluginReviewRemoved {
+            server_key,
+            review_id,
+        },
+        CoreEventPayload::PluginLogAppend { plugin_id, lines } => MobileEvent::PluginLogAppended {
+            server_key,
+            plugin_id,
+            lines: lines.into_iter().map(convert::plugin_log_line).collect(),
+        },
         CoreEventPayload::StreamCreate(_)
         | CoreEventPayload::StreamUpdate(_)
         | CoreEventPayload::StreamDelete { .. }
@@ -784,12 +834,7 @@ pub(crate) fn core_event(event: CoreEvent) -> Vec<MobileEvent> {
         | CoreEventPayload::LavalinkTestProgress(_)
         | CoreEventPayload::StorageUpdate(_)
         | CoreEventPayload::StagedUploadProgress { .. }
-        | CoreEventPayload::DownloadProgress { .. }
-        | CoreEventPayload::PluginUpdate(_)
-        | CoreEventPayload::PluginRemove { .. }
-        | CoreEventPayload::PluginReviewUpdate(_)
-        | CoreEventPayload::PluginReviewRemove { .. }
-        | CoreEventPayload::PluginLogAppend { .. } => return Vec::new(),
+        | CoreEventPayload::DownloadProgress { .. } => return Vec::new(),
     };
     vec![single]
 }
@@ -1718,6 +1763,133 @@ mod tests {
                 channel_id: "20".to_owned(),
                 message: "channel is full".to_owned(),
             }]
+        );
+    }
+
+    fn admin_plugin(state: core::PluginState) -> core::Plugin {
+        core::Plugin {
+            id: "tickets".to_owned(),
+            name: "Tickets".to_owned(),
+            version: "1.0.0".to_owned(),
+            author: "Kai".to_owned(),
+            description: String::new(),
+            github: String::new(),
+            license: String::new(),
+            signature: core::PluginSignature::Unsigned,
+            key_fingerprint: String::new(),
+            github_check: core::GithubCheck::Unspecified,
+            state,
+            status_reason: "exited with code 1".to_owned(),
+            permissions: Vec::new(),
+            domains: Vec::new(),
+            config_fields: Vec::new(),
+            config: Vec::new(),
+            user_id: 70,
+            role_id: 71,
+            installed_at_ms: 1_700_000_000_000,
+            updated_at_ms: 1_700_000_000_000,
+            cpu_permille: 0,
+            memory_bytes: 0,
+            database_bytes: 0,
+            files_bytes: 0,
+        }
+    }
+
+    // Fails if one of the plugin management events is dropped again (a
+    // crash on a plugin's open page never shown, a log that never follows),
+    // or reaches JavaScript changed.
+    #[test]
+    fn plugin_events_reach_javascript() {
+        let crashed = admin_plugin(core::PluginState::Crashed);
+        assert_eq!(
+            incoming(CoreEventPayload::PluginUpdate(crashed.clone())),
+            MobileEvent::PluginUpserted {
+                server_key: "s".to_owned(),
+                plugin: convert::plugin(crashed.clone()),
+            }
+        );
+        let MobileEvent::PluginUpserted { plugin, .. } =
+            incoming(CoreEventPayload::PluginUpdate(crashed.clone()))
+        else {
+            unreachable!()
+        };
+        assert_eq!(plugin.state, PluginState::Crashed);
+        assert_eq!(plugin.status_reason, "exited with code 1");
+        assert_eq!(plugin.user_id, "70");
+
+        assert_eq!(
+            incoming(CoreEventPayload::PluginRemove {
+                plugin_id: "tickets".to_owned(),
+            }),
+            MobileEvent::PluginRemoved {
+                server_key: "s".to_owned(),
+                plugin_id: "tickets".to_owned(),
+            }
+        );
+
+        let review = core::PluginReview {
+            review_id: "r1".to_owned(),
+            plugin: admin_plugin(core::PluginState::Stopped),
+            installed: None,
+            new_permissions: vec!["http".to_owned()],
+            license_needs_acceptance: false,
+            expires_at_ms: 1_700_000_600_000,
+            dev: false,
+        };
+        assert_eq!(
+            incoming(CoreEventPayload::PluginReviewUpdate(review.clone())),
+            MobileEvent::PluginReviewUpserted {
+                server_key: "s".to_owned(),
+                review: convert::plugin_review(review),
+            }
+        );
+
+        assert_eq!(
+            incoming(CoreEventPayload::PluginReviewRemove {
+                review_id: "r1".to_owned(),
+            }),
+            MobileEvent::PluginReviewRemoved {
+                server_key: "s".to_owned(),
+                review_id: "r1".to_owned(),
+            }
+        );
+
+        assert_eq!(
+            incoming(CoreEventPayload::PluginLogAppend {
+                plugin_id: "tickets".to_owned(),
+                lines: vec![
+                    core::PluginLogLine {
+                        seq: 41,
+                        at_ms: 1_700_000_000_000,
+                        level: core::PluginLogLevel::Error,
+                        text: "boom".to_owned(),
+                    },
+                    core::PluginLogLine {
+                        seq: 42,
+                        at_ms: 1_700_000_000_001,
+                        level: core::PluginLogLevel::Action,
+                        text: "restarted".to_owned(),
+                    },
+                ],
+            }),
+            MobileEvent::PluginLogAppended {
+                server_key: "s".to_owned(),
+                plugin_id: "tickets".to_owned(),
+                lines: vec![
+                    PluginLogLineRecord {
+                        seq: 41.0,
+                        at_ms: 1_700_000_000_000.0,
+                        level: PluginLogLevel::Error,
+                        text: "boom".to_owned(),
+                    },
+                    PluginLogLineRecord {
+                        seq: 42.0,
+                        at_ms: 1_700_000_000_001.0,
+                        level: PluginLogLevel::Action,
+                        text: "restarted".to_owned(),
+                    },
+                ],
+            }
         );
     }
 }
