@@ -133,6 +133,54 @@ class WindowGeometry {
   int get hashCode => Object.hash(width, height, x, y, maximized);
 }
 
+/// Where the window's Flutter view is on the screen, in physical pixels:
+/// exactly what a capture of the app's root shows (on Linux, without the
+/// transparent frame margin). The launcher opens its cover there (design:
+/// "The launcher holds the cover").
+@immutable
+class WindowBounds {
+  const WindowBounds({
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+  });
+
+  static WindowBounds? fromMap(Object? map) {
+    if (map is! Map) return null;
+    final (x, y, width, height) = (
+      map['x'],
+      map['y'],
+      map['width'],
+      map['height'],
+    );
+    if (x is! int || y is! int || width is! int || height is! int) {
+      return null;
+    }
+    if (width <= 0 || height <= 0) return null;
+    return WindowBounds(x: x, y: y, width: width, height: height);
+  }
+
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+
+  @override
+  bool operator ==(Object other) =>
+      other is WindowBounds &&
+      other.x == x &&
+      other.y == y &&
+      other.width == width &&
+      other.height == height;
+
+  @override
+  int get hashCode => Object.hash(x, y, width, height);
+
+  @override
+  String toString() => 'WindowBounds($x, $y, ${width}x$height)';
+}
+
 /// What the native window was created with.
 @immutable
 class WindowInfo {
@@ -174,7 +222,11 @@ abstract interface class NativeWindow {
 
   /// Sets the window up for the app's own title bar; the returned info says
   /// what the window has. [hidden] keeps the window from showing with the first
-  /// frame (start minimized to the tray).
+  /// frame (start minimized to the tray). [showOnFirstFrame] is the start
+  /// after an update restart, which opens covered: the window shows with the
+  /// first frame the app draws, never before it (Windows and Linux do that
+  /// on every start; macOS shows its window from launch and takes
+  /// [background] for its window and view instead).
   Future<WindowInfo> configure({
     required int background,
     required double minWidth,
@@ -184,7 +236,13 @@ abstract interface class NativeWindow {
     WindowGeometry? restore,
     bool interceptClose = false,
     bool hidden = false,
+    bool showOnFirstFrame = false,
   });
+
+  /// Where the Flutter view is now, in physical pixels; null where it
+  /// can't be known (Wayland, which hides window positions) or there is no
+  /// runner.
+  Future<WindowBounds?> physicalBounds();
 
   Future<void> setTitle(String title);
 
@@ -310,9 +368,11 @@ class ChannelNativeWindow implements NativeWindow {
     WindowGeometry? restore,
     bool interceptClose = false,
     bool hidden = false,
+    bool showOnFirstFrame = false,
   }) async {
     final info = await _invoke<Map<Object?, Object?>>('configure', {
       'hidden': hidden,
+      'showOnFirstFrame': showOnFirstFrame,
       'background': background,
       'minWidth': minWidth.round(),
       'minHeight': minHeight.round(),
@@ -331,6 +391,10 @@ class ChannelNativeWindow implements NativeWindow {
       status: WindowStatus.fromMap(info['status']),
     );
   }
+
+  @override
+  Future<WindowBounds?> physicalBounds() async =>
+      WindowBounds.fromMap(await _invoke<Object?>('physicalBounds'));
 
   @override
   Future<void> setTitle(String title) => _invoke<void>('setTitle', title);
@@ -414,7 +478,11 @@ class NullNativeWindow implements NativeWindow {
     WindowGeometry? restore,
     bool interceptClose = false,
     bool hidden = false,
+    bool showOnFirstFrame = false,
   }) async => WindowInfo.none;
+
+  @override
+  Future<WindowBounds?> physicalBounds() async => null;
 
   @override
   Future<void> setTitle(String title) async {}

@@ -245,6 +245,31 @@ FlValue* configure(WindowChannel* self, FlValue* args) {
   return info;
 }
 
+// Where the Flutter view's visible part is on the screen, in physical
+// pixels, without the frame margin: what the app captures for the update
+// cover (Task 14). Null on Wayland, where a window can't know its place.
+FlValue* physical_bounds(WindowChannel* self) {
+  GdkWindow* gdk_window = gtk_widget_get_window(GTK_WIDGET(self->window));
+  if (is_wayland(self->window) || gdk_window == nullptr) {
+    return fl_value_new_null();
+  }
+  const int margin = framed(self) ? self->frame_margin : 0;
+  gint x = 0, y = 0;
+  gdk_window_get_origin(gdk_window, &x, &y);
+  const int scale = gdk_window_get_scale_factor(gdk_window);
+  FlValue* bounds = fl_value_new_map();
+  fl_value_set_string_take(bounds, "x", fl_value_new_int((x + margin) * scale));
+  fl_value_set_string_take(bounds, "y", fl_value_new_int((y + margin) * scale));
+  fl_value_set_string_take(
+      bounds, "width",
+      fl_value_new_int((gdk_window_get_width(gdk_window) - 2 * margin) * scale));
+  fl_value_set_string_take(
+      bounds, "height",
+      fl_value_new_int((gdk_window_get_height(gdk_window) - 2 * margin) *
+                       scale));
+  return bounds;
+}
+
 GdkWindowEdge edge_from(const gchar* name) {
   struct Edge {
     const char* name;
@@ -341,6 +366,8 @@ void method_call_cb(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     gtk_window_set_urgency_hint(self->window, fl_value_get_bool(args));
   } else if (strcmp(method, "status") == 0) {
     result = status_value(self);
+  } else if (strcmp(method, "physicalBounds") == 0) {
+    result = physical_bounds(self);
   } else {
     fl_method_call_respond_not_implemented(call, nullptr);
     return;

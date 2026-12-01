@@ -316,7 +316,27 @@ Nothing in these is macOS code. A short pass is enough; also try trackpad scroll
 - [ ] **Mouse keybinds:** macOS, in another app; hold to talk; macOS Input Monitoring prompt covering the mouse.
 - [ ] **The test:** On headphones and on speakers, in and out of a call; a second person confirms they hear nothing; push to talk.
 
-## 13. Report
+## 13. Background updates (#56)
+
+The app downloads updates in the background, the launcher (`--prepare`) unpacks them, and the update square restarts onto them under a cover (`docs/updater.md`). Background updates need a disk image that carries #56: the launcher on macOS never updates itself.
+
+- [ ] **Gatekeeper.** A bundle the launcher unpacked from an archive the sandboxed app downloaded starts without Gatekeeper complaining. If it's refused, run `xattr -l` on the new `Opencord.app` and report whether `com.apple.quarantine` is set.
+- [ ] **`open -n -g`.** The app runs `--prepare` through `/usr/bin/open -n -g -W`: the Dock doesn't flash or bounce, and the square appears once it's done.
+- [ ] **An old launcher with a new app:** from a disk image before #56, update to a build with it. No square ever appears, and no second Opencord starts.
+- [ ] **The cover's place** on a Retina screen, and on a **second monitor** with another scale: the launcher's cover lands exactly over the app's window.
+- [ ] **The cover over the window.** Started through `open`, the launcher's cover comes above the app's window, without the Dock icon bouncing.
+- [ ] **The new window from launch.** macOS shows the new app's window from launch, before its first frame, filled with the cover's colour (#4D55D6). Under the launcher's cover it shouldn't show. Check whether any of it shows beside the cover, and whether the first frame comes at all while the window sits under another app's window (the engine may count the app as hidden).
+- [ ] **No flash at either hand-off:** old window → launcher's cover, and launcher's cover → new window. Record the screen (⇧⌘5) and look at it frame by frame.
+- [ ] **The full update, click to reopen.** This needs two signed releases on one track that both carry #56 (the signing key is set, design: "Turning it on"). Install the older one with its installer and start it from its shortcut, so the launcher starts it (Settings → About shows "Check for updates", not "Check for updates now"). Join a voice channel. Within 4 h, or with **Check for updates**, the update square rises under the server list. Click it:
+  - the square glides to the middle and the wave covers the window, with "Updating Opencord" under it;
+  - the window never disappears or flashes between the two versions: the launcher's cover window sits exactly over it until the new version is up;
+  - the new version plays the check mark and "Updated to <version>", folds the wave back, and the square folds away;
+  - it rejoins the voice channel within a few seconds, with mute and deafen as they were and camera and screen share off;
+  - the new session's log (Settings → About → Logs → Export this session's log) has `update <version> prepared`, and `launcher.log` in the install folder has `showing the cover` and `the new app took the cover`.
+- [ ] **The same with reduce motion on** (the system setting): nothing moves, the cover fades in and out over 0.2 s.
+- [ ] **A failed prepare** (rename the downloaded archive in `downloads/` while it says "Checking…"): no square, and Settings doesn't say "up to date".
+
+## 14. Report
 
 - Post the ticked list in the batch's thread, with the failures, screenshots and session logs.
 - The building work (§5, §6.2) and fixes for macOS-only problems go in pull requests from a branch off the one under test, into `beta` (see the top of this file). Name the step each one is for.

@@ -58,6 +58,7 @@ class WindowChannel {
   void SetFullscreen(bool fullscreen);
   void ShowSystemMenu();
   flutter::EncodableValue Status() const;
+  flutter::EncodableValue PhysicalBounds() const;
   void SendStatus();
   void SendGeometry();
 
