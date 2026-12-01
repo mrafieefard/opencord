@@ -13,6 +13,7 @@ import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/settings/user/keybind_recorder.dart';
+import 'package:opencord/features/updates/update_restart.dart';
 import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/features/voice/camera_menu.dart';
 import 'package:opencord/features/voice/input_level_meter.dart';
@@ -854,7 +855,7 @@ class _UpdatesSection extends ConsumerWidget {
             trailing: OcButton(
               label: 'Restart',
               dense: true,
-              onPressed: installation.restart,
+              onPressed: () => restartForUpdate(context, installation),
             ),
           ),
       ],
@@ -888,7 +889,7 @@ class _UpdateRowState extends ConsumerState<_UpdateRow> {
         trailing: OcButton(
           label: 'Restart',
           dense: true,
-          onPressed: widget.installation.restart,
+          onPressed: () => restartForUpdate(context, widget.installation),
         ),
       );
     }

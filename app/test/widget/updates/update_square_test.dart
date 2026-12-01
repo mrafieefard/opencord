@@ -225,6 +225,51 @@ void main() {
     await app.dispose(tester);
   });
 
+  testWidgets('reduced_motion_lands_it_in_one_frame', (tester) async {
+    // Fails if `_onReady` doesn't pass `reduced:` to the arrival spring, or
+    // leaves the arrow on its 380 ms timer, with reduce motion on.
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final app = await pump(tester);
+    final full = railHeight(tester);
+
+    app.read(updateReadyProvider.notifier).set(_version);
+    await tester.pump();
+    await tester.pump();
+    expect(railHeight(tester), full - _squareRoom);
+    final (opacity, _) = arrow(tester);
+    expect(opacity, 1);
+
+    app.read(updateReadyProvider.notifier).set(null);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(UpdateSquare.floatKey), findsNothing);
+    expect(railHeight(tester), full);
+    await app.dispose(tester);
+  });
+
+  testWidgets('a_restart_that_fails_says_why', (tester) async {
+    // Fails if the square's restart lets the launcher's
+    // `ProcessException` through instead of saying it in a toast.
+    final app = await pump(tester);
+    installation.restartError = const ProcessException(
+      '/nowhere/opencord',
+      [],
+      'No such file or directory',
+    );
+    app.read(updateReadyProvider.notifier).set(_version);
+    await settle(tester);
+    await tester.tap(find.byKey(UpdateSquare.floatKey));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.text("Couldn't restart: No such file or directory"),
+      findsOneWidget,
+    );
+    await app.dispose(tester);
+  });
+
   testWidgets('its_semantics_label', (tester) async {
     // Fails if the label differs from the design's words.
     final semantics = tester.ensureSemantics();

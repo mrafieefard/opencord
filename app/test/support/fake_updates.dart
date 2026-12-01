@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/rust/update_core.dart';
@@ -91,6 +92,9 @@ class FakeUpdateInstallation extends Installation {
   ReleaseTrack track;
   var restarted = false;
 
+  /// Thrown by [restart], when set: the launcher wouldn't start.
+  ProcessException? restartError;
+
   @override
   Future<ReleaseTrack> readTrack({
     ReleaseTrack fallback = ReleaseTrack.stable,
@@ -100,5 +104,8 @@ class FakeUpdateInstallation extends Installation {
   Future<void> writeTrack(ReleaseTrack track) async => this.track = track;
 
   @override
-  Future<void> restart() async => restarted = true;
+  Future<void> restart() async {
+    if (restartError case final error?) throw error;
+    restarted = true;
+  }
 }

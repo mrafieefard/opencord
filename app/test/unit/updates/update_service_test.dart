@@ -253,6 +253,41 @@ void main() {
     expect(container.read(updateReadyProvider), '0.0.2-beta.6');
   });
 
+  test('started_twice_prepares_once', () async {
+    // Fails if `started` lacks its `_started` guard: a second call (a new
+    // `_Started` mounting on the same container) subscribes to the notices
+    // again, and each download runs two prepares.
+    final (_, service) = await start(FakeUpdateInstallation(root: root));
+    await service.started();
+    await pumpEventQueue();
+    expect(core.calls.where((call) => call.startsWith('startUpdates')), [
+      'startUpdates beta 0.0.2-beta.5',
+    ]);
+    core.send(
+      const UpdateDownloaded(version: '0.0.2-beta.6', downloadJson: _json),
+    );
+    await pumpEventQueue();
+    expect(launcher.runs, hasLength(1));
+  });
+
+  test('a_prepare_ending_after_dispose_sets_nothing', () async {
+    // Fails if `_prepare` doesn't check `_disposed` once the launcher
+    // exits: it would set the disposed `updateReadyProvider` (a
+    // use-after-dispose error in the test's zone).
+    final (container, _) = await start(FakeUpdateInstallation(root: root));
+    core.send(
+      const UpdateDownloaded(version: '0.0.2-beta.6', downloadJson: _json),
+    );
+    await pumpEventQueue();
+    expect(launcher.running, isTrue);
+
+    container.dispose();
+    expect(core.calls.last, 'stopUpdates');
+    launcher.finish(0);
+    await pumpEventQueue();
+    expect(logs.join('\n'), isNot(contains('prepared')));
+  });
+
   test('a failed check is logged by its kind', () async {
     // Fails if `_onNotice` drops `UpdateFailed`.
     await start(FakeUpdateInstallation(root: root));

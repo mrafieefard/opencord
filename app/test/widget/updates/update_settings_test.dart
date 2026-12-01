@@ -8,6 +8,7 @@ import 'package:opencord/core/rust/update_core.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/features/updates/launcher_process.dart';
+import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
 
@@ -152,6 +153,30 @@ void main() {
     await tester.tap(button('Restart'));
     await tester.pump();
     expect(installation.restarted, isTrue);
+    await app.dispose(tester);
+  });
+
+  testWidgets('a_settings_restart_that_fails_says_why', (tester) async {
+    // Fails if the Update ready row's Restart calls `installation.restart`
+    // without `restartForUpdate`: the launcher's `ProcessException` would
+    // go unhandled.
+    final app = await pump(tester);
+    installation.restartError = const ProcessException(
+      '/nowhere/opencord',
+      [],
+      'No such file or directory',
+    );
+    app.read(updateReadyProvider.notifier).set('0.0.2-beta.6');
+    await tester.pump();
+    await tester.ensureVisible(button('Restart'));
+    await tester.tap(button('Restart'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.text("Couldn't restart: No such file or directory"),
+      findsOneWidget,
+    );
+    expect(installation.restarted, isFalse);
     await app.dispose(tester);
   });
 

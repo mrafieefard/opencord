@@ -1,16 +1,14 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:opencord/core/logs/app_log.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/servers/rail_popover.dart';
 import 'package:opencord/ui/theme/oc_update_colors.dart';
+import 'package:opencord/features/updates/update_restart.dart';
 import 'package:opencord/features/updates/update_service.dart';
-import 'package:opencord/src/rust/api/logs.dart' show LogLevel;
 import 'package:opencord/ui/motion/oc_spring.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
@@ -18,7 +16,6 @@ import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_springs.dart';
 import 'package:opencord/ui/widgets/oc_float.dart';
-import 'package:opencord/ui/widgets/toast.dart';
 
 /// The float, as the rail is wide (design: "The square").
 const _floatSize = OcFloats.rail;
@@ -191,16 +188,7 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
   Future<void> _restart() async {
     final installation = ref.read(installationProvider);
     if (installation == null) return;
-    try {
-      await installation.restart();
-    } on ProcessException catch (error) {
-      appLog(
-        "the update restart didn't start the launcher: ${error.message}",
-        name: 'updates',
-        level: LogLevel.warn,
-      );
-      if (mounted) showOcToast(context, "Couldn't restart: ${error.message}");
-    }
+    await restartForUpdate(context, installation);
   }
 
   // The rail's popover, with the rail's timings (`ServerRail`).
