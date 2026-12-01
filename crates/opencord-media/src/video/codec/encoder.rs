@@ -36,11 +36,14 @@ impl Backend {
     /// Hardware first, as the plan says.
     ///
     /// [`Backend::MediaFoundation`] is deliberately **not** here, though it
-    /// opens and holds its bitrate: it keeps 16 pictures before letting the
-    /// first one out, which a call cannot afford, and windows.md W3 step 2
-    /// says such an encoder is dropped. It stays openable by name, and
-    /// `media_foundation_holds_pictures_back` keeps the measurement that
-    /// decided it.
+    /// opens and holds its bitrate: W3 measured it keeping 16 pictures
+    /// before letting the first one out, which a call cannot afford, and
+    /// windows.md W3 step 2 says such an encoder is dropped. That was
+    /// without FFmpeg's low-delay flag, which it now gets; whether it still
+    /// holds pictures back is unmeasured, and
+    /// `media_foundation_holds_pictures_back` is the measurement that
+    /// decides it. Until then a Windows PC without NVENC, AMF or Quick Sync
+    /// sends no video.
     #[cfg(target_os = "linux")]
     pub const ALL: [Backend; 3] = [Backend::VaApi, Backend::Nvenc, Backend::OpenH264];
     #[cfg(windows)]
@@ -245,14 +248,22 @@ fn open_hardware(backend: Backend, config: EncoderConfig) -> Result<Hardware, Co
             // tries to parse "high" as the generic enum and refuses to open
             // the encoder at all. Measured — it is why this encoder reported
             // "Invalid argument" the first time round.
+            //
+            // Low delay is what turns on the encoder's own low-latency mode
+            // (`CODECAPI_AVLowLatencyMode`): FFmpeg sets it only for this
+            // flag, and W3 measured Media Foundation without it.
             Backend::MediaFoundation => {
+                video.set_flags(ff::codec::Flags::LOW_DELAY);
                 options.set("rate_control", "cbr");
                 options.set("scenario", "video_conference");
             }
             Backend::OpenH264 => return Err(CodecError::Unavailable("that encoder")),
         }
     }
-    let encoder = video.open_as_with(codec, options).map_err(ffmpeg::error)?;
+    // What FFmpeg logs while it opens is the only place some encoders say
+    // why they won't: AMF's result is just "Internal bug".
+    let (opened, said) = ffmpeg::heard(|| video.open_as_with(codec, options));
+    let encoder = opened.map_err(|error| ffmpeg::error_saying(error, &said))?;
     Ok(Hardware {
         encoder,
         #[cfg(target_os = "linux")]
@@ -400,8 +411,9 @@ mod tests {
 
     /// Why Media Foundation is not in [`Backend::ALL`] (windows.md W3 step
     /// 2: an encoder that holds pictures back is dropped). It is kept as a
-    /// test rather than a comment so that if Microsoft ever makes it answer
-    /// at once, this fails and says so.
+    /// test rather than a comment so that if it answers at once — as it
+    /// may now that it opens with low delay, which W3 did not set — this
+    /// fails and says so.
     #[cfg(windows)]
     #[test]
     fn media_foundation_holds_pictures_back() {

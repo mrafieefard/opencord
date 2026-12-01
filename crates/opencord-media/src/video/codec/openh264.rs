@@ -24,8 +24,9 @@ const VERSION: (u32, u32) = (2, 6);
 const SYSTEM_LIBRARIES: [&str; 2] = ["libopenh264.so.8", "libopenh264.so.7"];
 /// On Windows nothing installs OpenH264, so there is no system copy to
 /// find; these are the names a loose one beside the exe would have. Media
-/// Foundation's software encoder is what actually covers the no-Cisco case
-/// here (docs/plans/windows.md W3 step 4).
+/// Foundation's software encoder was meant to cover the no-Cisco case
+/// here (docs/plans/windows.md W3 step 4), but it is not in
+/// `Backend::ALL` yet (see `encoder.rs`), so nothing does.
 #[cfg(windows)]
 const SYSTEM_LIBRARIES: [&str; 2] = ["openh264-2.6.0-win64.dll", "openh264.dll"];
 

@@ -38,6 +38,7 @@ gh run download <run-id> -n opencord-server-windows-x64.zip -D C:\oc\server
 | 4 | #23 | `feat/private-message-keys` |
 | 5 to 7 | #25, #26 | `feat/media-viewer-player` (it carries #22, #24 and #25) |
 | 8 | #28, #29 | `fix/compact-full-width`, `fix/private-chat-scroll` |
+| 9 | the video encoder fix | `fix/no-video-encoder` |
 
 ### 0.2 Two clients on one PC
 
@@ -82,7 +83,7 @@ Also create a voice channel, and two channels with long histories (200+ messages
 
 ### 0.5 How to report
 
-Tick each box that passes. For each one that fails, write what happened, with a screenshot. Section 10 says where the report goes.
+Tick each box that passes. For each one that fails, write what happened, with a screenshot. Section 11 says where the report goes.
 
 ## 1. The title bar (#22) and private messages' title bar (#21)
 
@@ -287,12 +288,31 @@ Nothing in these is Windows code. A short pass is enough.
   - the same for a private chat, and each chat keeps its own place;
   - quit from the tray, start again: both the channel and the chat open where you left them, even far back in the history.
 
-## 9. Not in this list yet
+## 9. Video encoders (`fix/no-video-encoder`)
+
+A PC whose only graphics card is an AMD RX 580 shared its screen and camera as black (a session log from 2026-11-30). No H.264 encoder opened there:
+- NVENC: no NVIDIA card;
+- Quick Sync: the Intel graphics were off or missing;
+- AMF: "Internal bug, should not have happened";
+- OpenH264: Cisco's DLL is not fetched.
+
+Windows has no software encoder in `Backend::ALL`, because W3 measured Media Foundation holding 16 pictures back. That measurement was made without FFmpeg's low-delay flag, which is what turns on the encoder's low-latency mode, and this branch now sets it. This branch also puts FFmpeg's own error lines into the "an encoder did not open" log line, and stops a layer from retrying every encoder with every picture.
+
+- [ ] **Media Foundation's delay, now with low delay.** On the PC, from the branch:
+  ```powershell
+  cargo test -p opencord-media --lib media_foundation_holds_pictures_back -- --nocapture
+  ```
+  Report the line "Media Foundation held N pictures before the first came out". If the test **fails** with "Media Foundation answers at once now", N is 0, which is the result we want. Then Media Foundation can go last in `Backend::ALL` on Windows, and every PC gets a software encoder. That change belongs to the Linux session, because `encoder.rs` is shared.
+- [ ] **Its cost:** `cargo test -p opencord-media --test codec_costs_windows -- --ignored --nocapture`. Compare Media Foundation's line with W3's (720p30: 1.48 ms, 1380 kbit/s).
+- [ ] **No change where a GPU encoder works:** share a screen for 30 s and turn the camera on. The session log says `encoder chosen backend=Nvenc` (or `Qsv`), and a second client sees both.
+- [ ] **An AMD PC, if there is one:** share a screen. If the log still has `an encoder did not open backend=Amf`, that line now ends with FFmpeg's own words in brackets, such as `(encoder->Init() failed with error 4)`. Send that line to the Linux session: AMF's number says which setting the card refuses.
+
+## 10. Not in this list yet
 
 - **Notifications on Windows** (through the tray icon's balloon): planned, not built. Their checks will be added here.
 - **Windows 11 only:** sharing a screen's sound needs build 20348 or later. It was never live-tested, because this PC runs Windows 10 (`docs/plans/windows.md`).
 
-## 10. Report
+## 11. Report
 
 - Post the ticked list in the batch's thread, with the failures, screenshots and session logs.
 - Fixes for Windows-only problems go in a pull request from a branch off the one under test, into `beta` (see the top of this file). Name the step each fix is for.
