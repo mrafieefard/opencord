@@ -38,7 +38,7 @@ gh run download <run-id> -n opencord-server-windows-x64.zip -D C:\oc\server
 | 4 | #23 | `feat/private-message-keys` |
 | 5 to 7 | #25, #26 | `feat/media-viewer-player` (it carries #22, #24 and #25) |
 | 8 | #28, #29 | `fix/compact-full-width`, `fix/private-chat-scroll` |
-| 9 | #59 | `fix/no-video-encoder` |
+| 9 | #59, #60 | `fix/no-video-encoder`, `feat/openh264-download` (Cisco's OpenH264) |
 
 ### 0.2 Two clients on one PC
 
@@ -288,7 +288,7 @@ Nothing in these is Windows code. A short pass is enough.
   - the same for a private chat, and each chat keeps its own place;
   - quit from the tray, start again: both the channel and the chat open where you left them, even far back in the history.
 
-## 9. Video encoders (#59)
+## 9. Video encoders (#59, #60)
 
 A PC whose only graphics card is an AMD RX 580 shared its screen and camera as black (a session log from 2026-11-30). No H.264 encoder opened there:
 - NVENC: no NVIDIA card;
@@ -305,7 +305,7 @@ Windows has no software encoder in `Backend::ALL`, because W3 measured Media Fou
   Report the line "Media Foundation held N pictures before the first came out". If the test **fails** with "Media Foundation answers at once now", N is 0, which is the result we want. Then Media Foundation can go last in `Backend::ALL` on Windows, and every PC gets a software encoder. That change belongs to the Linux session, because `encoder.rs` is shared.
 - [ ] **Its cost:** `cargo test -p opencord-media --test codec_costs_windows -- --ignored --nocapture`. Compare Media Foundation's line with W3's (720p30: 1.48 ms, 1380 kbit/s).
 - [ ] **No change where a GPU encoder works:** share a screen for 30 s and turn the camera on. The session log says `encoder chosen backend=Nvenc` (or `Qsv`), and a second client sees both.
-- [ ] **Cisco's OpenH264 (D100).** Start the app once with the internet on. The session log says `Cisco's OpenH264 downloaded` with `version=Some((2, 6))`, and `%APPDATA%\dev.opencord\Opencord\openh264\` holds `openh264-2.6.0-win64.dll` (under `profiles\<name>\` for a profile). Start it again: the log says `Cisco's OpenH264 is already here`. Then, to check the fallback itself, share a screen with NVENC, AMF and Quick Sync unavailable (in a VM with no GPU, or on the AMD PC): the log says `encoder chosen backend=OpenH264` and a second client sees the screen. Settings → Voice & audio shows "OpenH264 Video Codec provided by Cisco Systems, Inc." with a switch; turn it off and save, share again, and the log has `an encoder did not open backend=OpenH264`.
+- [ ] **Cisco's OpenH264 (#60, D100).** Start the app once with the internet on. The session log says `Cisco's OpenH264 downloaded` with `version=Some((2, 6))`, and `%APPDATA%\dev.opencord\Opencord\openh264\` holds `openh264-2.6.0-win64.dll` (under `profiles\<name>\` for a profile). Start it again: the log says `Cisco's OpenH264 is already here`. Then, to check the fallback itself, share a screen with NVENC, AMF and Quick Sync unavailable (in a VM with no GPU, or on the AMD PC): the log says `encoder chosen backend=OpenH264` and a second client sees the screen. Settings → Voice & audio shows "OpenH264 Video Codec provided by Cisco Systems, Inc." with a switch; turn it off and save, share again, and the log has `an encoder did not open backend=OpenH264`.
 - [ ] **An AMD PC, if there is one:** share a screen. If the log still has `an encoder did not open backend=Amf`, that line now ends with FFmpeg's own words in brackets, such as `(encoder->Init() failed with error 4)`. Send that line to the Linux session: AMF's number says which setting the card refuses.
 
 ## 10. Background updates (#56)
