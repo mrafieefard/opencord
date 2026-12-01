@@ -1013,7 +1013,7 @@ Decided while doing W3:
   OpenH264 is fetched (see the note below), so a PC with no usable GPU encoder
   cannot send video at all. That is the lesser evil: half a second of latency
   would make a call unusable rather than merely limited.
-  **2026-12-01, reopened:** "by design, not a setting" does not hold.
+  **2026-12-01, reopened:** "by design, not a setting" is not established.
   FFmpeg's `mfenc.c` turns on the encoder's `CODECAPI_AVLowLatencyMode` only
   when the context has `AV_CODEC_FLAG_LOW_DELAY`. `open_hardware` never set
   that flag, so the 16 pictures were measured with low latency off. Media
@@ -1021,8 +1021,8 @@ Decided while doing W3:
   is unmeasured: `media_foundation_holds_pictures_back` decides, and
   `docs/plans/check-windows.md` §9 runs it. The cost of this ruling is
   real too: a user whose only GPU is an RX 580 sent black video (2026-11-30
-  log). Neither NVENC nor Quick Sync was there, and AMF failed in
-  `encoder->Init()`.
+  log). Neither NVENC nor Quick Sync was there, and AMF failed in or
+  just after `encoder->Init()`.
 - W3: Ruling: `profile=high` is set per encoder instead of once for all of
   them. `h264_mf` has no `profile` option, so FFmpeg fell back to the generic
   enum, could not parse "high", and refused to open the encoder — the
