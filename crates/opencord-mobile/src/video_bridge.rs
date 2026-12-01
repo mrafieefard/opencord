@@ -552,6 +552,8 @@ unsafe fn text(text: *const c_char) -> String {
 
 /// Registers native code's callbacks, once at start. 0 on success; -1 when
 /// already registered; -2 when `callbacks` is null or a function is missing.
+/// Native code calls it when the process or its module starts, never when
+/// the first tile mounts: a track announced before it gets no view.
 ///
 /// # Safety
 /// `callbacks` is null or points at a valid `OcVideoCallbacks`, borrowed for

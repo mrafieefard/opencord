@@ -90,7 +90,11 @@ typedef struct OcVideoCallbacks {
 } OcVideoCallbacks;
 
 /* Registers the callbacks, once: OC_VIDEO_OK, OC_VIDEO_ALREADY_REGISTERED
- * the second time, OC_VIDEO_INVALID when null or a function is missing. */
+ * the second time, OC_VIDEO_INVALID when null or a function is missing.
+ * Call it when the process or the module starts, never lazily when the
+ * first tile mounts: a track announced before it has no view (its
+ * texture_id is null until the track is announced again), and the camera
+ * can't start. */
 int32_t oc_video_register(const OcVideoCallbacks *callbacks);
 
 /* A tile view's surface exists: its pictures are decoded into it from now
