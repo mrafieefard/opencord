@@ -17,6 +17,7 @@ import { useAppStore } from '@/state/store';
 import { Button, confirm, EmptyState, Row, SettingsList, SettingsRow, SettingsSection, space, Text } from '@/ui';
 
 import { DomainList, grantedToSend, initialGrants, PermissionSwitches, signatureLabel, SignatureNotice, githubPath } from './pluginParts';
+import { PluginSettings } from './PluginSettings';
 import { pluginsRoute } from './PluginsPage';
 
 export const CRASHED = 'Plugin has crashed';
@@ -138,6 +139,8 @@ export function PluginPage({ serverKey, pluginId, children }: { serverKey: strin
       <PermissionSwitches permissions={plugin.permissions} grants={grants} onChange={setGrant} disabled={busy} />
       <DomainList domains={plugin.domains} />
 
+      {/* Another device saving settings remounts the fields, so they start from what is saved. */}
+      <PluginSettings key={plugin.config.map((value) => `${value.key}=${value.value}:${value.hasValue}`).join('|')} serverKey={serverKey} plugin={plugin} />
       {children?.(plugin)}
 
       <SettingsSection title="Running">

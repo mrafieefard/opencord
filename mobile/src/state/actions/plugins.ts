@@ -149,3 +149,8 @@ export async function uninstallPluginNow(serverKey: string, pluginId: string, de
   await getCore().uninstallPlugin(serverKey, pluginId, deleteData);
   useAppStore.setState((state) => ({ pluginsAdmin: { ...state.pluginsAdmin, [serverKey]: removePlugin(state.pluginsAdmin[serverKey], pluginId) } }));
 }
+
+/** Saves the changed settings; answers with the plugin as the core now has it. A Secret's text never comes back. */
+export async function saveConfig(serverKey: string, pluginId: string, config: PluginConfigValueRecord[]): Promise<PluginRecord> {
+  return keep(serverKey, await getCore().setPluginConfig(serverKey, pluginId, config));
+}

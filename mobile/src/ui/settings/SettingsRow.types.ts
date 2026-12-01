@@ -72,6 +72,10 @@ export interface TextRowProps {
   maxLength: number;
   onChange: (value: string) => void;
   multiline?: boolean;
+  /** Hides what is typed (a secret) and turns off suggestions. */
+  secure?: boolean;
+  /** A number pad. */
+  numeric?: boolean;
 }
 
 export interface DestructiveRowProps {

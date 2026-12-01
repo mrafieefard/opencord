@@ -24,7 +24,8 @@ import { useAppStore } from '@/state/store';
 import { Button, EmptyState, Icon, SettingsList, SettingsRow, SettingsSection, space, Text } from '@/ui';
 
 import { DomainList, grantedToSend, initialGrants, PermissionSwitches, signatureLabel, SignatureNotice } from './pluginParts';
-import { configProblem, configToSend, initialConfig, ReviewConfiguration } from './ReviewConfiguration';
+import { ConfigFields } from './ConfigFields';
+import { configProblem, configToSend, initialConfig, missingRequired, secretIsSet } from './configModel';
 
 export const REVIEW_GONE = 'This review has ended.';
 
@@ -89,7 +90,8 @@ function ReviewBody({ serverKey, review, present }: { serverKey: string; review:
     router.back();
   };
 
-  const canSubmit = !busy && (!review.licenseNeedsAcceptance || accepted);
+  const needs = missingRequired(plugin.configFields, config, (key) => secretIsSet(plugin, key));
+  const canSubmit = !busy && (!review.licenseNeedsAcceptance || accepted) && needs === null;
 
   const install = () => {
     if (!canSubmit || phase.current !== 'open') return;
@@ -162,13 +164,22 @@ function ReviewBody({ serverKey, review, present }: { serverKey: string; review:
         onChange={(name, on) => setGrants((current) => ({ ...current, [name]: on }))}
       />
       <DomainList domains={plugin.domains} />
-      <ReviewConfiguration fields={plugin.configFields} values={config} onChange={(key, value) => setConfig((current) => ({ ...current, [key]: value }))} />
+      <ConfigFields
+        title="Configuration"
+        serverKey={serverKey}
+        fields={plugin.configFields}
+        values={config}
+        disabled={busy}
+        secretIsSet={(key) => secretIsSet(plugin, key)}
+        onChange={(key, value) => setConfig((current) => ({ ...current, [key]: value }))}
+      />
       {review.licenseNeedsAcceptance && (
         <SettingsSection>
           <SettingsRow kind="switch" label="I accept the licence" value={accepted} disabled={busy} onChange={setAccepted} />
         </SettingsSection>
       )}
 
+      {needs !== null && <FieldError text={`${needs.label} is required`} />}
       {error !== null && <FieldError text={error} />}
       <View style={styles.buttons}>
         <Button title="Cancel" variant="secondary" disabled={busy} onPress={cancel} />

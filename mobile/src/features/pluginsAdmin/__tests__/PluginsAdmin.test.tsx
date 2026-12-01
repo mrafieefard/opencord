@@ -10,7 +10,7 @@ import { ConnectionRecord, MobileError, MobileEvent, PluginConfigKind, type Plug
 
 import { setErrorShower, startEventLoop, type EventLoop } from '@/core';
 import type { FakeCore } from '@/core/fake/FakeCore';
-import { emptyServerAccess, NIGHT_OWLS, snapshot } from '@/core/fake/world';
+import { CHANNELS, emptyServerAccess, NIGHT_OWLS, snapshot } from '@/core/fake/world';
 import { openPageKey, serverSheetRows } from '@/features/serverMenu/serverRows';
 import { toast } from '@/state/actions/ui';
 import { onEvents, useAppStore } from '@/state/store';
@@ -139,8 +139,8 @@ it('a failed load says so, and Retry loads', async () => {
   expect(screen.getByText('Tickets')).toBeTruthy();
 });
 
-// Fails if a required setting the review can't type yet says it can wait, or the server's refusal of it isn't shown.
-it('a required setting the review cannot set says so', async () => {
+// Fails if a required setting doesn't block Install until it is set, or the server's refusal of an install isn't shown.
+it('a required setting blocks install until it is set', async () => {
   await seed();
   const uploaded = await upload('dice.zip');
   const review: PluginReviewRecord = {
@@ -151,7 +151,6 @@ it('a required setting the review cannot set says so', async () => {
       configFields: [
         { key: 'welcome_channel', label: 'Welcome channel', kind: PluginConfigKind.Channel, choices: [], required: true },
         { key: 'greeting', label: 'Greeting', kind: PluginConfigKind.Text, choices: [], required: false },
-        { key: 'loud', label: 'Loud', kind: PluginConfigKind.Boolean, choices: [], required: false },
       ],
     },
   };
@@ -160,12 +159,18 @@ it('a required setting the review cannot set says so', async () => {
   await draw(<ReviewSheet serverKey={NIGHT_OWLS} reviewId={review.reviewId} />);
   await flush();
   expect(screen.getByText('Configuration')).toBeTruthy();
-  expect(screen.getByText('Required')).toBeTruthy();
-  expect(screen.getByText('Set after installing')).toBeTruthy();
-  core.failNext('confirmPluginReview', new MobileError.Server({ code: 'invalid_argument', message: 'Welcome channel is required', retryAfterMs: undefined }));
+  expect(screen.getByText('Welcome channel is required')).toBeTruthy();
   await fireEvent.press(screen.getByText('Install'));
   await flush();
-  expect(screen.getByText('Welcome channel is required')).toBeTruthy();
+  expect(callsOf('confirmPluginReview')).toEqual([]);
+  await fireEvent(screen.getByTestId('settings-choice-Welcome channel *'), 'action', CHANNELS.general);
+  await flush();
+  expect(screen.queryByText('Welcome channel is required')).toBeNull();
+  core.failNext('confirmPluginReview', new MobileError.Server({ code: 'invalid_argument', message: 'Welcome channel is not a channel', retryAfterMs: undefined }));
+  await fireEvent.press(screen.getByText('Install'));
+  await flush();
+  expect(screen.getByText('Welcome channel is not a channel')).toBeTruthy();
+  expect(callsOf('confirmPluginReview')[0]?.[3]).toEqual([{ key: 'welcome_channel', value: CHANNELS.general, hasValue: true }]);
   // Still open: Cancel discards it.
   await fireEvent.press(screen.getByText('Cancel'));
   await flush();
