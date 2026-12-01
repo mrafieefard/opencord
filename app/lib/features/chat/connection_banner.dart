@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/model/server.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/features/dialogs/identity_changed_dialog.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -14,13 +15,15 @@ import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 
 /// Whether the chat shows the last cached state greyed out with the
-/// banner (§4.13): while reconnecting, or after a failure other than a
-/// changed identity, which has its own blocking dialog (§4.11).
+/// banner (§4.13): while reconnecting, after a failure, and while another
+/// certificate than the trusted one answers (§4.11), which keeps trying.
 bool serverUnreachable(ConnectionStatus status) => switch (status.phase) {
-  ConnectionPhase.reconnecting => true,
-  ConnectionPhase.failed => status.failure != FailureReason.fingerprintChanged,
+  ConnectionPhase.reconnecting || ConnectionPhase.failed => true,
   ConnectionPhase.connecting || ConnectionPhase.connected => false,
 };
+
+bool _otherCertificate(ConnectionStatus status) =>
+    status.failure == FailureReason.fingerprintChanged;
 
 /// "Can't reach server · Retrying in 8 s" and Retry now (§4.13).
 class ConnectionBanner extends ConsumerStatefulWidget {
@@ -54,10 +57,13 @@ class _ConnectionBannerState extends ConsumerState<ConnectionBanner> {
     }
   }
 
-  String _headline(ConnectionStatus status) =>
-      status.phase == ConnectionPhase.failed
-      ? "Can't connect · ${status.message ?? 'The server refused.'}"
-      : "Can't reach server";
+  String _headline(ConnectionStatus status) => switch (status) {
+    _ when _otherCertificate(status) =>
+      "Can't reach server safely · Another certificate answered · Retrying…",
+    ConnectionStatus(phase: ConnectionPhase.failed) =>
+      "Can't connect · ${status.message ?? 'The server refused.'}",
+    _ => "Can't reach server",
+  };
 
   /// The countdown, kept out of the live region: screen readers would
   /// announce it every second.
@@ -80,7 +86,8 @@ class _ConnectionBannerState extends ConsumerState<ConnectionBanner> {
     final colors = context.oc;
     final retry =
         status.phase == ConnectionPhase.reconnecting ||
-        status.failure == FailureReason.incompatible;
+        status.failure == FailureReason.incompatible ||
+        _otherCertificate(status);
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: OcSpace.s16,
@@ -117,6 +124,25 @@ class _ConnectionBannerState extends ConsumerState<ConnectionBanner> {
               ],
             ),
           ),
+          if (_otherCertificate(status)) ...[
+            const SizedBox(width: OcSpace.s12),
+            OcButton(
+              label: 'Details',
+              dense: true,
+              onPressed: () => showIdentityChanged(
+                context,
+                serverKey: widget.serverKey,
+                name:
+                    ref
+                        .read(serverProvider(widget.serverKey))
+                        .data
+                        ?.info
+                        .name ??
+                    widget.serverKey,
+                status: status,
+              ),
+            ),
+          ],
           if (retry) ...[
             const SizedBox(width: OcSpace.s12),
             OcButton(

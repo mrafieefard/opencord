@@ -864,6 +864,7 @@ impl SessionTask {
                         live = None;
                         self.video.disconnected();
                         if let Some((_, handle)) = connecting.take() {
+                            tracing::info!(target: "opencord_core::voice", "a newer voice server replaces a connection still being made");
                             handle.abort();
                         }
                         refresh_at = None;
@@ -969,8 +970,12 @@ impl SessionTask {
                             audio.arrived,
                         ),
                         VoiceEvent::Music { active: false } => self.engine.remove_music(),
-                        VoiceEvent::ClientDisconnected { user_id } => self.engine.remove_user(user_id),
+                        VoiceEvent::ClientDisconnected { user_id } => {
+                            tracing::info!(target: "opencord_core::voice", user = %crate::log::alias::user(user_id), "left the call");
+                            self.engine.remove_user(user_id);
+                        }
                         VoiceEvent::Closed { code } => {
+                            tracing::info!(target: "opencord_core::voice", ?code, "the voice connection closed");
                             live = None;
                             ducking.clear();
                             ducking.update(&self.settings, Instant::now());
@@ -1000,8 +1005,10 @@ impl SessionTask {
                                 self.stats(&live.server, &stats);
                             }
                         }
-                        VoiceEvent::ClientConnected { .. }
-                        | VoiceEvent::Resumed
+                        VoiceEvent::ClientConnected { user_id, .. } => {
+                            tracing::info!(target: "opencord_core::voice", user = %crate::log::alias::user(user_id), "joined the call");
+                        }
+                        VoiceEvent::Resumed
                         | VoiceEvent::UplinkEstimate(_) => {}
                         VoiceEvent::TrackStopped { .. } => {
                             let camera_on = self.video.camera_on();

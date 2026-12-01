@@ -265,6 +265,9 @@ message MusicStream {
   int64 channel_id = 1;
   uint32 ssrc = 2;
   bool active = 3;
+  // Where lost packets of the stream come again (RFC 4588, Opus's
+  // retransmission payload type); 0 from a node that doesn't resend.
+  uint32 rtx_ssrc = 4;
 }
 
 // The layers of a track that anyone needs; the sender stops encoding the

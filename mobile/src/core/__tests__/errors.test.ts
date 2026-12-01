@@ -29,7 +29,7 @@ describe('error sentences', () => {
     ],
     [
       new MobileError.Rejected({ reason: FailureKind.FingerprintChanged, message: '' }),
-      "This server's certificate changed. If you didn't expect that, don't trust it.",
+      "Another certificate answered for this server, so Opencord didn't connect. Usually your network is in the way; it keeps trying.",
     ],
     [new MobileError.Rejected({ reason: FailureKind.Kicked, message: '' }), 'You were kicked from this server.'],
     [new MobileError.Rejected({ reason: FailureKind.Banned, message: '' }), "You're banned from this server."],

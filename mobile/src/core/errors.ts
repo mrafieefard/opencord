@@ -3,6 +3,9 @@
 import { FailureKind, MobileError, MobileError_Tags } from '@opencord/core-native';
 
 const certificateChanged = "This server's certificate changed. If you didn't expect that, don't trust it.";
+// The connection keeps trying: it is usually the network in the way.
+const otherCertificate =
+  "Another certificate answered for this server, so Opencord didn't connect. Usually your network is in the way; it keeps trying.";
 
 export function failureSentence(reason: FailureKind): string {
   switch (reason) {
@@ -15,7 +18,7 @@ export function failureSentence(reason: FailureKind): string {
     case FailureKind.Incompatible:
       return 'This server runs a different version of Opencord.';
     case FailureKind.FingerprintChanged:
-      return certificateChanged;
+      return otherCertificate;
   }
 }
 

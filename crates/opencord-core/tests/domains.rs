@@ -5,6 +5,7 @@
 //! follow the server's; invites go through a domain.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -70,8 +71,11 @@ async fn start(dns: Option<&FakeDns>) -> TestServer {
 /// A TLS proxy on `localhost` with an authority's certificate, forwarding
 /// plain HTTP to the server's main port: a reverse proxy, or a tunnel.
 async fn proxy(server: &TestServer) -> u16 {
-    let local = server.handle.local_addr.port();
-    let issued = ca().issue(&["localhost"]);
+    switchable_proxy(server, Arc::new(AtomicBool::new(false))).await
+}
+
+/// Accepts TLS with `issued`'s certificate.
+fn acceptor(issued: &opencord_server::testing::Issued) -> TlsAcceptor {
     let chain = vec![CertificateDer::from_pem_slice(issued.cert_pem.as_bytes()).unwrap()];
     let key = PrivateKeyDer::from_pem_slice(issued.key_pem.as_bytes()).unwrap();
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -81,12 +85,25 @@ async fn proxy(server: &TestServer) -> u16 {
         .with_no_client_auth()
         .with_single_cert(chain, key)
         .unwrap();
-    let acceptor = TlsAcceptor::from(Arc::new(config));
+    TlsAcceptor::from(Arc::new(config))
+}
+
+/// [`proxy`], showing a certificate no authority vouches for while
+/// `untrusted` is set: what a Wi-Fi sign-in page, a filter's block page or
+/// a proxy whose server is down show in the server's place.
+async fn switchable_proxy(server: &TestServer, untrusted: Arc<AtomicBool>) -> u16 {
+    let local = server.handle.local_addr.port();
+    let trusted = acceptor(&ca().issue(&["localhost"]));
+    let stranger = acceptor(&TestCa::new().issue(&["localhost"]));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((tcp, _)) = listener.accept().await {
-            let acceptor = acceptor.clone();
+            let acceptor = if untrusted.load(Ordering::SeqCst) {
+                stranger.clone()
+            } else {
+                trusted.clone()
+            };
             tokio::spawn(async move {
                 let Ok(mut tls) = acceptor.accept(tcp).await else {
                     return;
@@ -186,6 +203,62 @@ async fn a_server_behind_a_proxy_with_an_authoritys_certificate_needs_no_prompt(
         })
         .await;
     assert!(ready.self_user.id > 0, "signed in through the proxy");
+}
+
+/// Nothing was pinned for a server an authority vouches for, so nothing
+/// changed when something else answers in its place: it is a server that
+/// can't be reached for now, and the connection keeps trying until the
+/// real one answers again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_certificate_nobody_vouches_for_in_an_authority_servers_place_is_retried() {
+    let server = start(None).await;
+    let untrusted = Arc::new(AtomicBool::new(false));
+    let port = switchable_proxy(&server, Arc::clone(&untrusted)).await;
+    let mut owner = TestClient::new("Owner");
+    owner
+        .add(
+            &format!("localhost:{port}"),
+            server.handle.claim_token.clone(),
+        )
+        .await;
+    let ready = owner
+        .wait_for(|payload| match payload {
+            CoreEventPayload::Ready(ready) => Some(ready.clone()),
+            _ => None,
+        })
+        .await;
+
+    untrusted.store(true, Ordering::SeqCst);
+    server.handle.drop_user_connections(ready.self_user.id);
+    let retrying = owner
+        .wait_for(|payload| match payload {
+            CoreEventPayload::ConnectionState(
+                state @ (ConnectionState::Reconnecting { attempt: 2.., .. }
+                | ConnectionState::Failed { .. }),
+            ) => Some(state.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(
+        matches!(retrying, ConnectionState::Reconnecting { .. }),
+        "{retrying:?}"
+    );
+
+    untrusted.store(false, Ordering::SeqCst);
+    owner
+        .client
+        .retry_now(&format!("localhost:{port}"))
+        .await
+        .unwrap();
+    let back = owner
+        .wait_for(|payload| match payload {
+            CoreEventPayload::ConnectionState(
+                state @ (ConnectionState::Connected | ConnectionState::Failed { .. }),
+            ) => Some(state.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(back, ConnectionState::Connected);
 }
 
 #[tokio::test(flavor = "multi_thread")]

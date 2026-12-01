@@ -28,8 +28,8 @@ $PSNativeCommandUseErrorActionPreference = $true
 
 # dav1d, nv-codec-headers and FFmpeg as in ../build_ffmpeg.sh: keep them in step.
 $sources = [ordered]@{
-    dav1d   = @{ Url = 'https://downloads.videolan.org/pub/videolan/dav1d/1.5.4/dav1d-1.5.4.tar.xz'
-                 Sha256 = '686616b7c69eb88d44459391ab25cac13b6647a3b288835c5784e71c1514a5c5'; Dir = 'dav1d-1.5.4' }
+    dav1d   = @{ Url = 'https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz'
+                 Sha256 = 'ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e'; Dir = 'dav1d-1.5.5' }
     nvcodec = @{ Url = 'https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n13.0.19.0.tar.gz'
                  Sha256 = '86d15d1a7c0ac73a0eafdfc57bebfeba7da8264595bf531cf4d8db1c22940116'; Dir = 'nv-codec-headers-n13.0.19.0' }
     ffmpeg  = @{ Url = 'https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz'
