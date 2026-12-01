@@ -133,24 +133,30 @@ class Installation {
   /// Quits, having the launcher start the app again once this one is gone,
   /// with whatever update is waiting.
   Future<void> restart() async {
-    final launcher = this.launcher;
     if (launcher == null) return;
+    await startLauncher(['--after-pid', '$pid']);
+    exit(0);
+  }
+
+  /// Starts the launcher with [args] without waiting for it: on macOS
+  /// through Launch Services (`open -n`), so it runs outside this app's
+  /// sandbox and in front. Throws [ProcessException] when it can't start.
+  Future<void> startLauncher(List<String> args) async {
+    final launcher = this.launcher;
+    if (launcher == null) {
+      throw ProcessException('launcher', args, 'the app has no launcher');
+    }
     final bundle = launcherBundle;
     if (bundle != null) {
       await Process.start('/usr/bin/open', [
         '-n',
         bundle,
         '--args',
-        '--after-pid',
-        '$pid',
+        ...args,
       ], mode: ProcessStartMode.detached);
     } else {
-      await Process.start(launcher, [
-        '--after-pid',
-        '$pid',
-      ], mode: ProcessStartMode.detached);
+      await Process.start(launcher, args, mode: ProcessStartMode.detached);
     }
-    exit(0);
   }
 }
 

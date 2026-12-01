@@ -39,6 +39,8 @@ import 'package:opencord/features/desktop/tray_binding.dart';
 import 'package:opencord/features/links/app_links.dart';
 import 'package:opencord/features/media_window/media_window_service.dart';
 import 'package:opencord/features/onboarding/startup_failed_app.dart';
+import 'package:opencord/features/updates/restart_handoff.dart';
+import 'package:opencord/features/updates/restart_note.dart';
 import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/features/window/native_window.dart';
 import 'package:opencord/features/window/window_providers.dart';
@@ -114,10 +116,13 @@ Future<ProviderContainer> startApp({
   };
   final notifications = linux ? await LinuxNotifications.start() : null;
   final window = ChannelNativeWindow();
+  // Before the window: after an update restart it opens covered.
+  final restartNote = takeRestartNote(installation, DateTime.now());
   final windowInfo = await startWindow(
     window: window,
     store: store,
     settings: settings,
+    covered: restartNote != null,
     hidden: startsHidden(
       atLogin: atLogin,
       settings: settings,
@@ -139,6 +144,7 @@ Future<ProviderContainer> startApp({
   final container = ProviderContainer(
     overrides: [
       installationProvider.overrideWithValue(installation),
+      restartNoteProvider.overrideWithValue(restartNote),
       sessionLogProvider.overrideWithValue(sessionLog),
       keyValueStoreProvider.overrideWithValue(store),
       coreVersionProvider.overrideWithValue(coreVersion()),
@@ -247,6 +253,11 @@ class _StartedState extends ConsumerState<_Started> {
   @override
   void initState() {
     super.initState();
+    // Opened covered after an update restart: take the cover from the
+    // launcher and play it back.
+    if (ref.read(restartNoteProvider) case final note?) {
+      unawaited(ref.read(restartHandoffProvider).finishCovered(note));
+    }
     unawaited(_afterFirstFrame());
   }
 

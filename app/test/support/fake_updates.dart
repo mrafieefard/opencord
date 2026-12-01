@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/rust/update_core.dart';
 import 'package:opencord/features/desktop/installation.dart';
+import 'package:opencord/features/updates/restart_handoff.dart';
+import 'package:opencord/features/updates/restart_note.dart';
 
 /// The core's update calls, recorded. Like the Rust core, a check sends
 /// what it found down [notices] before [checkNow] completes: the core adds
@@ -108,4 +110,21 @@ class FakeUpdateInstallation extends Installation {
     if (restartError case final error?) throw error;
     restarted = true;
   }
+}
+
+/// The update restart, recorded: for tests of what starts it.
+class FakeRestartHandoff implements RestartHandoff {
+  final restarts = <String>[];
+
+  /// Thrown by [restart], when set: the launcher wouldn't start.
+  ProcessException? error;
+
+  @override
+  Future<void> restart({required String to}) async {
+    restarts.add(to);
+    if (error case final error?) throw error;
+  }
+
+  @override
+  Future<void> finishCovered(RestartNote note) async {}
 }

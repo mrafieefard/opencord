@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/servers/rail_popover.dart';
 import 'package:opencord/ui/theme/oc_update_colors.dart';
+import 'package:opencord/features/updates/restart_handoff.dart';
 import 'package:opencord/features/updates/update_restart.dart';
 import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/ui/motion/oc_spring.dart';
@@ -76,7 +76,6 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
   Offset _popAt = Offset.zero;
   bool _popLeaving = false;
 
-  final _floatKey = GlobalKey();
   final _focus = FocusNode(debugLabel: 'update square');
   Timer? _arrowTimer;
   Timer? _leaveTimer;
@@ -99,6 +98,11 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
       _shown.value = 1;
       _arrow.value = 1;
     }
+    // Opened covered: the cover's square comes home here.
+    if (ref.read(updateSquareHeldProvider)) {
+      _shown.value = 1;
+      _arrow.value = 1;
+    }
   }
 
   @override
@@ -117,7 +121,38 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
 
   bool get _reduced => OcMotion.of(context).reduced;
 
+  /// The cover lets go of the square: it shows again, or, with nothing
+  /// waiting, the rail takes its room back.
+  void _onHeld(bool? previous, bool held) {
+    if (held) {
+      _hidePopoverNow();
+      setState(() {});
+      return;
+    }
+    if (_version != null) {
+      _shown.value = 1;
+      _arrow.value = 1;
+      setState(() {});
+      return;
+    }
+    OcSprings.simulate(
+      _shown,
+      spring: OcSprings.smooth,
+      to: 0,
+      reduced: _reduced,
+    ).whenCompleteOrCancel(() {
+      if (mounted) setState(() {});
+    });
+  }
+
   void _onReady(String? previous, String? next) {
+    if (ref.read(updateSquareHeldProvider)) {
+      // Under the cover: in place at once, shown when it lets go.
+      setState(() => _version = next);
+      _shown.value = 1;
+      _arrow.value = 1;
+      return;
+    }
     if (next == null) {
       _hidePopoverNow();
       OcSprings.simulate(
@@ -186,15 +221,18 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
   }
 
   Future<void> _restart() async {
-    final installation = ref.read(installationProvider);
-    if (installation == null) return;
-    await restartForUpdate(context, installation);
+    final version = _version;
+    if (version == null) return;
+    final handoff = ref.read(restartHandoffProvider);
+    await restartForUpdate(context, () => handoff.restart(to: version));
   }
 
   // The rail's popover, with the rail's timings (`ServerRail`).
 
   void _showPopover() {
-    final box = _floatKey.currentContext?.findRenderObject() as RenderBox?;
+    final box =
+        ref.read(updateSquareHomeKeyProvider).currentContext?.findRenderObject()
+            as RenderBox?;
     if (box == null || !box.attached) return;
     _leaveTimer?.cancel();
     _leaveTimer = null;
@@ -246,8 +284,14 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
   @override
   Widget build(BuildContext context) {
     ref.listen<String?>(updateReadyProvider, _onReady);
+    ref.listen<bool>(updateSquareHeldProvider, _onHeld);
+    final held = ref.watch(updateSquareHeldProvider);
     final version = _version;
-    if (version == null) return const SizedBox.shrink();
+    // Folded away: no room. Held with nothing waiting (the start after an
+    // update), it keeps its room for the cover's square to come home to.
+    if (version == null && !held && _shown.value <= 0) {
+      return const SizedBox.shrink();
+    }
     return OverlayPortal(
       controller: _popover,
       overlayChildBuilder: (_) => Positioned(
@@ -283,7 +327,8 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
               child: Padding(
                 padding: const EdgeInsets.only(top: OcFloats.gap),
                 child: Opacity(
-                  opacity: (shown / _opaqueAt).clamp(0.0, 1.0),
+                  // Held: the cover's square stands in for it.
+                  opacity: held ? 0 : (shown / _opaqueAt).clamp(0.0, 1.0),
                   child: Transform.translate(
                     offset: Offset(0, _rise * (1 - shown)),
                     child: Transform.scale(
@@ -296,46 +341,54 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
             ),
           );
         },
-        child: Semantics(
-          container: true,
-          button: true,
-          label: 'Update ready. Restart to update to $version.',
-          onTap: _activate,
+        child: IgnorePointer(
+          ignoring: held,
           child: ExcludeSemantics(
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              onEnter: (_) => _setHover(true),
-              onExit: (_) => _setHover(false),
-              child: GestureDetector(
-                onTapDown: (_) => _setPress(true),
-                onTapUp: (_) => _setPress(false),
-                onTapCancel: () => _setPress(false),
-                onTap: _activate,
-                child: FocusableActionDetector(
-                  focusNode: _focus,
-                  shortcuts: const {
-                    SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
-                    SingleActivator(LogicalKeyboardKey.numpadEnter):
-                        ActivateIntent(),
-                    SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-                  },
-                  actions: {
-                    ActivateIntent: CallbackAction<ActivateIntent>(
-                      onInvoke: (_) {
-                        _activate();
-                        return null;
+            excluding: held,
+            child: Semantics(
+              container: true,
+              button: true,
+              label: 'Update ready. Restart to update to ${version ?? ''}.',
+              onTap: _activate,
+              child: ExcludeSemantics(
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  onEnter: (_) => _setHover(true),
+                  onExit: (_) => _setHover(false),
+                  child: GestureDetector(
+                    onTapDown: (_) => _setPress(true),
+                    onTapUp: (_) => _setPress(false),
+                    onTapCancel: () => _setPress(false),
+                    onTap: _activate,
+                    child: FocusableActionDetector(
+                      focusNode: _focus,
+                      shortcuts: const {
+                        SingleActivator(LogicalKeyboardKey.enter):
+                            ActivateIntent(),
+                        SingleActivator(LogicalKeyboardKey.numpadEnter):
+                            ActivateIntent(),
+                        SingleActivator(LogicalKeyboardKey.space):
+                            ActivateIntent(),
                       },
-                    ),
-                  },
-                  onShowFocusHighlight: (on) =>
-                      on ? _showPopover() : _hidePopover(),
-                  child: SizedBox(
-                    key: _floatKey,
-                    height: _floatSize,
-                    child: OcFloat(
-                      key: UpdateSquare.floatKey,
-                      child: Center(
-                        child: _Tile(hover: _hover, arrow: _arrow),
+                      actions: {
+                        ActivateIntent: CallbackAction<ActivateIntent>(
+                          onInvoke: (_) {
+                            _activate();
+                            return null;
+                          },
+                        ),
+                      },
+                      onShowFocusHighlight: (on) =>
+                          on ? _showPopover() : _hidePopover(),
+                      child: SizedBox(
+                        key: ref.read(updateSquareHomeKeyProvider),
+                        height: _floatSize,
+                        child: OcFloat(
+                          key: UpdateSquare.floatKey,
+                          child: Center(
+                            child: _Tile(hover: _hover, arrow: _arrow),
+                          ),
+                        ),
                       ),
                     ),
                   ),

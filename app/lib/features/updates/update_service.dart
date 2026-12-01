@@ -137,14 +137,16 @@ class UpdateService {
   /// [updateReadyProvider]. True when the check found a newer build, even
   /// if its prepare then failed.
   Future<bool> checkNow() async {
-    await _preparesDone();
+    await preparesDone();
     final before = _found;
     await _core.checkNow();
-    await _preparesDone();
+    await preparesDone();
     return _found != before;
   }
 
-  Future<void> _preparesDone() async {
+  /// Completes once no prepare runs: the update restart waits for this, so
+  /// the launcher never switches to a build newer than its note says.
+  Future<void> preparesDone() async {
     for (
       var preparing = _preparing;
       preparing != null;

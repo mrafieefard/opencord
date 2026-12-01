@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
+import 'package:opencord/features/updates/restart_handoff.dart';
 import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/features/updates/update_square.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
@@ -23,16 +24,21 @@ const _squareRoom = OcFloats.gap + OcFloats.rail;
 void main() {
   late Directory root;
   late FakeUpdateInstallation installation;
+  late FakeRestartHandoff handoff;
 
   setUp(() => root = Directory.systemTemp.createTempSync('updates'));
   tearDown(() => root.deleteSync(recursive: true));
 
   Future<MockApp> pump(WidgetTester tester) {
     installation = FakeUpdateInstallation(root: root, features: const {});
+    handoff = FakeRestartHandoff();
     return MockApp.pump(
       tester,
       platform: TargetPlatform.linux,
-      overrides: [installationProvider.overrideWithValue(installation)],
+      overrides: [
+        installationProvider.overrideWithValue(installation),
+        restartHandoffProvider.overrideWithValue(handoff),
+      ],
     );
   }
 
@@ -198,14 +204,14 @@ void main() {
     await settle(tester);
 
     Future<bool> press(LogicalKeyboardKey key) async {
-      installation.restarted = false;
+      handoff.restarts.clear();
       Focus.of(
         tester.element(find.byKey(UpdateSquare.floatKey)),
       ).requestFocus();
       await tester.pump();
       await tester.sendKeyEvent(key);
       await tester.pump();
-      return installation.restarted;
+      return handoff.restarts.isNotEmpty;
     }
 
     expect(await press(LogicalKeyboardKey.enter), isTrue);
@@ -221,7 +227,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(UpdateSquare.floatKey));
     await tester.pump();
-    expect(installation.restarted, isTrue);
+    expect(handoff.restarts, [_version]);
     await app.dispose(tester);
   });
 
@@ -253,7 +259,7 @@ void main() {
     // Fails if the square's restart lets the launcher's
     // `ProcessException` through instead of saying it in a toast.
     final app = await pump(tester);
-    installation.restartError = const ProcessException(
+    handoff.error = const ProcessException(
       '/nowhere/opencord',
       [],
       'No such file or directory',

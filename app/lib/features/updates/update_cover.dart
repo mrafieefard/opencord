@@ -61,6 +61,11 @@ const _waveBack = Duration(milliseconds: 600);
 /// Plays the update restart's cover (design: "The restart animation"),
 /// steps 1–2 before the restart and 5–7 after it, on an [UpdateCover].
 class UpdateCoverController extends ChangeNotifier {
+  /// [covered]: the start after an update restart, whose first frame is
+  /// already covered (design: "The launcher holds the cover", step 5).
+  UpdateCoverController({bool covered = false}) : _startCovered = covered;
+
+  bool _startCovered;
   _Springs? _springs;
   RenderBox? Function()? _box;
   bool _reduced = false;
@@ -142,15 +147,21 @@ class UpdateCoverController extends ChangeNotifier {
   /// square glides home and folds away. Not [updated] (the launcher didn't
   /// switch): no check and no caption, and the square glides back and
   /// stays.
+  ///
+  /// Without a [squareHome] (no rail on screen yet: onboarding, or the shell
+  /// still loading), it fades out where it is after "Updated to". [onFold]
+  /// is called as the square starts folding away (step 7), when the rail
+  /// takes its room back.
   Future<void> uncover({
-    required Rect squareHome,
+    required Rect? squareHome,
     required bool updated,
     String? version,
+    VoidCallback? onFold,
   }) async {
     final springs = _springs;
     if (springs == null) return;
     if (!_shown) showCovered();
-    _home = _local(squareHome);
+    if (squareHome != null) _home = _local(squareHome);
     if (_reduced) {
       await _run(springs.fade.animateTo(0, duration: _reducedFade));
       _hide();
@@ -174,6 +185,12 @@ class UpdateCoverController extends ChangeNotifier {
       ]);
       await _wait(_hold);
       if (_springs == null) return;
+    }
+    if (squareHome == null) {
+      // Nowhere to go home to: it fades where it is.
+      await _run(springs.fade.animateTo(0, duration: _reducedFade));
+      _hide();
+      return;
     }
     _captionEntering = false;
     notifyListeners();
@@ -206,6 +223,7 @@ class UpdateCoverController extends ChangeNotifier {
     // 7. It folds away.
     await _wait(_beforeFold);
     if (_springs == null) return;
+    onFold?.call();
     await _run(
       OcSprings.simulate(springs.fold, spring: OcSprings.smooth, to: 1),
     );
@@ -225,6 +243,16 @@ class UpdateCoverController extends ChangeNotifier {
     _coveredValues(springs);
     springs.fade.value = 1;
     notifyListeners();
+  }
+
+  /// Whether anything of the cover shows.
+  bool get showing => _shown;
+
+  /// Takes the cover away at once: after the failed path, whose square
+  /// stays at home, once the rail's own square is back in its place.
+  void dismiss() {
+    if (!_shown) return;
+    _hide();
   }
 
   void _coveredValues(_Springs springs) {
@@ -296,6 +324,17 @@ class UpdateCoverController extends ChangeNotifier {
     springs.all.addListener(notifyListeners);
     _springs = springs;
     _box = box;
+    if (_startCovered) {
+      // In the cover's first build: its first frame is covered.
+      _startCovered = false;
+      _shown = true;
+      _icon = OcIcons.download;
+      _title = 'Updating Opencord';
+      _subtitle = 'This takes a few seconds';
+      _captionEntering = true;
+      _coveredValues(springs);
+      springs.fade.value = 1;
+    }
   }
 
   void _detach() {

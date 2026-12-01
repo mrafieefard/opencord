@@ -855,7 +855,7 @@ class _UpdatesSection extends ConsumerWidget {
             trailing: OcButton(
               label: 'Restart',
               dense: true,
-              onPressed: () => restartForUpdate(context, installation),
+              onPressed: () => restartForUpdate(context, installation.restart),
             ),
           ),
       ],
@@ -889,7 +889,8 @@ class _UpdateRowState extends ConsumerState<_UpdateRow> {
         trailing: OcButton(
           label: 'Restart',
           dense: true,
-          onPressed: () => restartForUpdate(context, widget.installation),
+          onPressed: () =>
+              restartForUpdate(context, widget.installation.restart),
         ),
       );
     }
