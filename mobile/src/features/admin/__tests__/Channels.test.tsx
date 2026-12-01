@@ -583,6 +583,37 @@ describe('making a channel', () => {
     expect(callsOf('createChannel')).toEqual([[NIGHT_OWLS, ChannelKind.Category, 'Games', undefined, undefined]]);
   });
 
+  // Fails if a plugin's channel type isn't offered, or choosing it makes a text channel instead of going through the plugin.
+  it('a plugin channel type creates through the plugin', async () => {
+    await seed();
+    await create('channel');
+    // The fake world's Night Owls has one type: Tickets.
+    expect(screen.getByText('Tickets')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Tickets'));
+    // A plugin channel has no topic.
+    expect(screen.queryByLabelText('Channel topic')).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText('Channel name'), 'Help Desk 2');
+    await fireEvent.press(screen.getByText('Create channel'));
+    await flush();
+    expect(callsOf('createChannel')).toEqual([]);
+    expect(callsOf('createPluginChannel')).toEqual([[NIGHT_OWLS, 'tickets', 'tickets', 'help-desk-2', undefined, undefined]]);
+    expect(router.back).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().servers[NIGHT_OWLS]?.snapshot?.channels.some((channel) => channel.name === 'help-desk-2' && channel.kind === ChannelKind.Plugin)).toBe(true);
+  });
+
+  // Fails if choosing Text again after a plugin type still sends the plugin's call.
+  it('choosing Text again drops the plugin type', async () => {
+    await seed();
+    await create('channel');
+    await fireEvent.press(screen.getByText('Tickets'));
+    await fireEvent.press(screen.getByText('Text'));
+    await fireEvent.changeText(screen.getByLabelText('Channel name'), 'plain');
+    await fireEvent.press(screen.getByText('Create channel'));
+    await flush();
+    expect(callsOf('createPluginChannel')).toEqual([]);
+    expect(callsOf('createChannel')).toHaveLength(1);
+  });
+
   // Fails if Create can be pressed with no name, or a refusal closes the form.
   it('Create needs a name, and a refusal stays on the form', async () => {
     await seed();

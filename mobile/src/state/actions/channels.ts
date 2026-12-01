@@ -71,6 +71,13 @@ export async function createChannel(serverKey: string, kind: ChannelKind, name: 
   return channel;
 }
 
+/** Makes a channel of a plugin's channel type; the plugin's own channel kind. */
+export async function createPluginChannel(serverKey: string, pluginId: string, typeKey: string, name: string, parentId: string | undefined): Promise<ChannelRecord> {
+  const channel = await getCore().createPluginChannel(serverKey, pluginId, typeKey, name, undefined, parentId);
+  writeChannels(serverKey, (channels) => (channels.some((entry) => entry.id === channel.id) ? channels : [...channels, channel]));
+  return channel;
+}
+
 /** Saves the fields given; one already so isn't sent, and a channel deleted meanwhile has nothing left to change. */
 export function updateChannelFields(serverKey: string, channelId: string, changes: ChannelChangesRecord): Promise<void> {
   return inChannelsTurn(serverKey, async () => {
