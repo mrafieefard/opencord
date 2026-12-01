@@ -182,7 +182,7 @@ it('a required setting blocks install until it is set', async () => {
 it('an unsigned package warns before install', async () => {
   await seed();
   const uploaded = await upload('dice.zip');
-  // One more permission left off, and one the user can't grant though the record says granted.
+  // One more permission left off, and one the plugin holds that the user can't grant: it stays on and is sent, or the server would revoke it.
   const review: PluginReviewRecord = {
     ...uploaded,
     plugin: {
@@ -215,7 +215,8 @@ it('an unsigned package warns before install', async () => {
   expect(install().props.accessibilityState?.disabled).toBe(false);
   await fireEvent.press(install());
   await flush();
-  expect(callsOf('confirmPluginReview')).toEqual([[NIGHT_OWLS, review.reviewId, ['messages.send'], [], true]]);
+  expect(callsOf('confirmPluginReview')).toEqual([[NIGHT_OWLS, review.reviewId, ['messages.send', 'members.kick'], [], true]]);
+  expect(screen.getByRole('switch', { name: 'members.kick' }).props.accessibilityState?.checked).toBe(true);
   expect(router.back).toHaveBeenCalledTimes(1);
 
   // A key GitHub doesn't publish warns as well, before Install.
@@ -236,6 +237,42 @@ it('an update says what it replaces', async () => {
   expect(screen.getByText('This replaces Board 0.3.1 by Kai')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Update' }).props.accessibilityState?.disabled).toBe(false);
   expect(screen.queryByText('I accept the licence')).toBeNull();
+});
+
+// Fails if an update starts from blank settings (the package carries none), so required ones and the secret must be retyped.
+it('an update starts from the installed settings', async () => {
+  await seed();
+  const review = await upload('tickets-update.zip');
+  await draw(<ReviewSheet serverKey={NIGHT_OWLS} reviewId={review.reviewId} />);
+  await flush();
+  expect(headerTitle()).toBe('Update Tickets');
+  expect(screen.queryByText('Title is required')).toBeNull();
+  expect(screen.queryByText('API token is required')).toBeNull();
+  expect(screen.getByDisplayValue('Help desk')).toBeTruthy();
+  expect(screen.getByText('••••••')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Update' }).props.accessibilityState?.disabled).toBe(false);
+  await fireEvent.press(screen.getByRole('button', { name: 'Update' }));
+  await flush();
+  // Nothing was changed, so nothing is sent: the server keeps what it has.
+  expect(callsOf('confirmPluginReview')[0]?.[3]).toEqual([]);
+});
+
+// Fails if a Choice nobody set is shown as its first option but not sent, so a required one is refused by the server.
+it('a choice left on its first option is sent', async () => {
+  await seed();
+  const uploaded = await upload('dice.zip');
+  const review: PluginReviewRecord = {
+    ...uploaded,
+    licenseNeedsAcceptance: false,
+    plugin: { ...uploaded.plugin, configFields: [{ key: 'mode', label: 'Mode', kind: PluginConfigKind.Choice, choices: ['strict', 'relaxed'], required: true }] },
+  };
+  onEvents([new MobileEvent.PluginReviewUpserted({ serverKey: NIGHT_OWLS, review })]);
+  await flush();
+  await draw(<ReviewSheet serverKey={NIGHT_OWLS} reviewId={review.reviewId} />);
+  await flush();
+  await fireEvent.press(screen.getByRole('button', { name: 'Install' }));
+  await flush();
+  expect(callsOf('confirmPluginReview')[0]?.[3]).toEqual([{ key: 'mode', value: 'strict', hasValue: true }]);
 });
 
 // Review Focus 2: fails if a review closed any way but Install stays on the server, is discarded twice,

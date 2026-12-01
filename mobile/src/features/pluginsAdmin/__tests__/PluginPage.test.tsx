@@ -109,6 +109,31 @@ it('each permission switch sends the granted list', async () => {
   expect(callsOf('setPluginPermissions')[1]).toEqual([NIGHT_OWLS, TICKETS, ['channels.manage']]);
 });
 
+// Fails if a permission the plugin holds that this admin can't grant is left out of what a switch sends (the server would revoke it), or shown off.
+it('keeps a held permission this admin cannot grant', async () => {
+  await open(TICKETS);
+  const [tickets] = await core.fetchPlugins(NIGHT_OWLS);
+  if (!tickets) throw new Error('no plugin');
+  const held = { ...tickets, permissions: [...tickets.permissions, { name: 'members.kick', granted: true, grantable: false }] };
+  await act(async () => onEvents([new MobileEvent.PluginUpserted({ serverKey: NIGHT_OWLS, plugin: held })]));
+  await flush();
+  const kick = screen.getByRole('switch', { name: 'members.kick' });
+  expect(kick.props.accessibilityState?.checked).toBe(true);
+  await fireEvent.press(screen.getByRole('switch', { name: 'channels.manage' }));
+  await flush();
+  expect(callsOf('setPluginPermissions').at(-1)).toEqual([NIGHT_OWLS, TICKETS, ['messages.send', 'channels.manage', 'members.kick']]);
+});
+
+// Fails if an event for the plugin (a crash elsewhere) turns this admin's permission switches off and grey.
+it('a crash event keeps the permission switches usable', async () => {
+  await open(TICKETS);
+  await act(async () => core.plugins.crashAnnounced(NIGHT_OWLS, TICKETS));
+  await flush();
+  expect(screen.getByText('Plugin has crashed')).toBeTruthy();
+  expect(screen.getByRole('switch', { name: 'channels.manage' }).props.accessibilityState?.disabled).toBeFalsy();
+  expect(screen.getByRole('switch', { name: 'messages.send' }).props.accessibilityState?.checked).toBe(true);
+});
+
 // Fails if the Running switch or Restart doesn't reach the core, or Restart says nothing.
 it('stops and restarts the plugin', async () => {
   await open(TICKETS);

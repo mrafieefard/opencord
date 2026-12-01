@@ -63,14 +63,22 @@ export function SignatureNotice({ plugin }: { plugin: Pick<PluginRecord, 'signat
   );
 }
 
-/** Each permission's switch to start from: what the record grants, never one the user can't grant. */
+/**
+ * Each permission's switch to start from: what the record says is granted. One the
+ * viewer can't grant but the plugin already holds starts on (its switch is
+ * disabled): the server replaces the whole list with what is sent, so leaving
+ * it out would revoke it.
+ */
 export function initialGrants(permissions: readonly PluginPermissionGrantRecord[]): Record<string, boolean> {
-  return Object.fromEntries(permissions.map((permission) => [permission.name, permission.grantable && permission.granted]));
+  return Object.fromEntries(permissions.map((permission) => [permission.name, permission.granted]));
 }
 
-/** The permissions to send: only those the user can grant and left on. */
+/**
+ * The permissions to send: those left on that the viewer can grant, and those
+ * the plugin already holds (the viewer can't change them, and must not lose them).
+ */
 export function grantedToSend(permissions: readonly PluginPermissionGrantRecord[], grants: Readonly<Record<string, boolean>>): string[] {
-  return permissions.filter((permission) => permission.grantable && grants[permission.name] === true).map((permission) => permission.name);
+  return permissions.filter((permission) => grants[permission.name] === true && (permission.grantable || permission.granted)).map((permission) => permission.name);
 }
 
 export interface PermissionSwitchesProps {
@@ -95,7 +103,7 @@ export function PermissionSwitches({ permissions, grants, onChange, newPermissio
             kind="switch"
             label={permission.name}
             detail={notes.length > 0 ? notes.join(' · ') : undefined}
-            value={permission.grantable && grants[permission.name] === true}
+            value={grants[permission.name] === true}
             disabled={disabled || !permission.grantable}
             onChange={(on) => onChange(permission.name, on)}
           />

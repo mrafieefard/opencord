@@ -4,17 +4,17 @@
 // (pluginsAdmin.ts keeps at most 1,000).
 import { getCore } from '@/core';
 
-import { appendLog, logKey, prependLog } from '../pluginsAdmin';
+import { logKey, prependLog, reloadLog } from '../pluginsAdmin';
 import { useAppStore } from '../store';
 
 export const FIRST_LINES = 100;
 export const OLDER_LINES = 100;
 
-/** The newest lines; lines that came in meanwhile are kept. */
+/** The newest lines; lines already kept (or that came in meanwhile) join them in order. */
 export async function loadLog(serverKey: string, pluginId: string): Promise<void> {
   const lines = await getCore().fetchPluginLog(serverKey, pluginId, undefined, FIRST_LINES);
   const key = logKey(serverKey, pluginId);
-  useAppStore.setState((state) => ({ pluginLogs: { ...state.pluginLogs, [key]: appendLog(lines, state.pluginLogs[key] ?? []) } }));
+  useAppStore.setState((state) => ({ pluginLogs: { ...state.pluginLogs, [key]: reloadLog(state.pluginLogs[key], lines) } }));
 }
 
 /** Lines before the oldest shown; how many came, so the page knows when it has reached the start. */
@@ -31,7 +31,7 @@ export function watchLog(serverKey: string, pluginId: string, watch: boolean): P
   return getCore().watchPluginLog(serverKey, pluginId, watch);
 }
 
-/** Forgets the lines (the plugin was uninstalled, or the page left). */
+/** Forgets the lines (the plugin was uninstalled). */
 export function dropLog(serverKey: string, pluginId: string): void {
   const key = logKey(serverKey, pluginId);
   useAppStore.setState((state) => {

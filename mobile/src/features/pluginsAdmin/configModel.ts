@@ -57,11 +57,14 @@ export function configProblem(fields: readonly PluginConfigFieldRecord[], values
 /**
  * The settings to send: those changed from where they started. A Secret goes
  * only when something was typed for it, so a kept one is never resent. The
- * server keeps every setting not sent.
+ * server keeps every setting not sent. [fillChoices] is for an install.
  */
-export function configToSend(fields: readonly PluginConfigFieldRecord[], initial: ConfigValues, values: ConfigValues): PluginConfigValueRecord[] {
+export function configToSend(fields: readonly PluginConfigFieldRecord[], initial: ConfigValues, values: ConfigValues, fillChoices = false): PluginConfigValueRecord[] {
   return fields.flatMap((field) => {
-    const value = field.kind === PluginConfigKind.Secret ? (values[field.key] ?? '') : (values[field.key] ?? '').trim();
+    let value = field.kind === PluginConfigKind.Secret ? (values[field.key] ?? '') : (values[field.key] ?? '').trim();
+    // An install fills a Choice nobody set with its first option, the one it shows (the desktop's review does too);
+    // a saved plugin's page sends one only when it is picked.
+    if (fillChoices && field.kind === PluginConfigKind.Choice && value === '') value = field.choices[0] ?? '';
     if (field.kind === PluginConfigKind.Secret) return value === '' ? [] : [{ key: field.key, value, hasValue: true }];
     if (value === (initial[field.key] ?? '').trim()) return [];
     return [{ key: field.key, value, hasValue: value !== '' }];

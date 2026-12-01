@@ -105,6 +105,23 @@ it('watching stops on leave', async () => {
   expect(watchCalls()).toEqual([true, false, true, false]);
 });
 
+// Fails if coming back to the log after lines were missed leaves it out of order (older lines below newer).
+it('a log reopened after missed lines stays in order', async () => {
+  await seed();
+  core.plugins.writeLog(NIGHT_OWLS, TICKETS, ['one', 'two', 'three']);
+  await draw(<PluginLog serverKey={NIGHT_OWLS} pluginId={TICKETS} />);
+  await flush();
+  expect(shown().map((line) => line.seq)).toEqual([1, 2, 3]);
+  await act(async () => screen.unmount());
+  core.plugins.writeLog(NIGHT_OWLS, TICKETS, Array.from({ length: 120 }, (_, i) => `later ${i + 4}`));
+  await draw(<PluginLog serverKey={NIGHT_OWLS} pluginId={TICKETS} />);
+  await flush();
+  const seqs = shown().map((line) => line.seq);
+  expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+  expect(seqs.at(-1)).toBe(123);
+  expect(seqs).toHaveLength(100);
+});
+
 // Fails if the log can grow past 1,000 lines through the page.
 it('the log keeps 1000 lines', async () => {
   await seed();

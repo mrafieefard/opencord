@@ -16,7 +16,7 @@ import {
 } from '@opencord/core-native';
 
 import { applyPrivateEvent } from './private';
-import { appendLog, logKey, removePlugin, removeReview, upsertPlugin, upsertReview } from './pluginsAdmin';
+import { appendLog, logKey, removePlugin, removeReview, upsertAnnounced, upsertReview } from './pluginsAdmin';
 import { addSample } from './voiceStats';
 import {
   channelKey,
@@ -482,7 +482,7 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
     case MobileEvent_Tags.Private:
       return applyPrivateEvent(state, event.inner.event, nowMs);
     case MobileEvent_Tags.PluginUpserted:
-      return { ...state, pluginsAdmin: { ...state.pluginsAdmin, [event.inner.serverKey]: upsertPlugin(state.pluginsAdmin[event.inner.serverKey], event.inner.plugin) } };
+      return { ...state, pluginsAdmin: { ...state.pluginsAdmin, [event.inner.serverKey]: upsertAnnounced(state.pluginsAdmin[event.inner.serverKey], event.inner.plugin) } };
     case MobileEvent_Tags.PluginRemoved:
       return { ...state, pluginsAdmin: { ...state.pluginsAdmin, [event.inner.serverKey]: removePlugin(state.pluginsAdmin[event.inner.serverKey], event.inner.pluginId) } };
     case MobileEvent_Tags.PluginReviewUpserted:

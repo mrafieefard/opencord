@@ -187,10 +187,12 @@ export class FakePlugins {
     const state = this.state(serverKey);
     const mismatch = path.includes('mismatch');
     const update = path.includes('update');
+    // Tickets, newer: a package carries no values, so its config is empty and the installed one's holds them.
+    const ticketsUpdate = path.includes('tickets-update');
     const review: PluginReviewRecord = {
       reviewId: `review-${(this.reviewIds += 1)}`,
-      plugin: update ? { ...board(this.now()), version: '0.4.0' } : dice(this.now(), mismatch),
-      installed: update ? board(this.now()) : undefined,
+      plugin: ticketsUpdate ? { ...tickets(this.now()), version: '1.3.0', config: [] } : update ? { ...board(this.now()), version: '0.4.0' } : dice(this.now(), mismatch),
+      installed: ticketsUpdate ? tickets(this.now()) : update ? board(this.now()) : undefined,
       newPermissions: update ? [] : ['messages.send'],
       licenseNeedsAcceptance: !update,
       expiresAtMs: this.now() + 600_000,
@@ -306,6 +308,17 @@ export class FakePlugins {
   crash(serverKey: string, pluginId: string): void {
     const plugin = this.find(serverKey, pluginId);
     this.put(serverKey, { ...plugin, state: PluginState.Crashed, statusReason: 'exited with code 1' });
+  }
+
+  /** Crashes a plugin the way the core announces it: described for nobody, so nothing is grantable. */
+  crashAnnounced(serverKey: string, pluginId: string): void {
+    const plugin = this.find(serverKey, pluginId);
+    this.put(serverKey, {
+      ...plugin,
+      state: PluginState.Crashed,
+      statusReason: 'exited with code 1',
+      permissions: plugin.permissions.map((permission) => ({ ...permission, grantable: false })),
+    });
   }
 
   async createPluginChannel(

@@ -1,6 +1,6 @@
-import { PluginLogLevel, type PluginLogLineRecord, type PluginRecord } from '@opencord/core-native';
+import { PluginLogLevel, PluginState, type PluginLogLineRecord, type PluginRecord } from '@opencord/core-native';
 
-import { LOG_KEEP, appendLog, loaded, prependLog, removePlugin, upsertPlugin } from '../pluginsAdmin';
+import { LOG_KEEP, appendLog, loaded, prependLog, reloadLog, removePlugin, upsertAnnounced, upsertPlugin } from '../pluginsAdmin';
 import { FakeCore } from '@/core/fake/FakeCore';
 import { NIGHT_OWLS } from '@/core/fake/world';
 
@@ -43,5 +43,34 @@ describe('plugins state', () => {
     const next = prependLog(full, [line(99), line(100)]);
     expect(next).toHaveLength(LOG_KEEP);
     expect(next[0]?.seq).toBe(99);
+  });
+
+  // Fails if an announced plugin (described for nobody, grantable false everywhere) turns off what this viewer may grant.
+  it('an announced plugin keeps what the viewer may grant', async () => {
+    const [tickets] = (await new FakeCore().fetchPlugins(NIGHT_OWLS)) as [PluginRecord, PluginRecord];
+    const announced = { ...tickets, state: PluginState.Crashed, permissions: tickets.permissions.map((permission) => ({ ...permission, grantable: false })) };
+    const next = upsertAnnounced(loaded([tickets], []), announced).plugins?.[0];
+    expect(next?.state).toBe(PluginState.Crashed);
+    expect(next?.permissions.map((permission) => permission.grantable)).toEqual(tickets.permissions.map((permission) => permission.grantable));
+    // A plugin not fetched yet is taken as announced.
+    expect(upsertAnnounced(loaded([], []), announced).plugins?.[0]?.permissions.every((permission) => !permission.grantable)).toBe(true);
+  });
+
+  // Fails if lines arriving out of order (a reload) end up with older ones below newer, or the cap cuts the newest.
+  it('keeps the log in order of seq', () => {
+    expect(appendLog([line(5), line(6)], [line(3), line(4)]).map((l) => l.seq)).toEqual([3, 4, 5, 6]);
+    const many = Array.from({ length: LOG_KEEP }, (_, i) => line(i + 1));
+    expect(appendLog([line(LOG_KEEP + 5)], many).at(-1)?.seq).toBe(LOG_KEEP + 5);
+  });
+
+  // Fails if a log reloaded after lines were missed leaves older lines below the newest, or joins across a gap.
+  it('a reload joins an overlap and replaces across a gap', () => {
+    const kept = Array.from({ length: 100 }, (_, i) => line(i + 201));
+    const overlapping = Array.from({ length: 100 }, (_, i) => line(i + 251));
+    expect(reloadLog(kept, overlapping).map((l) => l.seq)).toEqual(Array.from({ length: 150 }, (_, i) => i + 201));
+    const newer = Array.from({ length: 100 }, (_, i) => line(i + 351));
+    expect(reloadLog(kept, newer).map((l) => l.seq)).toEqual(Array.from({ length: 100 }, (_, i) => i + 351));
+    expect(reloadLog(kept, [])).toEqual(kept);
+    expect(reloadLog(undefined, newer)).toHaveLength(100);
   });
 });

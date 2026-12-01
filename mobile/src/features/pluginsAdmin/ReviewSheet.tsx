@@ -51,7 +51,9 @@ function ReviewBody({ serverKey, review, present }: { serverKey: string; review:
   const plugin = review.plugin;
   const isUpdate = review.installed !== undefined;
   const [grants, setGrants] = useState(() => initialGrants(plugin.permissions));
-  const [initial] = useState(() => initialConfig(plugin));
+  // An update's package carries no values: the installed version's are what stays unless changed.
+  const stored = review.installed ?? plugin;
+  const [initial] = useState(() => initialConfig({ configFields: plugin.configFields, config: stored.config }));
   const [config, setConfig] = useState(initial);
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -90,7 +92,7 @@ function ReviewBody({ serverKey, review, present }: { serverKey: string; review:
     router.back();
   };
 
-  const needs = missingRequired(plugin.configFields, config, (key) => secretIsSet(plugin, key));
+  const needs = missingRequired(plugin.configFields, config, (key) => secretIsSet(stored, key));
   const canSubmit = !busy && (!review.licenseNeedsAcceptance || accepted) && needs === null;
 
   const install = () => {
@@ -104,7 +106,7 @@ function ReviewBody({ serverKey, review, present }: { serverKey: string; review:
     phase.current = 'confirming';
     setBusy(true);
     setError(null);
-    confirmReview(serverKey, review.reviewId, grantedToSend(plugin.permissions, grants), configToSend(plugin.configFields, initial, config), accepted).then(
+    confirmReview(serverKey, review.reviewId, grantedToSend(plugin.permissions, grants), configToSend(plugin.configFields, initial, config, review.installed === undefined), accepted).then(
       () => {
         phase.current = 'done';
         if (mounted.current) router.back();
@@ -170,7 +172,7 @@ function ReviewBody({ serverKey, review, present }: { serverKey: string; review:
         fields={plugin.configFields}
         values={config}
         disabled={busy}
-        secretIsSet={(key) => secretIsSet(plugin, key)}
+        secretIsSet={(key) => secretIsSet(stored, key)}
         onChange={(key, value) => setConfig((current) => ({ ...current, [key]: value }))}
       />
       {review.licenseNeedsAcceptance && (
