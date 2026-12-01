@@ -1,0 +1,19 @@
+{
+  "name": "@opencord/video-view",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Video tiles in the phone app: the phone's own hardware decoder draws a call's video straight into the tile (phone P7, design §7.2: B). Android only for now; iOS is the plan's Task 4.",
+  "license": "MPL-2.0",
+  "author": "Opencord",
+  "homepage": "https://github.com/mrafieefard/opencord",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrafieefard/opencord.git",
+    "directory": "mobile/modules/video-view"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}

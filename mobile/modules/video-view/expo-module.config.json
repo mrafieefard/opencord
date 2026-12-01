@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["dev.opencord.videoview.VideoViewModule"]
+  }
+}

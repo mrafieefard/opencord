@@ -1,0 +1,18 @@
+// Without the native module (jest, iOS until its task) the phone must still
+// run: a tile renders nothing instead of throwing.
+import { createElement } from 'react';
+import { render } from '@testing-library/react-native';
+
+import * as VideoView from '../index';
+
+describe('@opencord/video-view without its native module', () => {
+  it('is not available', () => {
+    expect(VideoView.available).toBe(false);
+  });
+
+  // Fails if the tile reaches a view manager that isn't there (it throws).
+  it('a tile renders nothing', async () => {
+    const { toJSON } = await render(createElement(VideoView.VideoTile, { viewId: '7', fit: 'contain' }));
+    expect(toJSON()).toBeNull();
+  });
+});
