@@ -5,6 +5,9 @@
 //! second of buffer, one keyframe at the start and then only on request,
 //! every picture out as soon as it is in.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
 use ffmpeg_next as ff;
 
 use super::openh264::Software;
@@ -175,7 +178,19 @@ struct Hardware {
     frames: Option<Frames>,
     packet: ff::Packet,
     pts: i64,
+    /// Whether the encoder is still working when FFmpeg first asks it for the
+    /// picture, so it has to be asked again.
+    asks_again: bool,
 }
+
+/// How long a picture is waited for. An encoder that takes longer is left
+/// one picture behind instead of waited for again.
+const PICTURE_WITHIN: Duration = Duration::from_millis(100);
+
+/// The attempt in [`AMF_ATTEMPTS`] that last opened, tried first: the layers
+/// open a new encoder with every change of size.
+#[cfg_attr(not(windows), allow(dead_code))]
+static AMF_OPENED: AtomicUsize = AtomicUsize::new(0);
 
 impl Encoder {
     /// The first of `backends` that opens for this configuration.
@@ -248,30 +263,53 @@ impl Encoder {
 fn open_hardware(backend: Backend, config: EncoderConfig) -> Result<Hardware, CodecError> {
     #[cfg(windows)]
     if backend == Backend::Amf {
-        return first_amf(|amf| open_ffmpeg(backend, config, amf));
+        return first_amf(&AMF_OPENED, |amf| open_ffmpeg(backend, config, amf));
     }
     open_ffmpeg(backend, config, &AMF_ATTEMPTS[0])
 }
 
-/// The first of [`AMF_ATTEMPTS`] that opens, or the first one's error.
+/// The attempt that `opened` last time, then the rest of [`AMF_ATTEMPTS`] in
+/// order. If none opens, the error is the first in order's: it is about the
+/// settings the app wants.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn first_amf<T>(
+    opened: &AtomicUsize,
     mut open: impl FnMut(&'static AmfAttempt) -> Result<T, CodecError>,
 ) -> Result<T, CodecError> {
-    let mut first = None;
-    for amf in &AMF_ATTEMPTS {
+    let last = opened.load(Ordering::Relaxed);
+    let rest = (0..AMF_ATTEMPTS.len()).filter(|&index| index != last);
+    let mut failure = CodecError::Unavailable("AMF");
+    for index in std::iter::once(last).chain(rest) {
+        let amf = &AMF_ATTEMPTS[index];
         match open(amf) {
-            Ok(opened) => {
+            Ok(encoder) => {
+                opened.store(index, Ordering::Relaxed);
                 tracing::info!(settings = amf.name, "AMF opened");
-                return Ok(opened);
+                return Ok(encoder);
             }
             Err(error) => {
                 tracing::debug!(settings = amf.name, %error, "AMF did not open");
-                first.get_or_insert(error);
+                if index == 0 {
+                    failure = error;
+                }
             }
         }
     }
-    Err(first.unwrap_or(CodecError::Unavailable("AMF")))
+    Err(failure)
+}
+
+/// Asks `receive` for a picture until it has one or `within` is over.
+fn ask_until<E>(within: Duration, mut receive: impl FnMut() -> Result<bool, E>) -> Result<bool, E> {
+    let start = Instant::now();
+    loop {
+        if receive()? {
+            return Ok(true);
+        }
+        if start.elapsed() >= within {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -330,7 +368,11 @@ fn open_ffmpeg(
         video.set_format(ff::format::Pixel::NV12);
         match backend {
             Backend::Nvenc => nvenc(&mut options),
+            // Without low delay FFmpeg doesn't ask AMF for a picture until
+            // the next one is in. With it FFmpeg asks once, before the
+            // picture is ready, so `encode` asks again.
             Backend::Amf => {
+                video.set_flags(ff::codec::Flags::LOW_DELAY);
                 for (name, value) in amf.options {
                     options.set(name, value);
                 }
@@ -386,6 +428,10 @@ fn open_ffmpeg(
         frames,
         packet: ff::Packet::empty(),
         pts: 0,
+        #[cfg(windows)]
+        asks_again: backend == Backend::Amf,
+        #[cfg(not(windows))]
+        asks_again: false,
     })
 }
 
@@ -423,21 +469,35 @@ impl Hardware {
         });
         self.encoder.send_frame(&input).map_err(ffmpeg::error)?;
         let mut stream = Vec::new();
-        loop {
-            match self.encoder.receive_packet(&mut self.packet) {
-                Ok(()) => stream.extend_from_slice(self.packet.data().unwrap_or_default()),
-                Err(ff::Error::Other { errno }) if errno == ff::error::EAGAIN => break,
-                Err(error) => return Err(ffmpeg::error(error)),
+        if self.asks_again {
+            // One picture a call: if the encoder fell behind, two would come
+            // out as one.
+            if ask_until(PICTURE_WITHIN, || self.receive(&mut stream))? {
+                return Ok(stream);
             }
+            tracing::info!("AMF took too long for a picture; not waiting for it any more");
+            self.asks_again = false;
+            return Ok(stream);
         }
+        while self.receive(&mut stream)? {}
         Ok(stream)
+    }
+
+    /// Adds the next finished picture to `stream`; false when there is none.
+    fn receive(&mut self, stream: &mut Vec<u8>) -> Result<bool, CodecError> {
+        match self.encoder.receive_packet(&mut self.packet) {
+            Ok(()) => {
+                stream.extend_from_slice(self.packet.data().unwrap_or_default());
+                Ok(true)
+            }
+            Err(ff::Error::Other { errno }) if errno == ff::error::EAGAIN => Ok(false),
+            Err(error) => Err(ffmpeg::error(error)),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
-
     use super::*;
     use crate::video::codec::{NAL_PPS, NAL_SPS};
     use crate::video::pattern::scene;
@@ -535,7 +595,8 @@ mod tests {
     fn amf_falls_back_until_something_opens() {
         let mut tried = Vec::new();
 
-        let opened = first_amf(|amf| {
+        let last = AtomicUsize::new(0);
+        let opened = first_amf(&last, |amf| {
             tried.push(amf.name);
             if amf.name == "no usage" {
                 Ok(amf.name)
@@ -546,12 +607,61 @@ mod tests {
 
         assert_eq!(opened.unwrap(), "no usage");
         assert_eq!(tried, ["full", "full, own device", "no usage"]);
+
+        tried.clear();
+        first_amf(&last, |amf| {
+            tried.push(amf.name);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(tried, ["no usage"], "what opened is tried first");
+    }
+
+    #[test]
+    fn amf_tries_the_others_when_what_opened_no_longer_does() {
+        let mut tried = Vec::new();
+        let last = AtomicUsize::new(2);
+
+        let result = first_amf(&last, |amf| {
+            tried.push(amf.name);
+            Err::<(), _>(CodecError::Ffmpeg(amf.name.to_owned()))
+        });
+
+        assert_eq!(
+            tried,
+            [
+                "no usage",
+                "full",
+                "full, own device",
+                "plain",
+                "plain, own device"
+            ]
+        );
+        assert_eq!(result.unwrap_err().to_string(), "FFmpeg: full");
+    }
+
+    #[test]
+    fn a_picture_is_asked_for_until_it_is_ready() {
+        let mut asked = 0;
+        let ready = ask_until(Duration::from_secs(5), || {
+            asked += 1;
+            Ok::<_, ()>(asked == 3)
+        });
+        assert_eq!((ready, asked), (Ok(true), 3));
+    }
+
+    #[test]
+    fn a_picture_that_never_comes_is_not_waited_for_for_ever() {
+        let ready = ask_until(Duration::from_millis(5), || Ok::<_, ()>(false));
+        assert_eq!(ready, Ok(false));
     }
 
     /// The error in the log is about the settings the app wants.
     #[test]
     fn amf_s_error_is_the_first_attempt_s() {
-        let result = first_amf(|amf| Err::<(), _>(CodecError::Ffmpeg(amf.name.to_owned())));
+        let result = first_amf(&AtomicUsize::new(0), |amf| {
+            Err::<(), _>(CodecError::Ffmpeg(amf.name.to_owned()))
+        });
 
         assert_eq!(result.unwrap_err().to_string(), "FFmpeg: full");
     }
