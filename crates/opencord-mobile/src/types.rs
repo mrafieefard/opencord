@@ -1150,3 +1150,28 @@ pub struct BanRecord {
     pub banned_by: Option<String>,
     pub created_at_ms: f64,
 }
+
+/// What a video track shows: someone's camera or their shared screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum VideoTrackKindRecord {
+    Camera,
+    Screen,
+}
+
+/// A tile showing a track, in physical pixels; a track not named is not
+/// received (a hidden tile wants 0 by 0).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VideoWantRecord {
+    pub track_id: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What this phone can do with video.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VideoSupportRecord {
+    pub receive: bool,
+    pub camera: bool,
+    pub screen: bool,
+    pub screen_reason: Option<String>,
+}

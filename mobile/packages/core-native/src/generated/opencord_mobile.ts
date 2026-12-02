@@ -4802,6 +4802,39 @@ export async function uploadPluginPackageFile(serverKey: string, path: string, a
     }
 
 /**
+ * The tiles the app shows video in, with their sizes in pixels. A track not
+ * named here is not received; a hidden tile wants 0 by 0.
+ */
+export function videoSetWants(wants: Array<VideoWantRecord>): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError),
+            /*caller:*/ (callStatus) => { nativeModule().ubrn_uniffi_opencord_mobile_fn_func_video_set_wants(
+        FfiConverterSequenceTypeVideoWantRecord.lower(wants, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+
+/**
+ * What this phone's codecs can do.
+ */
+export function videoSupport(): VideoSupportRecord /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_video_support(
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeVideoSupportRecord.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
  * Closes the view; nothing more arrives for it.
  */
 export function viewClose(viewId: string): void /*throws*/ {uniffiCaller.rustCallWithError(
@@ -10947,6 +10980,111 @@ const FfiConverterTypeSpeakingChangeRecord = (() => {
 })();
 
 /**
+ * What this phone can do with video.
+ */
+export type VideoSupportRecord = {
+    receive: boolean,
+    camera: boolean,
+    screen: boolean,
+    screenReason?: string
+}
+
+/**
+ * Generated factory for {@link VideoSupportRecord} record objects.
+ */
+export const VideoSupportRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<VideoSupportRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<VideoSupportRecord>,
+    });
+})();
+
+const FfiConverterTypeVideoSupportRecord = (() => {
+    type TypeName = VideoSupportRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                receive: FfiConverterBool.readFromCursor(c), 
+                camera: FfiConverterBool.readFromCursor(c), 
+                screen: FfiConverterBool.readFromCursor(c), 
+                screenReason: FfiConverterOptionalString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterBool.writeIntoCursor(value.receive, c);
+            FfiConverterBool.writeIntoCursor(value.camera, c);
+            FfiConverterBool.writeIntoCursor(value.screen, c);
+            FfiConverterOptionalString.writeIntoCursor(value.screenReason, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterBool.allocationSize(value.receive) +
+             FfiConverterBool.allocationSize(value.camera) +
+             FfiConverterBool.allocationSize(value.screen) +
+             FfiConverterOptionalString.allocationSize(value.screenReason);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * A tile showing a track, in physical pixels; a track not named is not
+ * received (a hidden tile wants 0 by 0).
+ */
+export type VideoWantRecord = {
+    trackId: string,
+    width: number,
+    height: number
+}
+
+/**
+ * Generated factory for {@link VideoWantRecord} record objects.
+ */
+export const VideoWantRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<VideoWantRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<VideoWantRecord>,
+    });
+})();
+
+const FfiConverterTypeVideoWantRecord = (() => {
+    type TypeName = VideoWantRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                trackId: FfiConverterString.readFromCursor(c), 
+                width: FfiConverterUInt32.readFromCursor(c), 
+                height: FfiConverterUInt32.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.trackId, c);
+            FfiConverterUInt32.writeIntoCursor(value.width, c);
+            FfiConverterUInt32.writeIntoCursor(value.height, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.trackId) +
+             FfiConverterUInt32.allocationSize(value.width) +
+             FfiConverterUInt32.allocationSize(value.height);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * A batch for the renderer of one plugin view: the core's id for the view
  * and the batch as JSON (the plugins plans' "view wire format").
  */
@@ -12636,6 +12774,37 @@ const FfiConverterTypeVoiceLinkState = (() => {
     return new FFIConverter();
 })();
 
+/**
+ * What a video track shows: someone's camera or their shared screen.
+ */
+export enum VideoTrackKindRecord {
+    Camera,
+    Screen
+}
+
+const FfiConverterTypeVideoTrackKindRecord = (() => {
+    type TypeName = VideoTrackKindRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return VideoTrackKindRecord.Camera;
+                case 2: return VideoTrackKindRecord.Screen;
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            switch (value) {
+                case VideoTrackKindRecord.Camera: return c.writeI32(1);
+                case VideoTrackKindRecord.Screen: return c.writeI32(2);
+            }
+        }
+        allocationSize(value: TypeName): number {
+            return 4;
+        }
+    }
+    return new FFIConverter();
+})();
+
 
 // Enum: PlaybackItemRecord
 export enum PlaybackItemRecord_Tags {
@@ -13553,6 +13722,9 @@ export enum MobileEvent_Tags {
     VoiceMessageLimitChanged = "VoiceMessageLimitChanged",
     VoiceRecordLevel = "VoiceRecordLevel",
     VoiceRecordStopped = "VoiceRecordStopped",
+    VideoTrackAdded = "VideoTrackAdded",
+    VideoTrackRemoved = "VideoTrackRemoved",
+    VideoSizeChanged = "VideoSizeChanged",
     Playback = "Playback",
     PlaybackEnded = "PlaybackEnded",
     PlaybackFailed = "PlaybackFailed",
@@ -14823,6 +14995,106 @@ inner: {maxLength: boolean }): VoiceRecordStopped_ {
 
     }
 
+    type VideoTrackAdded__interface = {
+        tag: MobileEvent_Tags.VideoTrackAdded;
+        inner: 
+Readonly<{serverKey: string; channelId: string; userId: string; trackId: string; kind: VideoTrackKindRecord; viewId?: string; width: number; height: number}>
+    };
+    /**
+     * Someone's camera or screen in this device's call. `view_id` names the
+     * native tile view that draws it (a decimal string; `VideoTile`'s `viewId`).
+     */
+    class VideoTrackAdded_ extends UniffiEnum implements VideoTrackAdded__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "MobileEvent";
+        readonly tag = MobileEvent_Tags.VideoTrackAdded;
+        readonly inner: 
+Readonly<{serverKey: string; channelId: string; userId: string; trackId: string; kind: VideoTrackKindRecord; viewId?: string; width: number; height: number}>;
+        constructor(
+inner: {serverKey: string; channelId: string; userId: string; trackId: string; kind: VideoTrackKindRecord; viewId?: string; width: number; height: number }) {
+            super("MobileEvent", "VideoTrackAdded");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {serverKey: string; channelId: string; userId: string; trackId: string; kind: VideoTrackKindRecord; viewId?: string; width: number; height: number }): VideoTrackAdded_ {
+            return new VideoTrackAdded_(inner);
+        }
+
+        static instanceOf(obj: any): obj is VideoTrackAdded_ {
+            return obj.tag === MobileEvent_Tags.VideoTrackAdded;
+        }
+
+    }
+
+    type VideoTrackRemoved__interface = {
+        tag: MobileEvent_Tags.VideoTrackRemoved;
+        inner: 
+Readonly<{serverKey: string; channelId: string; userId: string; trackId: string}>
+    };
+    class VideoTrackRemoved_ extends UniffiEnum implements VideoTrackRemoved__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "MobileEvent";
+        readonly tag = MobileEvent_Tags.VideoTrackRemoved;
+        readonly inner: 
+Readonly<{serverKey: string; channelId: string; userId: string; trackId: string}>;
+        constructor(
+inner: {serverKey: string; channelId: string; userId: string; trackId: string }) {
+            super("MobileEvent", "VideoTrackRemoved");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {serverKey: string; channelId: string; userId: string; trackId: string }): VideoTrackRemoved_ {
+            return new VideoTrackRemoved_(inner);
+        }
+
+        static instanceOf(obj: any): obj is VideoTrackRemoved_ {
+            return obj.tag === MobileEvent_Tags.VideoTrackRemoved;
+        }
+
+    }
+
+    type VideoSizeChanged__interface = {
+        tag: MobileEvent_Tags.VideoSizeChanged;
+        inner: 
+Readonly<{trackId: string; width: number; height: number}>
+    };
+    /**
+     * What a track draws changed shape.
+     */
+    class VideoSizeChanged_ extends UniffiEnum implements VideoSizeChanged__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "MobileEvent";
+        readonly tag = MobileEvent_Tags.VideoSizeChanged;
+        readonly inner: 
+Readonly<{trackId: string; width: number; height: number}>;
+        constructor(
+inner: {trackId: string; width: number; height: number }) {
+            super("MobileEvent", "VideoSizeChanged");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {trackId: string; width: number; height: number }): VideoSizeChanged_ {
+            return new VideoSizeChanged_(inner);
+        }
+
+        static instanceOf(obj: any): obj is VideoSizeChanged_ {
+            return obj.tag === MobileEvent_Tags.VideoSizeChanged;
+        }
+
+    }
+
     type Playback__interface = {
         tag: MobileEvent_Tags.Playback;
         inner: 
@@ -15490,6 +15762,9 @@ inner: {event: PrivateEventRecord }): Private_ {
   VoiceMessageLimitChanged: VoiceMessageLimitChanged_, 
   VoiceRecordLevel: VoiceRecordLevel_, 
   VoiceRecordStopped: VoiceRecordStopped_, 
+  VideoTrackAdded: VideoTrackAdded_, 
+  VideoTrackRemoved: VideoTrackRemoved_, 
+  VideoSizeChanged: VideoSizeChanged_, 
   Playback: Playback_, 
   PlaybackEnded: PlaybackEnded_, 
   PlaybackFailed: PlaybackFailed_, 
@@ -15513,7 +15788,7 @@ inner: {event: PrivateEventRecord }): Private_ {
 
 })();
 export type MobileEvent = InstanceType<
-    typeof MobileEvent['CommandsUpdated' | 'EphemeralReceived' | 'Connection' | 'Ready' | 'MessageCreated' | 'MessageUpdated' | 'MessageDeleted' | 'ChannelUpserted' | 'ChannelDeleted' | 'RoleUpserted' | 'RoleDeleted' | 'PresenceChanged' | 'AccessChanged' | 'MemberUpserted' | 'MemberLeft' | 'Typing' | 'ServerInfoChanged' | 'VoiceStateChanged' | 'VoiceLink' | 'ConnectionStats' | 'VoiceRejoinFailed' | 'Speaking' | 'AudioProblem' | 'SpeakingWhileMuted' | 'InputLevel' | 'NoiseSuppressionFellBack' | 'MusicSession' | 'MusicNowPlaying' | 'MusicNotice' | 'MusicSettingsChanged' | 'SoundboardSettingsChanged' | 'VoiceSettingsChanged' | 'UploadSettingsChanged' | 'PrivateSettingsChanged' | 'SoundboardSoundUpserted' | 'SoundboardSoundDeleted' | 'VoiceMessageLimitChanged' | 'VoiceRecordLevel' | 'VoiceRecordStopped' | 'Playback' | 'PlaybackEnded' | 'PlaybackFailed' | 'SoundPlayed' | 'MusicUpload' | 'SendProgress' | 'Notice' | 'PluginUsersUpdated' | 'PluginUpserted' | 'PluginRemoved' | 'PluginReviewUpserted' | 'PluginReviewRemoved' | 'PluginLogAppended' | 'PluginChannelTypesUpdated' | 'PluginActivitiesUpdated' | 'ActivitySessionCreated' | 'ActivitySessionUpdated' | 'ActivitySessionDeleted' | 'Private']
+    typeof MobileEvent['CommandsUpdated' | 'EphemeralReceived' | 'Connection' | 'Ready' | 'MessageCreated' | 'MessageUpdated' | 'MessageDeleted' | 'ChannelUpserted' | 'ChannelDeleted' | 'RoleUpserted' | 'RoleDeleted' | 'PresenceChanged' | 'AccessChanged' | 'MemberUpserted' | 'MemberLeft' | 'Typing' | 'ServerInfoChanged' | 'VoiceStateChanged' | 'VoiceLink' | 'ConnectionStats' | 'VoiceRejoinFailed' | 'Speaking' | 'AudioProblem' | 'SpeakingWhileMuted' | 'InputLevel' | 'NoiseSuppressionFellBack' | 'MusicSession' | 'MusicNowPlaying' | 'MusicNotice' | 'MusicSettingsChanged' | 'SoundboardSettingsChanged' | 'VoiceSettingsChanged' | 'UploadSettingsChanged' | 'PrivateSettingsChanged' | 'SoundboardSoundUpserted' | 'SoundboardSoundDeleted' | 'VoiceMessageLimitChanged' | 'VoiceRecordLevel' | 'VoiceRecordStopped' | 'VideoTrackAdded' | 'VideoTrackRemoved' | 'VideoSizeChanged' | 'Playback' | 'PlaybackEnded' | 'PlaybackFailed' | 'SoundPlayed' | 'MusicUpload' | 'SendProgress' | 'Notice' | 'PluginUsersUpdated' | 'PluginUpserted' | 'PluginRemoved' | 'PluginReviewUpserted' | 'PluginReviewRemoved' | 'PluginLogAppended' | 'PluginChannelTypesUpdated' | 'PluginActivitiesUpdated' | 'ActivitySessionCreated' | 'ActivitySessionUpdated' | 'ActivitySessionDeleted' | 'Private']
 >;
 
 // FfiConverter for enum MobileEvent
@@ -15561,25 +15836,28 @@ const FfiConverterTypeMobileEvent = (() => {
                 case 37: return new MobileEvent.VoiceMessageLimitChanged({serverKey: FfiConverterString.readFromCursor(c), maxSeconds: FfiConverterUInt32.readFromCursor(c) });
                 case 38: return new MobileEvent.VoiceRecordLevel({level: FfiConverterFloat32.readFromCursor(c) });
                 case 39: return new MobileEvent.VoiceRecordStopped({maxLength: FfiConverterBool.readFromCursor(c) });
-                case 40: return new MobileEvent.Playback({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c), positionMs: FfiConverterUInt32.readFromCursor(c), durationMs: FfiConverterUInt32.readFromCursor(c), playing: FfiConverterBool.readFromCursor(c), buffering: FfiConverterBool.readFromCursor(c) });
-                case 41: return new MobileEvent.PlaybackEnded({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c) });
-                case 42: return new MobileEvent.PlaybackFailed({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c), message: FfiConverterString.readFromCursor(c) });
-                case 43: return new MobileEvent.SoundPlayed({serverKey: FfiConverterString.readFromCursor(c), effect: FfiConverterTypeSoundEffectRecord.readFromCursor(c) });
-                case 44: return new MobileEvent.MusicUpload({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), uploadId: FfiConverterString.readFromCursor(c), filename: FfiConverterString.readFromCursor(c), sentBytes: FfiConverterFloat64.readFromCursor(c), totalBytes: FfiConverterFloat64.readFromCursor(c), phase: FfiConverterTypeUploadPhaseRecord.readFromCursor(c) });
-                case 45: return new MobileEvent.SendProgress({serverKey: FfiConverterString.readFromCursor(c), nonce: FfiConverterString.readFromCursor(c), index: FfiConverterUInt32.readFromCursor(c), sentBytes: FfiConverterFloat64.readFromCursor(c), totalBytes: FfiConverterFloat64.readFromCursor(c), phase: FfiConverterTypeUploadPhaseRecord.readFromCursor(c) });
-                case 46: return new MobileEvent.Notice({serverKey: FfiConverterString.readFromCursor(c), key: FfiConverterString.readFromCursor(c), title: FfiConverterString.readFromCursor(c), body: FfiConverterString.readFromCursor(c) });
-                case 47: return new MobileEvent.PluginUsersUpdated({serverKey: FfiConverterString.readFromCursor(c), pluginUsers: FfiConverterSequenceTypePluginUserRecord.readFromCursor(c) });
-                case 48: return new MobileEvent.PluginUpserted({serverKey: FfiConverterString.readFromCursor(c), plugin: FfiConverterTypePluginRecord.readFromCursor(c) });
-                case 49: return new MobileEvent.PluginRemoved({serverKey: FfiConverterString.readFromCursor(c), pluginId: FfiConverterString.readFromCursor(c) });
-                case 50: return new MobileEvent.PluginReviewUpserted({serverKey: FfiConverterString.readFromCursor(c), review: FfiConverterTypePluginReviewRecord.readFromCursor(c) });
-                case 51: return new MobileEvent.PluginReviewRemoved({serverKey: FfiConverterString.readFromCursor(c), reviewId: FfiConverterString.readFromCursor(c) });
-                case 52: return new MobileEvent.PluginLogAppended({serverKey: FfiConverterString.readFromCursor(c), pluginId: FfiConverterString.readFromCursor(c), lines: FfiConverterSequenceTypePluginLogLineRecord.readFromCursor(c) });
-                case 53: return new MobileEvent.PluginChannelTypesUpdated({serverKey: FfiConverterString.readFromCursor(c), types: FfiConverterSequenceTypePluginChannelTypeRecord.readFromCursor(c) });
-                case 54: return new MobileEvent.PluginActivitiesUpdated({serverKey: FfiConverterString.readFromCursor(c), activities: FfiConverterSequenceTypePluginActivityRecord.readFromCursor(c) });
-                case 55: return new MobileEvent.ActivitySessionCreated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
-                case 56: return new MobileEvent.ActivitySessionUpdated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
-                case 57: return new MobileEvent.ActivitySessionDeleted({serverKey: FfiConverterString.readFromCursor(c), sessionId: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), reason: FfiConverterTypeActivityEndReason.readFromCursor(c) });
-                case 58: return new MobileEvent.Private({event: FfiConverterTypePrivateEventRecord.readFromCursor(c) });
+                case 40: return new MobileEvent.VideoTrackAdded({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), userId: FfiConverterString.readFromCursor(c), trackId: FfiConverterString.readFromCursor(c), kind: FfiConverterTypeVideoTrackKindRecord.readFromCursor(c), viewId: FfiConverterOptionalString.readFromCursor(c), width: FfiConverterUInt32.readFromCursor(c), height: FfiConverterUInt32.readFromCursor(c) });
+                case 41: return new MobileEvent.VideoTrackRemoved({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), userId: FfiConverterString.readFromCursor(c), trackId: FfiConverterString.readFromCursor(c) });
+                case 42: return new MobileEvent.VideoSizeChanged({trackId: FfiConverterString.readFromCursor(c), width: FfiConverterUInt32.readFromCursor(c), height: FfiConverterUInt32.readFromCursor(c) });
+                case 43: return new MobileEvent.Playback({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c), positionMs: FfiConverterUInt32.readFromCursor(c), durationMs: FfiConverterUInt32.readFromCursor(c), playing: FfiConverterBool.readFromCursor(c), buffering: FfiConverterBool.readFromCursor(c) });
+                case 44: return new MobileEvent.PlaybackEnded({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c) });
+                case 45: return new MobileEvent.PlaybackFailed({item: FfiConverterTypePlaybackItemRecord.readFromCursor(c), message: FfiConverterString.readFromCursor(c) });
+                case 46: return new MobileEvent.SoundPlayed({serverKey: FfiConverterString.readFromCursor(c), effect: FfiConverterTypeSoundEffectRecord.readFromCursor(c) });
+                case 47: return new MobileEvent.MusicUpload({serverKey: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), uploadId: FfiConverterString.readFromCursor(c), filename: FfiConverterString.readFromCursor(c), sentBytes: FfiConverterFloat64.readFromCursor(c), totalBytes: FfiConverterFloat64.readFromCursor(c), phase: FfiConverterTypeUploadPhaseRecord.readFromCursor(c) });
+                case 48: return new MobileEvent.SendProgress({serverKey: FfiConverterString.readFromCursor(c), nonce: FfiConverterString.readFromCursor(c), index: FfiConverterUInt32.readFromCursor(c), sentBytes: FfiConverterFloat64.readFromCursor(c), totalBytes: FfiConverterFloat64.readFromCursor(c), phase: FfiConverterTypeUploadPhaseRecord.readFromCursor(c) });
+                case 49: return new MobileEvent.Notice({serverKey: FfiConverterString.readFromCursor(c), key: FfiConverterString.readFromCursor(c), title: FfiConverterString.readFromCursor(c), body: FfiConverterString.readFromCursor(c) });
+                case 50: return new MobileEvent.PluginUsersUpdated({serverKey: FfiConverterString.readFromCursor(c), pluginUsers: FfiConverterSequenceTypePluginUserRecord.readFromCursor(c) });
+                case 51: return new MobileEvent.PluginUpserted({serverKey: FfiConverterString.readFromCursor(c), plugin: FfiConverterTypePluginRecord.readFromCursor(c) });
+                case 52: return new MobileEvent.PluginRemoved({serverKey: FfiConverterString.readFromCursor(c), pluginId: FfiConverterString.readFromCursor(c) });
+                case 53: return new MobileEvent.PluginReviewUpserted({serverKey: FfiConverterString.readFromCursor(c), review: FfiConverterTypePluginReviewRecord.readFromCursor(c) });
+                case 54: return new MobileEvent.PluginReviewRemoved({serverKey: FfiConverterString.readFromCursor(c), reviewId: FfiConverterString.readFromCursor(c) });
+                case 55: return new MobileEvent.PluginLogAppended({serverKey: FfiConverterString.readFromCursor(c), pluginId: FfiConverterString.readFromCursor(c), lines: FfiConverterSequenceTypePluginLogLineRecord.readFromCursor(c) });
+                case 56: return new MobileEvent.PluginChannelTypesUpdated({serverKey: FfiConverterString.readFromCursor(c), types: FfiConverterSequenceTypePluginChannelTypeRecord.readFromCursor(c) });
+                case 57: return new MobileEvent.PluginActivitiesUpdated({serverKey: FfiConverterString.readFromCursor(c), activities: FfiConverterSequenceTypePluginActivityRecord.readFromCursor(c) });
+                case 58: return new MobileEvent.ActivitySessionCreated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
+                case 59: return new MobileEvent.ActivitySessionUpdated({serverKey: FfiConverterString.readFromCursor(c), session: FfiConverterTypeActivitySessionRecord.readFromCursor(c) });
+                case 60: return new MobileEvent.ActivitySessionDeleted({serverKey: FfiConverterString.readFromCursor(c), sessionId: FfiConverterString.readFromCursor(c), channelId: FfiConverterString.readFromCursor(c), reason: FfiConverterTypeActivityEndReason.readFromCursor(c) });
+                case 61: return new MobileEvent.Private({event: FfiConverterTypePrivateEventRecord.readFromCursor(c) });
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
             }
         }
@@ -15861,8 +16139,38 @@ const FfiConverterTypeMobileEvent = (() => {
                     FfiConverterBool.writeIntoCursor(inner.maxLength, c);
                     return;
                 }
-                case MobileEvent_Tags.Playback: {
+                case MobileEvent_Tags.VideoTrackAdded: {
                     c.writeI32(40);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.serverKey, c);
+                    FfiConverterString.writeIntoCursor(inner.channelId, c);
+                    FfiConverterString.writeIntoCursor(inner.userId, c);
+                    FfiConverterString.writeIntoCursor(inner.trackId, c);
+                    FfiConverterTypeVideoTrackKindRecord.writeIntoCursor(inner.kind, c);
+                    FfiConverterOptionalString.writeIntoCursor(inner.viewId, c);
+                    FfiConverterUInt32.writeIntoCursor(inner.width, c);
+                    FfiConverterUInt32.writeIntoCursor(inner.height, c);
+                    return;
+                }
+                case MobileEvent_Tags.VideoTrackRemoved: {
+                    c.writeI32(41);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.serverKey, c);
+                    FfiConverterString.writeIntoCursor(inner.channelId, c);
+                    FfiConverterString.writeIntoCursor(inner.userId, c);
+                    FfiConverterString.writeIntoCursor(inner.trackId, c);
+                    return;
+                }
+                case MobileEvent_Tags.VideoSizeChanged: {
+                    c.writeI32(42);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.trackId, c);
+                    FfiConverterUInt32.writeIntoCursor(inner.width, c);
+                    FfiConverterUInt32.writeIntoCursor(inner.height, c);
+                    return;
+                }
+                case MobileEvent_Tags.Playback: {
+                    c.writeI32(43);
                     const inner = value.inner;
                     FfiConverterTypePlaybackItemRecord.writeIntoCursor(inner.item, c);
                     FfiConverterUInt32.writeIntoCursor(inner.positionMs, c);
@@ -15872,27 +16180,27 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.PlaybackEnded: {
-                    c.writeI32(41);
+                    c.writeI32(44);
                     const inner = value.inner;
                     FfiConverterTypePlaybackItemRecord.writeIntoCursor(inner.item, c);
                     return;
                 }
                 case MobileEvent_Tags.PlaybackFailed: {
-                    c.writeI32(42);
+                    c.writeI32(45);
                     const inner = value.inner;
                     FfiConverterTypePlaybackItemRecord.writeIntoCursor(inner.item, c);
                     FfiConverterString.writeIntoCursor(inner.message, c);
                     return;
                 }
                 case MobileEvent_Tags.SoundPlayed: {
-                    c.writeI32(43);
+                    c.writeI32(46);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeSoundEffectRecord.writeIntoCursor(inner.effect, c);
                     return;
                 }
                 case MobileEvent_Tags.MusicUpload: {
-                    c.writeI32(44);
+                    c.writeI32(47);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.channelId, c);
@@ -15904,7 +16212,7 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.SendProgress: {
-                    c.writeI32(45);
+                    c.writeI32(48);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.nonce, c);
@@ -15915,7 +16223,7 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.Notice: {
-                    c.writeI32(46);
+                    c.writeI32(49);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.key, c);
@@ -15924,42 +16232,42 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.PluginUsersUpdated: {
-                    c.writeI32(47);
+                    c.writeI32(50);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterSequenceTypePluginUserRecord.writeIntoCursor(inner.pluginUsers, c);
                     return;
                 }
                 case MobileEvent_Tags.PluginUpserted: {
-                    c.writeI32(48);
+                    c.writeI32(51);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypePluginRecord.writeIntoCursor(inner.plugin, c);
                     return;
                 }
                 case MobileEvent_Tags.PluginRemoved: {
-                    c.writeI32(49);
+                    c.writeI32(52);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.pluginId, c);
                     return;
                 }
                 case MobileEvent_Tags.PluginReviewUpserted: {
-                    c.writeI32(50);
+                    c.writeI32(53);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypePluginReviewRecord.writeIntoCursor(inner.review, c);
                     return;
                 }
                 case MobileEvent_Tags.PluginReviewRemoved: {
-                    c.writeI32(51);
+                    c.writeI32(54);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.reviewId, c);
                     return;
                 }
                 case MobileEvent_Tags.PluginLogAppended: {
-                    c.writeI32(52);
+                    c.writeI32(55);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.pluginId, c);
@@ -15967,35 +16275,35 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.PluginChannelTypesUpdated: {
-                    c.writeI32(53);
+                    c.writeI32(56);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterSequenceTypePluginChannelTypeRecord.writeIntoCursor(inner.types, c);
                     return;
                 }
                 case MobileEvent_Tags.PluginActivitiesUpdated: {
-                    c.writeI32(54);
+                    c.writeI32(57);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterSequenceTypePluginActivityRecord.writeIntoCursor(inner.activities, c);
                     return;
                 }
                 case MobileEvent_Tags.ActivitySessionCreated: {
-                    c.writeI32(55);
+                    c.writeI32(58);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeActivitySessionRecord.writeIntoCursor(inner.session, c);
                     return;
                 }
                 case MobileEvent_Tags.ActivitySessionUpdated: {
-                    c.writeI32(56);
+                    c.writeI32(59);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterTypeActivitySessionRecord.writeIntoCursor(inner.session, c);
                     return;
                 }
                 case MobileEvent_Tags.ActivitySessionDeleted: {
-                    c.writeI32(57);
+                    c.writeI32(60);
                     const inner = value.inner;
                     FfiConverterString.writeIntoCursor(inner.serverKey, c);
                     FfiConverterString.writeIntoCursor(inner.sessionId, c);
@@ -16004,7 +16312,7 @@ const FfiConverterTypeMobileEvent = (() => {
                     return;
                 }
                 case MobileEvent_Tags.Private: {
-                    c.writeI32(58);
+                    c.writeI32(61);
                     const inner = value.inner;
                     FfiConverterTypePrivateEventRecord.writeIntoCursor(inner.event, c);
                     return;
@@ -16288,6 +16596,36 @@ const FfiConverterTypeMobileEvent = (() => {
                     const inner = value.inner;
                     let size = 4;
                     size += FfiConverterBool.allocationSize(inner.maxLength);
+                    return size;
+                }
+                case MobileEvent_Tags.VideoTrackAdded: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.serverKey);
+                    size += FfiConverterString.allocationSize(inner.channelId);
+                    size += FfiConverterString.allocationSize(inner.userId);
+                    size += FfiConverterString.allocationSize(inner.trackId);
+                    size += FfiConverterTypeVideoTrackKindRecord.allocationSize(inner.kind);
+                    size += FfiConverterOptionalString.allocationSize(inner.viewId);
+                    size += FfiConverterUInt32.allocationSize(inner.width);
+                    size += FfiConverterUInt32.allocationSize(inner.height);
+                    return size;
+                }
+                case MobileEvent_Tags.VideoTrackRemoved: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.serverKey);
+                    size += FfiConverterString.allocationSize(inner.channelId);
+                    size += FfiConverterString.allocationSize(inner.userId);
+                    size += FfiConverterString.allocationSize(inner.trackId);
+                    return size;
+                }
+                case MobileEvent_Tags.VideoSizeChanged: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.trackId);
+                    size += FfiConverterUInt32.allocationSize(inner.width);
+                    size += FfiConverterUInt32.allocationSize(inner.height);
                     return size;
                 }
                 case MobileEvent_Tags.Playback: {
@@ -16750,6 +17088,9 @@ const FfiConverterOptionalTypeExternalSoundRecord = new FfiConverterOptional(Ffi
 
 // FfiConverter for Array<string> | undefined
 const FfiConverterOptionalSequenceString = new FfiConverterOptional(FfiConverterSequenceString);
+
+// FfiConverter for Array<VideoWantRecord>
+const FfiConverterSequenceTypeVideoWantRecord = new FfiConverterArray(FfiConverterTypeVideoWantRecord);
 
 
 /**
@@ -17229,6 +17570,12 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_upload_plugin_package_file() !== 1152) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_upload_plugin_package_file");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_video_set_wants() !== 62022) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_video_set_wants");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_video_support() !== 5154) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_video_support");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_view_close() !== 46504) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_view_close");
     }
@@ -17413,6 +17760,9 @@ export default Object.freeze({
     FfiConverterTypeUploadPhaseRecord,
     FfiConverterTypeUploadSettingsRecord,
     FfiConverterTypeUserRecord,
+    FfiConverterTypeVideoSupportRecord,
+    FfiConverterTypeVideoTrackKindRecord,
+    FfiConverterTypeVideoWantRecord,
     FfiConverterTypeViewOutputRecord,
     FfiConverterTypeVoiceCueKind,
     FfiConverterTypeVoiceDraftRecord,

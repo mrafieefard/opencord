@@ -220,6 +220,8 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_fn_func_update_upload_settings(serverKey: Uint8Array, blockedExtensions: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_update_voice_settings(serverKey: Uint8Array, changes: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_upload_plugin_package_file(serverKey: Uint8Array, path: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_video_set_wants(wants: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
+    ubrn_uniffi_opencord_mobile_fn_func_video_support(uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ubrn_uniffi_opencord_mobile_fn_func_view_close(viewId: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_view_input(viewId: Uint8Array, json: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_view_open(serverKey: Uint8Array, channelId: Uint8Array, contextJson: Uint8Array): bigint;
@@ -398,6 +400,8 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_checksum_func_update_upload_settings(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_update_voice_settings(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_upload_plugin_package_file(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_video_set_wants(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_video_support(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_view_close(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_view_input(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_view_open(): number;

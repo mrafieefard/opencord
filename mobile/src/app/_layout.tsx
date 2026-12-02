@@ -199,6 +199,7 @@ function Routes() {
         </Stack.Protected>
         <Stack.Screen name="dev/gallery" />
         <Stack.Screen name="dev/plugin-area" />
+        <Stack.Screen name="dev/video" />
       </Stack>
       {ready && <CallSheet />}
       {ready && chrome.floatingVoice && <ReconnectOverlay />}

@@ -61,6 +61,7 @@ export function initialState(): AppState {
     voicePageInFront: null,
     call: null,
     openActivity: null,
+    videoTracks: {},
     tabInset: 0,
     voiceSlot: null,
     voiceSpeed: 1,
@@ -121,6 +122,7 @@ function serverOf(event: MobileEvent): string | null {
     case MobileEvent_Tags.Playback:
     case MobileEvent_Tags.PlaybackEnded:
     case MobileEvent_Tags.PlaybackFailed:
+    case MobileEvent_Tags.VideoSizeChanged:
     case MobileEvent_Tags.Private:
       return null;
     default:

@@ -15,6 +15,7 @@ import type {
   ServerEntry,
   ServerSnapshot,
   UploadPhaseRecord,
+  VideoTrackKindRecord,
   VoiceLinkState,
   VoiceStateRecord,
 } from '@opencord/core-native';
@@ -100,6 +101,18 @@ export interface ChannelMessages {
 }
 
 /** Why this device is out of a call it didn't leave (the desktop's `VoiceDropReason`). */
+/** A camera or a shared screen in the call, drawn by the native tile view `viewId`. */
+export type VideoTrackState = {
+  serverKey: string;
+  channelId: string;
+  userId: string;
+  trackId: string;
+  kind: VideoTrackKindRecord;
+  viewId: string | undefined;
+  width: number;
+  height: number;
+};
+
 export type VoiceDropReason = 'closed' | 'elsewhere' | 'refused';
 
 /** A call to offer going back into, until dismissed or in a call again. */
@@ -247,6 +260,8 @@ export interface AppState {
   voiceSlot: { y: number; height: number } | null;
   /** The call the call sheet shows (features/voice/callPosition.ts), open or not. */
   call: { serverKey: string; channelId: string } | null;
+  /** Cameras and screens in this device's call, by track id; each draws in a native tile view. */
+  videoTracks: Record<string, VideoTrackState>;
   /** The activity this device has open in its call (plugins M4 Task 15); at most one. */
   openActivity: { serverKey: string; channelId: string; sessionId: string } | null;
   /** The voice page of a channel fills a phone's screen. */

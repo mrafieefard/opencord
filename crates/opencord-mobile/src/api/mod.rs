@@ -15,5 +15,6 @@ pub mod private;
 pub mod servers;
 pub mod setup;
 pub mod soundboard;
+pub mod video;
 pub mod voice;
 pub mod voice_messages;

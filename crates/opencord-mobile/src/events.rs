@@ -216,6 +216,30 @@ pub enum MobileEvent {
     VoiceRecordStopped {
         max_length: bool,
     },
+    /// Someone's camera or screen in this device's call. `view_id` names the
+    /// native tile view that draws it (a decimal string; `VideoTile`'s `viewId`).
+    VideoTrackAdded {
+        server_key: String,
+        channel_id: String,
+        user_id: String,
+        track_id: String,
+        kind: VideoTrackKindRecord,
+        view_id: Option<String>,
+        width: u32,
+        height: u32,
+    },
+    VideoTrackRemoved {
+        server_key: String,
+        channel_id: String,
+        user_id: String,
+        track_id: String,
+    },
+    /// What a track draws changed shape.
+    VideoSizeChanged {
+        track_id: String,
+        width: u32,
+        height: u32,
+    },
     Playback {
         item: PlaybackItemRecord,
         position_ms: u32,
@@ -906,11 +930,50 @@ pub(crate) fn media_event(event: MediaEvent) -> Option<MobileEvent> {
             item: convert::playback_item(item),
             message,
         },
+        MediaEvent::VideoTrackAdded {
+            server_key,
+            channel_id,
+            user_id,
+            track_id,
+            kind,
+            texture_id,
+            width,
+            height,
+        } => MobileEvent::VideoTrackAdded {
+            server_key,
+            channel_id: id(channel_id),
+            user_id: id(user_id),
+            track_id,
+            kind: match kind {
+                opencord_core::api::types::VideoTrackKind::Camera => VideoTrackKindRecord::Camera,
+                opencord_core::api::types::VideoTrackKind::Screen => VideoTrackKindRecord::Screen,
+            },
+            view_id: texture_id.map(id),
+            width,
+            height,
+        },
+        MediaEvent::VideoTrackRemoved {
+            server_key,
+            channel_id,
+            user_id,
+            track_id,
+        } => MobileEvent::VideoTrackRemoved {
+            server_key,
+            channel_id: id(channel_id),
+            user_id: id(user_id),
+            track_id,
+        },
+        MediaEvent::VideoSizeChanged {
+            track_id,
+            width,
+            height,
+        } => MobileEvent::VideoSizeChanged {
+            track_id,
+            width,
+            height,
+        },
         MediaEvent::DevicesChanged(_)
         | MediaEvent::HotkeyPressed { .. }
-        | MediaEvent::VideoTrackAdded { .. }
-        | MediaEvent::VideoTrackRemoved { .. }
-        | MediaEvent::VideoSizeChanged { .. }
         | MediaEvent::CameraStopped { .. }
         | MediaEvent::ScreenShareStopped { .. } => return None,
     })
@@ -1237,6 +1300,56 @@ mod tests {
         let mut events = incoming_all(payload);
         assert_eq!(events.len(), 1, "one event reaches JavaScript: {events:?}");
         events.remove(0)
+    }
+
+    // Fails if a video track's event is dropped again, or its view id is not
+    // a decimal string (a native view's id is an i64 in the core).
+    #[test]
+    fn video_events_reach_javascript() {
+        let added = media_event(MediaEvent::VideoTrackAdded {
+            server_key: "s".to_owned(),
+            channel_id: 20,
+            user_id: 7,
+            track_id: "t1".to_owned(),
+            kind: opencord_core::api::types::VideoTrackKind::Camera,
+            texture_id: Some(9_007_199_254_740_993),
+            width: 640,
+            height: 360,
+        });
+        assert_eq!(
+            added,
+            Some(MobileEvent::VideoTrackAdded {
+                server_key: "s".to_owned(),
+                channel_id: "20".to_owned(),
+                user_id: "7".to_owned(),
+                track_id: "t1".to_owned(),
+                kind: VideoTrackKindRecord::Camera,
+                view_id: Some("9007199254740993".to_owned()),
+                width: 640,
+                height: 360,
+            })
+        );
+        assert_eq!(
+            media_event(MediaEvent::VideoSizeChanged {
+                track_id: "t1".to_owned(),
+                width: 320,
+                height: 180,
+            }),
+            Some(MobileEvent::VideoSizeChanged {
+                track_id: "t1".to_owned(),
+                width: 320,
+                height: 180,
+            })
+        );
+        assert!(
+            media_event(MediaEvent::VideoTrackRemoved {
+                server_key: "s".to_owned(),
+                channel_id: 20,
+                user_id: 7,
+                track_id: "t1".to_owned(),
+            })
+            .is_some()
+        );
     }
 
     // Fails if one of the plugin events is dropped again, or a field is lost

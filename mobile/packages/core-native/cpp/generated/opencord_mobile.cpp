@@ -455,6 +455,10 @@ uniffi_opencord_mobile_fn_func_soundboard_preview(RustBuffer server_key,
                                                   RustBuffer sound_ref);
 void uniffi_opencord_mobile_fn_func_soundboard_set_listening(
     float volume, int8_t muted, RustCallStatus *uniffi_out_err);
+void uniffi_opencord_mobile_fn_func_video_set_wants(
+    RustBuffer wants, RustCallStatus *uniffi_out_err);
+RustBuffer
+uniffi_opencord_mobile_fn_func_video_support(RustCallStatus *uniffi_out_err);
 void uniffi_opencord_mobile_fn_func_audio_settings_apply(
     RustBuffer settings, RustCallStatus *uniffi_out_err);
 /*handle*/ uint64_t uniffi_opencord_mobile_fn_func_block_from_music(
@@ -783,6 +787,8 @@ uint16_t uniffi_opencord_mobile_checksum_func_soundboard_default_sounds();
 uint16_t uniffi_opencord_mobile_checksum_func_soundboard_play();
 uint16_t uniffi_opencord_mobile_checksum_func_soundboard_preview();
 uint16_t uniffi_opencord_mobile_checksum_func_soundboard_set_listening();
+uint16_t uniffi_opencord_mobile_checksum_func_video_set_wants();
+uint16_t uniffi_opencord_mobile_checksum_func_video_support();
 uint16_t uniffi_opencord_mobile_checksum_func_audio_settings_apply();
 uint16_t uniffi_opencord_mobile_checksum_func_block_from_music();
 uint16_t uniffi_opencord_mobile_checksum_func_cue_play();
@@ -3906,6 +3912,28 @@ NativeOpencordMobile::NativeOpencordMobile(
                 ->cpp_uniffi_opencord_mobile_fn_func_soundboard_set_listening(
                     rt, thisVal, args, count);
           });
+  props["ubrn_uniffi_opencord_mobile_fn_func_video_set_wants"] =
+      jsi::Function::createFromHostFunction(
+          rt,
+          jsi::PropNameID::forAscii(
+              rt, "ubrn_uniffi_opencord_mobile_fn_func_video_set_wants"),
+          1,
+          [this](jsi::Runtime &rt, const jsi::Value &thisVal,
+                 const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_opencord_mobile_fn_func_video_set_wants(
+                rt, thisVal, args, count);
+          });
+  props["ubrn_uniffi_opencord_mobile_fn_func_video_support"] =
+      jsi::Function::createFromHostFunction(
+          rt,
+          jsi::PropNameID::forAscii(
+              rt, "ubrn_uniffi_opencord_mobile_fn_func_video_support"),
+          0,
+          [this](jsi::Runtime &rt, const jsi::Value &thisVal,
+                 const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_opencord_mobile_fn_func_video_support(
+                rt, thisVal, args, count);
+          });
   props["ubrn_uniffi_opencord_mobile_fn_func_audio_settings_apply"] =
       jsi::Function::createFromHostFunction(
           rt,
@@ -6511,6 +6539,29 @@ NativeOpencordMobile::NativeOpencordMobile(
                 ->cpp_uniffi_opencord_mobile_checksum_func_soundboard_set_listening(
                     rt, thisVal, args, count);
           });
+  props["ubrn_uniffi_opencord_mobile_checksum_func_video_set_wants"] =
+      jsi::Function::createFromHostFunction(
+          rt,
+          jsi::PropNameID::forAscii(
+              rt, "ubrn_uniffi_opencord_mobile_checksum_func_video_set_wants"),
+          0,
+          [this](jsi::Runtime &rt, const jsi::Value &thisVal,
+                 const jsi::Value *args, size_t count) -> jsi::Value {
+            return this
+                ->cpp_uniffi_opencord_mobile_checksum_func_video_set_wants(
+                    rt, thisVal, args, count);
+          });
+  props["ubrn_uniffi_opencord_mobile_checksum_func_video_support"] =
+      jsi::Function::createFromHostFunction(
+          rt,
+          jsi::PropNameID::forAscii(
+              rt, "ubrn_uniffi_opencord_mobile_checksum_func_video_support"),
+          0,
+          [this](jsi::Runtime &rt, const jsi::Value &thisVal,
+                 const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_opencord_mobile_checksum_func_video_support(
+                rt, thisVal, args, count);
+          });
   props["ubrn_uniffi_opencord_mobile_checksum_func_audio_settings_apply"] =
       jsi::Function::createFromHostFunction(
           rt,
@@ -9089,6 +9140,34 @@ jsi::Value NativeOpencordMobile::
   return jsi::Value::undefined();
 }
 jsi::Value
+NativeOpencordMobile::cpp_uniffi_opencord_mobile_fn_func_video_set_wants(
+    jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
+    size_t count) {
+  RustCallStatus status =
+      uniffi::opencord_mobile::Bridging<RustCallStatus>::rustSuccess(rt);
+  uniffi_opencord_mobile_fn_func_video_set_wants(
+      uniffi::opencord_mobile::Bridging<RustBuffer>::fromJs(rt, callInvoker,
+                                                            args[0]),
+      &status);
+  uniffi::opencord_mobile::Bridging<RustCallStatus>::copyIntoJs(
+      rt, callInvoker, status, args[count - 1]);
+
+  return jsi::Value::undefined();
+}
+jsi::Value
+NativeOpencordMobile::cpp_uniffi_opencord_mobile_fn_func_video_support(
+    jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
+    size_t count) {
+  RustCallStatus status =
+      uniffi::opencord_mobile::Bridging<RustCallStatus>::rustSuccess(rt);
+  auto value = uniffi_opencord_mobile_fn_func_video_support(&status);
+  uniffi::opencord_mobile::Bridging<RustCallStatus>::copyIntoJs(
+      rt, callInvoker, status, args[count - 1]);
+
+  return uniffi::opencord_mobile::Bridging<RustBuffer>::toJs(rt, callInvoker,
+                                                             value);
+}
+jsi::Value
 NativeOpencordMobile::cpp_uniffi_opencord_mobile_fn_func_audio_settings_apply(
     jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
     size_t count) {
@@ -11213,6 +11292,22 @@ jsi::Value NativeOpencordMobile::
         jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
         size_t count) {
   auto value = uniffi_opencord_mobile_checksum_func_soundboard_set_listening();
+
+  return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value
+NativeOpencordMobile::cpp_uniffi_opencord_mobile_checksum_func_video_set_wants(
+    jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
+    size_t count) {
+  auto value = uniffi_opencord_mobile_checksum_func_video_set_wants();
+
+  return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value
+NativeOpencordMobile::cpp_uniffi_opencord_mobile_checksum_func_video_support(
+    jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
+    size_t count) {
+  auto value = uniffi_opencord_mobile_checksum_func_video_support();
 
   return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
 }

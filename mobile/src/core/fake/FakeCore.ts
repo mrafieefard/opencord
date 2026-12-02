@@ -21,6 +21,8 @@ import {
   type SoundSelectionRecord,
   type SoundboardSoundChangesRecord,
   type SoundboardSoundRecord,
+  type VideoSupportRecord,
+  type VideoWantRecord,
   type VoiceSettingsChangesRecord,
   AddServerResult,
   AttachmentKind,
@@ -1576,6 +1578,15 @@ export class FakeCore implements CoreApi {
   voiceSetDeaf(deafened: boolean): void {
     this.enter('voiceSetDeaf', [deafened]);
     this.updateVoice({ selfDeaf: deafened });
+  }
+
+  videoSetWants(wants: VideoWantRecord[]): void {
+    this.enter('videoSetWants', [wants]);
+  }
+
+  videoSupport(): VideoSupportRecord {
+    this.enter('videoSupport', []);
+    return { receive: true, camera: false, screen: false, screenReason: undefined };
   }
 
   voiceSetUserVolume(serverKey: string, userId: string, volume: number): void {

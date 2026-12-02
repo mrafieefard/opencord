@@ -413,6 +413,20 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
       const { item, positionMs, durationMs, playing, buffering } = event.inner;
       return { ...state, voicePlayback: { key: playbackKey(item), positionMs, durationMs, playing, buffering } };
     }
+    case MobileEvent_Tags.VideoTrackAdded: {
+      const { serverKey, channelId, userId, trackId, kind, viewId, width, height } = event.inner;
+      return { ...state, videoTracks: { ...state.videoTracks, [trackId]: { serverKey, channelId, userId, trackId, kind, viewId, width, height } } };
+    }
+    case MobileEvent_Tags.VideoTrackRemoved: {
+      if (!(event.inner.trackId in state.videoTracks)) return state;
+      const { [event.inner.trackId]: _gone, ...rest } = state.videoTracks;
+      return { ...state, videoTracks: rest };
+    }
+    case MobileEvent_Tags.VideoSizeChanged: {
+      const held = state.videoTracks[event.inner.trackId];
+      if (!held) return state;
+      return { ...state, videoTracks: { ...state.videoTracks, [event.inner.trackId]: { ...held, width: event.inner.width, height: event.inner.height } } };
+    }
     case MobileEvent_Tags.PlaybackEnded: {
       const key = playbackKey(event.inner.item);
       const held = state.voicePlayback;

@@ -20,6 +20,8 @@ import type {
   SoundSelectionRecord,
   SoundboardSoundChangesRecord,
   SoundboardSoundRecord,
+  VideoSupportRecord,
+  VideoWantRecord,
   VoiceSettingsChangesRecord,
   AddServerResult,
   AttachmentVariant,
@@ -138,6 +140,9 @@ export interface CoreApi {
   voiceLeave(): Promise<void>;
   voiceSetMute(muted: boolean): void;
   voiceSetDeaf(deafened: boolean): void;
+  /** The tiles showing video and their sizes in pixels; a track not named is not received. */
+  videoSetWants(wants: VideoWantRecord[]): void;
+  videoSupport(): VideoSupportRecord;
   voiceSetUserVolume(serverKey: string, userId: string, volume: number): void;
   voiceSetUserLocalMute(serverKey: string, userId: string, muted: boolean): void;
 
