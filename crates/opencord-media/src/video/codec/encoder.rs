@@ -35,27 +35,29 @@ pub enum Backend {
 impl Backend {
     /// Hardware first, as the plan says.
     ///
-    /// [`Backend::MediaFoundation`] is deliberately **not** here, though it
-    /// opens and holds its bitrate: W3 measured it keeping 16 pictures
-    /// before letting the first one out, which a call cannot afford, and
-    /// windows.md W3 step 2 says such an encoder is dropped. That was
-    /// without FFmpeg's low-delay flag, which it now gets; whether it still
-    /// holds pictures back is unmeasured, and
-    /// `media_foundation_holds_pictures_back` is the measurement that
-    /// decides it. Until then a Windows PC without NVENC, AMF or Quick Sync
-    /// sends video through Cisco's OpenH264, which the app downloads while
-    /// its switch is on (D100), and none while it is off.
+    /// On Windows Media Foundation's software encoder comes next: it is part
+    /// of Windows and needs no download. Cisco's OpenH264 (D100) is last,
+    /// for a PC without it (an N edition, say). W3 left Media Foundation
+    /// out because it held 16 pictures back, measured without FFmpeg's
+    /// low-delay flag, which it now gets; how many it holds is logged when
+    /// its first picture comes out.
     #[cfg(target_os = "linux")]
     pub const ALL: [Backend; 3] = [Backend::VaApi, Backend::Nvenc, Backend::OpenH264];
     #[cfg(windows)]
-    pub const ALL: [Backend; 4] = [
+    pub const ALL: [Backend; 5] = [
         Backend::Nvenc,
         Backend::Amf,
         Backend::Qsv,
+        Backend::MediaFoundation,
         Backend::OpenH264,
     ];
 
     pub fn is_hardware(self) -> bool {
+        #[cfg(windows)]
+        if self == Backend::MediaFoundation {
+            // FFmpeg's `hw_encoding` is off unless asked for.
+            return false;
+        }
         self != Backend::OpenH264
     }
 
@@ -76,7 +78,85 @@ impl Backend {
     }
 }
 
+/// One way of opening AMF.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct AmfAttempt {
+    name: &'static str,
+    /// FFmpeg opens a D3D11 device for AMF itself instead of leaving it to
+    /// AMF.
+    own_device: bool,
+    options: &'static [(&'static str, &'static str)],
+}
+
+/// AMF as the app wants it, then with less and less asked of it: an RX 580
+/// refuses the first with AMF_ACCESS_DENIED, which doesn't say what it
+/// objects to. The log says which one opened.
+#[cfg_attr(not(windows), allow(dead_code))]
+const AMF_ATTEMPTS: [AmfAttempt; 5] = [
+    // AMF's own low-latency usecase, constant bitrate, speed over quality,
+    // and the parameter sets in front of every IDR, which AMF leaves out by
+    // default. One picture in flight; AMF's default of 16 would hold fifteen
+    // of them back.
+    AmfAttempt {
+        name: "full",
+        own_device: false,
+        options: AMF_FULL,
+    },
+    AmfAttempt {
+        name: "full, own device",
+        own_device: true,
+        options: AMF_FULL,
+    },
+    AmfAttempt {
+        name: "no usage",
+        own_device: false,
+        options: &[
+            ("profile", "high"),
+            ("rc", "cbr"),
+            ("quality", "speed"),
+            ("latency", "1"),
+            ("bf", "0"),
+            ("forced_idr", "1"),
+            ("header_spacing", "0"),
+            ("async_depth", "1"),
+        ],
+    },
+    AmfAttempt {
+        name: "plain",
+        own_device: false,
+        options: AMF_PLAIN,
+    },
+    AmfAttempt {
+        name: "plain, own device",
+        own_device: true,
+        options: AMF_PLAIN,
+    },
+];
+
+const AMF_FULL: &[(&str, &str)] = &[
+    ("profile", "high"),
+    ("usage", "ultralowlatency"),
+    ("rc", "cbr"),
+    ("quality", "speed"),
+    ("latency", "1"),
+    ("bf", "0"),
+    ("forced_idr", "1"),
+    ("header_spacing", "0"),
+    ("async_depth", "1"),
+];
+
+/// Only what a call can't do without: no reordering, keyframes on request
+/// that carry their parameter sets, one picture in flight.
+const AMF_PLAIN: &[(&str, &str)] = &[
+    ("bf", "0"),
+    ("forced_idr", "1"),
+    ("header_spacing", "0"),
+    ("async_depth", "1"),
+];
+
 pub struct Encoder {
+    /// Pictures that went in before the first came out; `None` once it has.
+    held: Option<u32>,
     backend: Backend,
     config: EncoderConfig,
     inner: Inner,
@@ -112,6 +192,7 @@ impl Encoder {
             match opened {
                 Ok(inner) => {
                     return Ok(Self {
+                        held: Some(0),
                         backend,
                         config,
                         inner,
@@ -150,7 +231,11 @@ impl Encoder {
         };
         let nal_units = annexb::split(&stream);
         if nal_units.is_empty() {
+            self.held = self.held.map(|held| held + 1);
             return Ok(None);
+        }
+        if let Some(held) = self.held.take() {
+            tracing::info!(backend = ?self.backend, held, "an encoder's first picture came out");
         }
         let keyframe = nal_units.iter().any(|unit| nal_type(unit) == Some(NAL_IDR));
         Ok(Some(Encoded {
@@ -161,6 +246,40 @@ impl Encoder {
 }
 
 fn open_hardware(backend: Backend, config: EncoderConfig) -> Result<Hardware, CodecError> {
+    #[cfg(windows)]
+    if backend == Backend::Amf {
+        return first_amf(|amf| open_ffmpeg(backend, config, amf));
+    }
+    open_ffmpeg(backend, config, &AMF_ATTEMPTS[0])
+}
+
+/// The first of [`AMF_ATTEMPTS`] that opens, or the first one's error.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn first_amf<T>(
+    mut open: impl FnMut(&'static AmfAttempt) -> Result<T, CodecError>,
+) -> Result<T, CodecError> {
+    let mut first = None;
+    for amf in &AMF_ATTEMPTS {
+        match open(amf) {
+            Ok(opened) => {
+                tracing::info!(settings = amf.name, "AMF opened");
+                return Ok(opened);
+            }
+            Err(error) => {
+                tracing::debug!(settings = amf.name, %error, "AMF did not open");
+                first.get_or_insert(error);
+            }
+        }
+    }
+    Err(first.unwrap_or(CodecError::Unavailable("AMF")))
+}
+
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn open_ffmpeg(
+    backend: Backend,
+    config: EncoderConfig,
+    amf: &AmfAttempt,
+) -> Result<Hardware, CodecError> {
     ffmpeg::init();
     let name = backend
         .ffmpeg_name()
@@ -211,21 +330,17 @@ fn open_hardware(backend: Backend, config: EncoderConfig) -> Result<Hardware, Co
         video.set_format(ff::format::Pixel::NV12);
         match backend {
             Backend::Nvenc => nvenc(&mut options),
-            // AMF's own low-latency usecase, constant bitrate, speed over
-            // quality, and the parameter sets in front of every IDR, which
-            // AMF leaves out by default.
             Backend::Amf => {
-                options.set("profile", "high");
-                options.set("usage", "ultralowlatency");
-                options.set("rc", "cbr");
-                options.set("quality", "speed");
-                options.set("latency", "1");
-                options.set("bf", "0");
-                options.set("forced_idr", "1");
-                options.set("header_spacing", "0");
-                // One picture in flight; AMF's default of 16 would hold
-                // fifteen of them back.
-                options.set("async_depth", "1");
+                for (name, value) in amf.options {
+                    options.set(name, value);
+                }
+                if amf.own_device {
+                    let device =
+                        super::d3d11va::device().ok_or(CodecError::Unavailable("D3D11"))?;
+                    // SAFETY: the context takes the new reference and
+                    // releases it when it is freed.
+                    unsafe { (*video.as_mut_ptr()).hw_device_ctx = device.reference() };
+                }
             }
             // Quick Sync: the fastest preset, no look-ahead (it delays by
             // its depth), one picture in flight, and the bitrate obeyed
@@ -410,36 +525,38 @@ mod tests {
         keyframes_on_request(Backend::Qsv);
     }
 
-    /// Why Media Foundation is not in [`Backend::ALL`] (windows.md W3 step
-    /// 2: an encoder that holds pictures back is dropped). It is kept as a
-    /// test rather than a comment so that if it answers at once — as it
-    /// may now that it opens with low delay, which W3 did not set — this
-    /// fails and says so.
     #[cfg(windows)]
     #[test]
-    fn media_foundation_holds_pictures_back() {
-        let Some(mut encoder) = open(Backend::MediaFoundation, config(640, 360, 500_000)) else {
-            return;
-        };
-        let start = Instant::now();
-
-        let held = (0..30)
-            .map(|number| {
-                encoder
-                    .encode(&scene(640, 360, number, start), number == 0)
-                    .unwrap()
-            })
-            .take_while(Option::is_none)
-            .count();
-
-        eprintln!("Media Foundation held {held} pictures before the first came out");
-        assert!(
-            held > 0,
-            "Media Foundation answers at once now; it can go back into Backend::ALL"
-        );
+    fn media_foundation_makes_keyframes_only_on_request() {
+        keyframes_on_request(Backend::MediaFoundation);
     }
 
-    /// The other half of the same rule: nothing in [`Backend::ALL`] may hold
+    #[test]
+    fn amf_falls_back_until_something_opens() {
+        let mut tried = Vec::new();
+
+        let opened = first_amf(|amf| {
+            tried.push(amf.name);
+            if amf.name == "no usage" {
+                Ok(amf.name)
+            } else {
+                Err(CodecError::Unavailable("AMF"))
+            }
+        });
+
+        assert_eq!(opened.unwrap(), "no usage");
+        assert_eq!(tried, ["full", "full, own device", "no usage"]);
+    }
+
+    /// The error in the log is about the settings the app wants.
+    #[test]
+    fn amf_s_error_is_the_first_attempt_s() {
+        let result = first_amf(|amf| Err::<(), _>(CodecError::Ffmpeg(amf.name.to_owned())));
+
+        assert_eq!(result.unwrap_err().to_string(), "FFmpeg: full");
+    }
+
+    /// Nothing in [`Backend::ALL`] may hold
     /// a picture back, because the sender hands the transport whatever each
     /// call returns and a delayed encoder is latency nobody asked for.
     #[test]

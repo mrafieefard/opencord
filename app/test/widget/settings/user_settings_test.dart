@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -14,6 +16,8 @@ import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/channels/user_panel.dart';
 import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/features/desktop/cisco_openh264.dart';
+import 'package:opencord/src/rust/api/client.dart'
+    show CiscoOpenH264Download, CiscoOpenH264Status;
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/desktop/tray_menu.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
@@ -457,6 +461,55 @@ void main() {
     await app.dispose(tester);
   });
 
+  testWidgets("a failed OpenH264 download warns in Settings and can be "
+      'tried again', (tester) async {
+    final codec = _RecordingCiscoOpenH264();
+    final app = await MockApp.pump(
+      tester,
+      overrides: [ciscoOpenH264Provider.overrideWithValue(codec)],
+    );
+    await _openSettings(tester);
+    await _page(tester, 'Voice & audio');
+    expect(find.text('Try again'), findsNothing);
+
+    codec.statuses.add(
+      const CiscoOpenH264Status(
+        download: CiscoOpenH264Download.failed,
+        noEncoder: false,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(app.container.read(ciscoOpenH264BlocksVideoProvider), isFalse);
+    final again = find.text('Try again');
+    await tester.ensureVisible(again);
+    await tester.pump();
+    await tester.tap(again);
+    expect(codec.retries, 1);
+
+    codec.statuses.add(
+      const CiscoOpenH264Status(
+        download: CiscoOpenH264Download.failed,
+        noEncoder: true,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining("Others can't see your video"), findsWidgets);
+    expect(app.container.read(ciscoOpenH264BlocksVideoProvider), isTrue);
+
+    codec.statuses.add(
+      const CiscoOpenH264Status(
+        download: CiscoOpenH264Download.ready,
+        noEncoder: false,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Try again'), findsNothing);
+    await app.dispose(tester);
+  });
+
   testWidgets("where Cisco's OpenH264 isn't used there is no switch", (
     tester,
   ) async {
@@ -869,4 +922,19 @@ class _RecordingCiscoOpenH264 implements CiscoOpenH264 {
 
   @override
   void setEnabled(bool enabled) => sent.add(enabled);
+
+  final statuses = StreamController<CiscoOpenH264Status>();
+  var retries = 0;
+
+  @override
+  Stream<CiscoOpenH264Status> get status => statuses.stream;
+
+  @override
+  void retry() => retries++;
+
+  @override
+  String? get url => 'https://ciscobinary.openh264.org/x.bz2';
+
+  @override
+  Future<bool> installFile(String path) async => true;
 }

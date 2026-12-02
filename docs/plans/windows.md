@@ -1018,8 +1018,9 @@ Decided while doing W3:
   when the context has `AV_CODEC_FLAG_LOW_DELAY`. `open_hardware` never set
   that flag, so the 16 pictures were measured with low latency off. Media
   Foundation now opens with the flag. Whether it still holds pictures back
-  is unmeasured: `media_foundation_holds_pictures_back` decides, and
-  `docs/plans/check-windows.md` §9 runs it. The cost of this ruling is
+  is unmeasured: `no_encoder_in_all_holds_a_picture_back` decides, now that
+  it is in `ALL` (2026-12-02), and `docs/plans/check-windows.md` §9
+  checks it on a real PC. The cost of this ruling is
   real too: a user whose only GPU is an RX 580 sent black video (2026-11-30
   log). Neither NVENC nor Quick Sync was there, and AMF failed in or
   just after `encoder->Init()`.

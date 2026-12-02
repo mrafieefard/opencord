@@ -7,9 +7,11 @@
 //! every second, so the stream stays alive.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use tokio::sync::watch;
 
 use crate::transport::{Layer, VideoFrame};
 use crate::video::camera::RawFrame;
@@ -34,6 +36,18 @@ const CLOSE_UNUSED_AFTER: Duration = Duration::from_secs(10);
 /// A layer whose encoder would not open tries again after this long, not
 /// with every picture: a failed open can take a tenth of a second.
 const REOPEN_AFTER: Duration = Duration::from_secs(5);
+
+/// Whether the last try to open an encoder found none that opens.
+static NO_ENCODER: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
+
+/// Whether this device is trying to send video and no encoder opens.
+pub fn no_encoder() -> watch::Receiver<bool> {
+    NO_ENCODER.subscribe()
+}
+
+fn set_no_encoder(none: bool) {
+    NO_ENCODER.send_if_modified(|current| std::mem::replace(current, none) != none);
+}
 
 enum Command {
     Encode {
@@ -234,6 +248,7 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
             "a video track started"
         );
         self.sending(frames, commands);
+        set_no_encoder(false);
         let line = self.stats.line(Instant::now());
         tracing::info!(kind = self.kind(), "a video track ended: {line}");
     }
@@ -407,6 +422,7 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
                 match Encoder::open(config, self.backends) {
                     Ok(encoder) => {
                         state.reopen_at = None;
+                        set_no_encoder(false);
                         let backend = encoder.backend();
                         tracing::info!(
                             layer = %layer.rid,
@@ -437,6 +453,7 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
                             "no encoder for a layer"
                         );
                         state.reopen_at = Some(Instant::now() + REOPEN_AFTER);
+                        set_no_encoder(true);
                         self.stats.dropped("no encoder");
                         continue;
                     }
@@ -795,6 +812,7 @@ mod tests {
                 .iter()
                 .all(|state| state.encoder.is_none() && state.reopen_at.is_some())
         );
+        assert!(*no_encoder().borrow());
 
         // Encoders could open now, but no layer tries yet.
         sending.backends = &Backend::ALL;
@@ -813,6 +831,7 @@ mod tests {
                 .iter()
                 .all(|state| state.encoder.is_some() && state.reopen_at.is_none())
         );
+        assert!(!*no_encoder().borrow());
     }
 
     #[test]

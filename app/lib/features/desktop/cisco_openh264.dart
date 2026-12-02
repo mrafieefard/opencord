@@ -16,6 +16,18 @@ abstract interface class CiscoOpenH264 {
 
   /// On downloads it from Cisco if this computer lacks it.
   void setEnabled(bool enabled);
+
+  /// The status now and whenever it changes.
+  Stream<frb.CiscoOpenH264Status> get status;
+
+  /// Tries the download again now.
+  void retry();
+
+  /// Where Cisco serves this computer's build.
+  String? get url;
+
+  /// Keeps a copy the user downloaded; false if it isn't Cisco's.
+  Future<bool> installFile(String path);
 }
 
 /// The mock, the phones and macOS (which has VideoToolbox).
@@ -27,6 +39,18 @@ class NoCiscoOpenH264 implements CiscoOpenH264 {
 
   @override
   void setEnabled(bool enabled) {}
+
+  @override
+  Stream<frb.CiscoOpenH264Status> get status => const Stream.empty();
+
+  @override
+  void retry() {}
+
+  @override
+  String? get url => null;
+
+  @override
+  Future<bool> installFile(String path) async => false;
 }
 
 class CoreCiscoOpenH264 implements CiscoOpenH264 {
@@ -37,6 +61,18 @@ class CoreCiscoOpenH264 implements CiscoOpenH264 {
 
   @override
   void setEnabled(bool enabled) => frb.setCiscoOpenH264(enabled: enabled);
+
+  @override
+  Stream<frb.CiscoOpenH264Status> get status => frb.ciscoOpenH264Status();
+
+  @override
+  void retry() => frb.retryCiscoOpenH264();
+
+  @override
+  String? get url => frb.ciscoOpenH264Url();
+
+  @override
+  Future<bool> installFile(String path) => frb.installCiscoOpenH264(path: path);
 }
 
 /// Overridden in `main` once the core runs.
@@ -53,4 +89,16 @@ final ciscoOpenH264BindingProvider = Provider<void>((ref) {
     (_, enabled) => codec.setEnabled(enabled),
     fireImmediately: true,
   );
+});
+
+final ciscoOpenH264StatusProvider = StreamProvider<frb.CiscoOpenH264Status>(
+  (ref) => ref.watch(ciscoOpenH264Provider).status,
+);
+
+/// Video can't be sent, and the codec that would fix it is missing.
+final ciscoOpenH264BlocksVideoProvider = Provider<bool>((ref) {
+  final status = ref.watch(ciscoOpenH264StatusProvider).value;
+  return status != null &&
+      status.noEncoder &&
+      status.download == frb.CiscoOpenH264Download.failed;
 });

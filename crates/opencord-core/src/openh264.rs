@@ -6,12 +6,15 @@
 //! on and the folder lacks it.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use opencord_media::video::codec::openh264 as cisco;
 use tokio::runtime::Handle;
+use tokio::sync::{Notify, watch};
 
+use crate::api::client::CiscoOpenH264Download as State;
 use crate::tofu::TlsTrust;
 
 /// The folder in the app's data folder.
@@ -29,6 +32,44 @@ const RETRIES: [Duration; 3] = [
 ];
 
 static FETCHING: AtomicBool = AtomicBool::new(false);
+/// Ends the wait before the next try.
+static TRY_NOW: Notify = Notify::const_new();
+static STATE: LazyLock<watch::Sender<State>> = LazyLock::new(|| watch::Sender::new(State::Idle));
+
+pub(crate) fn state() -> watch::Receiver<State> {
+    STATE.subscribe()
+}
+
+/// Tries now, whether a wait is under way or the tries had run out.
+pub(crate) fn try_again(runtime: &Handle) {
+    if !cisco::cisco_enabled() {
+        return;
+    }
+    TRY_NOW.notify_waiters();
+    set_enabled(true, runtime);
+}
+
+/// Keeps a copy the user downloaded, if it is Cisco's.
+pub(crate) async fn install_file(path: PathBuf) -> Result<(), String> {
+    let dir = cisco::library_dir().ok_or("no data folder")?.to_owned();
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| {
+                file.take(LARGEST_DOWNLOAD as u64 + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|error| error.to_string())?;
+        cisco::install_cisco(&dir, &bytes).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    tracing::info!("Cisco's OpenH264 installed from the user's file");
+    STATE.send_replace(State::Ready);
+    TRY_NOW.notify_waiters();
+    Ok(())
+}
 
 pub(crate) fn library_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(DIR)
@@ -48,7 +89,12 @@ pub(crate) fn set_enabled(enabled: bool, runtime: &Handle) {
     let (Some(dir), Some(_)) = (cisco::library_dir(), cisco::cisco_build()) else {
         return;
     };
-    if !enabled || FETCHING.swap(true, Ordering::AcqRel) {
+    if !enabled {
+        STATE.send_replace(State::Idle);
+        TRY_NOW.notify_waiters();
+        return;
+    }
+    if FETCHING.swap(true, Ordering::AcqRel) {
         return;
     }
     let dir = dir.to_owned();
@@ -67,23 +113,39 @@ async fn keep_trying(dir: &Path) {
         let Some(url) = cisco::cisco_build().map(|build| build.url) else {
             return;
         };
-        match fetch(dir, url).await {
+        STATE.send_replace(State::Downloading);
+        let fetched = fetch(dir, url).await;
+        if !cisco::cisco_enabled() {
+            STATE.send_replace(State::Idle);
+            return;
+        }
+        // Waited for before the failure shows, so that a try-again pressed
+        // at once is not missed.
+        let try_now = TRY_NOW.notified();
+        match fetched {
             Ok(Fetched::AlreadyThere) => {
                 tracing::info!("Cisco's OpenH264 is already here");
+                STATE.send_replace(State::Ready);
                 return;
             }
             Ok(Fetched::Downloaded) => {
                 let version = cisco::cisco_version(dir);
                 tracing::info!(?version, "Cisco's OpenH264 downloaded");
+                STATE.send_replace(State::Ready);
                 return;
             }
             Err(error) => {
+                let error = format!("{error} ({})", addresses(url).await);
+                STATE.send_replace(State::Failed);
                 let Some(wait) = waits.next() else {
                     tracing::warn!(%error, "Cisco's OpenH264 could not be downloaded; giving up until the next start");
                     return;
                 };
                 tracing::warn!(%error, retry_s = wait.as_secs(), "Cisco's OpenH264 could not be downloaded");
-                tokio::time::sleep(*wait).await;
+                tokio::select! {
+                    () = tokio::time::sleep(*wait) => {}
+                    () = try_now => {}
+                }
             }
         }
     }
@@ -126,6 +188,26 @@ fn describe(error: reqwest::Error) -> String {
         cause = next.source();
     }
     text
+}
+
+/// Where the URL's name leads, for a failed download's log line: a blocked
+/// name often leads to an address that isn't Cisco's.
+async fn addresses(url: &str) -> String {
+    let Some((host, port)) = reqwest::Url::parse(url).ok().and_then(|url| {
+        let port = url.port_or_known_default()?;
+        Some((url.host_str()?.to_owned(), port))
+    }) else {
+        return "not a URL with a host".to_owned();
+    };
+    let looked_up = tokio::net::lookup_host((host.as_str(), port));
+    match tokio::time::timeout(Duration::from_secs(5), looked_up).await {
+        Ok(Ok(found)) => {
+            let found: Vec<String> = found.map(|address| address.ip().to_string()).collect();
+            format!("its name leads to {}", found.join(", "))
+        }
+        Ok(Err(error)) => format!("its name leads nowhere: {error}"),
+        Err(_) => "its name was not found within 5 s".to_owned(),
+    }
 }
 
 async fn download(url: &str) -> Result<Vec<u8>, String> {
@@ -208,6 +290,16 @@ mod tests {
             .unwrap_err();
 
         assert!(error.to_lowercase().contains("refused"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn the_log_says_where_the_name_leads() {
+        assert_eq!(
+            addresses("https://127.0.0.1/x.bz2").await,
+            "its name leads to 127.0.0.1"
+        );
+        let nowhere = addresses("https://cisco.invalid/x.bz2").await;
+        assert!(!nowhere.contains("leads to"), "{nowhere}");
     }
 
     #[tokio::test]

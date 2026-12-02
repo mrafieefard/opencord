@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/chat/voice/voice_recorder_state.dart';
+import 'package:opencord/features/desktop/cisco_openh264.dart';
+import 'package:opencord/features/desktop/cisco_openh264_warning.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/soundboard/soundboard_picker.dart';
 import 'package:opencord/features/voice/camera_menu.dart';
@@ -65,6 +67,10 @@ class VoiceConnectedPanel extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (ref.watch(ciscoOpenH264BlocksVideoProvider)) ...[
+              const CiscoOpenH264Warning(),
+              const SizedBox(height: 8),
+            ],
             Row(
               children: [
                 Expanded(

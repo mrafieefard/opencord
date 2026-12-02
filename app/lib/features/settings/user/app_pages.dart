@@ -12,6 +12,7 @@ import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/desktop/cisco_openh264.dart';
+import 'package:opencord/features/desktop/cisco_openh264_warning.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/settings/user/keybind_recorder.dart';
 import 'package:opencord/features/updates/update_restart.dart';
@@ -423,6 +424,8 @@ class _VoicePageState extends ConsumerState<VoicePage> {
         if (ref.read(ciscoOpenH264Provider).supported) ...[
           const SizedBox(height: OcSpace.s24),
           const _CiscoOpenH264(),
+          const SizedBox(height: OcSpace.s8),
+          const CiscoOpenH264Warning(),
         ],
         const SizedBox(height: OcSpace.s24),
         const _MusicListening(),
@@ -442,9 +445,9 @@ class _CiscoOpenH264 extends ConsumerWidget {
     return SettingsSection(
       title: 'Video codec',
       footer:
-          'Used for your camera and screen share when your graphics card '
-          "can't encode video. Downloaded from Cisco the first time it is "
-          'on.',
+          'A backup for your camera and screen share, used when nothing else '
+          'on this computer can encode video. Downloaded from Cisco the '
+          'first time it is on.',
       children: [
         SettingsSwitchRow(
           title: ciscoOpenH264Credit,

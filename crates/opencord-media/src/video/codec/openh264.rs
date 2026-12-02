@@ -143,10 +143,15 @@ fn install(dir: &Path, compressed: &[u8], build: &CiscoBuild) -> Result<PathBuf,
         return Ok(path);
     }
     let mut library = Vec::new();
-    bzip2::read::BzDecoder::new(compressed)
-        .take(LARGEST_BUILD + 1)
-        .read_to_end(&mut library)
-        .map_err(InstallError::Unpack)?;
+    // A file the user chose may be unpacked already.
+    if sha256(compressed) == build.sha256 {
+        library.extend_from_slice(compressed);
+    } else {
+        bzip2::read::BzDecoder::new(compressed)
+            .take(LARGEST_BUILD + 1)
+            .read_to_end(&mut library)
+            .map_err(InstallError::Unpack)?;
+    }
     let found = sha256(&library);
     if found != build.sha256 {
         return Err(InstallError::NotCiscos {
@@ -334,6 +339,16 @@ mod tests {
 
         assert!(matches!(error, InstallError::NotCiscos { .. }), "{error}");
         assert!(files_in(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn an_unpacked_build_is_kept_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = build_of(b"a library");
+
+        install(dir.path(), b"a library", &build).unwrap();
+
+        assert!(installed(dir.path(), &build));
     }
 
     #[test]

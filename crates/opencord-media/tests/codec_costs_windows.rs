@@ -51,14 +51,7 @@ fn what_an_encode_costs_per_layer() {
             fps,
             bitrate,
         };
-        // Media Foundation is not in `ALL` (it holds pictures back), but its
-        // cost is worth knowing: it is the only encoder here that can run in
-        // software, so it is the closest thing to Linux's OpenH264 column
-        // until Cisco's library is fetched.
-        for backend in Backend::ALL
-            .into_iter()
-            .chain(std::iter::once(Backend::MediaFoundation))
-        {
+        for backend in Backend::ALL {
             let name = format!("{backend:?}");
             let Ok(mut encoder) = Encoder::open(config, &[backend]) else {
                 println!("{height:>4}p    {name:<14}        —          —   does not open here");
@@ -80,12 +73,8 @@ fn what_an_encode_costs_per_layer() {
             }
             let each = busy / ROUNDS;
             let seconds = f64::from(ROUNDS) / f64::from(fps);
-            let note = match backend {
-                Backend::MediaFoundation => "not in ALL: holds pictures back",
-                _ => "",
-            };
             println!(
-                "{height:>4}p    {name:<14} {:>6.2} ms {:>7.0} kbit/s   {note}",
+                "{height:>4}p    {name:<14} {:>6.2} ms {:>7.0} kbit/s",
                 each.as_secs_f64() * 1000.0,
                 bytes as f64 * 8.0 / seconds / 1000.0,
             );

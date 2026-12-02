@@ -85,6 +85,26 @@ mod log {
 
     /// Longer lines are cut; FFmpeg's own are well under this.
     const LINE: usize = 512;
+    /// More lines than this for one open are left out.
+    const LINES: usize = 20;
+
+    /// Whether a line is the AMD driver's, or says which graphics API AMF
+    /// uses. FFmpeg passes what AMF's own log says on at the debug level,
+    /// however bad it is, and asks AMF only for its errors at the level
+    /// `init` sets. The format is the only mark such a line has
+    /// (FFmpeg 9.0.2, `hwcontext_amf.c`).
+    ///
+    /// # Safety
+    ///
+    /// `format` is null or NUL-terminated.
+    unsafe fn is_drivers(format: *const c_char) -> bool {
+        if format.is_null() {
+            return false;
+        }
+        // SAFETY: the caller's promise, and not null.
+        let format = unsafe { CStr::from_ptr(format) }.to_bytes();
+        format == b"%ls: %ls" || format.starts_with(b"AMF initialisation succeeded")
+    }
 
     pub(super) fn listen() {
         // SAFETY: `callback` has the signature FFmpeg calls, and is safe
@@ -104,7 +124,9 @@ mod log {
         // `try_with` and `try_borrow` throughout: a panic here would cross
         // into C and abort the app, and FFmpeg may log from a thread whose
         // thread-locals are already gone.
-        let listening = level <= c_int::from(Level::Error)
+        // SAFETY: FFmpeg's formats are NUL-terminated.
+        let wanted = level <= c_int::from(Level::Error) || unsafe { is_drivers(format) };
+        let listening = wanted
             && HEARD
                 .try_with(|heard| heard.try_borrow().is_ok_and(|heard| heard.is_some()))
                 .unwrap_or(false);
@@ -138,6 +160,7 @@ mod log {
         let _ = HEARD.try_with(|heard| {
             if let Ok(mut heard) = heard.try_borrow_mut()
                 && let Some(lines) = heard.as_mut()
+                && lines.len() < LINES
             {
                 lines.push(line);
             }
@@ -267,6 +290,40 @@ mod tests {
 
         assert_eq!(result, 7);
         assert_eq!(said, ["encoder->Init() failed with error 4"]);
+    }
+
+    /// The AMD driver's own words reach FFmpeg's log at the debug level.
+    #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+    #[test]
+    fn what_the_amd_driver_says_is_heard_though_it_is_only_debug() {
+        fn wide(text: &str) -> Vec<Wide> {
+            text.chars()
+                .map(|c| c as u32 as Wide)
+                .chain(std::iter::once(0))
+                .collect()
+        }
+        #[cfg(windows)]
+        type Wide = u16;
+        #[cfg(not(windows))]
+        type Wide = i32;
+        init();
+
+        let ((), said) = heard(|| {
+            let (scope, message) = (wide("AMFEncoderVCE"), wide("no session\n"));
+            // SAFETY: the format takes two NUL-terminated wide strings.
+            unsafe {
+                ff::ffi::av_log(
+                    std::ptr::null_mut(),
+                    c_int::from(ff::log::Level::Debug),
+                    c"%ls: %ls".as_ptr(),
+                    scope.as_ptr(),
+                    message.as_ptr(),
+                );
+            }
+            ffmpeg_logs(ff::log::Level::Debug, c"other debug %d\n", 1);
+        });
+
+        assert_eq!(said, ["AMFEncoderVCE: no session"]);
     }
 
     #[test]
