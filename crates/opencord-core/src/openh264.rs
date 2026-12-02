@@ -113,6 +113,21 @@ pub(crate) async fn fetch(dir: &Path, url: &str) -> Result<Fetched, String> {
     Ok(Fetched::Downloaded)
 }
 
+/// The error with every cause under it: reqwest's own words ("error
+/// sending request") don't say whether the name, the connection or TLS
+/// failed.
+fn describe(error: reqwest::Error) -> String {
+    let error = error.without_url();
+    let mut text = error.to_string();
+    let mut cause = std::error::Error::source(&error);
+    while let Some(next) = cause {
+        text.push_str(": ");
+        text.push_str(&next.to_string());
+        cause = next.source();
+    }
+    text
+}
+
 async fn download(url: &str) -> Result<Vec<u8>, String> {
     // Public certificate authorities only: nothing is pinned for Cisco.
     let trust = TlsTrust::new(None);
@@ -127,13 +142,9 @@ async fn download(url: &str) -> Result<Vec<u8>, String> {
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| error.without_url().to_string())?;
+        .map_err(describe)?;
     let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| error.without_url().to_string())?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(describe)? {
         if body.len() + chunk.len() > LARGEST_DOWNLOAD {
             return Err(format!(
                 "the download is larger than {LARGEST_DOWNLOAD} bytes"
@@ -181,6 +192,22 @@ mod tests {
 
         assert!(error.contains("404"), "{error}");
         assert_eq!(files_in(dir.path()), 0);
+    }
+
+    /// The log says why: "error sending request" alone can't tell a
+    /// blocked address from a refused or timed-out connection.
+    #[tokio::test]
+    async fn a_failed_download_says_what_went_wrong_underneath() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let dir = tempfile::tempdir().unwrap();
+
+        let error = fetch(dir.path(), &format!("http://{address}/x.bz2"))
+            .await
+            .unwrap_err();
+
+        assert!(error.to_lowercase().contains("refused"), "{error}");
     }
 
     #[tokio::test]
