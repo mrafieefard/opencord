@@ -4,15 +4,18 @@
 import { VideoTile, available } from '@opencord/video-view';
 import { useEffect } from 'react';
 import { PixelRatio, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getCore } from '@/core';
 import { useAppStore } from '@/state/store';
-import { Text, space } from '@/ui';
+import { Button, Text, space } from '@/ui';
 
 const TILE_WIDTH = 320;
 
 export default function VideoDev() {
+  const insets = useSafeAreaInsets();
   const tracks = useAppStore((state) => state.videoTracks);
+  const streams = Object.values(useAppStore((state) => state.streams));
   const list = Object.values(tracks);
   const ratio = PixelRatio.get();
   const shape = list.map((track) => `${track.trackId}:${track.width}x${track.height}`).join(',');
@@ -30,8 +33,17 @@ export default function VideoDev() {
   }, [shape, ratio]);
 
   return (
-    <ScrollView contentContainerStyle={styles.page}>
+    <ScrollView contentContainerStyle={[styles.page, { paddingTop: insets.top + space.lg }]}>
       <Text variant="footnote">{`native video: ${available ? 'yes' : 'no'}, tracks: ${list.length}`}</Text>
+      {streams.map((stream) => (
+        <View key={stream.streamKey} style={styles.item}>
+          <Text variant="footnote">{`stream ${stream.streamKey} · ${stream.fps} fps · ${stream.viewerCount} watching`}</Text>
+          <View style={styles.row}>
+            <Button title="Watch" variant="secondary" onPress={() => void getCore().streamWatch(stream.streamKey, true)} />
+            <Button title="Stop" variant="secondary" onPress={() => void getCore().streamWatch(stream.streamKey, false)} />
+          </View>
+        </View>
+      ))}
       {list.length === 0 && <Text variant="callout">Join a call that has a camera on or a screen shared.</Text>}
       {list.map((track) => {
         const height = track.width > 0 ? (TILE_WIDTH * track.height) / track.width : 180;
@@ -49,4 +61,5 @@ export default function VideoDev() {
 const styles = StyleSheet.create({
   page: { padding: space.lg, gap: space.lg },
   item: { gap: space.sm },
+  row: { flexDirection: 'row', gap: space.sm },
 });

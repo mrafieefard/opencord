@@ -14,6 +14,7 @@ import type {
   PluginUserRecord,
   ServerEntry,
   ServerSnapshot,
+  ScreenStreamRecord,
   UploadPhaseRecord,
   VideoTrackKindRecord,
   VoiceLinkState,
@@ -262,6 +263,8 @@ export interface AppState {
   call: { serverKey: string; channelId: string } | null;
   /** Cameras and screens in this device's call, by track id; each draws in a native tile view. */
   videoTracks: Record<string, VideoTrackState>;
+  /** Screen shares in progress, by stream key. */
+  streams: Record<string, ScreenStreamRecord>;
   /** The activity this device has open in its call (plugins M4 Task 15); at most one. */
   openActivity: { serverKey: string; channelId: string; sessionId: string } | null;
   /** The voice page of a channel fills a phone's screen. */

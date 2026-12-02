@@ -422,6 +422,13 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
       const { [event.inner.trackId]: _gone, ...rest } = state.videoTracks;
       return { ...state, videoTracks: rest };
     }
+    case MobileEvent_Tags.StreamUpserted:
+      return { ...state, streams: { ...state.streams, [event.inner.stream.streamKey]: event.inner.stream } };
+    case MobileEvent_Tags.StreamDeleted: {
+      if (!(event.inner.streamKey in state.streams)) return state;
+      const { [event.inner.streamKey]: _ended, ...rest } = state.streams;
+      return { ...state, streams: rest };
+    }
     case MobileEvent_Tags.VideoSizeChanged: {
       const held = state.videoTracks[event.inner.trackId];
       if (!held) return state;

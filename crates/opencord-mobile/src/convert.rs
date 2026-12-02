@@ -2999,3 +2999,14 @@ mod tests {
         }
     }
 }
+
+pub(crate) fn screen_stream(stream: opencord_core::api::types::ScreenStream) -> ScreenStreamRecord {
+    ScreenStreamRecord {
+        stream_key: stream.stream_key,
+        channel_id: id(stream.channel_id),
+        user_id: id(stream.user_id),
+        fps: stream.fps,
+        has_audio: stream.has_audio,
+        viewer_count: stream.viewer_count,
+    }
+}

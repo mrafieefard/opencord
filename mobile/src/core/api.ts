@@ -143,6 +143,10 @@ export interface CoreApi {
   /** The tiles showing video and their sizes in pixels; a track not named is not received. */
   videoSetWants(wants: VideoWantRecord[]): void;
   videoSupport(): VideoSupportRecord;
+  /** A screen share reaches this phone only while it watches. */
+  streamWatch(streamKey: string, watching: boolean): Promise<void>;
+  setStreamVolume(serverKey: string, userId: string, volume: number): void;
+  setStreamMute(serverKey: string, userId: string, muted: boolean): void;
   voiceSetUserVolume(serverKey: string, userId: string, volume: number): void;
   voiceSetUserLocalMute(serverKey: string, userId: string, muted: boolean): void;
 

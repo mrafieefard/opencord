@@ -78,6 +78,9 @@ export const NativeCore: CoreApi = {
   voiceSetDeaf: (deafened) => native.voiceSetDeaf(deafened),
   videoSetWants: (wants) => native.videoSetWants(wants),
   videoSupport: () => native.videoSupport(),
+  streamWatch: (key, watching) => native.streamWatch(key, watching),
+  setStreamVolume: (key, user, volume) => native.setStreamVolume(key, user, volume),
+  setStreamMute: (key, user, muted) => native.setStreamMute(key, user, muted),
   voiceSetUserVolume: (key, user, volume) => native.voiceSetUserVolume(key, user, volume),
   voiceSetUserLocalMute: (key, user, muted) => native.voiceSetUserLocalMute(key, user, muted),
 

@@ -62,6 +62,7 @@ export function initialState(): AppState {
     call: null,
     openActivity: null,
     videoTracks: {},
+    streams: {},
     tabInset: 0,
     voiceSlot: null,
     voiceSpeed: 1,

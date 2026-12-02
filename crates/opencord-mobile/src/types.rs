@@ -1175,3 +1175,15 @@ pub struct VideoSupportRecord {
     pub screen: bool,
     pub screen_reason: Option<String>,
 }
+
+/// A screen share in progress in a call this user can see.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ScreenStreamRecord {
+    /// `stream:<channel_id>:<user_id>`.
+    pub stream_key: String,
+    pub channel_id: String,
+    pub user_id: String,
+    pub fps: u32,
+    pub has_audio: bool,
+    pub viewer_count: u32,
+}

@@ -1589,6 +1589,18 @@ export class FakeCore implements CoreApi {
     return { receive: true, camera: false, screen: false, screenReason: undefined };
   }
 
+  async streamWatch(streamKey: string, watching: boolean): Promise<void> {
+    this.enter('streamWatch', [streamKey, watching]);
+  }
+
+  setStreamVolume(serverKey: string, userId: string, volume: number): void {
+    this.enter('setStreamVolume', [serverKey, userId, volume]);
+  }
+
+  setStreamMute(serverKey: string, userId: string, muted: boolean): void {
+    this.enter('setStreamMute', [serverKey, userId, muted]);
+  }
+
   voiceSetUserVolume(serverKey: string, userId: string, volume: number): void {
     this.enter('voiceSetUserVolume', [serverKey, userId, volume]);
   }

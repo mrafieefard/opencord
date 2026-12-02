@@ -240,6 +240,16 @@ pub enum MobileEvent {
         width: u32,
         height: u32,
     },
+    /// Someone went live, or a stream's numbers changed.
+    StreamUpserted {
+        server_key: String,
+        stream: ScreenStreamRecord,
+    },
+    StreamDeleted {
+        server_key: String,
+        stream_key: String,
+        channel_id: String,
+    },
     Playback {
         item: PlaybackItemRecord,
         position_ms: u32,
@@ -846,10 +856,21 @@ pub(crate) fn core_event(event: CoreEvent) -> Vec<MobileEvent> {
             plugin_id,
             lines: lines.into_iter().map(convert::plugin_log_line).collect(),
         },
-        CoreEventPayload::StreamCreate(_)
-        | CoreEventPayload::StreamUpdate(_)
-        | CoreEventPayload::StreamDelete { .. }
-        | CoreEventPayload::StreamViewersUpdate { .. }
+        CoreEventPayload::StreamCreate(stream) | CoreEventPayload::StreamUpdate(stream) => {
+            MobileEvent::StreamUpserted {
+                server_key,
+                stream: convert::screen_stream(stream),
+            }
+        }
+        CoreEventPayload::StreamDelete {
+            stream_key,
+            channel_id,
+        } => MobileEvent::StreamDeleted {
+            server_key,
+            stream_key,
+            channel_id: id(channel_id),
+        },
+        CoreEventPayload::StreamViewersUpdate { .. }
         | CoreEventPayload::ServerAddressesUpdate(_)
         | CoreEventPayload::NetworkStatus(_)
         | CoreEventPayload::LavalinkNodeStatus { .. }
@@ -1349,6 +1370,47 @@ mod tests {
                 track_id: "t1".to_owned(),
             })
             .is_some()
+        );
+    }
+
+    // Fails if a stream starting or ending is dropped again, or its ids are not strings.
+    #[test]
+    fn stream_events_reach_javascript() {
+        let stream = core::ScreenStream {
+            stream_key: "stream:20:7".to_owned(),
+            channel_id: 20,
+            user_id: 7,
+            source_kind: core::StreamSourceKind::Screen,
+            resolution: core::ScreenShareResolution::P720,
+            fps: 30,
+            has_audio: true,
+            viewer_count: 2,
+        };
+        let created = incoming(CoreEventPayload::StreamCreate(stream));
+        assert_eq!(
+            created,
+            MobileEvent::StreamUpserted {
+                server_key: "s".to_owned(),
+                stream: ScreenStreamRecord {
+                    stream_key: "stream:20:7".to_owned(),
+                    channel_id: "20".to_owned(),
+                    user_id: "7".to_owned(),
+                    fps: 30,
+                    has_audio: true,
+                    viewer_count: 2,
+                },
+            }
+        );
+        assert_eq!(
+            incoming(CoreEventPayload::StreamDelete {
+                stream_key: "stream:20:7".to_owned(),
+                channel_id: 20,
+            }),
+            MobileEvent::StreamDeleted {
+                server_key: "s".to_owned(),
+                stream_key: "stream:20:7".to_owned(),
+                channel_id: "20".to_owned(),
+            }
         );
     }
 
