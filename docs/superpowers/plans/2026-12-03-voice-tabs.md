@@ -12,12 +12,15 @@
 
 ## Global Constraints
 
-- Branch `feat/voice-tabs` (already made from `origin/beta`, holds the design and prototype). One **draft** pull request into `beta`, opened at CP1 and kept open to the end. Never merge; the owner merges with a merge commit.
+- **Two tracks, two branches:**
+  - **Sonnet** works on `feat/voice-tabs` (already made from `origin/beta`, holds the design and prototype) in the main working copy. It opens one **draft** pull request into `beta` at CP1, kept open to the end. Never merge it; the owner merges with a merge commit.
+  - **Opus** builds the core on `feat/voice-tabs-core`, branched from CP1's commit, in the worktree `../opencord-voice-core`. Sonnet merges it in at Task 15.
 - Every `cargo`, `flutter`, `dart` and `flutter_rust_bridge_codegen` command starts with `source .superpowers/sdd/media/env.sh &&` (each shell is fresh). Run `df -h /` before `.github/check.sh` (the disk is ~98 % full). Never run `cargo clean`.
-- After changing `crates/opencord-core/src/api/`, regenerate: `source .superpowers/sdd/media/env.sh && cd app && flutter_rust_bridge_codegen generate`, and commit the generated files with the change.
+- After changing `crates/opencord-core/src/api/`, regenerate: `source .superpowers/sdd/media/env.sh && cd app && flutter_rust_bridge_codegen generate`, and commit the generated files with the change. Only the core track does this, before Task 15.
 - **You are Sonnet 5.5 in Claude Code. `CLAUDE.md` loads by itself; `GEMINI.md` doesn't.** Read and follow these `GEMINI.md` sections as standing rules: "How to write code here" (all subsections), "Write docs from the code, not from memory", "Reports and the ledger". Ignore its "Current work" and "When you're stuck: ask Claude" (see Working Rules). Don't edit `GEMINI.md`.
 - The phone apps don't change. `voice_join` (core) and `joinVoice` (Dart repository) keep their meaning: leave every other call, then join. Nothing in `crates/opencord-mobile/` or `mobile/` changes.
 - **One server change only:** Task 1's two pause flags (spec §5.1a). The server still holds one voice state per person per server.
+- **Until Task 15 the real app holds one call:** `RustRepository` maps the new methods onto today's core. Judge tabs by tests and showcase scenes on the mock, never by running the real app, until then.
 - Design system only:
   - icons: `OcIcons` (all needed exist: `add`, `close`, `graphicEq`, `headphones`, `headsetOff`, `mic`, `micOff`, `volumeUp`, `tag`, `group`, `sync`);
   - text: `OcText`;
@@ -55,9 +58,9 @@
 
 ## Review Focus
 
-1. **Rapid switching between two calls** (ten switches in two seconds): each server must end holding the flags of the last state, no update may be left refused, and the audio must never jump (each fade reverses from where it is). Tested in Task 4 (`focus_bursts_end_on_the_last_flags_per_server`) and Task 2 (`a_fade_reversed_midway_continues_from_where_it_is`).
-2. **Leaving or closing the live call while push to talk is held:** the call that becomes live must get nothing until a fresh press. Tested in Task 3 (`leaving_the_mic_call_while_talking_sends_nothing_to_the_next`).
-3. **A camera that can't restart on resume** (unplugged or taken while paused): the camera must go off with today's error, and others must see it off, not stuck on "paused". Tested in Task 3 (`a_camera_that_cannot_resume_goes_off`) and Task 1 (`video_off_clears_its_pause`).
+1. **Rapid switching between two calls** (ten switches in two seconds): each server must end holding the flags of the last state, no update may be left refused, and the audio must never jump (each fade reverses from where it is). Tested in Task 5 (`focus_bursts_end_on_the_last_flags_per_server`) and Task 3 (`a_fade_reversed_midway_continues_from_where_it_is`).
+2. **Leaving or closing the live call while push to talk is held:** the call that becomes live must get nothing until a fresh press. Tested in Task 4 (`leaving_the_mic_call_while_talking_sends_nothing_to_the_next`).
+3. **A camera that can't restart on resume** (unplugged or taken while paused): the camera must go off with today's error, and others must see it off, not stuck on "paused". Tested in Task 4 (`a_camera_that_cannot_resume_goes_off`) and Task 1 (`video_off_clears_its_pause`).
 4. **A background call's connection dropping:** it reconnects quietly, its tab shows `sync`, and the live call, the reconnect bar and the sounds don't react. Tested in Task 6 (`a_background_call_reconnecting_leaves_the_live_call_alone`) and Task 13 (badge).
 5. **Global mute or deafen hotkey while the front tab has no call:** it must act on the live call from another tab, not on the outside-voice flags. Tested in Task 8 (`mute_in_a_tab_without_a_call_mutes_the_live_call`).
 6. **Six tabs at the minimum window width (940 px)** on every platform layout: names shrink, nothing overlaps the `+` or the window buttons. Tested in Task 12 (`six_tabs_fit_at_the_minimum_width`).
@@ -68,16 +71,19 @@
    - 4–5 belong to Claude Opus, the planner: threads, real time, audio, video, FFI.
    - 1–3 belong to Sonnet 5.5, the implementer.
 
-   Sonnet never starts an Opus task. When the next task is an Opus one and it isn't marked done in the ledger, stop and report "waiting for Task N (Opus)".
-2. **Order.** Tasks run in number order: each builds on the interfaces before it.
-3. **Ledger:** `.superpowers/sdd/voice-tabs/ledger.md` (git-ignored; created at Task 1, Opus's tasks write to it too). One entry per task:
+   Sonnet never starts an Opus task.
+2. **Order.**
+   - **Sonnet's track:** Tasks 1, 2, CP1, then 6–14 (with CP2 and CP3), without waiting for Opus. Tasks 6–14 depend only on Task 2's interface and mock.
+   - **Before Task 15**, Sonnet waits until the ledger says `Core track done at <commit>`. If it doesn't yet, stop and report "waiting for the core track (Tasks 3–5, Opus)".
+   - **Opus's track** (Tasks 3–5) starts from CP1's commit and runs alongside Sonnet's.
+3. **Ledger:** `.superpowers/sdd/voice-tabs/ledger.md` in the main working copy (git-ignored; created at Task 1). Opus writes to it by its absolute path. One entry per task:
    - the commit;
    - the test command and its RED and GREEN output, pasted;
    - each claimed mutation with its failing output, pasted (or don't claim it);
    - deviations: behaviour, copy, interface or dependency that differs from this plan, or "none".
 4. **Mutations.** Every test in this plan names the mutation that must fail it. Run it (make the change, run the test, see it fail, undo) and paste the failure in the ledger.
-5. **Checkpoints** CP1–CP4 end each milestone. At each:
-   - run `source .superpowers/sdd/media/env.sh && .github/check.sh client`; CP1 runs `.github/check.sh` with no argument, which adds the server's crates;
+5. **Checkpoints** CP1–CP4 end Sonnet's milestones. At each:
+   - run `source .superpowers/sdd/media/env.sh && .github/check.sh client`; CP1 and CP4 run `.github/check.sh` with no argument, which adds the server's crates;
    - push the branch, and at CP1 open the draft PR (`gh pr create --draft --base beta`);
    - wait for `gh pr checks` to **finish**, read every failure with `gh run view --log-failed`, fix it on the branch;
    - paste the finished checks in the ledger;
@@ -90,13 +96,14 @@
 
 | Task | What | Score | Owner |
 |---|---|---|---|
-| **M1 Server, core: several calls** | | | |
+| **M1 Foundations** | | | |
 | 1 | Pause flags in the protocol and the server | 3 | Sonnet |
-| 2 | Engine: sources by call, 200 ms crossfades | 5 | Opus |
-| 3 | Media: one engine, many sessions, frames to the mic call, push-to-talk release, pause and resume | 5 | Opus |
-| 4 | Client and API: calls by server, join/leave one, focus, flags per server; codegen | 5 | Opus |
-| 5 | Dart repository and mock: `joinCall`, `leaveCall`, `setVoiceFocus`, pause flags | 3 | Sonnet |
+| 2 | Dart repository interface and mock: `joinCall`, `leaveCall`, `setVoiceFocus`, pause flags; `RustRepository` on today's core | 3 | Sonnet |
 | CP1 | | | |
+| **Core track** (alongside M2 and M3, on `feat/voice-tabs-core`) | | | |
+| 3 | Engine: sources by call, 200 ms crossfades | 5 | Opus |
+| 4 | Media: one engine, many sessions, frames to the mic call, push-to-talk release, pause and resume | 5 | Opus |
+| 5 | Client and API: calls by server, join/leave one, focus, flags per server; codegen | 5 | Opus |
 | **M2 App: calls and tabs state** | | | |
 | 6 | `voiceCallsProvider`: calls by tab, live-call rule, Hear, focus | 3 | Sonnet |
 | 7 | `voiceTabsProvider`: tabs, navigation snapshots, text places, reopen, next/previous | 3 | Sonnet |
@@ -110,10 +117,11 @@
 | 13 | The tab strip: crumb morph, birth, close, badges | 3 | Sonnet |
 | 14 | The tab menu | 2 | Sonnet |
 | CP3 | | | |
-| **M4 Restart, review, live check** | | | |
-| 15 | Update restart with tabs and calls | 3 | Sonnet |
-| 16 | Review scenes, D101 | 2 | Sonnet |
-| 17 | Live check on two servers with mixed latency; final review | 5 | Opus |
+| **M4 Together** | | | |
+| 15 | Merge the core track; `RustRepository` on the new core | 2 | Sonnet |
+| 16 | Update restart with tabs and calls | 3 | Sonnet |
+| 17 | Review scenes, D101 | 2 | Sonnet |
+| 18 | Live check on two servers with mixed latency; final review | 5 | Opus |
 | CP4 | | | |
 
 ## File Map
@@ -122,12 +130,12 @@ Protocol and server:
 - `proto/opencord/v1/models.proto` (`VoiceState`), `requests.proto` (`UpdateVoiceState`).
 - `crates/opencord-server/src/voice/states.rs`, `handlers/voice.rs`, `voice/streams.rs`.
 
-Rust client:
+Rust client (core track):
 - `crates/opencord-media/src/audio/engine.rs`, `playback.rs`, `mixer.rs`: sources keyed by `(CallSlot, user_id)`; `set_call_audible` with fades; `remove_call`.
 - `crates/opencord-core/src/media.rs`: becomes `media/mod.rs` with `media/session.rs` (one call's node connection and task) and `media/focus.rs` (which call gets frames, push-to-talk release, pause and resume). It's 1,538 lines now.
 - `crates/opencord-core/src/video.rs`: pause and resume for the camera and the screen share.
 - `crates/opencord-core/src/client.rs`: `Voice` holds calls by server key; join/leave one; focus; flags per server, pause flags with them.
-- `crates/opencord-core/src/api/client.rs`, `api/types.rs`: `voice_join_call`, `voice_leave_call`, `voice_set_focus`, `VoiceFocus`, `VoiceFocusCall`, the pause fields on `VoiceState`, event `TalkKeyNeedsRelease`.
+- `crates/opencord-core/src/api/client.rs`, `api/types.rs`: `voice_join_call`, `voice_leave_call`, `voice_set_focus`, `VoiceFocus`, `VoiceFocusCall`, the pause fields on `VoiceState`, event `TalkKeyNeedsRelease`, server keys on this device's camera and screen events.
 
 Dart:
 - `app/lib/core/model/voice.dart` (`VoiceFocus`, `VoiceFocusCall`), `misc.dart` (`VoiceParticipant` pause fields).
@@ -146,11 +154,11 @@ Dart:
 - `app/lib/features/channels/voice_panel.dart`, `voice_channel_row.dart`; `app/lib/features/voice/voice_tile.dart`.
 - `app/lib/ui/theme/oc_theme.dart` (`OcShadows.tab`).
 - `app/lib/features/updates/restart_note.dart`, `restart_handoff.dart`, `voice_rejoin.dart`.
-- Tests under `app/test/unit/voice/`, `app/test/unit/shell/`, `app/test/widget/shell/`, `app/test/widget/voice/`, `app/test/showcase/voice_tabs_review_test.dart`.
+- Tests under `app/test/unit/voice/`, `app/test/unit/shell/`, `app/test/unit/mock/`, `app/test/widget/shell/`, `app/test/widget/voice/`, `app/test/showcase/voice_tabs_review_test.dart`.
 
 ---
 
-## M1 Server, core: several calls
+## M1 Foundations
 
 ### Task 1 (Sonnet, 3): Pause flags in the protocol and the server
 
@@ -174,7 +182,7 @@ Dart:
   - `self_stream_paused` is stored only while `self_stream` is true.
   - The function in `streams.rs` that sets `self_stream` to false (line ~256) also sets `self_stream_paused` to false.
   - A change of either flag alone is announced like any other flag change.
-- Other crates: `rg -n "UpdateVoiceState \{|proto::VoiceState \{|VoiceState \{" crates/` lists every literal. Add the two fields as `false` (or use `..Default::default()` where the file already does). The core's real use of the flags is Task 4's.
+- Other crates: `rg -n "UpdateVoiceState \{|proto::VoiceState \{|VoiceState \{" crates/` lists every literal. Add the two fields as `false` (or use `..Default::default()` where the file already does). The core's real use of the flags is Task 5's.
 
 - [ ] **Step 1: Create the ledger** `.superpowers/sdd/voice-tabs/ledger.md` with a header naming this plan; start the Task 1 entry.
 - [ ] **Step 2: Write the failing tests**, driving two test clients through real requests and reading the other client's events:
@@ -186,7 +194,82 @@ Dart:
 - [ ] **Step 5: Run** the server tests and `cargo clippy --workspace --all-targets -- -D warnings`.
 - [ ] **Step 6: Commit** `feat(server): voice states say when a camera or a screen share is paused`
 
-### Task 2 (Opus, 5): Engine sources by call, crossfades
+### Task 2 (Sonnet, 3): Dart repository interface and mock
+
+**Files:**
+- Modify:
+  - `app/lib/core/model/voice.dart`
+  - `app/lib/core/model/misc.dart`
+  - `app/lib/core/repository/repository.dart`
+  - `app/lib/core/repository/events.dart`
+  - `app/lib/core/rust/rust_repository.dart`
+  - `app/lib/core/mock/mock_repository.dart`
+- Test: `app/test/unit/mock/mock_calls_test.dart` (new)
+
+**Interfaces:**
+- Produces:
+  - In `voice.dart`:
+    - `@immutable class VoiceFocusCall { const VoiceFocusCall({required this.serverKey, required this.selfMute, required this.selfDeaf, required this.audible}); }`
+    - `@immutable class VoiceFocus { const VoiceFocus({this.calls = const [], this.micServer}); final List<VoiceFocusCall> calls; final String? micServer; }`
+    - both with `==` and `hashCode`.
+  - `VoiceParticipant` (`misc.dart`) gains `final bool cameraPaused;` and `final bool screenPaused;` (default false).
+  - In `OpencordRepository`:
+    - `Future<void> joinCall(String serverKey, int channelId, {required bool muted, required bool deafened});`
+    - `Future<void> leaveCall(String serverKey);`
+    - `void setVoiceFocus(VoiceFocus focus);`
+    - `joinVoice` and `leaveVoice` stay as they are.
+  - In `events.dart`:
+    - `final class TalkKeyNeedsRelease extends RepoEvent { const TalkKeyNeedsRelease(super.serverKey, this.channelId); final int channelId; }`
+    - `OwnCameraChanged`, `CameraStopped` and `OwnScreenShareChanged` take the call's server key as their first argument (`super.serverKey`) instead of `''`. Update every constructor call.
+    - A pause is never sent as `OwnCameraChanged(null)` or `OwnScreenShareChanged(null)`: it shows only in `VoiceParticipant.cameraPaused`/`screenPaused`.
+- `RustRepository`, until Task 15, on today's core (one call). Import the generated types with the file's existing `as core` prefix.
+  - `joinCall` sets self mute and deafen, then calls the existing join.
+  - `leaveCall` leaves if that server holds the call.
+  - `setVoiceFocus` sets self mute and deafen from the call named by `micServer`.
+  - The pause fields stay false. The camera and screen events use the current call's server key.
+  - Each interim body carries the comment `// Until the core holds several calls (voice tabs Task 15).`
+- Mock behaviour:
+  - `_voice` (one call) becomes calls by server key.
+  - `joinCall` keeps calls on other servers. On a server with a call, it moves it and emits the voice state as the real server does.
+  - `leaveCall` leaves one.
+  - `setVoiceFocus` sets each call's participant flags for this user (`selfMute`, `selfDeaf`). Its camera and screen share are paused in calls other than `micServer` and resumed in it. It emits the voice update.
+  - `joinVoice` still leaves every call first.
+  - The mock's speaking simulation runs only in the focus's `micServer` call.
+  - The mock can emit `TalkKeyNeedsRelease` through a test hook, as it does for other simulated events.
+
+- [ ] **Step 1: Start the Task 2 entry in the ledger.**
+- [ ] **Step 2: Write the failing tests** in `mock_calls_test.dart`, driving `MockRepository` through its public methods and reading its events (never by building events by hand):
+
+```dart
+test('joinCall keeps a call on another server', ...);          // both participants lists hold the user
+test('joinCall on a server with a call moves it', ...);         // old channel empty, new one has the user
+test('joinVoice still leaves every call', ...);
+test('leaveCall leaves only that server', ...);
+test('setVoiceFocus shows a heard call muted and the others deafened', ...);
+test('setVoiceFocus pauses the camera of a call without the mic and resumes it', ...); // participant.cameraPaused; no OwnCameraChanged(null)
+test('own camera and screen events carry their call\'s server key', ...);
+```
+
+  Mutations: make `joinCall` call `_leaveVoiceNow()`; make `setVoiceFocus` a no-op; send a pause as `OwnCameraChanged(null)`.
+- [ ] **Step 3: Run, see them fail** — `source .superpowers/sdd/media/env.sh && cd app && flutter test test/unit/mock/mock_calls_test.dart`
+- [ ] **Step 4: Implement** the model, interface, events, the interim `RustRepository` and the mock.
+- [ ] **Step 5: Run** the new tests and `flutter test test/unit test/widget` (all still pass), then `flutter analyze`.
+- [ ] **Step 6: Commit** `feat(app): join and leave single calls and set the voice focus`
+
+**CP1.** Run the checks (`.github/check.sh` with no argument, server included) and open the draft PR (Working Rule 5). Its description: what M1 adds, the protocol change, that the core arrives on `feat/voice-tabs-core` at Task 15, and that the PR stays draft until CP4. Opus's review of CP1 starts the core track.
+
+---
+
+## Core track (Opus)
+
+Done in `../opencord-voice-core` on `feat/voice-tabs-core`, from CP1's commit. The worktree shares the target directory: after each merge or branch switch, `touch` the changed crates' `lib.rs` before building, as the shared target can compile against the other checkout's crate. Each task is logged in the main working copy's ledger.
+
+When all three pass, Opus:
+- runs `.github/check.sh` in the worktree;
+- reviews the track;
+- writes `Core track done at <commit>` in the ledger.
+
+### Task 3 (Opus, 5): Engine sources by call, crossfades
 
 **Files:**
 - Modify: `crates/opencord-media/src/audio/engine.rs`, `playback.rs`, `mixer.rs` (and any `Command` users)
@@ -209,11 +292,11 @@ Dart:
   - `removing_a_call_drops_its_voices_streams_and_music`. Mutation: skip music in `remove_call`.
   - `an_inaudible_call_is_not_an_echo_reference`: an inaudible call's sound isn't fed to `processing.render`. Mutation: render before applying the gain.
 - [ ] **Step 2: Run them, see them fail** — `source .superpowers/sdd/media/env.sh && cargo test -p opencord-media --lib audio::`
-- [ ] **Step 3: Implement**, keeping every existing engine test passing. Update every caller so each commit builds. Today that is `crates/opencord-core/src/media.rs` (`rg -n "AudioEngine|\.receive\(|receive_music|set_user_volume|set_local_mute|receive_stream|remove_user" crates/`). Callers pass a fixed `CallSlot(0)` until Task 3.
+- [ ] **Step 3: Implement**, keeping every existing engine test passing. Update every caller so each commit builds. Today that is `crates/opencord-core/src/media.rs` (`rg -n "AudioEngine|\.receive\(|receive_music|set_user_volume|set_local_mute|receive_stream|remove_user" crates/`). Callers pass a fixed `CallSlot(0)` until Task 4.
 - [ ] **Step 4: Run** `cargo test -p opencord-media`, `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings`.
 - [ ] **Step 5: Commit** `feat(media): voices from several calls in one engine, crossfaded`
 
-### Task 3 (Opus, 5): One engine, many sessions, pause and resume
+### Task 4 (Opus, 5): One engine, many sessions, pause and resume
 
 **Files:**
 - Split `crates/opencord-core/src/media.rs` into `media/mod.rs`, `media/session.rs`, `media/focus.rs`
@@ -221,13 +304,13 @@ Dart:
 - Test: the tests modules in `media/mod.rs`, `media/focus.rs` and `video.rs`
 
 **Interfaces:**
-- Consumes: Tasks 1, 2.
+- Consumes: Tasks 1, 3.
 - Produces:
   - `pub struct MediaCall { pub server_key: String, pub channel_id: i64, pub audible: bool }`
   - `pub struct MediaFocus { pub calls: Vec<MediaCall>, pub mic: Option<String>, pub muted: bool, pub deafened: bool }`. `mic` is a server key. `muted` and `deafened` are the mic call's effective flags, server mute and suppress included. `deafened` is the master switch.
   - `Media::on_focus(&self, client: &Client, focus: MediaFocus)` replaces `on_target`. It is applied atomically under the state lock.
   - `MediaEvent::TalkKeyNeedsRelease { server_key: String, channel_id: i64 }`
-  - `MediaEvent::PauseChanged { server_key: String, camera: bool, screen: bool }`: what is paused on that call now. The client sends it with the call's self flags (Task 4).
+  - `MediaEvent::PauseChanged { server_key: String, camera: bool, screen: bool }`: what is paused on that call now. The client sends it with the call's self flags (Task 5).
   - `Media::call_engine()` returns the shared engine while any call exists.
 - Behaviour:
   - One `AudioEngine` from the first call to the last.
@@ -256,14 +339,14 @@ Dart:
 - [ ] **Step 4: Run** `cargo test -p opencord-core --lib` and clippy.
 - [ ] **Step 5: Commit** `feat(core): several voice sessions on one audio engine; video pauses with its call`
 
-### Task 4 (Opus, 5): Calls by server, focus, flags per server
+### Task 5 (Opus, 5): Calls by server, focus, flags per server
 
 **Files:**
 - Modify: `crates/opencord-core/src/client.rs`, `convert.rs`, `api/client.rs`, `api/types.rs` (`CoreEventPayload`, `VoiceState`), and the generated bindings
 - Test: client tests; core integration tests against the test server where voice already has some
 
 **Interfaces:**
-- Consumes: Tasks 1, 3.
+- Consumes: Tasks 1, 4.
 - Produces (FRB):
   - `pub async fn voice_join_call(server_key: String, channel_id: i64, muted: bool, deafened: bool) -> Result<VoiceState, CoreError>`
   - `pub async fn voice_leave_call(server_key: String) -> Result<(), CoreError>`
@@ -272,7 +355,7 @@ Dart:
   - `pub struct VoiceFocusCall { pub server_key: String, pub self_mute: bool, pub self_deaf: bool, pub audible: bool }`
   - The API `VoiceState` gains `self_video_paused: bool` and `self_stream_paused: bool`, from the protocol.
   - `CoreEventPayload::TalkKeyNeedsRelease { channel_id: i64 }`, with the server key carried the way other per-server events carry it.
-  - The events for this device's camera ending and screen share changing carry the server key of their call.
+  - This device's camera and screen-share events carry the server key of their call (Task 2's Dart events expect it).
 - Behaviour:
   - `Voice` holds calls by server key, each with its channel, server-side flags, pause flags and its own self-flag sync state (`self_dirty`, `self_syncing`).
   - `send_self_flags` / `sync_self_flags` (D98) run per server, with their coalescing and retry. The pause flags ride in the same `UpdateVoiceState`.
@@ -294,63 +377,9 @@ Dart:
   - `a_joining_call_gets_no_frames_until_the_focus_names_it`. Mutation: make a new call the mic on join.
   - `pausing_sends_the_pause_flags_with_the_self_flags`: one `UpdateVoiceState` carries both. Mutation: send pause flags in a request of their own.
 - [ ] **Step 2: Run, see them fail.**
-- [ ] **Step 3: Implement; regenerate bindings** (`cd app && flutter_rust_bridge_codegen generate`).
+- [ ] **Step 3: Implement; regenerate bindings** (`cd app && flutter_rust_bridge_codegen generate`). The interim `RustRepository` may need the generated names it already uses kept; don't change Dart beyond what codegen writes.
 - [ ] **Step 4: Run** `cargo test -p opencord-core` and clippy; `cd app && flutter analyze` (the generated Dart compiles).
 - [ ] **Step 5: Commit** `feat(core): several calls, a voice focus and self flags per server`
-
-### Task 5 (Sonnet, 3): Dart repository and mock
-
-**Files:**
-- Modify:
-  - `app/lib/core/model/voice.dart`
-  - `app/lib/core/model/misc.dart`
-  - `app/lib/core/repository/repository.dart`
-  - `app/lib/core/repository/events.dart`
-  - `app/lib/core/rust/rust_repository.dart`
-  - `app/lib/core/mock/mock_repository.dart`
-- Test: `app/test/unit/mock/mock_calls_test.dart` (new)
-
-**Interfaces:**
-- Consumes: Task 4's generated `voiceJoinCall`, `voiceLeaveCall`, `voiceSetFocus`, `VoiceFocus`, `VoiceFocusCall`, `VoiceState.selfVideoPaused/selfStreamPaused`, `CoreEventPayload.talkKeyNeedsRelease`. Read the generated names in `app/lib/src/rust/`; don't guess them.
-- Produces:
-  - In `voice.dart`:
-    - `@immutable class VoiceFocusCall { const VoiceFocusCall({required this.serverKey, required this.selfMute, required this.selfDeaf, required this.audible}); }`
-    - `@immutable class VoiceFocus { const VoiceFocus({this.calls = const [], this.micServer}); final List<VoiceFocusCall> calls; final String? micServer; }`
-    - both with `==` and `hashCode`.
-  - `VoiceParticipant` (`misc.dart`) gains `final bool cameraPaused;` and `final bool screenPaused;` (default false), mapped from the voice state in both repositories.
-  - In `OpencordRepository`:
-    - `Future<void> joinCall(String serverKey, int channelId, {required bool muted, required bool deafened});`
-    - `Future<void> leaveCall(String serverKey);`
-    - `void setVoiceFocus(VoiceFocus focus);`
-    - `joinVoice` and `leaveVoice` stay as they are.
-  - In `events.dart`: `final class TalkKeyNeedsRelease extends RepoEvent { const TalkKeyNeedsRelease(super.serverKey, this.channelId); final int channelId; }`
-- Mock behaviour:
-  - `_voice` (one call) becomes calls by server key.
-  - `joinCall` keeps calls on other servers. On a server with a call, it moves it and emits the voice state as the real server does.
-  - `leaveCall` leaves one.
-  - `setVoiceFocus` sets each call's participant flags for this user (`selfMute`, `selfDeaf`). Its camera and screen share are paused in calls other than `micServer` and resumed in it. It emits the voice update.
-  - `joinVoice` still leaves every call first.
-  - The mock's speaking simulation runs only in the focus's `micServer` call.
-
-- [ ] **Step 1: Read the ledger** (Tasks 1–4 are there, with any deviations in the core's names), then start the Task 5 entry.
-- [ ] **Step 2: Write the failing tests** in `mock_calls_test.dart`, driving `MockRepository` through its public methods and reading its events (never by building events by hand):
-
-```dart
-test('joinCall keeps a call on another server', ...);          // both participants lists hold the user
-test('joinCall on a server with a call moves it', ...);         // old channel empty, new one has the user
-test('joinVoice still leaves every call', ...);
-test('leaveCall leaves only that server', ...);
-test('setVoiceFocus shows a heard call muted and the others deafened', ...);
-test('setVoiceFocus pauses the camera of a call without the mic and resumes it', ...); // participant.cameraPaused
-```
-
-  Mutations: make `joinCall` call `_leaveVoiceNow()`; make `setVoiceFocus` a no-op.
-- [ ] **Step 3: Run, see them fail** — `source .superpowers/sdd/media/env.sh && cd app && flutter test test/unit/mock/mock_calls_test.dart`
-- [ ] **Step 4: Implement** the model, interface, `RustRepository` (maps to the generated functions; maps the event in the same switch as `OwnVoiceChanged`) and mock.
-- [ ] **Step 5: Run** the new tests and `test/unit/mock/` (all still pass), then `flutter analyze`.
-- [ ] **Step 6: Commit** `feat(app): join and leave single calls and set the voice focus`
-
-**CP1.** Run the checks (`.github/check.sh` with no argument, server included) and open the draft PR (Working Rule 5). Its description: what M1 adds, the protocol change, and that the PR stays draft until CP4.
 
 ---
 
@@ -363,7 +392,7 @@ test('setVoiceFocus pauses the camera of a call without the mic and resumes it',
 - Test: `app/test/unit/voice/voice_calls_test.dart`
 
 **Interfaces:**
-- Consumes: Task 5.
+- Consumes: Task 2.
 - Produces:
   - `@immutable class OwnCall` with `copyWith`:
     - `tabId` (int), `serverKey`, `channelId`;
@@ -375,7 +404,7 @@ test('setVoiceFocus pauses the camera of a call without the mic and resumes it',
     - getters: `OwnCall? get live`, `bool hears(OwnCall c)`, `OwnCall? onServer(String key)`, `OwnCall? inChannel(String key, int channelId)`.
   - `VoiceFocus focusOf(VoiceCallsState s)`, a top-level pure function.
   - `class VoiceCallsNotifier extends Notifier<VoiceCallsState>` with:
-    - `Future<void> join(int tabId, String serverKey, int channelId)`; returns whether a call moved between tabs.
+    - `Future<bool> join(int tabId, String serverKey, int channelId)`; returns whether a call moved between tabs.
     - `Future<void> leave(int tabId)`
     - `Future<void> leaveAll()`
     - `void setFront(int tabId)`
@@ -490,7 +519,7 @@ test('reopening skips the call when another tab has one on that server', ...);
     - `leave()` → leave the live call
     - `toggleMute`, `toggleDeafen`, `restoreSelf`
     - `toggleCamera` as today, on the live call
-  - `cameraChanged({required bool on})` and `screenShareChanged({required bool on})` are replaced by the server-keyed versions on `VoiceCallsNotifier` (`rg -n "cameraChanged\(|screenShareChanged\(" app/lib` lists the callers to move).
+  - `cameraChanged({required bool on})` and `screenShareChanged({required bool on})` are replaced by the server-keyed versions on `VoiceCallsNotifier`, fed from the events' `serverKey` (`rg -n "cameraChanged\(|screenShareChanged\(" app/lib` lists the callers to move).
   - `voiceFocusSyncProvider` listens to `voiceCallsProvider` and calls `repository.setVoiceFocus(focusOf(state))` whenever the focus changes (compare with `==`, send only on change).
 - Consumers to change, each to read `voiceCallsProvider.inChannel(server, channel) != null` because they ask "am I in this channel" (a call in another tab counts):
   - `voice_channel_row.dart:280` (`_watch`): call `goToCall` (Task 10) first; join only when no tab holds the call.
@@ -539,7 +568,7 @@ test('a background call reconnecting doesn\'t show the reconnect bar', ...);
   - `cueSceneProvider` keeps following the live call through `voiceSessionProvider` (others joining and leaving, streams: the live call only).
   - `voiceCuesProvider` also listens to `earOf(voiceCallsProvider)`. When `cuesBetween` yields a join or leave for the same change, `focusCue` is skipped. That's spec §3.7: a join or leave plays only its own sound, and a change that only moves the live call makes no join or leave.
   - Muted groups (`cuePrefsProvider`) are respected for both.
-  - The cue plays at once; the voices crossfade in the engine (Task 2), nothing in Dart.
+  - The cue plays at once; the voices crossfade in the engine (Task 3), nothing in Dart.
 
 - [ ] **Step 1: Write the failing tests:**
 
@@ -577,7 +606,7 @@ test('a muted group stays silent', ...);
 testWidgets('tapping a call held by another tab switches to that tab', ...);
 testWidgets('the card says In another tab when the live call is elsewhere', ...);
 testWidgets('moving a call shows the move toast', ...);
-testWidgets('TalkKeyNeedsRelease shows the release toast', ...);
+testWidgets('TalkKeyNeedsRelease shows the release toast', ...);   // emitted through the mock's test hook
 ```
 
   Mutation: the row joins without asking `goToCall`.
@@ -590,7 +619,7 @@ testWidgets('TalkKeyNeedsRelease shows the release toast', ...);
 - Test: `app/test/widget/voice/paused_video_test.dart`
 
 **Interfaces:**
-- Consumes: Task 5 (`VoiceParticipant.cameraPaused`, `.screenPaused`).
+- Consumes: Task 2 (`VoiceParticipant.cameraPaused`, `.screenPaused`).
 - Produces: in `voice_tile.dart`, `class PausedVideoOverlay extends StatelessWidget { const PausedVideoOverlay({super.key, required this.label}); }`, drawn over a paused camera or screen tile (spec §3.9):
   - the last frame stays, dimmed to 40 % (the tile's existing texture under a 60 % `scrim`-coloured layer, or `Opacity(0.4)` on the texture);
   - a centred pill: `label` in `OcText.meta`, `elevated` background, radius 8, padding 6 × 10;
@@ -610,7 +639,7 @@ testWidgets('resuming removes the overlay', ...);   // flip the participant back
   Mutation: the overlay keyed on `camera` instead of `cameraPaused`.
 - [ ] **Step 2–4: fail, implement, pass. Step 5: Commit** `feat(app): paused cameras and screen shares say so`
 
-**CP2.** As CP1 (`.github/check.sh client`). Also paste in the ledger screenshots (showcase or a running app) of the card in a tab without a call and of a paused screen share tile.
+**CP2.** As CP1 (`.github/check.sh client`). Also paste in the ledger showcase screenshots (on the mock) of the card in a tab without a call and of a paused screen share tile.
 
 ---
 
@@ -728,7 +757,7 @@ testWidgets('the crumb ignores the pointer and the row still drags', ...);
   Mutations: x on `pop` instead of `move` (the overshoot test: x never exceeds its target); the name limit animated.
 - [ ] **Step 2–4: fail, implement, pass.**
 - [ ] **Step 5: Film check:** frames at 0, 50, 100, 150 and 300 ms after `+`, from both sides; put them side by side in the ledger.
-  - The app: a widget test that pumps those durations and writes each frame with the review test's output (Task 16's gating).
+  - The app: a widget test that pumps those durations and writes each frame with the review test's output (Task 17's gating).
   - The prototype: headless Chromium runs no animation frames. Load a copy with `<script>window.requestAnimationFrame=cb=>setTimeout(()=>cb(performance.now()),16)</script>` before the page, plus a script that clicks `#plus` after 3 s. Take `chromium --headless=new --virtual-time-budget=<3000 + ms> --screenshot` once per moment.
 - [ ] **Step 6: Commit** `feat(app): the tab strip`
 
@@ -758,13 +787,42 @@ testWidgets('Shift+F10 opens the menu under the focused tab', ...);
 
 - [ ] **Step 2–4: fail, implement, pass. Step 5: Commit** `feat(app): the tab menu`
 
-**CP3.** As CP1 (`.github/check.sh client`), plus the review scenes of Task 16's list for the strip if they're ready; otherwise screenshots of one tab, two tabs and the menu, dark and light.
+**CP3.** As CP1 (`.github/check.sh client`), plus the review scenes of Task 17's list for the strip if they're ready; otherwise showcase screenshots of one tab, two tabs and the menu, dark and light.
 
 ---
 
-## M4 Restart, review, live check
+## M4 Together
 
-### Task 15 (Sonnet, 3): Update restart with tabs and calls
+### Task 15 (Sonnet, 2): Merge the core track; `RustRepository` on the new core
+
+**Files:**
+- Modify: `app/lib/core/rust/rust_repository.dart`
+- Test: `app/test/unit/rust/` (add to the repository mapping tests that exist there)
+
+**Interfaces:**
+- Consumes: the core track (Tasks 3–5), as named in their ledger entries; Task 2's interface.
+
+- [ ] **Step 1: Check the ledger** says `Core track done at <commit>`; if not, stop (Working Rule 2).
+- [ ] **Step 2: Merge** — `git merge --no-ff feat/voice-tabs-core`. Conflicts can only be in files both tracks touched. Resolve them keeping both sides' intent, list each in the ledger, and stop and ask (Working Rule 7) if one isn't clear. Then `touch crates/opencord-core/src/lib.rs crates/opencord-media/src/lib.rs` and run `cargo check --workspace --all-targets` and `cd app && flutter analyze`.
+- [ ] **Step 3: Write the failing tests** for the mapping, using the file's existing way of testing conversions:
+
+```dart
+test('a core voice state maps its pause flags', ...);
+test('TalkKeyNeedsRelease maps with its server key and channel', ...);
+test('own camera and screen events keep their server key', ...);
+```
+
+- [ ] **Step 4: Replace every interim body.**
+  - `joinCall` → `voiceJoinCall`
+  - `leaveCall` → `voiceLeaveCall`
+  - `setVoiceFocus` → `voiceSetFocus`, mapping `VoiceFocus` to `core.VoiceFocus`
+  - map the pause fields, the new event and the server keys
+
+  Grep: `rg -n "Until the core holds several calls" app/lib` must come back empty.
+- [ ] **Step 5: Run** the tests, `flutter test test/unit test/widget`, and start the real app against a local server. Join two servers in two tabs and switch: paste the core's log lines for the focus changes in the ledger.
+- [ ] **Step 6: Commit** `feat(app): the real repository holds several calls`
+
+### Task 16 (Sonnet, 3): Update restart with tabs and calls
 
 **Files:**
 - Modify: `app/lib/features/updates/restart_note.dart`, `restart_handoff.dart`, `voice_rejoin.dart`
@@ -790,13 +848,13 @@ test('a server that never connects skips only its call', ...);
 
 - [ ] **Step 2–4: fail, implement, pass. Step 5: Commit** `feat(app): update restarts keep tabs and calls`
 
-### Task 16 (Sonnet, 2): Review scenes and D101
+### Task 17 (Sonnet, 2): Review scenes and D101
 
 **Files:**
 - Create: `app/test/showcase/voice_tabs_review_test.dart` (same gating and output as `floating_review_test.dart`: `OPENCORD_REVIEW`, `OPENCORD_REVIEW_SCENES`, `OPENCORD_REVIEW_WIDTHS`; skipped without them, so CI writes nothing)
 - Modify: `docs/decisions.md` (D101)
 
-**Interfaces:** Consumes Tasks 1–15.
+**Interfaces:** Consumes Tasks 1–16.
 
 - Scenes, each at wide-1280 and the minimum 940, dark and light, on Windows, Linux-right, Linux-left and macOS chrome:
   1. one tab with `+`;
@@ -814,7 +872,7 @@ test('a server that never connects skips only its call', ...);
 - [ ] **Step 2: Write D101** from `git diff origin/beta...HEAD`, not from this plan: what changed, the protocol fields, the approach and the rejected ones (spec §4), the known limits (spec §6), the owner's decisions, and my calls. Every name in it must exist: `rg` each one and paste the hits.
 - [ ] **Step 3: Commit** `docs: voice tabs (D101)` and `test(app): voice tabs review scenes`
 
-### Task 17 (Opus, 5): Live check and final review
+### Task 18 (Opus, 5): Live check and final review
 
 - Run two servers with voicebots and mixed latency. Use `crates/opencord-voicebot/latency-lab.sh` once per server, with members at 10–25 ms and 60–75 ms, jitter and loss as its default call. Give the two runs separate ports; add an option to the script if it lacks one. Then join both from the desktop app.
 - Check by hand and by the bots' reports:
@@ -829,4 +887,4 @@ test('a server that never connects skips only its call', ...);
   - an update restart with two calls.
 - Score every review scene; review the whole diff (`gh pr diff`); fix what's needed; update the findings log in memory with what Sonnet got wrong. Mark the PR ready only when the owner says so.
 
-**CP4.** As CP1. The PR stays draft until the owner says otherwise.
+**CP4.** As CP1 (`.github/check.sh` with no argument). The PR stays draft until the owner says otherwise.
