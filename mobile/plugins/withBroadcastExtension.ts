@@ -175,6 +175,19 @@ export function addBroadcastTarget(project: XcodeProject, appBundleId: string): 
   const app = project.getFirstTarget();
   const appSettings = buildSettingsOf(project, app.firstTarget as NativeTarget)[0] ?? {};
   const target = project.addTarget(TARGET, 'app_extension', TARGET, extensionBundleId(appBundleId));
+  // The embed phase goes right after the app's Frameworks, before its script
+  // phases: embedding after "Bundle React Native code and images" makes
+  // Xcode 15 and later see a cycle in the app's build.
+  const appPhases = (app.firstTarget as NativeTarget).buildPhases;
+  const embed = appPhases.findIndex((phase) => {
+    const copy = section(project, 'PBXCopyFilesBuildPhase')[phase.value];
+    return typeof copy === 'object' && copy.dstSubfolderSpec === 13;
+  });
+  if (embed >= 0) {
+    const [phase] = appPhases.splice(embed, 1);
+    const frameworks = appPhases.findIndex((entry) => typeof section(project, 'PBXFrameworksBuildPhase')[entry.value] === 'object');
+    if (phase) appPhases.splice(frameworks >= 0 ? frameworks + 1 : 0, 0, phase);
+  }
 
   for (const settings of buildSettingsOf(project, target.pbxNativeTarget as NativeTarget)) {
     Object.assign(settings, {

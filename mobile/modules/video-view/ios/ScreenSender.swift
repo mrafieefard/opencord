@@ -37,10 +37,14 @@ final class ScreenSenders: ScreenBroadcastOutlet {
   /// A broadcast came that the app didn't ask for (Control Center): the module tells JavaScript.
   var onBroadcast: ((Int, Int) -> Void)?
 
-  /// Whether this build can share the screen: the extension and its App Group are there.
+  /// Whether this build can share the screen: the extension and its App
+  /// Group are there, and the socket's path fits.
   var available: Bool {
-    guard let group = ScreenSenders.appGroup, ScreenSenders.extensionId != nil else { return false }
-    return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil
+    guard let group = ScreenSenders.appGroup, ScreenSenders.extensionId != nil,
+      let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+    else { return false }
+    // The simulator's container path is too long for sun_path: no socket, no share.
+    return (try? ScreenSocket.path(in: container)) != nil
   }
 
   /// Listens for the extension from the module's start, so a broadcast

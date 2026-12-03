@@ -55,7 +55,10 @@ describe('withBroadcastExtension', () => {
     expect(copies[0]?.dstSubfolderSpec).toBe(13);
     expect(copies[0]?.files).toHaveLength(1);
     const appPhases = app.buildPhases.map((entry: { value: string }) => entry.value);
-    expect(appPhases).toContain(Object.keys(objects.PBXCopyFilesBuildPhase).find((key) => !key.endsWith('_comment')));
+    // Right after the app's Frameworks, before any script phase (an embed
+    // after them makes Xcode 15 see a cycle).
+    const embed = Object.keys(objects.PBXCopyFilesBuildPhase).find((key) => !key.endsWith('_comment'));
+    expect(appPhases).toEqual(['13B07F871A680F5B00A75B9A', '13B07F8C1A680F5B00A75B9A', embed, '00DD1BFF1BD5951E006B06BC']);
   });
 
   // Fails if the extension's bundle id doesn't start with the app's (Apple
