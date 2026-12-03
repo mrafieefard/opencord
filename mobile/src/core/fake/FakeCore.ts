@@ -22,6 +22,8 @@ import {
   type SoundboardSoundChangesRecord,
   type SoundboardSoundRecord,
   type CameraStartedRecord,
+  type ScreenShareRequestRecord,
+  type ScreenShareStartedRecord,
   type VideoSupportRecord,
   VideoTrackKindRecord,
   type VideoWantRecord,
@@ -1609,7 +1611,7 @@ export class FakeCore implements CoreApi {
 
   videoSupport(): VideoSupportRecord {
     this.enter('videoSupport', []);
-    return { receive: true, camera: true, screen: false, screenReason: undefined };
+    return { receive: true, camera: true, screen: false, screenReason: undefined, screenSound: false };
   }
 
   async cameraStart(): Promise<CameraStartedRecord> {
@@ -1623,6 +1625,19 @@ export class FakeCore implements CoreApi {
 
   cameraStop(): void {
     this.enter('cameraStop', []);
+  }
+
+  async screenShareStart(request: ScreenShareRequestRecord, width: number, height: number): Promise<ScreenShareStartedRecord> {
+    this.enter('screenShareStart', [request, width, height]);
+    const serverKey = this.voiceServer;
+    const voice = this.voice;
+    if (!serverKey || !voice?.channelId) throw new Error('not in a call');
+    // As on the phone: your own share is not announced to the app as a track.
+    return { streamKey: `stream:${voice.channelId}:${SELF_ID}`, trackId: 'screen-self', width, height };
+  }
+
+  async screenShareStop(): Promise<void> {
+    this.enter('screenShareStop', []);
   }
 
   async streamWatch(streamKey: string, watching: boolean): Promise<void> {

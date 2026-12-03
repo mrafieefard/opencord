@@ -242,9 +242,13 @@ pub enum MobileEvent {
     },
     /// This device's camera stopped by itself: another app took it, it
     /// failed, the permission was refused, or the server no longer allows it.
-    CameraStopped { message: String },
+    CameraStopped {
+        message: String,
+    },
     /// This device's screen share ended by itself.
-    ScreenShareStopped { message: String },
+    ScreenShareStopped {
+        message: String,
+    },
     /// Someone went live, or a stream's numbers changed.
     StreamUpserted {
         server_key: String,

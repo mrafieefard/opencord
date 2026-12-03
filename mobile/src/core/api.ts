@@ -21,6 +21,8 @@ import type {
   SoundboardSoundChangesRecord,
   SoundboardSoundRecord,
   CameraStartedRecord,
+  ScreenShareRequestRecord,
+  ScreenShareStartedRecord,
   VideoSupportRecord,
   VideoWantRecord,
   VoiceSettingsChangesRecord,
@@ -144,9 +146,20 @@ export interface CoreApi {
   /** The tiles showing video and their sizes in pixels; a track not named is not received. */
   videoSetWants(wants: VideoWantRecord[]): void;
   videoSupport(): VideoSupportRecord;
-  /** Turns this device's camera on in its call; the preview draws in the view `viewId` names. */
+  /**
+   * Turns this device's camera on in its call. A phone's own camera has no
+   * view id (`viewId` is always undefined): its preview is `CameraPreview`.
+   */
   cameraStart(): Promise<CameraStartedRecord>;
   cameraStop(): void;
+  /**
+   * Goes live with this phone's screen, after the system's consent
+   * (`prepareScreenShare()` from '@opencord/video-view' gives `width` and
+   * `height`). On a refusal, call `cancelScreenShare()` there.
+   */
+  screenShareStart(request: ScreenShareRequestRecord, width: number, height: number): Promise<ScreenShareStartedRecord>;
+  /** Ends this phone's screen share, here and on the server. */
+  screenShareStop(): Promise<void>;
   /** A screen share reaches this phone only while it watches. */
   streamWatch(streamKey: string, watching: boolean): Promise<void>;
   setStreamVolume(serverKey: string, userId: string, volume: number): void;

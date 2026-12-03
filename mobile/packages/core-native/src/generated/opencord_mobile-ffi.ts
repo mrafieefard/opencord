@@ -186,6 +186,8 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_fn_func_reorder_channels(serverKey: Uint8Array, positions: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_reorder_roles(serverKey: Uint8Array, roleIds: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_restart_plugin(serverKey: Uint8Array, pluginId: Uint8Array): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_screen_share_start(request: Uint8Array, width: number, height: number): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_screen_share_stop(): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_send_cancel(serverKey: Uint8Array, nonce: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_server_add(linkOrAddress: Uint8Array, claimToken: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_server_deafen(serverKey: Uint8Array, userId: Uint8Array, value: number): bigint;
@@ -371,6 +373,8 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_checksum_func_reorder_channels(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_reorder_roles(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_restart_plugin(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_screen_share_start(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_screen_share_stop(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_send_cancel(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_server_add(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_server_deafen(): number;

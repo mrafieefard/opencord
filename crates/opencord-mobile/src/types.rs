@@ -1176,15 +1176,43 @@ pub struct VideoSupportRecord {
     pub camera: bool,
     pub screen: bool,
     pub screen_reason: Option<String>,
+    /// A screen share can send the screen's sound (Android 10 and up; not
+    /// iOS yet): offer the sound switch only then.
+    pub screen_sound: bool,
 }
 
 /// This device's camera, just turned on.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CameraStartedRecord {
-    /// Its track, for `video_set_wants` (the preview's tile).
+    /// Its track. Nobody's tile shows it on this phone: the core announces
+    /// no track for its own camera.
     pub track_id: String,
-    /// The native tile view that draws the preview, as a decimal string.
+    /// Always `None` on a phone: its own camera has no view id. The preview
+    /// is the `CameraPreview` native view, drawn by the camera's sender.
     pub view_id: Option<String>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What this phone's screen share asks the server for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ScreenShareRequestRecord {
+    /// The phone sends 720p at most, whatever this says.
+    pub resolution: ScreenShareResolution,
+    /// 15, 30 or 60; the phone sends 30 at most.
+    pub fps: u32,
+    /// The screen's sound too, where `VideoSupportRecord.screen_sound`.
+    pub has_audio: bool,
+}
+
+/// This phone's screen share, live.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ScreenShareStartedRecord {
+    /// `stream:<channel_id>:<user_id>`.
+    pub stream_key: String,
+    /// Its track. The phone draws no preview of its own share.
+    pub track_id: String,
+    /// The screen's size as captured.
     pub width: u32,
     pub height: u32,
 }

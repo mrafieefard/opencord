@@ -457,6 +457,9 @@ void uniffi_opencord_mobile_fn_func_soundboard_set_listening(
     float volume, int8_t muted, RustCallStatus *uniffi_out_err);
 /*handle*/ uint64_t uniffi_opencord_mobile_fn_func_camera_start();
 void uniffi_opencord_mobile_fn_func_camera_stop(RustCallStatus *uniffi_out_err);
+/*handle*/ uint64_t uniffi_opencord_mobile_fn_func_screen_share_start(
+    RustBuffer request, uint32_t width, uint32_t height);
+/*handle*/ uint64_t uniffi_opencord_mobile_fn_func_screen_share_stop();
 void uniffi_opencord_mobile_fn_func_set_stream_mute(
     RustBuffer server_key, RustBuffer user_id, int8_t muted,
     RustCallStatus *uniffi_out_err);
@@ -800,6 +803,8 @@ uint16_t uniffi_opencord_mobile_checksum_func_soundboard_preview();
 uint16_t uniffi_opencord_mobile_checksum_func_soundboard_set_listening();
 uint16_t uniffi_opencord_mobile_checksum_func_camera_start();
 uint16_t uniffi_opencord_mobile_checksum_func_camera_stop();
+uint16_t uniffi_opencord_mobile_checksum_func_screen_share_start();
+uint16_t uniffi_opencord_mobile_checksum_func_screen_share_stop();
 uint16_t uniffi_opencord_mobile_checksum_func_set_stream_mute();
 uint16_t uniffi_opencord_mobile_checksum_func_set_stream_volume();
 uint16_t uniffi_opencord_mobile_checksum_func_stream_watch();
@@ -3950,6 +3955,28 @@ NativeOpencordMobile::NativeOpencordMobile(
             return this->cpp_uniffi_opencord_mobile_fn_func_camera_stop(
                 rt, thisVal, args, count);
           });
+  props["ubrn_uniffi_opencord_mobile_fn_func_screen_share_start"] =
+      jsi::Function::createFromHostFunction(
+          rt,
+          jsi::PropNameID::forAscii(
+              rt, "ubrn_uniffi_opencord_mobile_fn_func_screen_share_start"),
+          3,
+          [this](jsi::Runtime &rt, const jsi::Value &thisVal,
+                 const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_opencord_mobile_fn_func_screen_share_start(
+                rt, thisVal, args, count);
+          });
+  props["ubrn_uniffi_opencord_mobile_fn_func_screen_share_stop"] =
+      jsi::Function::createFromHostFunction(
+          rt,
+          jsi::PropNameID::forAscii(
+              rt, "ubrn_uniffi_opencord_mobile_fn_func_screen_share_stop"),
+          0,
+          [this](jsi::Runtime &rt, const jsi::Value &thisVal,
+                 const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_opencord_mobile_fn_func_screen_share_stop(
+                rt, thisVal, args, count);
+          });
   props["ubrn_uniffi_opencord_mobile_fn_func_set_stream_mute"] =
       jsi::Function::createFromHostFunction(
           rt,
@@ -6632,6 +6659,32 @@ NativeOpencordMobile::NativeOpencordMobile(
             return this->cpp_uniffi_opencord_mobile_checksum_func_camera_stop(
                 rt, thisVal, args, count);
           });
+  props["ubrn_uniffi_opencord_mobile_checksum_func_screen_share_start"] =
+      jsi::Function::createFromHostFunction(
+          rt,
+          jsi::PropNameID::forAscii(
+              rt,
+              "ubrn_uniffi_opencord_mobile_checksum_func_screen_share_start"),
+          0,
+          [this](jsi::Runtime &rt, const jsi::Value &thisVal,
+                 const jsi::Value *args, size_t count) -> jsi::Value {
+            return this
+                ->cpp_uniffi_opencord_mobile_checksum_func_screen_share_start(
+                    rt, thisVal, args, count);
+          });
+  props["ubrn_uniffi_opencord_mobile_checksum_func_screen_share_stop"] =
+      jsi::Function::createFromHostFunction(
+          rt,
+          jsi::PropNameID::forAscii(
+              rt,
+              "ubrn_uniffi_opencord_mobile_checksum_func_screen_share_stop"),
+          0,
+          [this](jsi::Runtime &rt, const jsi::Value &thisVal,
+                 const jsi::Value *args, size_t count) -> jsi::Value {
+            return this
+                ->cpp_uniffi_opencord_mobile_checksum_func_screen_share_stop(
+                    rt, thisVal, args, count);
+          });
   props["ubrn_uniffi_opencord_mobile_checksum_func_set_stream_mute"] =
       jsi::Function::createFromHostFunction(
           rt,
@@ -9289,6 +9342,28 @@ jsi::Value NativeOpencordMobile::cpp_uniffi_opencord_mobile_fn_func_camera_stop(
   return jsi::Value::undefined();
 }
 jsi::Value
+NativeOpencordMobile::cpp_uniffi_opencord_mobile_fn_func_screen_share_start(
+    jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
+    size_t count) {
+  auto value = uniffi_opencord_mobile_fn_func_screen_share_start(
+      uniffi::opencord_mobile::Bridging<RustBuffer>::fromJs(rt, callInvoker,
+                                                            args[0]),
+      uniffi_jsi::Bridging<uint32_t>::fromJs(rt, callInvoker, args[1]),
+      uniffi_jsi::Bridging<uint32_t>::fromJs(rt, callInvoker, args[2]));
+
+  return uniffi_jsi::Bridging</*handle*/ uint64_t>::toJs(rt, callInvoker,
+                                                         value);
+}
+jsi::Value
+NativeOpencordMobile::cpp_uniffi_opencord_mobile_fn_func_screen_share_stop(
+    jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
+    size_t count) {
+  auto value = uniffi_opencord_mobile_fn_func_screen_share_stop();
+
+  return uniffi_jsi::Bridging</*handle*/ uint64_t>::toJs(rt, callInvoker,
+                                                         value);
+}
+jsi::Value
 NativeOpencordMobile::cpp_uniffi_opencord_mobile_fn_func_set_stream_mute(
     jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
     size_t count) {
@@ -11503,6 +11578,22 @@ NativeOpencordMobile::cpp_uniffi_opencord_mobile_checksum_func_camera_stop(
     jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
     size_t count) {
   auto value = uniffi_opencord_mobile_checksum_func_camera_stop();
+
+  return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeOpencordMobile::
+    cpp_uniffi_opencord_mobile_checksum_func_screen_share_start(
+        jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
+        size_t count) {
+  auto value = uniffi_opencord_mobile_checksum_func_screen_share_start();
+
+  return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeOpencordMobile::
+    cpp_uniffi_opencord_mobile_checksum_func_screen_share_stop(
+        jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args,
+        size_t count) {
+  auto value = uniffi_opencord_mobile_checksum_func_screen_share_stop();
 
   return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
 }

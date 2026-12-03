@@ -28,10 +28,16 @@ use opencord_media::video::codec::annexb;
 pub const OC_VIDEO_RECEIVE: u32 = 1;
 pub const OC_VIDEO_CAMERA: u32 = 2;
 pub const OC_VIDEO_SCREEN: u32 = 4;
+/// A screen share can send the screen's sound
+/// ([`oc_video_push_screen_audio`]).
+pub const OC_VIDEO_SCREEN_SOUND: u32 = 8;
 
 /// `kind` in `start_sender`.
 pub const OC_VIDEO_SENDER_CAMERA: i32 = 0;
 pub const OC_VIDEO_SENDER_SCREEN: i32 = 1;
+/// The screen and its sound, which comes through
+/// [`oc_video_push_screen_audio`].
+pub const OC_VIDEO_SENDER_SCREEN_WITH_SOUND: i32 = 2;
 
 /// `oc_video_register`'s answers.
 pub const OC_VIDEO_OK: i32 = 0;
@@ -158,6 +164,8 @@ pub trait VideoSink: Send + Sync {
     /// A tile view's decoder needs a keyframe: its surface is new, or it
     /// lost a picture.
     fn keyframe_needed(&self, view_id: i64);
+    /// A screen share's sound: interleaved stereo at 48 kHz.
+    fn screen_audio(&self, sender_id: i64, samples: &[f32]);
 }
 
 /// The bridge's state. One lives for the process ([`bridge`]); tests make
@@ -258,6 +266,13 @@ impl Bridge {
                 nal_units,
             },
         );
+    }
+
+    /// A screen share's sound, interleaved stereo at 48 kHz.
+    pub fn push_screen_audio(&self, sender_id: i64, samples: &[f32]) {
+        if let Some(sink) = self.sink() {
+            sink.screen_audio(sender_id, samples);
+        }
     }
 
     pub fn sender_stopped(&self, sender_id: i64, reason: i32, message: String) {
@@ -441,6 +456,7 @@ impl NativeVideo for Bridge {
             receive: bits & OC_VIDEO_RECEIVE != 0,
             camera: bits & OC_VIDEO_CAMERA != 0,
             screen: bits & OC_VIDEO_SCREEN != 0,
+            screen_sound: bits & OC_VIDEO_SCREEN != 0 && bits & OC_VIDEO_SCREEN_SOUND != 0,
         }
     }
 
@@ -460,6 +476,7 @@ impl NativeVideo for Bridge {
         let code = match kind {
             SenderKind::Camera => OC_VIDEO_SENDER_CAMERA,
             SenderKind::Screen => OC_VIDEO_SENDER_SCREEN,
+            SenderKind::ScreenWithSound => OC_VIDEO_SENDER_SCREEN_WITH_SOUND,
         };
         let started = Bridge::start_sender(self, id, code, layers);
         if started == OC_VIDEO_OK {
@@ -471,7 +488,7 @@ impl NativeVideo for Bridge {
                 problem: CameraProblem::Failed,
                 message,
             },
-            SenderKind::Screen => CoreError::Screen {
+            SenderKind::Screen | SenderKind::ScreenWithSound => CoreError::Screen {
                 problem: ScreenProblem::Failed,
                 message,
             },
@@ -507,6 +524,10 @@ impl VideoSink for ClientSink {
 
     fn keyframe_needed(&self, view_id: i64) {
         self.0.video_view_needs_keyframe(view_id);
+    }
+
+    fn screen_audio(&self, sender_id: i64, samples: &[f32]) {
+        self.0.video_push_screen_audio(sender_id, samples);
     }
 }
 
@@ -631,6 +652,29 @@ pub unsafe extern "C" fn oc_video_sender_stopped(
     bridge().sender_stopped(sender_id, reason, message);
 }
 
+/// A screen share's sound: `frames` frames of interleaved stereo at 48 kHz
+/// (`2 × frames` floats), as captured.
+///
+/// # Safety
+/// `samples` is null or points at `2 × frames` readable floats, borrowed
+/// for the call only (they are copied).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oc_video_push_screen_audio(
+    sender_id: i64,
+    samples: *const f32,
+    frames: usize,
+) {
+    if samples.is_null() || frames == 0 {
+        return;
+    }
+    let Some(len) = frames.checked_mul(2) else {
+        return;
+    };
+    // SAFETY: the caller's promise, checked for null above.
+    let samples = unsafe { std::slice::from_raw_parts(samples, len) };
+    bridge().push_screen_audio(sender_id, samples);
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
@@ -644,6 +688,7 @@ mod tests {
         encoded: Mutex<Vec<(i64, EncodedPicture)>>,
         stopped: Mutex<Vec<(i64, i32, String)>>,
         keyframes: Mutex<Vec<i64>>,
+        sound: Mutex<Vec<(i64, Vec<f32>)>>,
     }
 
     impl VideoSink for Recorded {
@@ -657,6 +702,10 @@ mod tests {
 
         fn keyframe_needed(&self, view_id: i64) {
             lock(&self.keyframes).push(view_id);
+        }
+
+        fn screen_audio(&self, sender_id: i64, samples: &[f32]) {
+            lock(&self.sound).push((sender_id, samples.to_vec()));
         }
     }
 
@@ -1137,7 +1186,8 @@ mod tests {
             NativeSupport {
                 receive: true,
                 camera: true,
-                screen: false
+                screen: false,
+                screen_sound: false,
             }
         );
         let start = |id: i64, kind: i32| {
@@ -1173,6 +1223,44 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_with_sound_is_its_own_kind_and_sound_needs_the_screen() {
+        let (bridge, calls) = recording(OC_VIDEO_RECEIVE | OC_VIDEO_SCREEN | OC_VIDEO_SCREEN_SOUND);
+        let native: &dyn NativeVideo = &bridge;
+        let layers = [layer("h", 720, 1280, 30, 2_500_000)];
+
+        native
+            .start_sender(5, SenderKind::ScreenWithSound, &layers)
+            .unwrap();
+
+        assert!(native.support().screen_sound);
+        assert!(matches!(
+            lock(&calls).first(),
+            Some(Call::Start(5, OC_VIDEO_SENDER_SCREEN_WITH_SOUND, _))
+        ));
+        // Sound without the screen means nothing.
+        let (alone, _) = recording(OC_VIDEO_RECEIVE | OC_VIDEO_SCREEN_SOUND);
+        assert!(!NativeVideo::support(&alone).screen_sound);
+    }
+
+    #[test]
+    fn the_screens_sound_reaches_the_sink_whole_frames_only() {
+        let bridge = Bridge::default();
+        let sink = Arc::new(Recorded::default());
+        bridge.set_sink(sink.clone());
+        let samples = [0.25f32, -0.25, 0.5, -0.5];
+
+        bridge.push_screen_audio(9, &samples);
+
+        assert_eq!(*lock(&sink.sound), vec![(9, samples.to_vec())]);
+        // Through the C function: frames are stereo pairs; null is nothing.
+        // SAFETY: four readable floats for two frames; null with zero.
+        unsafe {
+            oc_video_push_screen_audio(9, samples.as_ptr(), 0);
+            oc_video_push_screen_audio(9, std::ptr::null(), 2);
+        }
+    }
+
+    #[test]
     fn the_header_declares_every_export() {
         let header = include_str!("../../../mobile/modules/video-view/cpp/opencord_video.h");
         for name in [
@@ -1182,6 +1270,9 @@ mod tests {
             "oc_video_request_keyframe",
             "oc_video_push_encoded",
             "oc_video_sender_stopped",
+            "oc_video_push_screen_audio",
+            "OC_VIDEO_SCREEN_SOUND",
+            "OC_VIDEO_SENDER_SCREEN_WITH_SOUND",
             "OcVideoCallbacks",
             "OcLayer",
             "OC_VIDEO_RECEIVE",

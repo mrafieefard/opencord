@@ -2217,6 +2217,22 @@ impl Client {
         crate::api::client::video_support()
     }
 
+    /// Whether a screen share can send the screen's sound: on phones, what
+    /// their native side registered; elsewhere the desktop's own switch
+    /// decides (`screen_audio_support`), so false here.
+    pub fn video_screen_sound(&self) -> bool {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Some(support) = self
+            .inner
+            .media
+            .get()
+            .and_then(|media| media.video().native_support())
+        {
+            return support.screen_sound;
+        }
+        false
+    }
+
     /// Video goes through the phone's own codecs from now on (phone P7).
     #[cfg(any(target_os = "android", target_os = "ios"))]
     pub fn set_native_video(&self, native: Arc<dyn crate::video::external::NativeVideo>) {
@@ -2243,6 +2259,15 @@ impl Client {
     pub fn video_sender_stopped(&self, sender_id: i64, message: String) {
         if let Some(media) = self.inner.media.get() {
             media.video().native_sender_stopped(sender_id, message);
+        }
+    }
+
+    /// The screen share's sound from the native sender `sender_id`:
+    /// interleaved stereo at 48 kHz.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn video_push_screen_audio(&self, sender_id: i64, samples: &[f32]) {
+        if let Some(media) = self.inner.media.get() {
+            media.video().push_screen_audio(sender_id, samples);
         }
     }
 
@@ -2310,6 +2335,54 @@ impl Client {
             self.delete_stream(&server_key, &stream_key).await;
         }
         started
+    }
+
+    /// Goes live with the phone's own screen (phone P7, Tasks 12 and 13):
+    /// the system's consent was given first, natively, and gave the
+    /// screen's `width` × `height`. Creates the stream on the server, then
+    /// the native sender encodes it in the layers the request and the
+    /// phone's cap allow. Elsewhere there is no such screen.
+    pub async fn native_screen_share_start(
+        &self,
+        request: ScreenShareRequest,
+        width: u32,
+        height: u32,
+    ) -> Result<ScreenShareStarted, CoreError> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let media = self.inner.media.get().ok_or(CoreError::NotInitialized)?;
+            let (server_key, channel_id) = self.lock_voice().target.clone().ok_or_else(|| {
+                crate::video::screen::screen_error(
+                    ScreenProblem::NotInVoice,
+                    "not in a voice channel",
+                )
+            })?;
+            let stream_key = self
+                .create_stream(&server_key, channel_id, StreamSourceKind::Screen, request)
+                .await?
+                .stream_key;
+            let started = media
+                .video()
+                .start_native_screen(
+                    (width, height),
+                    server_key.clone(),
+                    stream_key.clone(),
+                    &request,
+                )
+                .await;
+            if started.is_err() {
+                self.delete_stream(&server_key, &stream_key).await;
+            }
+            started
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let _ = (request, width, height);
+            Err(crate::video::screen::screen_error(
+                ScreenProblem::NotSupported,
+                "this system shares its screen through its own picker",
+            ))
+        }
     }
 
     /// A new quality: the server checks it against its maximum first.

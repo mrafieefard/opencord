@@ -38,6 +38,19 @@ use {
 pub enum SenderKind {
     Camera,
     Screen,
+    /// The screen and its sound: the native side hands the sound over as
+    /// PCM ([`SoundInlet`]) beside the pictures (Task 12).
+    ScreenWithSound,
+}
+
+/// What a phone's screen share captures: its sound too when the share asked
+/// for it and the native side can (Android 10 and up).
+pub fn screen_sender_kind(has_audio: bool, support: NativeSupport) -> SenderKind {
+    if has_audio && support.screen_sound {
+        SenderKind::ScreenWithSound
+    } else {
+        SenderKind::Screen
+    }
 }
 
 /// What the native side can do.
@@ -47,6 +60,8 @@ pub struct NativeSupport {
     pub receive: bool,
     pub camera: bool,
     pub screen: bool,
+    /// A screen share can send the screen's sound.
+    pub screen_sound: bool,
 }
 
 /// The phone's own video code. Its methods are called on the core's
@@ -285,6 +300,80 @@ pub struct Outgoing {
     pub sender: ExternalSender,
     /// A screen share's server and stream key.
     pub stream: Option<(String, String)>,
+    /// A screen share's sound, when it sends it.
+    pub sound: Option<NativeSound>,
+}
+
+/// A phone's screen sound (Task 12): the PCM the native side captures,
+/// encoded and sent as the share's sound by the desktop's own sender
+/// (`share_audio::sender`), while held.
+pub struct NativeSound {
+    inlet: SoundInlet,
+    sender: Option<opencord_media::share_audio::sender::Sender>,
+}
+
+/// Where the native side's screen sound goes in.
+#[derive(Clone)]
+pub struct SoundInlet {
+    frames: std::sync::mpsc::SyncSender<opencord_media::share_audio::Captured>,
+    /// The next frame's position on the share's 48 kHz clock.
+    position: Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// Captured blocks waiting to be encoded; more are dropped (the encoder
+/// is behind, never the native side's capture thread).
+const SOUND_QUEUE: usize = 16;
+
+impl NativeSound {
+    /// Encodes what comes in; `heard` sees each block first (the call's
+    /// echo canceller), `send` gets each Opus packet.
+    pub fn start(
+        heard: impl FnMut(&[f32]) + Send + 'static,
+        send: impl FnMut(opencord_media::share_audio::sender::Encoded) + Send + 'static,
+    ) -> Self {
+        let (frames, captured) = std::sync::mpsc::sync_channel(SOUND_QUEUE);
+        let sender = opencord_media::share_audio::sender::Sender::start(captured, heard, send);
+        Self {
+            inlet: SoundInlet {
+                frames,
+                position: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            },
+            sender: Some(sender),
+        }
+    }
+
+    pub fn inlet(&self) -> SoundInlet {
+        self.inlet.clone()
+    }
+}
+
+impl Drop for NativeSound {
+    fn drop(&mut self) {
+        if let Some(sender) = self.sender.take() {
+            sender.stop();
+            // Joins its thread: never on the async runtime.
+            std::thread::spawn(move || drop(sender));
+        }
+    }
+}
+
+impl SoundInlet {
+    /// Interleaved stereo at 48 kHz, as captured; an odd last sample is
+    /// left out. Returns at once.
+    pub fn push(&self, samples: &[f32]) {
+        let frames = samples.len() / 2;
+        if frames == 0 {
+            return;
+        }
+        let position = self
+            .position
+            .fetch_add(frames as u64, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.frames.try_send(opencord_media::share_audio::Captured {
+            samples: samples[..frames * 2].to_vec(),
+            position,
+            captured: Instant::now(),
+        });
+    }
 }
 
 /// `Video` on phones: the routing through the native side.
@@ -436,6 +525,7 @@ impl super::Video {
             request,
             sender,
             stream: None,
+            sound: None,
         });
         drop(previous);
         Ok(CameraStarted {
@@ -449,7 +539,8 @@ impl super::Video {
     /// Publishes the phone's screen, `size` as the system captures it, in
     /// the layers [`phone_screen_shape`] allows, replacing any other share.
     /// The consent and the size come from the native side first (Tasks 12
-    /// and 13); its sound is Task 12's.
+    /// and 13). Its sound, when `request` asks for it and the native side
+    /// can, comes as PCM through [`Self::push_screen_audio`].
     pub async fn start_native_screen(
         &self,
         size: (u32, u32),
@@ -471,15 +562,25 @@ impl super::Video {
         };
         let shape = phone_screen_shape(super::screen::shape(request));
         let layers = screen_layers(size.0, size.1, shape);
+        if layers.is_empty() {
+            return Err(super::screen::screen_error(
+                ScreenProblem::Failed,
+                "the screen has no size",
+            ));
+        }
         let track_id = format!("screen-{:016x}", rand_id());
         let track = TrackRequest {
             track_id: track_id.clone(),
             kind: TrackKind::Screen,
             layers: layers.clone(),
         };
-        let sender = self.start_native_sender(native, SenderKind::Screen, &track_id, &layers)?;
+        let kind = screen_sender_kind(request.has_audio, native.support());
+        // The sound's encoder runs before the native side captures any.
+        let sound = (kind == SenderKind::ScreenWithSound).then(|| self.native_sound());
+        let sender = self.start_native_sender(native, kind, &track_id, &layers)?;
         if let Err(error) = connection.publish_track(track.clone()).await {
             drop(sender);
+            drop(sound);
             return Err(refused(error, |message| {
                 super::screen::screen_error(ScreenProblem::Failed, message)
             }));
@@ -488,6 +589,7 @@ impl super::Video {
             request: track,
             sender,
             stream: Some((server_key, stream_key.clone())),
+            sound,
         });
         if let Some(previous) = previous {
             connection.unpublish_track(&previous.request.track_id);
@@ -502,6 +604,42 @@ impl super::Video {
             source_kind: StreamSourceKind::Screen,
             audio_app: None,
         })
+    }
+
+    /// The screen's sound, sent on the call as the desktop's is (Phase 2
+    /// plan §10.5); the call's echo canceller hears it too.
+    fn native_sound(&self) -> NativeSound {
+        let engine = Arc::clone(&self.engine);
+        let outlet = Arc::clone(&self.outlet);
+        NativeSound::start(
+            move |stereo: &[f32]| {
+                if let Some(engine) = lock(&engine).as_ref() {
+                    engine.shared_sound(stereo.to_vec());
+                }
+            },
+            move |encoded| {
+                if let Some(connection) = lock(&outlet).as_ref() {
+                    connection.send_screen_audio(opencord_media::transport::EncodedScreenAudio {
+                        payload: encoded.payload,
+                        position: encoded.position,
+                        captured: encoded.captured,
+                    });
+                }
+            },
+        )
+    }
+
+    /// The screen's sound from the native sender `sender_id`: interleaved
+    /// stereo at 48 kHz. Nothing when that share sends no sound.
+    pub fn push_screen_audio(&self, sender_id: i64, samples: &[f32]) {
+        let inlet = lock(&self.hub)
+            .native_screen
+            .as_ref()
+            .filter(|share| share.sender.id() == sender_id)
+            .and_then(|share| share.sound.as_ref().map(NativeSound::inlet));
+        if let Some(inlet) = inlet {
+            inlet.push(samples);
+        }
     }
 
     /// Takes the phone's camera out, to stop it outside the lock.
@@ -563,6 +701,7 @@ mod tests {
                 receive: true,
                 camera: true,
                 screen: false,
+                screen_sound: false,
             }
         }
 
@@ -1001,6 +1140,7 @@ mod tests {
         )
         .unwrap();
         lock(&call.video.hub).native_camera = Some(Outgoing {
+            sound: None,
             request: opencord_media::transport::TrackRequest {
                 track_id: track_id.to_owned(),
                 kind: opencord_media::transport::TrackKind::Camera,
@@ -1096,7 +1236,8 @@ mod tests {
             Some(NativeSupport {
                 receive: true,
                 camera: true,
-                screen: false
+                screen: false,
+                screen_sound: false,
             })
         );
     }
@@ -1133,5 +1274,96 @@ mod tests {
             }
             other => panic!("expected VideoTrackAdded, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_screen_sends_its_sound_only_when_asked_and_the_phone_can() {
+        let can = NativeSupport {
+            screen: true,
+            screen_sound: true,
+            ..NativeSupport::default()
+        };
+        let cannot = NativeSupport {
+            screen: true,
+            ..NativeSupport::default()
+        };
+
+        assert_eq!(screen_sender_kind(true, can), SenderKind::ScreenWithSound);
+        assert_eq!(screen_sender_kind(false, can), SenderKind::Screen);
+        // Below Android 10 the share goes on without its sound.
+        assert_eq!(screen_sender_kind(true, cannot), SenderKind::Screen);
+    }
+
+    #[test]
+    fn the_screens_sound_reaches_the_call_as_whole_opus_frames() {
+        let call = call();
+        let (out, packets) = mpsc::channel();
+        let sound = NativeSound::start(
+            |_| {},
+            move |packet| {
+                let _ = out.send(packet);
+            },
+        );
+        let layers = screen_layers(
+            1280,
+            720,
+            phone_screen_shape(ScreenShape {
+                max_pixels: 1280 * 720,
+                fps: 30,
+            }),
+        );
+        let sender = ExternalSender::start(
+            call.native.clone(),
+            31,
+            SenderKind::ScreenWithSound,
+            "screen-own".to_owned(),
+            &layers,
+            |_| {},
+        )
+        .unwrap();
+        lock(&call.video.hub).native_screen = Some(Outgoing {
+            request: opencord_media::transport::TrackRequest {
+                track_id: "screen-own".to_owned(),
+                kind: opencord_media::transport::TrackKind::Screen,
+                layers,
+            },
+            sender,
+            stream: Some(("server-a".to_owned(), "stream:77:5".to_owned())),
+            sound: Some(sound),
+        });
+
+        // 10 ms blocks of a tone, as Android's capture hands them over;
+        // another sender's are not this share's.
+        let block: Vec<f32> = (0..480)
+            .flat_map(|frame| {
+                let t = frame as f32 / 48_000.0;
+                let sample = 0.5 * (2.0 * std::f32::consts::PI * 440.0 * t).sin();
+                [sample, sample]
+            })
+            .collect();
+        call.video.push_screen_audio(99, &block);
+        for _ in 0..10 {
+            call.video.push_screen_audio(31, &block);
+        }
+
+        // 4800 frames: five 960-frame packets, in order from 0.
+        let mut positions = Vec::new();
+        while positions.len() < 5 {
+            let packet = packets
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a packet within five seconds");
+            positions.push(packet.position);
+        }
+        assert_eq!(positions, vec![0, 960, 1920, 2880, 3840]);
+    }
+
+    #[test]
+    fn a_share_without_sound_takes_none() {
+        let call = call();
+        native_camera(&call, 32, "camera-own", |_| {});
+
+        // Nothing to send it to: no panic, nothing queued.
+        call.video.push_screen_audio(32, &[0.0; 960]);
+        assert!(lock(&call.video.hub).native_screen.is_none());
     }
 }

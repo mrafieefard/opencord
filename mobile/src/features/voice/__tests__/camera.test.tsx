@@ -110,7 +110,7 @@ it('the button shows only when allowed', async () => {
 
   connect();
   await settle();
-  jest.spyOn(core, 'videoSupport').mockReturnValue({ receive: true, camera: false, screen: false, screenReason: undefined });
+  jest.spyOn(core, 'videoSupport').mockReturnValue({ receive: true, camera: false, screen: false, screenReason: undefined, screenSound: false });
   await draw();
   expect(screen.queryByLabelText('Turn camera on')).toBeNull();
 });

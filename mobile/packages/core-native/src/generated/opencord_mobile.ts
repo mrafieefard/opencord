@@ -414,8 +414,8 @@ export async function cacheSize(asyncOpts_?: { signal: AbortSignal }): Promise<n
 
 /**
  * Turns this device's camera on in its call and publishes it; the native
- * side picks the camera (front first) and draws the preview in the tile
- * `view_id` names.
+ * side picks the camera (front first). Its preview is the `CameraPreview`
+ * native view: the record's `view_id` is always `None` on a phone.
  */
 export async function cameraStart(asyncOpts_?: { signal: AbortSignal }): Promise<CameraStartedRecord> /*throws*/ {
     const __stack = uniffiIsDebug ? new Error().stack : undefined;
@@ -3834,6 +3834,82 @@ export async function restartPlugin(serverKey: string, pluginId: string, asyncOp
     }
 
 /**
+ * Goes live with this phone's screen in its call. The system's consent
+ * comes first, natively (`VideoView.prepareScreenShare()` gives the
+ * screen's `width` and `height`); then this creates the stream on the
+ * server and the phone encodes its screen in the layers it allows (720p
+ * and 30 fps at most).
+ */
+export async function screenShareStart(request: ScreenShareRequestRecord, width: number, height: number, asyncOpts_?: { signal: AbortSignal }): Promise<ScreenShareStartedRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_screen_share_start(FfiConverterTypeScreenShareRequestRecord.lower(request, nativeModule().rustbuffer_alloc),FfiConverterUInt32.lower(width, nativeModule().rustbuffer_alloc),FfiConverterUInt32.lower(height, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeScreenShareStartedRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Ends this phone's screen share, here and on the server.
+ */
+export async function screenShareStop(asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_screen_share_stop(
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
  * Stops a send that is still uploading; it then fails with `Cancelled`.
  */
 export function sendCancel(serverKey: string, nonce: string): void /*throws*/ {uniffiCaller.rustCallWithError(
@@ -5823,11 +5899,13 @@ const FfiConverterTypeBanRecord = (() => {
  */
 export type CameraStartedRecord = {
     /**
-     * Its track, for `video_set_wants` (the preview's tile).
+     * Its track. Nobody's tile shows it on this phone: the core announces
+     * no track for its own camera.
      */
     trackId: string,
     /**
-     * The native tile view that draws the preview, as a decimal string.
+     * Always `None` on a phone: its own camera has no view id. The preview
+     * is the `CameraPreview` native view, drawn by the camera's sender.
      */
     viewId?: string,
     width: number,
@@ -10217,6 +10295,168 @@ const FfiConverterTypeRoleRecord = (() => {
     return new FFIConverter();
 })();
 
+export enum ScreenShareResolution {
+    P480,
+    P720,
+    P1080,
+    P1440,
+    /**
+     * As the screen is, uncapped.
+     */
+    Source
+}
+
+const FfiConverterTypeScreenShareResolution = (() => {
+    type TypeName = ScreenShareResolution;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return ScreenShareResolution.P480;
+                case 2: return ScreenShareResolution.P720;
+                case 3: return ScreenShareResolution.P1080;
+                case 4: return ScreenShareResolution.P1440;
+                case 5: return ScreenShareResolution.Source;
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            switch (value) {
+                case ScreenShareResolution.P480: return c.writeI32(1);
+                case ScreenShareResolution.P720: return c.writeI32(2);
+                case ScreenShareResolution.P1080: return c.writeI32(3);
+                case ScreenShareResolution.P1440: return c.writeI32(4);
+                case ScreenShareResolution.Source: return c.writeI32(5);
+            }
+        }
+        allocationSize(value: TypeName): number {
+            return 4;
+        }
+    }
+    return new FFIConverter();
+})();
+
+/**
+ * What this phone's screen share asks the server for.
+ */
+export type ScreenShareRequestRecord = {
+    /**
+     * The phone sends 720p at most, whatever this says.
+     */
+    resolution: ScreenShareResolution,
+    /**
+     * 15, 30 or 60; the phone sends 30 at most.
+     */
+    fps: number,
+    /**
+     * The screen's sound too, where `VideoSupportRecord.screen_sound`.
+     */
+    hasAudio: boolean
+}
+
+/**
+ * Generated factory for {@link ScreenShareRequestRecord} record objects.
+ */
+export const ScreenShareRequestRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<ScreenShareRequestRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<ScreenShareRequestRecord>,
+    });
+})();
+
+const FfiConverterTypeScreenShareRequestRecord = (() => {
+    type TypeName = ScreenShareRequestRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                resolution: FfiConverterTypeScreenShareResolution.readFromCursor(c), 
+                fps: FfiConverterUInt32.readFromCursor(c), 
+                hasAudio: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterTypeScreenShareResolution.writeIntoCursor(value.resolution, c);
+            FfiConverterUInt32.writeIntoCursor(value.fps, c);
+            FfiConverterBool.writeIntoCursor(value.hasAudio, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterTypeScreenShareResolution.allocationSize(value.resolution) +
+             FfiConverterUInt32.allocationSize(value.fps) +
+             FfiConverterBool.allocationSize(value.hasAudio);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * This phone's screen share, live.
+ */
+export type ScreenShareStartedRecord = {
+    /**
+     * `stream:<channel_id>:<user_id>`.
+     */
+    streamKey: string,
+    /**
+     * Its track. The phone draws no preview of its own share.
+     */
+    trackId: string,
+    /**
+     * The screen's size as captured.
+     */
+    width: number,
+    height: number
+}
+
+/**
+ * Generated factory for {@link ScreenShareStartedRecord} record objects.
+ */
+export const ScreenShareStartedRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<ScreenShareStartedRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<ScreenShareStartedRecord>,
+    });
+})();
+
+const FfiConverterTypeScreenShareStartedRecord = (() => {
+    type TypeName = ScreenShareStartedRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                streamKey: FfiConverterString.readFromCursor(c), 
+                trackId: FfiConverterString.readFromCursor(c), 
+                width: FfiConverterUInt32.readFromCursor(c), 
+                height: FfiConverterUInt32.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.streamKey, c);
+            FfiConverterString.writeIntoCursor(value.trackId, c);
+            FfiConverterUInt32.writeIntoCursor(value.width, c);
+            FfiConverterUInt32.writeIntoCursor(value.height, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.streamKey) +
+             FfiConverterString.allocationSize(value.trackId) +
+             FfiConverterUInt32.allocationSize(value.width) +
+             FfiConverterUInt32.allocationSize(value.height);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
 /**
  * A screen share in progress in a call this user can see.
  */
@@ -10515,46 +10755,6 @@ const FfiConverterTypeSoundboardSettingsRecord = (() => {
             
         }
     };
-    return new FFIConverter();
-})();
-
-export enum ScreenShareResolution {
-    P480,
-    P720,
-    P1080,
-    P1440,
-    /**
-     * As the screen is, uncapped.
-     */
-    Source
-}
-
-const FfiConverterTypeScreenShareResolution = (() => {
-    type TypeName = ScreenShareResolution;
-    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
-        readFromCursor(c: Cursor): TypeName {
-            switch (c.readI32()) {
-                case 1: return ScreenShareResolution.P480;
-                case 2: return ScreenShareResolution.P720;
-                case 3: return ScreenShareResolution.P1080;
-                case 4: return ScreenShareResolution.P1440;
-                case 5: return ScreenShareResolution.Source;
-                default: throw new UniffiInternalError.UnexpectedEnumCase();
-            }
-        }
-        writeIntoCursor(value: TypeName, c: Cursor): void {
-            switch (value) {
-                case ScreenShareResolution.P480: return c.writeI32(1);
-                case ScreenShareResolution.P720: return c.writeI32(2);
-                case ScreenShareResolution.P1080: return c.writeI32(3);
-                case ScreenShareResolution.P1440: return c.writeI32(4);
-                case ScreenShareResolution.Source: return c.writeI32(5);
-            }
-        }
-        allocationSize(value: TypeName): number {
-            return 4;
-        }
-    }
     return new FFIConverter();
 })();
 
@@ -11229,7 +11429,12 @@ export type VideoSupportRecord = {
     receive: boolean,
     camera: boolean,
     screen: boolean,
-    screenReason?: string
+    screenReason?: string,
+    /**
+     * A screen share can send the screen's sound (Android 10 and up; not
+     * iOS yet): offer the sound switch only then.
+     */
+    screenSound: boolean
 }
 
 /**
@@ -11256,7 +11461,8 @@ const FfiConverterTypeVideoSupportRecord = (() => {
                 receive: FfiConverterBool.readFromCursor(c), 
                 camera: FfiConverterBool.readFromCursor(c), 
                 screen: FfiConverterBool.readFromCursor(c), 
-                screenReason: FfiConverterOptionalString.readFromCursor(c)
+                screenReason: FfiConverterOptionalString.readFromCursor(c), 
+                screenSound: FfiConverterBool.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: Cursor): void {
@@ -11264,12 +11470,14 @@ const FfiConverterTypeVideoSupportRecord = (() => {
             FfiConverterBool.writeIntoCursor(value.camera, c);
             FfiConverterBool.writeIntoCursor(value.screen, c);
             FfiConverterOptionalString.writeIntoCursor(value.screenReason, c);
+            FfiConverterBool.writeIntoCursor(value.screenSound, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterBool.allocationSize(value.receive) +
              FfiConverterBool.allocationSize(value.camera) +
              FfiConverterBool.allocationSize(value.screen) +
-             FfiConverterOptionalString.allocationSize(value.screenReason);
+             FfiConverterOptionalString.allocationSize(value.screenReason) +
+             FfiConverterBool.allocationSize(value.screenSound);
             
         }
     };
@@ -17593,7 +17801,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_cache_size() !== 56842) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_cache_size");
     }
-    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_camera_start() !== 16483) {
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_camera_start() !== 56182) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_camera_start");
     }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_camera_stop() !== 52168) {
@@ -17914,6 +18122,12 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_restart_plugin() !== 36379) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_restart_plugin");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_screen_share_start() !== 49395) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_screen_share_start");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_screen_share_stop() !== 9199) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_screen_share_stop");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_send_cancel() !== 62858) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_send_cancel");
     }
@@ -18206,7 +18420,9 @@ export default Object.freeze({
     FfiConverterTypePrivateVerification,
     FfiConverterTypeRoleChangesRecord,
     FfiConverterTypeRoleRecord,
+    FfiConverterTypeScreenShareRequestRecord,
     FfiConverterTypeScreenShareResolution,
+    FfiConverterTypeScreenShareStartedRecord,
     FfiConverterTypeScreenStreamRecord,
     FfiConverterTypeServerAccess,
     FfiConverterTypeServerChangesRecord,

@@ -29,10 +29,16 @@ extern "C" {
 #define OC_VIDEO_RECEIVE 1u
 #define OC_VIDEO_CAMERA 2u
 #define OC_VIDEO_SCREEN 4u
+/* A screen share can send the screen's sound (oc_video_push_screen_audio);
+ * only with OC_VIDEO_SCREEN. */
+#define OC_VIDEO_SCREEN_SOUND 8u
 
 /* `kind` in start_sender. */
 #define OC_VIDEO_SENDER_CAMERA 0
 #define OC_VIDEO_SENDER_SCREEN 1
+/* The screen and its sound: the sender also captures what the phone plays
+ * and hands it over with oc_video_push_screen_audio. */
+#define OC_VIDEO_SENDER_SCREEN_WITH_SOUND 2
 
 /* oc_video_register's answers. */
 #define OC_VIDEO_OK 0
@@ -59,7 +65,7 @@ typedef struct OcLayer {
  */
 typedef struct OcVideoCallbacks {
     void *context;
-    uint32_t support; /* OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA | OC_VIDEO_SCREEN */
+    uint32_t support; /* OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA | OC_VIDEO_SCREEN | OC_VIDEO_SCREEN_SOUND */
 
     /* A new tile view's id, above 0 (the app's tile gets it as its viewId);
      * 0 or below when none can be made. */
@@ -123,6 +129,12 @@ void oc_video_push_encoded(int64_t sender_id, uint8_t layer, bool keyframe, uint
  * for the usual words. `reason` is 0 when the person or the system ended
  * it, 1 when it failed. */
 void oc_video_sender_stopped(int64_t sender_id, int32_t reason, const char *message);
+
+/* A screen share's sound (a sender started with
+ * OC_VIDEO_SENDER_SCREEN_WITH_SOUND): `frames` frames of interleaved stereo
+ * float at 48 kHz (2 × frames floats), as captured, in order. Returns at
+ * once; blocks the encoder can't keep up with are dropped. */
+void oc_video_push_screen_audio(int64_t sender_id, const float *samples, size_t frames);
 
 #ifdef __cplusplus
 }
