@@ -121,7 +121,7 @@ and 3D that the old design put off possible without new blocks.
 ```
 manifest.lua
 server/…            unchanged
-web/…               the web app: html, css, js, mjs, json, wasm, images
+web/…               the web app: html, css, js, mjs, json, images
                     (png, jpg, webp, gif, svg), fonts (woff2, woff, ttf,
                     otf), sounds (ogg, mp3, wav, m4a), video (mp4, webm)
 assets/…            unchanged (icons for channel types and activities)
@@ -172,8 +172,10 @@ separate list and don't change.
   | `/_opencord/file-token/<token>` | A private plugin file, through a token |
   | `/_opencord/image?url=…` | An internet image fetched by the server under the server's domains (old §13.1) |
 
-  The core fetches all of these with the viewer's credentials, so **the
-  page never sees an Opencord token.** A plugin without domains still has
+  These answer only image, audio, video and font types; anything else is
+  sent as plain data the browser won't run, so a stored file or an
+  attachment can never become a script. The core fetches all of these with
+  the viewer's credentials, so **the page never sees an Opencord token.** A plugin without domains still has
   every image and file the old design gave it.
 - **Every response carries the content policy (§7) as a header** set by
   the core, never as a `<meta>` tag the page could change.
@@ -188,13 +190,13 @@ it:
 
 1. **The content policy header on every response.**
    - Allowed sources:
-     - scripts: the origin only, plus WebAssembly;
+     - scripts: the origin only, from the package;
      - styles: the origin and inline;
      - images, media and fonts: the origin, `data:` and `blob:`, plus the
        domains;
      - fetch and WebSockets: the origin plus the domains, `https://` and
        `wss://` only;
-     - workers: the origin and `blob:`.
+     - workers: the origin.
    - Blocked entirely: frames, objects, forms and `<base>`.
 2. **Engine settings and navigation rules,** for what the policy doesn't
    cover:
@@ -381,7 +383,7 @@ Old §21 stands. These are new or changed:
 | The page uses Opencord's credentials | The core fetches Opencord media; tokens never enter the page (§6) |
 | A frame or another origin drives the bridge | Main frame and origin checks, and no frames (§8) |
 | The page passes for Opencord | It's confined to its area, has no browser dialogs, no new windows and no fullscreen (§3, item 6) |
-| The page changes after review | Scripts only from the signed package (§3, item 2) |
+| The page changes after review | Scripts only from the signed package (§3, item 2); no blob workers, no WebAssembly (§17, question 6) |
 | A listed domain is later pointed at the viewer's own network | Not fully preventable from a web view. Special-use names are refused (§5), and the viewer agreed to that name. Noted as a known limit. |
 
 **The canary test,** on each system:
@@ -484,10 +486,15 @@ Plasma, on Wayland and through XWayland:
 Between W1 and W2, the phone shows plugin channels and activities as
 "needs an update". Only `beta` has them so far.
 
-## 17. The owner's answers (2026-12-03)
+## 17. The owner's answers (2026-12-03), and one open question
 
 1. Web apps replace blocks and Lua client scripts: yes.
 2. Scripts only from the package.
 3. The popup's answer is kept per device.
 4. The 50 idea test plugins are retired.
 5. The popup asks once per plugin and list of domains.
+
+**Open, question 6: WebAssembly.** The policy can't limit WebAssembly to
+bytes from the package: a plugin could download it from a listed website
+and run it, which your answer 2 rules out. Left out for now, so web games
+run on JavaScript only. Allowing it later is one line in the policy.
