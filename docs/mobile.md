@@ -238,6 +238,9 @@ The **Plugins** row (Manage plugins) is the desktop's Plugins page, in the deskt
 - **Priority speaker.** With the permission in the channel, press and hold the mute button: priority speaker is on while your finger is down, with a tick and the label **Priority speaker**. It lets go when you lift, when the press is cancelled, when the app leaves the front, and when you leave the call.
 - **Connection.** The signal-bars button in the call's header (three bars: ping under 150 ms and loss under 2 %; two from 150 ms or 2 %; one from 300 ms or 8 %) opens **Connection**: the ping over the last five minutes, average and last ping, packet loss, jitter and the voice node. Before the first measurement it says **Waiting for the first measurement.**
 - **Getting back in.** When this device is out of a call it didn't leave, a bar where the call bar would be says why and offers **Reconnect** or **Dismiss**: `Opencord closed while you were in <channel>.` (once, at the next start), `Your call in <channel> moved to another device.`, or `Couldn't get back into <channel>: <the server's reason>`. Leaving on purpose offers nothing.
+- **Video.** A person's camera fills their tile (square, with their name over a dark strip). At most 4 videos decode at once, so beyond them a tile keeps the person's avatar. A screen share running in the channel shows as a tile; tap it to watch (it opens a page with the picture, a volume and a mute for it, and stops when you leave the page). Going to the background stops decoding and your camera, and a screen share keeps going.
+- **Your camera.** The **camera** button shows when the phone can send one, the server allows cameras and you may use video. The first time asks for the camera, and a refusal says how to allow it. Your own picture is a small preview you can drag to a corner (a button flips front and back). The phone sends two sizes (180p and 360p), never 720p. When another app takes the camera or it fails, it turns off and a message says so.
+- **Sharing your screen.** The **screen** button shows when the phone can and your access allows. Android asks for the system's consent, then shares at 720p and 30 fps at most, with the screen's sound on Android 10 and up (not Opencord's own). iPhone starts a broadcast from the system picker (or Control Center) through Opencord's broadcast extension, with no sound for now, and only on a device: a simulator has none. When the system ends the share, the button turns off and says so.
 - **Voice keeps going** with the screen off or another app in front. Android shows a notification while it does.
 - **The soundboard** plays a sound for everyone in the channel. Long-press one to **Preview** it for yourself, or to make it a favourite.
 
@@ -274,7 +277,6 @@ The upload button sends audio files from the phone for the server to play, with 
 
 | What | When |
 |---|---|
-| Camera, screen sharing, watching streams | The next phone plan: it needs the phones' video codecs. |
 | Notifications when the app is closed | A later plan, with a push relay on the server. Private messages too. |
 | Moving a private chat to another server from the phone | Later: the phone answers a move with **Move too** but has no relay menu to start one. Move it from the desktop. |
 | A private chat's unsent text kept when the app is killed | Later: the phone's field doesn't keep a draft across a restart (the desktop's does). A message already sent and waiting is kept by the core and goes after the next start. |
