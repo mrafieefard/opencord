@@ -578,7 +578,7 @@ jobs:
       # passes without checking anything.
       - name: Which encoders were tested
         if: always()
-        run: PATH="$(cygpath -u "$OPENH264_DIR"):$PATH" cargo test --locked -p opencord-media --lib codec::encoder -- --nocapture --test-threads=1
+        run: PATH="$(cygpath -u "$OPENH264_DIR"):$PATH" cargo test --locked -p opencord-media --lib -- codec::encoder a_new_bitrate_restarts --nocapture --test-threads=1
 
       - uses: subosito/flutter-action@v2
         with:

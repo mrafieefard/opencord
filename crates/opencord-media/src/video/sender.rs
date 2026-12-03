@@ -906,8 +906,17 @@ mod tests {
             .flat_map(|frame| &frame.nal_units)
             .map(Vec::len)
             .sum();
-        let bitrate = bytes * 8 * 30 / top.len();
-        assert!(bitrate < 1_000_000, "{bitrate} bit/s");
+        // The 30 pictures fed are one second. Averaging over those sent makes
+        // the keyframe count for more the more pictures a slow PC drops.
+        let bitrate = bytes * 8;
+        let sizes: Vec<usize> = top
+            .iter()
+            .map(|frame| frame.nal_units.iter().map(Vec::len).sum())
+            .collect();
+        let encoder = sender.encoder();
+        let found = format!("{bitrate} bit/s from {encoder:?}, pictures of {sizes:?} bytes");
+        eprintln!("{found}");
+        assert!(bitrate < 1_000_000, "{found}");
     }
 
     #[test]
