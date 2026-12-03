@@ -15,7 +15,7 @@ import 'package:opencord/ui/widgets/toast.dart';
 export 'voice_dock.dart';
 
 /// Joins a voice channel; why not, when the server refuses, shows as a
-/// toast.
+/// toast, and so does a call moving here from another tab.
 Future<void> joinVoice(
   BuildContext context,
   WidgetRef ref,
@@ -26,16 +26,24 @@ Future<void> joinVoice(
   ocToaster(context),
   serverKey,
   channelId,
+  serverName: ref.read(serverProvider(serverKey)).data?.info.name,
 );
 
 Future<void> _joinOrSay(
   VoiceSessionNotifier session,
   OcToaster toast,
   String serverKey,
-  int channelId,
-) async {
+  int channelId, {
+  required String? serverName,
+}) async {
   try {
-    await session.join(serverKey, channelId);
+    final moved = await session.join(serverKey, channelId);
+    if (moved) {
+      toast(
+        'Your ${serverName ?? 'server'} call moved to this tab. '
+        'A server holds one call per person.',
+      );
+    }
   } on RepoException catch (error) {
     toast(switch (error.kind) {
       RepoErrorKind.voiceChannelFull => 'This voice channel is full.',
@@ -263,14 +271,21 @@ Future<void> leaveVoice(BuildContext context, WidgetRef ref) async {
   final channel = voice.channelId;
   final session = ref.read(voiceSessionProvider.notifier);
   if (server == null || channel == null) return;
-  final name = ref.read(serverProvider(server)).data?.channels[channel]?.name;
+  final data = ref.read(serverProvider(server)).data;
+  final name = data?.channels[channel]?.name;
   // The toast first: leaving may take the button that asked, and [context]
   // with it, away.
   final toast = ocToaster(context);
   toast(
     name == null ? 'Left voice' : 'Left $name',
     actionLabel: 'Undo',
-    onAction: () => _joinOrSay(session, toast, server, channel),
+    onAction: () => _joinOrSay(
+      session,
+      toast,
+      server,
+      channel,
+      serverName: data?.info.name,
+    ),
   );
   await session.leave();
 }

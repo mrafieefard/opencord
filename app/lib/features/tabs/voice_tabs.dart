@@ -335,3 +335,13 @@ class VoiceTabsNotifier extends Notifier<VoiceTabsState> {
 final voiceTabsProvider = NotifierProvider<VoiceTabsNotifier, VoiceTabsState>(
   VoiceTabsNotifier.new,
 );
+
+/// Goes to the tab holding the user's call in [channelId], if one does,
+/// and opens the call there (spec §3.4). Returns whether it did.
+Future<bool> goToCall(WidgetRef ref, String serverKey, int channelId) async {
+  final call = ref.read(voiceCallsProvider).inChannel(serverKey, channelId);
+  if (call == null) return false;
+  ref.read(voiceTabsProvider.notifier).activate(call.tabId);
+  ref.read(navigationProvider.notifier).openChannel(serverKey, channelId);
+  return true;
+}

@@ -499,6 +499,16 @@ void _route(Ref ref, RepoEvent event) {
       return;
     case FriendRequestArrived():
       return;
+    case TalkKeyNeedsRelease(:final serverKey, :final channelId):
+      final name = ref
+          .read(serverProvider(serverKey))
+          .data
+          ?.channels[channelId]
+          ?.name;
+      ref
+          .read(audioNoticeProvider.notifier)
+          .show('Let go and press again to talk in ${name ?? 'this call'}.');
+      return;
     default:
       break;
   }

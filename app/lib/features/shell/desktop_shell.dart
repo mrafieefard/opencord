@@ -30,6 +30,7 @@ import 'package:opencord/features/music/music_panel.dart';
 import 'package:opencord/features/servers/server_rail.dart';
 import 'package:opencord/features/shell/debug_menu.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/shell/navigation_history.dart';
 import 'package:opencord/features/shell/pane_button.dart';
 import 'package:opencord/features/shell/pane_switch.dart';
@@ -136,6 +137,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
     ref.listenManual(voiceCuesProvider, (_, _) {});
     // The core hears which call is live and each call's flags (voice tabs).
     ref.listenManual(voiceFocusSyncProvider, (_, _) {});
+    ref.listenManual(voiceTabsProvider, (_, _) {});
     // Whatever asks for Music opens the pane too (§5.9), `/music` for one.
     ref.listenManual(rightPanelModeProvider, (_, mode) {
       if (mode == RightPanelMode.music && mounted) _openRightPanel();
