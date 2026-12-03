@@ -20,8 +20,8 @@ Pod::Spec.new do |s|
   # Core/ is also a Swift package (Package.swift), so CI's Mac runs its
   # tests (Tests/) with `swift test`; neither goes into the app.
   s.source_files = '*.swift', 'Core/*.swift'
-  s.exclude_files = 'Package.swift', 'Tests/**'
-  s.frameworks = 'AVFoundation', 'CoreMedia', 'CoreVideo', 'VideoToolbox'
+  s.exclude_files = 'Package.swift', 'Tests/**', 'Broadcast/**'
+  s.frameworks = 'AVFoundation', 'CoreMedia', 'CoreVideo', 'ReplayKit', 'VideoToolbox'
   # opencord_video.h as the Clang module OpencordVideoC (cpp/module.modulemap),
   # for Bridge.swift. Its functions are the core's, from CoreNative's
   # xcframework, resolved when the app links: no pod dependency on

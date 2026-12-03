@@ -4,6 +4,7 @@ import type { ExpoConfig } from 'expo/config';
 
 // With their extensions: Expo loads this file the way Node does.
 import { versionCode } from './plugins/versionCode.ts';
+import { withBroadcastExtension } from './plugins/withBroadcastExtension.ts';
 import { withPluginArea } from './plugins/withPluginArea.ts';
 import { withReleaseSigning } from './plugins/withReleaseSigning.ts';
 
@@ -102,4 +103,6 @@ const config: ExpoConfig = {
   },
 };
 
-export default withPluginArea(withReleaseSigning(config));
+// The iOS screen share's broadcast extension and its App Group (phone P7,
+// Task 13).
+export default withBroadcastExtension(withPluginArea(withReleaseSigning(config)));

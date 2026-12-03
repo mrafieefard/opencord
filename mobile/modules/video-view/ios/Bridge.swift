@@ -9,10 +9,12 @@ import os
 /// The core calls these callbacks on its own threads; they hand the work to
 /// the mounted tiles (Tiles) and return at once.
 enum Bridge {
-  /// opencord_video.h's support bits: receive, and the camera where the
-  /// phone has one (the screen: Task 13).
+  /// opencord_video.h's support bits: receive, the camera where the phone
+  /// has one, and the screen where the broadcast extension is in the build
+  /// (Task 13; not its sound: OC_VIDEO_SCREEN_SOUND is never set here).
   static var support: UInt32 {
-    1 | (CameraSenders.hasCamera ? 2 : 0)  // OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA
+    // OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA | OC_VIDEO_SCREEN
+    1 | (CameraSenders.hasCamera ? 2 : 0) | (ScreenSenders.shared.available ? 4 : 0)
   }
 
   private static let log = Logger(subsystem: "dev.opencord.video", category: "OpencordVideo")
@@ -41,23 +43,35 @@ enum Bridge {
     callbacks.decode = { _, viewId, keyframe, _, data, count in
       Tiles.shared.decode(viewId, keyframe: keyframe, data: data, count: count)
     }
-    // The camera (Task 10; the screen is Task 13's). The layers are
-    // borrowed for the call: copied here.
+    // The camera (Task 10, kind 0) or the screen's broadcast (Task 13,
+    // kinds 1 and 2). The layers are borrowed for the call: copied here.
     callbacks.start_sender = { _, senderId, kind, layers, count in
       guard let layers, count > 0, count <= 32 else { return -1 }
       let specs = UnsafeBufferPointer(start: layers, count: count).map {
         LayerSpec(width: Int($0.width), height: Int($0.height), fps: Int($0.fps), maxBitrate: Int($0.max_bitrate))
       }
+      if kind == 1 || kind == 2 { return ScreenSenders.shared.start(senderId, kind: kind, layers: specs) }
       return CameraSenders.shared.start(senderId, kind: kind, layers: specs)
     }
+    // The screen's main layer cuts (fps_scale, size_scale) aren't applied
+    // on iOS: the extension encodes the layers at their ceilings' sizes.
     callbacks.encode = { _, senderId, mask, bitrates, count, _, _ in
       let given = bitrates.map { UnsafeBufferPointer(start: $0, count: min(count, 32)).map { Int($0) } } ?? []
-      CameraSenders.shared.encode(senderId, mask: mask, bitrates: given)
+      if ScreenSenders.shared.owns(senderId) {
+        ScreenSenders.shared.encode(senderId, mask: mask, bitrates: given)
+      } else {
+        CameraSenders.shared.encode(senderId, mask: mask, bitrates: given)
+      }
     }
     callbacks.keyframe = { _, senderId, layer in
-      CameraSenders.shared.keyframe(senderId, layer: Int(layer))
+      if ScreenSenders.shared.owns(senderId) {
+        ScreenSenders.shared.keyframe(senderId, layer: Int(layer))
+      } else {
+        CameraSenders.shared.keyframe(senderId, layer: Int(layer))
+      }
     }
     callbacks.stop_sender = { _, senderId in
+      ScreenSenders.shared.stop(senderId)
       CameraSenders.shared.stop(senderId)
     }
 

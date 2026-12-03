@@ -9,6 +9,34 @@ public class VideoViewModule: Module {
     // announced before registration has no view id (opencord_video.h).
     OnCreate {
       _ = Bridge.install()
+      // The broadcast extension finds the app from now on (Task 13).
+      ScreenSenders.shared.listen()
+      ScreenSenders.shared.onBroadcast = { [weak self] width, height in
+        self?.sendEvent("onScreenBroadcast", ["width": width, "height": height])
+      }
+    }
+
+    // A broadcast to Opencord's extension started from Control Center, not
+    // from prepareScreenShare: JavaScript goes live with it or cancels it.
+    Events("onScreenBroadcast")
+
+    // Sharing the screen (Task 13): the system's broadcast picker with
+    // Opencord's extension chosen; the screen's size ({ width, height }) once
+    // the extension reached the app, for the core's screenShareStart; null
+    // when it didn't within a minute.
+    AsyncFunction("prepareScreenShare") { (promise: Promise) in
+      ScreenSenders.shared.prepare { size in
+        if let size {
+          promise.resolve(["width": size.0, "height": size.1])
+        } else {
+          promise.resolve(nil as [String: Int]?)
+        }
+      }
+    }.runOnQueue(.main)
+
+    // The app won't go live with the broadcast (the core refused it): it ends.
+    Function("cancelScreenShare") {
+      ScreenSenders.shared.cancel()
     }
 
     // The background takes decoders (and the camera) away: VideoLifecycle
