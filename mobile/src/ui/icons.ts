@@ -72,6 +72,7 @@ export const icons = {
   // A shared screen, and a camera.
   screenShare: { ios: 'rectangle.on.rectangle', android: 'screen_share' },
   video: { ios: 'video.fill', android: 'videocam' },
+  videoOff: { ios: 'video.slash.fill', android: 'videocam_off' },
   volumeOff: { ios: 'speaker.slash.fill', android: 'volume_off' },
   share: { ios: 'square.and.arrow.up', android: 'share' },
   jumpDown: { ios: 'chevron.down', android: 'keyboard_arrow_down' },

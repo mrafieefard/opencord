@@ -19,10 +19,16 @@ export function ControlFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export function ControlCircle({ tone, children }: { tone: ControlTone; children: ReactNode }) {
+/** Six buttons are too wide for a 360 pt phone at 56: they shrink to fit `count` across the room. */
+export function buttonSize(count: number, windowWidth: number): number {
+  const room = windowWidth - 2 * space.md - 2 * space.sm - count * space.xs * 2;
+  return Math.max(40, Math.min(BUTTON_SIZE, Math.floor(room / count)));
+}
+
+export function ControlCircle({ tone, size = BUTTON_SIZE, children }: { tone: ControlTone; size?: number; children: ReactNode }) {
   const { colors } = useTheme();
   const fill = tone === 'on' ? colors.accent : tone === 'leave' ? colors.recording : colors.surface;
-  return <View style={[styles.button, { backgroundColor: fill }]}>{children}</View>;
+  return <View style={[styles.button, { backgroundColor: fill, width: size, height: size, borderRadius: size / 2 }]}>{children}</View>;
 }
 
 const styles = StyleSheet.create({

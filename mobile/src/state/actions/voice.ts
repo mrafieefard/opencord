@@ -6,14 +6,16 @@ import { VoiceCueKind } from '@opencord/core-native';
 import { VoiceService, type VoiceNotification } from '@opencord/voice-service';
 import * as Haptics from 'expo-haptics';
 
-import { getCore } from '@/core';
+import { getCore, refusalSentence } from '@/core';
 import { enterVoiceAudio, leaveVoiceAudio } from '@/features/voice/audioSession';
 import { clearLeaveCueHandled, markLeaveCueHandled } from '@/features/voice/voiceCues';
+import { ensureCamera, explainCamera } from '@/features/voice/cameraPermission';
 import { askForNotifications, ensureMicrophone, explainMicrophone } from '@/features/voice/micPermission';
 
 import { DEFAULT_USER_AUDIO, useAppStore } from '../store';
 import { channelKey, type AppState, type MyVoice, type UserAudio } from '../types';
 import { stopMicTestForCall } from './audio';
+import { toast } from './ui';
 import { forgetLastCall } from './lastCall';
 
 /** The notification the service shows, or null while it isn't running. */
@@ -134,6 +136,28 @@ export function setUserVolume(serverKey: string, userId: string, volume: number)
 export function setUserLocalMute(serverKey: string, userId: string, muted: boolean): void {
   setUserAudio(serverKey, userId, { mutedForMe: muted });
   getCore().voiceSetUserLocalMute(serverKey, userId, muted);
+}
+
+/**
+ * Turns this device's camera on in its call. False when the camera was
+ * refused or the server said no (its words are shown as a toast).
+ */
+export async function startCamera(): Promise<boolean> {
+  if (!(await ensureCamera())) {
+    explainCamera();
+    return false;
+  }
+  try {
+    await getCore().cameraStart();
+    return true;
+  } catch (error: unknown) {
+    toast(refusalSentence(error), 'error');
+    return false;
+  }
+}
+
+export function stopCamera(): void {
+  getCore().cameraStop();
 }
 
 /** How loud a screen share's sound is, from 0 to 2, for this device only. */

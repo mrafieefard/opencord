@@ -10,7 +10,7 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-g
 import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { report } from '@/core';
+import { getCore, report } from '@/core';
 import { ChatPane } from '@/features/chat/ChatPane';
 import { useMusicSettingsLoader } from '@/features/music/useMusicSettingsLoader';
 import { showActivitiesButton } from '@/features/plugins/ActivityPicker';
@@ -18,7 +18,7 @@ import { ActivityTile } from '@/features/plugins/ActivityTile';
 import { activityActions, runActivityAction } from '@/features/plugins/activityActions';
 import { useOpenActivity } from '@/features/plugins/activityHolder';
 import { showActivity } from '@/features/plugins/showActivity';
-import { joinVoice, leaveVoice, setDeafened, setMuted } from '@/state/actions/voice';
+import { joinVoice, leaveVoice, setDeafened, setMuted, startCamera, stopCamera } from '@/state/actions/voice';
 import { useAppStore } from '@/state/store';
 import { signalIconOf } from '@/state/voiceStats';
 import { activitySessions, useCameraTracks, useChannelInfo, useChannelStreams, useMusicSettings, useMyVoice, useServer, useVoiceMembers } from '@/state/selectors';
@@ -32,6 +32,7 @@ import { ConnectedBar } from './ConnectedBar';
 import { ControlBar } from './ControlBar';
 import { LinkBanner } from './LinkBanner';
 import { ParticipantTile } from './ParticipantTile';
+import { SelfPreview } from './SelfPreview';
 import { StreamTile } from './StreamTile';
 import { tileGrid, tileVisible } from './tileGrid';
 import { canDraw } from './VideoTile';
@@ -70,6 +71,10 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
   const members = useVoiceMembers(serverKey, channelId);
   const cameras = useCameraTracks(serverKey, channelId);
   const streams = useChannelStreams(serverKey, channelId);
+  // Your own camera draws as the small preview, not in your tile; the others' fill theirs.
+  const selfId = members.find((member) => member.isSelf)?.userId;
+  const ownCamera = cameras.find((camera) => camera.userId === selfId);
+  const othersCameras = cameras.filter((camera) => camera.userId !== selfId);
   // Where the grid is scrolled to, once it stops: which tiles are in view.
   const [scrollTop, setScrollTop] = useState(0);
   const server = useServer(serverKey);
@@ -111,6 +116,13 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
     [openSheet, serverKey, channelId],
   );
   const canOpenActivities = showActivitiesButton(server, channelId);
+  // The camera button: this phone can send one, the server allows cameras, and the user may use video.
+  const snapshot = server?.snapshot;
+  const canCamera = getCore().videoSupport().camera && (snapshot?.voiceSettings.cameraAllowed ?? false) && (snapshot?.serverAccess.video ?? false);
+  const toggleCamera = useCallback(() => {
+    if (ownCamera) stopCamera();
+    else report(startCamera(), 'start camera');
+  }, [ownCamera]);
   const activityMenu: MenuAction[] = current
     ? [
         ...(sessions.length > 1
@@ -156,7 +168,7 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
   useVideoWants(
     'call',
     sorted.flatMap((member, index) => {
-      const track = cameras.find((camera) => camera.userId === member.userId);
+      const track = othersCameras.find((camera) => camera.userId === member.userId);
       if (!canDraw(track)) return [];
       const wide = index === count - 1;
       return [
@@ -245,7 +257,7 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
               width={index === count - 1 ? grid.lastWidth : grid.tileWidth}
               height={grid.tileHeight}
               avatar={grid.avatar}
-              track={cameras.find((camera) => camera.userId === member.userId)}
+              track={othersCameras.find((camera) => camera.userId === member.userId)}
               onPress={() => openMember(member.userId)}
             />
           ))}
@@ -290,6 +302,7 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
           ) : (
             tiles
           )}
+          {here && <SelfPreview track={ownCamera} width={room.width} height={room.height} />}
           {here ? (
             <View style={{ paddingBottom: bottom }}>
               <ControlBar
@@ -298,6 +311,8 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
                 onToggleMute={() => setMuted(!here.muted)}
                 onToggleDeafen={() => setDeafened(!here.deafened)}
                 onOpenSoundboard={openSoundboard}
+                onToggleCamera={canCamera ? toggleCamera : undefined}
+                cameraOn={ownCamera !== undefined}
                 onOpenActivities={canOpenActivities ? openActivities : undefined}
                 activityActive={current !== undefined}
                 activityMenu={activityMenu}

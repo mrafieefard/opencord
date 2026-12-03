@@ -51,6 +51,8 @@ export function ControlBar({
   onToggleMute,
   onToggleDeafen,
   onOpenSoundboard,
+  onToggleCamera,
+  cameraOn = false,
   onOpenActivities,
   activityActive = false,
   activityMenu = [],
@@ -111,6 +113,9 @@ export function ControlBar({
           <Spacer />
           {control(deafened ? 'deafen' : 'listen', deafened ? 'Undeafen' : 'Deafen', deafened ? 'on' : 'plain', 'control-deafen', onToggleDeafen)}
           <Spacer />
+          {onToggleCamera &&
+            control(cameraOn ? 'video' : 'videoOff', cameraOn ? 'Turn camera off' : 'Turn camera on', cameraOn ? 'on' : 'plain', 'control-camera', onToggleCamera)}
+          {onToggleCamera && <Spacer />}
           {control('soundboard', 'Soundboard', 'plain', 'control-soundboard', onOpenSoundboard)}
           {showActivities && <Spacer />}
           {showActivities &&

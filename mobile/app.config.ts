@@ -22,6 +22,7 @@ const version = process.env.OPENCORD_VERSION || '0.0.1';
 
 const microphone = 'Opencord uses the microphone in voice channels.';
 const photos = 'Opencord lets you send photos from your library.';
+const camera = 'Opencord uses the camera when you turn it on in a call.';
 
 const config: ExpoConfig = {
   name: 'Opencord',
@@ -39,6 +40,7 @@ const config: ExpoConfig = {
     supportsTablet: true,
     infoPlist: {
       NSMicrophoneUsageDescription: microphone,
+      NSCameraUsageDescription: camera,
       NSPhotoLibraryUsageDescription: photos,
       UIBackgroundModes: ['audio'],
     },
@@ -53,6 +55,7 @@ const config: ExpoConfig = {
     permissions: [
       'android.permission.INTERNET',
       'android.permission.RECORD_AUDIO',
+      'android.permission.CAMERA',
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_MICROPHONE',
       'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
@@ -66,9 +69,10 @@ const config: ExpoConfig = {
     ['expo-font', { fonts }],
     'expo-secure-store',
     ['expo-audio', { microphonePermission: microphone }],
-    // `false` here would block RECORD_AUDIO for the whole app and drop iOS's
-    // microphone sentence, so voice gets the same sentence instead.
-    ['expo-image-picker', { photosPermission: photos, cameraPermission: false, microphonePermission: microphone }],
+    // `false` for the microphone would block RECORD_AUDIO for the whole app and
+    // drop iOS's microphone sentence, so voice gets the same sentence instead;
+    // the camera's is the call's (a call's camera, phone P7 Task 11).
+    ['expo-image-picker', { photosPermission: photos, cameraPermission: camera, microphonePermission: microphone }],
     [
       'expo-splash-screen',
       { backgroundColor: '#F3F3F5', dark: { backgroundColor: '#0E0E10' } },

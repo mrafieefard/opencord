@@ -3,7 +3,7 @@
 // and gives each the view id the core announced with its track.
 import { requireOptionalNativeModule } from 'expo';
 
-const native = requireOptionalNativeModule<{ setActive(active: boolean): void }>('VideoView');
+const native = requireOptionalNativeModule<{ setActive(active: boolean): void; flipCamera?(): void }>('VideoView');
 
 /** False when the native module isn't in the build: tiles draw nothing. */
 export const available: boolean = native != null;
@@ -17,6 +17,11 @@ export const available: boolean = native != null;
  */
 export function setVideoActive(active: boolean): void {
   native?.setActive(active);
+}
+
+/** Turns the camera round (front and back), keeping its track; does nothing when no camera is on. */
+export function flipCamera(): void {
+  native?.flipCamera?.();
 }
 
 export { VideoTile } from './VideoTile';

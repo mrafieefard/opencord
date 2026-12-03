@@ -12,12 +12,12 @@
 // speaker while the finger is down, labelled above the button
 // (usePrioritySpeaker).
 import { useCallback, useRef, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Touchable } from 'react-native-gesture-handler';
 
 import { Icon, Menu, onHue, radius, space, Text, useTheme, type IconName, type MenuAction, type MenuHandle } from '@/ui';
 
-import { BUTTON_SIZE, ControlCircle, ControlFrame, type ControlTone } from './controlLook';
+import { BUTTON_SIZE, buttonSize, ControlCircle, ControlFrame, type ControlTone } from './controlLook';
 import { usePrioritySpeaker } from './usePrioritySpeaker';
 
 export interface ControlBarProps {
@@ -26,6 +26,9 @@ export interface ControlBarProps {
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onOpenSoundboard?: () => void;
+  /** Given when this device can show a camera and the server and the user's access allow one. */
+  onToggleCamera?: () => void;
+  cameraOn?: boolean;
   /** Given when this call can start an activity (plugins M4 Task 14): the picker. */
   onOpenActivities?: () => void;
   /** An activity runs in the call: the button is on, and offers `activityMenu`. */
@@ -46,10 +49,11 @@ interface ControlProps {
   onLongPress?: () => void;
   onPressOut?: () => void;
   testID: string;
+  size?: number;
 }
 
 /** One round control: its glass (iOS) or fill (Android), and its glyph. */
-function Control({ icon, label, tone = 'plain', selected, onPress, onLongPress, onPressOut, testID }: ControlProps) {
+function Control({ icon, label, tone = 'plain', selected, onPress, onLongPress, onPressOut, testID, size }: ControlProps) {
   return (
     <Touchable
       onPress={onPress}
@@ -61,7 +65,7 @@ function Control({ icon, label, tone = 'plain', selected, onPress, onLongPress, 
       accessibilityState={selected === undefined ? undefined : { selected }}
       testID={testID}
     >
-      <ControlCircle tone={tone}>
+      <ControlCircle tone={tone} size={size}>
         {tone === 'leave' ? <Icon name={icon} size={24} tint={onHue} /> : <Icon name={icon} size={24} color={tone === 'on' ? 'onAccent' : 'text'} />}
       </ControlCircle>
     </Touchable>
@@ -69,6 +73,7 @@ function Control({ icon, label, tone = 'plain', selected, onPress, onLongPress, 
 }
 
 interface ActivitiesButtonProps {
+  size: number;
   active: boolean;
   menu: MenuAction[];
   onAction?: (id: string) => void;
@@ -76,7 +81,7 @@ interface ActivitiesButtonProps {
 }
 
 /** Activities: off, the picker; on (one running), its menu, from this button alone. */
-function ActivitiesButton({ active, menu: actions, onAction, onOpenPicker }: ActivitiesButtonProps) {
+function ActivitiesButton({ size, active, menu: actions, onAction, onOpenPicker }: ActivitiesButtonProps) {
   const menu = useRef<MenuHandle>(null);
   const withMenu = active && actions.length > 0 && onAction !== undefined;
   const press = useCallback(() => {
@@ -84,7 +89,7 @@ function ActivitiesButton({ active, menu: actions, onAction, onOpenPicker }: Act
     else onOpenPicker?.();
   }, [withMenu, onOpenPicker]);
   const button: ReactNode = (
-    <Control icon="extension" label="Activities" tone={active ? 'on' : 'plain'} selected={active} onPress={press} testID="control-activities" />
+    <Control icon="extension" label="Activities" tone={active ? 'on' : 'plain'} selected={active} onPress={press} testID="control-activities" size={size} />
   );
   return withMenu ? (
     <Menu ref={menu} actions={actions} onAction={onAction} trigger="press" testID="activities-menu">
@@ -101,6 +106,8 @@ export function ControlBar({
   onToggleMute,
   onToggleDeafen,
   onOpenSoundboard,
+  onToggleCamera,
+  cameraOn = false,
   onOpenActivities,
   activityActive = false,
   activityMenu = [],
@@ -108,6 +115,9 @@ export function ControlBar({
   onLeave,
 }: ControlBarProps) {
   const priority = usePrioritySpeaker();
+  const { width } = useWindowDimensions();
+  const count = 4 + (onToggleCamera ? 1 : 0) + (onOpenActivities || activityActive ? 1 : 0);
+  const size = buttonSize(count, width);
   return (
     <ControlFrame>
       <View>
@@ -122,6 +132,7 @@ export function ControlBar({
           onLongPress={priority.allowed ? priority.hold : undefined}
           onPressOut={priority.allowed ? priority.release : undefined}
           testID="control-mute"
+          size={size}
         />
       </View>
       <Control
@@ -130,12 +141,24 @@ export function ControlBar({
         tone={deafened ? 'on' : 'plain'}
         onPress={onToggleDeafen}
         testID="control-deafen"
+        size={size}
       />
-      <Control icon="soundboard" label="Soundboard" onPress={onOpenSoundboard} testID="control-soundboard" />
-      {(onOpenActivities || activityActive) && (
-        <ActivitiesButton active={activityActive} menu={activityMenu} onAction={onActivityAction} onOpenPicker={onOpenActivities} />
+      {onToggleCamera && (
+        <Control
+          icon={cameraOn ? 'video' : 'videoOff'}
+          label={cameraOn ? 'Turn camera off' : 'Turn camera on'}
+          tone={cameraOn ? 'on' : 'plain'}
+          selected={cameraOn}
+          onPress={onToggleCamera}
+          testID="control-camera"
+          size={size}
+        />
       )}
-      <Control icon="leave" label="Leave voice" tone="leave" onPress={onLeave} testID="control-leave" />
+      <Control icon="soundboard" label="Soundboard" onPress={onOpenSoundboard} testID="control-soundboard" size={size} />
+      {(onOpenActivities || activityActive) && (
+        <ActivitiesButton size={size} active={activityActive} menu={activityMenu} onAction={onActivityAction} onOpenPicker={onOpenActivities} />
+      )}
+      <Control icon="leave" label="Leave voice" tone="leave" onPress={onLeave} testID="control-leave" size={size} />
     </ControlFrame>
   );
 }
