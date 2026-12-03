@@ -299,10 +299,21 @@ WebView2 on Windows, WKWebView on macOS.
 - **The widget reports its rectangle** to the native view whenever it
   moves, resizes or is clipped, so the web view follows the floating
   panels.
-- **Flutter can't draw over a native web view.** So when an Opencord menu,
-  dialog, toast or panel crosses the plugin area, the web view is swapped
-  for a still picture of itself until the overlay goes. Input waits
-  meanwhile. The same happens while a panel animates.
+- **Whether Flutter can draw over the page depends on the system:**
+
+  | System | How the web view sits in the window | Flutter over it? |
+  |---|---|---|
+  | Linux | A GTK overlay child above the Flutter view (Flutter has no platform views on Linux) | No (§13) |
+  | Windows | Either a child window of the Flutter window, or drawn into a Flutter texture with input passed through (WebView2's composition mode). The first Windows task picks one. | No as a child window, yes as a texture |
+  | macOS | Flutter's own platform view (`AppKitView`, hybrid composition) | Expected yes; the first macOS task checks |
+
+  Where it can't, the web view is swapped for a still picture of itself
+  while an Opencord menu, dialog, toast or panel crosses the plugin area,
+  or a panel animates. Input waits until the overlay goes.
+- **Opencord's own native code, not a general web view package.** The
+  general packages don't all offer private schemes with response headers,
+  bridge origin checks, navigation control and WebRTC switches on every
+  system. Linux's options also need WPE WebKit or are experimental.
 - **App shortcuts still work** while the page has focus. The native view
   hands the app's shortcuts to Flutter and the rest to the page.
   Push-to-talk and the global keys already work without focus.
