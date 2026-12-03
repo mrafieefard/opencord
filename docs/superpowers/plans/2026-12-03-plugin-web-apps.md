@@ -182,7 +182,7 @@ The native parts get their bytes from the core through Dart (native → method c
   - `a_web_entry_is_html_under_web` (`web/main.js`, `index.html`, `web/../x.html` each refused with the exact message; `check_files` refuses a missing entry);
   - `local_and_odd_domains_are_refused`: each of `localhost`, `a.localhost`, `x.local`, `x.internal`, `x.lan`, `x.home.arpa`, `x.invalid`, `x.test`, `1.2.3.4`, `[::1]`, `*`, `*.`, `EXAMPLE.com`, `a b.com`, `x.com/path`, `x.com:80`, `https://x.com`, `foo..bar` gives its exact message; `xn--bcher-kva.example`, `*.cdn.example.com` pass; 21 domains refused;
   - `a_package_may_hold_a_web_folder` (every listed extension accepted under `web/`; `web/.env`, `web/x.exe`, `web/_opencord/x.js` refused);
-  - `web_files_count_toward_the_package_limits` (a 21 MB `web/big.wasm` refused).
+  - `web_files_count_toward_the_package_limits` (a 21 MB `web/big.js` refused).
   - Update existing tests that pin `API_VERSION` or the folder list.
 - [ ] **Step 2: Run them**, expecting failures naming `web` or the missing constants.
 - [ ] **Step 3: Implement.** A domain list starting `*.` is stored as written. Error wording: exactly the Global Constraints strings (with `{d}` shown by the existing `shown`).
