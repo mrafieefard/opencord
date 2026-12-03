@@ -7,3 +7,9 @@
   public static *** submit(long, java.nio.ByteBuffer, boolean, int, int);
   native <methods>;
 }
+-keep class dev.opencord.videoview.Bridge {
+  public static *** startSender(long, int, int[], int[], int[], int[]);
+  public static *** encode(long, int, int[], float, float);
+  public static *** keyframe(long, int);
+  public static *** stopSender(long);
+}

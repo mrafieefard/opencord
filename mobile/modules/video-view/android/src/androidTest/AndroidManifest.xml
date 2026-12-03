@@ -1,6 +1,10 @@
 <!-- The platform's own test runner (no test library is added): the test
      APK loads it from the system. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The camera sender's tests use the emulator's camera; `am instrument`
+       doesn't grant it: `adb shell pm grant dev.opencord.videoview.test
+       android.permission.CAMERA` after installing. -->
+  <uses-permission android:name="android.permission.CAMERA" />
   <application>
     <uses-library android:name="android.test.runner" android:required="true" />
   </application>

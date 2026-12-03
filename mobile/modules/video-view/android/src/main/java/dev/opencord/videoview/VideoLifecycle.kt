@@ -8,7 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * Whether the app is in front, for everything that decodes or captures
  * video (phone P7, Task 8). In the background, Android takes hardware
  * codecs and the camera away, so every decoder stops (the tiles' budget
- * listens) and so does the camera sender (Task 9 adds its listener); the
+ * listens) and so does the camera sender (CameraSenders listens); the
  * track itself stays, and a screen share keeps going.
  *
  * Told by the module's own activity events (paused, resumed) and by

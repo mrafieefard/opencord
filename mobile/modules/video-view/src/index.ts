@@ -24,5 +24,7 @@ export function flipCamera(): void {
   native?.flipCamera?.();
 }
 
+export { CameraPreview } from './CameraPreview';
+export type { CameraPreviewProps } from './CameraPreview';
 export { VideoTile } from './VideoTile';
 export type { VideoTileProps } from './VideoView.types';

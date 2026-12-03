@@ -16,6 +16,12 @@ describe('@opencord/video-view without its native module', () => {
     expect(toJSON()).toBeNull();
   });
 
+  // Fails if the camera's preview reaches a view manager that isn't there.
+  it('a camera preview renders nothing', async () => {
+    const { toJSON } = await render(createElement(VideoView.CameraPreview, {}));
+    expect(toJSON()).toBeNull();
+  });
+
   // Fails if the app going to the background throws where there is no module.
   it('saying the app is in front or not does nothing', () => {
     expect(() => {

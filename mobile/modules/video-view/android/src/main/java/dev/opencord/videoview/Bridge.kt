@@ -1,5 +1,6 @@
 package dev.opencord.videoview
 
+import android.content.Context
 import android.util.Log
 import java.nio.ByteBuffer
 
@@ -16,8 +17,8 @@ internal object Bridge {
   private const val CORE_LIBRARY = "opencord_mobile"
   private const val SHIM_LIBRARY = "opencord_video"
 
-  /** opencord_video.h's support bits: this build only receives (camera: Task 9, screen: Task 12). */
-  const val SUPPORT = 1 // OC_VIDEO_RECEIVE
+  /** opencord_video.h's OC_VIDEO_RECEIVE; the camera's bit is added where there is one (the screen: Task 12). */
+  const val RECEIVE = 1
 
   /** What the core's callbacks reach; tests put a fake here. */
   interface Target {
@@ -37,9 +38,45 @@ internal object Bridge {
     fun requestKeyframe(viewId: Long)
   }
 
+  /** The core's sender callbacks reach this; tests put a fake here. */
+  interface Senders {
+    /** 0 when it started (opencord_video.h's start_sender). */
+    fun startSender(senderId: Long, kind: Int, layers: List<LayerSpec>): Int
+
+    fun encode(senderId: Long, mask: Int, bitrates: IntArray, fpsScale: Float, sizeScale: Float)
+
+    fun keyframe(senderId: Long, layer: Int)
+
+    fun stopSender(senderId: Long)
+  }
+
+  /** The core's functions senders call; tests put a recorder here. */
+  interface Sending {
+    /** One encoded picture in Annex B: [config] (SPS and PPS), when given, goes first. */
+    fun pushEncoded(
+      senderId: Long,
+      layer: Int,
+      keyframe: Boolean,
+      width: Int,
+      height: Int,
+      capturedNs: Long,
+      config: ByteArray?,
+      buffer: ByteBuffer,
+      offset: Int,
+      size: Int,
+    )
+
+    /** The sender ended by itself: 0 the person or the system ended it, 1 it failed. */
+    fun senderStopped(senderId: Long, reason: Int, message: String)
+  }
+
   @Volatile var target: Target = Tiles
 
   @Volatile var native: Native = Core
+
+  @Volatile var senders: Senders = CameraSenders
+
+  @Volatile var sending: Sending = CoreSending
 
   private var shimLoaded = false
 
@@ -64,7 +101,8 @@ internal object Bridge {
    * the core has them.
    */
   @Synchronized
-  fun install(): Boolean {
+  fun install(context: Context? = null): Boolean {
+    if (context != null) CameraSenders.context = context.applicationContext
     try {
       // The core is loaded already, as core-native's library; loading it
       // from Java too lets the shim find it (dlopen without loading).
@@ -74,7 +112,8 @@ internal object Bridge {
       return false
     }
     if (!loadShim()) return false
-    val answer = nativeRegister(SUPPORT)
+    val support = RECEIVE or (CameraSenders.context?.let { CameraSenders.support(it) } ?: 0)
+    val answer = nativeRegister(support)
     // OC_VIDEO_OK, or OC_VIDEO_ALREADY_REGISTERED after a reload.
     return answer == 0 || answer == -1
   }
@@ -90,6 +129,48 @@ internal object Bridge {
   @JvmStatic
   fun submit(viewId: Long, buffer: ByteBuffer, keyframe: Boolean, timestamp90k: Int, size: Int) =
     target.submit(viewId, buffer, keyframe, timestamp90k, size)
+
+  @JvmStatic
+  fun startSender(senderId: Long, kind: Int, widths: IntArray, heights: IntArray, fps: IntArray, bitrates: IntArray): Int {
+    val layers = widths.indices.map { LayerSpec(widths[it], heights[it], fps[it], bitrates[it]) }
+    return try {
+      senders.startSender(senderId, kind, layers)
+    } catch (error: RuntimeException) {
+      Log.w(TAG, "a sender could not start: $error")
+      -1
+    }
+  }
+
+  @JvmStatic
+  fun encode(senderId: Long, mask: Int, bitrates: IntArray, fpsScale: Float, sizeScale: Float) =
+    senders.encode(senderId, mask, bitrates, fpsScale, sizeScale)
+
+  @JvmStatic
+  fun keyframe(senderId: Long, layer: Int) = senders.keyframe(senderId, layer)
+
+  @JvmStatic
+  fun stopSender(senderId: Long) = senders.stopSender(senderId)
+
+  private object CoreSending : Sending {
+    override fun pushEncoded(
+      senderId: Long,
+      layer: Int,
+      keyframe: Boolean,
+      width: Int,
+      height: Int,
+      capturedNs: Long,
+      config: ByteArray?,
+      buffer: ByteBuffer,
+      offset: Int,
+      size: Int,
+    ) {
+      if (shimLoaded) nativePushEncoded(senderId, layer, keyframe, width, height, capturedNs, config, buffer, offset, size)
+    }
+
+    override fun senderStopped(senderId: Long, reason: Int, message: String) {
+      if (shimLoaded) nativeSenderStopped(senderId, reason, message)
+    }
+  }
 
   private object Core : Native {
     override fun viewReady(viewId: Long) {
@@ -113,6 +194,21 @@ internal object Bridge {
 
   @JvmStatic private external fun nativeRequestKeyframe(viewId: Long)
 
+  @JvmStatic private external fun nativePushEncoded(
+    senderId: Long,
+    layer: Int,
+    keyframe: Boolean,
+    width: Int,
+    height: Int,
+    capturedNs: Long,
+    config: ByteArray?,
+    buffer: ByteBuffer,
+    offset: Int,
+    size: Int,
+  )
+
+  @JvmStatic private external fun nativeSenderStopped(senderId: Long, reason: Int, message: String)
+
   // The shim's callbacks called as the core calls them, from a native
   // thread of their own: for the instrumented tests.
 
@@ -121,4 +217,16 @@ internal object Bridge {
   @JvmStatic external fun nativeTestReleaseView(viewId: Long)
 
   @JvmStatic external fun nativeTestDecode(viewId: Long, keyframe: Boolean, timestamp90k: Int, data: ByteArray)
+
+  /** start_sender as the core calls it, with these layers (rids "l", "m", "h" by index). */
+  @JvmStatic external fun nativeTestStartSender(senderId: Long, kind: Int, widths: IntArray, heights: IntArray, fps: IntArray, bitrates: IntArray): Int
+
+  @JvmStatic external fun nativeTestEncode(senderId: Long, mask: Int, bitrates: IntArray, fpsScale: Float, sizeScale: Float)
+
+  @JvmStatic external fun nativeTestKeyframe(senderId: Long, layer: Int)
+
+  @JvmStatic external fun nativeTestStopSender(senderId: Long)
+
+  /** The bytes nativePushEncoded hands the core for this picture: [config] then the buffer's [size] from [offset]. */
+  @JvmStatic external fun nativeTestJoin(config: ByteArray?, buffer: ByteBuffer, offset: Int, size: Int): ByteArray
 }

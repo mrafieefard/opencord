@@ -9,7 +9,7 @@ class VideoViewModule : Module() {
 
     // When the module starts, never when the first tile mounts: a track
     // announced before registration has no view id (opencord_video.h).
-    OnCreate { Bridge.install() }
+    OnCreate { Bridge.install(appContext.reactContext) }
 
     // The background takes decoders (and the camera) away: VideoLifecycle
     // stops them as the activity pauses, before its surfaces go, and
@@ -18,6 +18,13 @@ class VideoViewModule : Module() {
     OnActivityEntersBackground { VideoLifecycle.post(false) }
     OnActivityEntersForeground { VideoLifecycle.post(true) }
     Function("setActive") { active: Boolean -> VideoLifecycle.post(active) }
+
+    // The camera that is on flips to the one facing the other way; its
+    // track, sender and encoders stay. Nothing when no camera is on.
+    Function("flipCamera") { CameraSenders.flip() }
+
+    // Where the camera's own picture shows while it is on.
+    View(CameraPreviewView::class) {}
 
     View(VideoTileView::class) {
       Events("onWaiting")

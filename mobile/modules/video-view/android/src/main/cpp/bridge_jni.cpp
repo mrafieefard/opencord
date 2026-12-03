@@ -24,6 +24,7 @@
 #include <climits>
 #include <cstring>
 #include <thread>
+#include <vector>
 
 #include "opencord_video.h"
 
@@ -41,6 +42,10 @@ jclass g_bridge = nullptr;
 jmethodID g_release_view = nullptr;
 jmethodID g_obtain = nullptr;
 jmethodID g_submit = nullptr;
+jmethodID g_start_sender = nullptr;
+jmethodID g_encode = nullptr;
+jmethodID g_keyframe = nullptr;
+jmethodID g_stop_sender = nullptr;
 pthread_key_t g_attached;
 
 // The ids of tile views; 0 and below mean none (opencord_video.h).
@@ -52,6 +57,8 @@ struct Core {
     decltype(&oc_video_view_ready) view_ready = nullptr;
     decltype(&oc_video_view_gone) view_gone = nullptr;
     decltype(&oc_video_request_keyframe) request_keyframe = nullptr;
+    decltype(&oc_video_push_encoded) push_encoded = nullptr;
+    decltype(&oc_video_sender_stopped) sender_stopped = nullptr;
 };
 Core g_core;
 std::atomic<bool> g_core_found{false};
@@ -113,12 +120,106 @@ void decode(void *, int64_t view_id, bool keyframe, uint32_t timestamp_90k, cons
     env->DeleteLocalRef(buffer);
 }
 
-// Sending is the camera's and the screen's (the plan's Tasks 9 and 12): until
-// then `support` says receive only, and a sender can't start.
-int32_t start_sender(void *, int64_t, int32_t, const OcLayer *, size_t) { return -1; }
-void encode(void *, int64_t, uint32_t, const uint32_t *, size_t, float, float) {}
-void keyframe(void *, int64_t, uint8_t) {}
-void stop_sender(void *, int64_t) {}
+// A Java int[] of these values, or null (its local reference is the caller's).
+jintArray ints(JNIEnv *env, const std::vector<jint> &values) {
+    jintArray array = env->NewIntArray(static_cast<jsize>(values.size()));
+    if (array != nullptr) {
+        env->SetIntArrayRegion(array, 0, static_cast<jsize>(values.size()), values.data());
+    }
+    return array;
+}
+
+// The camera (Task 9; the screen is Task 12's). The layers are borrowed for
+// the call: their numbers are copied into Java arrays (the rids aren't
+// needed: a layer is its index).
+int32_t start_sender(void *, int64_t sender_id, int32_t kind, const OcLayer *layers, size_t count) {
+    if (layers == nullptr || count == 0 || count > 32) return -1;
+    JNIEnv *env = env_here();
+    if (env == nullptr) return -1;
+    std::vector<jint> widths, heights, fps, bitrates;
+    for (size_t i = 0; i < count; i++) {
+        widths.push_back(static_cast<jint>(layers[i].width));
+        heights.push_back(static_cast<jint>(layers[i].height));
+        fps.push_back(static_cast<jint>(layers[i].fps));
+        bitrates.push_back(static_cast<jint>(layers[i].max_bitrate));
+    }
+    jintArray w = ints(env, widths);
+    jintArray h = ints(env, heights);
+    jintArray f = ints(env, fps);
+    jintArray b = ints(env, bitrates);
+    jint answer = -1;
+    if (w != nullptr && h != nullptr && f != nullptr && b != nullptr) {
+        answer = env->CallStaticIntMethod(g_bridge, g_start_sender, static_cast<jlong>(sender_id),
+                                          static_cast<jint>(kind), w, h, f, b);
+        if (cleared(env)) answer = -1;
+    }
+    cleared(env);
+    // This thread never returns to Java: its local references are freed here.
+    env->DeleteLocalRef(w);
+    env->DeleteLocalRef(h);
+    env->DeleteLocalRef(f);
+    env->DeleteLocalRef(b);
+    return answer;
+}
+
+void encode(void *, int64_t sender_id, uint32_t layer_mask, const uint32_t *bitrates, size_t count,
+            float fps_scale, float size_scale) {
+    if (count > 32) return;
+    JNIEnv *env = env_here();
+    if (env == nullptr) return;
+    std::vector<jint> values;
+    for (size_t i = 0; i < count; i++) {
+        values.push_back(bitrates == nullptr ? 0 : static_cast<jint>(bitrates[i]));
+    }
+    jintArray array = ints(env, values);
+    if (array == nullptr) {
+        cleared(env);
+        return;
+    }
+    env->CallStaticVoidMethod(g_bridge, g_encode, static_cast<jlong>(sender_id),
+                              static_cast<jint>(layer_mask), array, static_cast<jfloat>(fps_scale),
+                              static_cast<jfloat>(size_scale));
+    cleared(env);
+    env->DeleteLocalRef(array);
+}
+
+void keyframe(void *, int64_t sender_id, uint8_t layer) {
+    JNIEnv *env = env_here();
+    if (env == nullptr) return;
+    env->CallStaticVoidMethod(g_bridge, g_keyframe, static_cast<jlong>(sender_id),
+                              static_cast<jint>(layer));
+    cleared(env);
+}
+
+void stop_sender(void *, int64_t sender_id) {
+    JNIEnv *env = env_here();
+    if (env == nullptr) return;
+    env->CallStaticVoidMethod(g_bridge, g_stop_sender, static_cast<jlong>(sender_id));
+    cleared(env);
+}
+
+// A keyframe's parameter sets and the picture, one after the other, in this
+// thread's buffer (kept between pictures: nothing is allocated per picture
+// once it is big enough). Null when the buffer isn't direct or too short.
+const uint8_t *joined(JNIEnv *env, jbyteArray config, jobject buffer, jint offset, jint size,
+                      size_t *len) {
+    if (offset < 0 || size <= 0) return nullptr;
+    auto *address = static_cast<const uint8_t *>(env->GetDirectBufferAddress(buffer));
+    jlong capacity = env->GetDirectBufferCapacity(buffer);
+    if (address == nullptr || capacity < static_cast<jlong>(offset) + size) return nullptr;
+    const uint8_t *picture = address + offset;
+    if (config == nullptr) {
+        *len = static_cast<size_t>(size);
+        return picture;
+    }
+    thread_local std::vector<uint8_t> scratch;
+    jsize config_len = env->GetArrayLength(config);
+    scratch.resize(static_cast<size_t>(config_len) + static_cast<size_t>(size));
+    env->GetByteArrayRegion(config, 0, config_len, reinterpret_cast<jbyte *>(scratch.data()));
+    std::memcpy(scratch.data() + config_len, picture, static_cast<size_t>(size));
+    *len = scratch.size();
+    return scratch.data();
+}
 
 OcVideoCallbacks callbacks_with(uint32_t support) {
     OcVideoCallbacks callbacks{};
@@ -149,8 +250,13 @@ bool find_core() {
     found.view_gone = reinterpret_cast<decltype(found.view_gone)>(dlsym(core, "oc_video_view_gone"));
     found.request_keyframe =
         reinterpret_cast<decltype(found.request_keyframe)>(dlsym(core, "oc_video_request_keyframe"));
+    found.push_encoded =
+        reinterpret_cast<decltype(found.push_encoded)>(dlsym(core, "oc_video_push_encoded"));
+    found.sender_stopped =
+        reinterpret_cast<decltype(found.sender_stopped)>(dlsym(core, "oc_video_sender_stopped"));
     if (found.register_callbacks == nullptr || found.view_ready == nullptr ||
-        found.view_gone == nullptr || found.request_keyframe == nullptr) {
+        found.view_gone == nullptr || found.request_keyframe == nullptr ||
+        found.push_encoded == nullptr || found.sender_stopped == nullptr) {
         LOG_WARN("the core has no video bridge: video tiles stay empty");
         return false;
     }
@@ -172,7 +278,15 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *) {
     g_release_view = env->GetStaticMethodID(g_bridge, "releaseView", "(J)V");
     g_obtain = env->GetStaticMethodID(g_bridge, "obtain", "(JZI)Ljava/nio/ByteBuffer;");
     g_submit = env->GetStaticMethodID(g_bridge, "submit", "(JLjava/nio/ByteBuffer;ZII)V");
-    if (g_release_view == nullptr || g_obtain == nullptr || g_submit == nullptr) return JNI_ERR;
+    g_start_sender = env->GetStaticMethodID(g_bridge, "startSender", "(JI[I[I[I[I)I");
+    g_encode = env->GetStaticMethodID(g_bridge, "encode", "(JI[IFF)V");
+    g_keyframe = env->GetStaticMethodID(g_bridge, "keyframe", "(JI)V");
+    g_stop_sender = env->GetStaticMethodID(g_bridge, "stopSender", "(J)V");
+    if (g_release_view == nullptr || g_obtain == nullptr || g_submit == nullptr ||
+        g_start_sender == nullptr || g_encode == nullptr || g_keyframe == nullptr ||
+        g_stop_sender == nullptr) {
+        return JNI_ERR;
+    }
     if (pthread_key_create(&g_attached, detach) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }
@@ -207,6 +321,29 @@ Java_dev_opencord_videoview_Bridge_nativeRequestKeyframe(JNIEnv *, jclass, jlong
     if (g_core_found.load()) g_core.request_keyframe(view_id);
 }
 
+// One encoded picture to the core, on the encoder's output thread. The
+// picture is read where MediaCodec left it (a direct buffer); only a
+// keyframe without its parameter sets is copied, to put them first.
+extern "C" JNIEXPORT void JNICALL Java_dev_opencord_videoview_Bridge_nativePushEncoded(
+    JNIEnv *env, jclass, jlong sender_id, jint layer, jboolean keyframe, jint width, jint height,
+    jlong captured_ns, jbyteArray config, jobject buffer, jint offset, jint size) {
+    if (!g_core_found.load() || layer < 0 || layer > 255) return;
+    size_t len = 0;
+    const uint8_t *data = joined(env, config, buffer, offset, size, &len);
+    if (data == nullptr) return;
+    g_core.push_encoded(sender_id, static_cast<uint8_t>(layer), keyframe == JNI_TRUE,
+                        static_cast<uint16_t>(width), static_cast<uint16_t>(height), captured_ns,
+                        data, len);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_opencord_videoview_Bridge_nativeSenderStopped(
+    JNIEnv *env, jclass, jlong sender_id, jint reason, jstring message) {
+    if (!g_core_found.load()) return;
+    const char *chars = message == nullptr ? nullptr : env->GetStringUTFChars(message, nullptr);
+    g_core.sender_stopped(sender_id, reason, chars);
+    if (chars != nullptr) env->ReleaseStringUTFChars(message, chars);
+}
+
 // For the instrumented tests: calls the callbacks the core would get, as
 // the core does, from a thread of their own that the Java VM doesn't know.
 extern "C" JNIEXPORT jlong JNICALL
@@ -234,4 +371,67 @@ extern "C" JNIEXPORT void JNICALL Java_dev_opencord_videoview_Bridge_nativeTestD
                          reinterpret_cast<const uint8_t *>(bytes), static_cast<size_t>(len));
     }).join();
     env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_dev_opencord_videoview_Bridge_nativeTestStartSender(
+    JNIEnv *env, jclass, jlong sender_id, jint kind, jintArray widths, jintArray heights,
+    jintArray fps, jintArray bitrates) {
+    const OcVideoCallbacks callbacks = callbacks_with(OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA);
+    static const char *const kRids[] = {"l", "m", "h"};
+    jsize count = env->GetArrayLength(widths);
+    std::vector<jint> w(count), h(count), f(count), b(count);
+    env->GetIntArrayRegion(widths, 0, count, w.data());
+    env->GetIntArrayRegion(heights, 0, count, h.data());
+    env->GetIntArrayRegion(fps, 0, count, f.data());
+    env->GetIntArrayRegion(bitrates, 0, count, b.data());
+    std::vector<OcLayer> layers;
+    for (jsize i = 0; i < count; i++) {
+        layers.push_back(OcLayer{kRids[i % 3], static_cast<uint32_t>(w[i]), static_cast<uint32_t>(h[i]),
+                                 static_cast<uint32_t>(f[i]), static_cast<uint32_t>(b[i])});
+    }
+    int32_t answer = 0;
+    std::thread([&] {
+        answer = callbacks.start_sender(callbacks.context, sender_id, kind, layers.data(),
+                                        layers.size());
+    }).join();
+    return answer;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_opencord_videoview_Bridge_nativeTestEncode(
+    JNIEnv *env, jclass, jlong sender_id, jint mask, jintArray bitrates, jfloat fps_scale,
+    jfloat size_scale) {
+    const OcVideoCallbacks callbacks = callbacks_with(OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA);
+    jsize count = env->GetArrayLength(bitrates);
+    std::vector<jint> values(count);
+    env->GetIntArrayRegion(bitrates, 0, count, values.data());
+    std::vector<uint32_t> unsigned_values(values.begin(), values.end());
+    std::thread([&] {
+        callbacks.encode(callbacks.context, sender_id, static_cast<uint32_t>(mask),
+                         unsigned_values.data(), unsigned_values.size(), fps_scale, size_scale);
+    }).join();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_opencord_videoview_Bridge_nativeTestKeyframe(JNIEnv *, jclass, jlong sender_id, jint layer) {
+    const OcVideoCallbacks callbacks = callbacks_with(OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA);
+    std::thread([&] {
+        callbacks.keyframe(callbacks.context, sender_id, static_cast<uint8_t>(layer));
+    }).join();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_opencord_videoview_Bridge_nativeTestStopSender(JNIEnv *, jclass, jlong sender_id) {
+    const OcVideoCallbacks callbacks = callbacks_with(OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA);
+    std::thread([&] { callbacks.stop_sender(callbacks.context, sender_id); }).join();
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_opencord_videoview_Bridge_nativeTestJoin(
+    JNIEnv *env, jclass, jbyteArray config, jobject buffer, jint offset, jint size) {
+    size_t len = 0;
+    const uint8_t *data = joined(env, config, buffer, offset, size, &len);
+    jbyteArray out = env->NewByteArray(data == nullptr ? 0 : static_cast<jsize>(len));
+    if (out != nullptr && data != nullptr) {
+        env->SetByteArrayRegion(out, 0, static_cast<jsize>(len), reinterpret_cast<const jbyte *>(data));
+    }
+    return out;
 }
