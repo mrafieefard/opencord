@@ -4,8 +4,7 @@
 // Not connected: tiles, Join voice button (or disabled reason).
 import { AudioRouteButton, hasAudioRouteButton } from '@opencord/voice-service';
 import { type Href, router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { addScreenBroadcastListener } from '@opencord/video-view';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { type LayoutChangeEvent, Modal, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
@@ -19,7 +18,7 @@ import { ActivityTile } from '@/features/plugins/ActivityTile';
 import { activityActions, runActivityAction } from '@/features/plugins/activityActions';
 import { useOpenActivity } from '@/features/plugins/activityHolder';
 import { showActivity } from '@/features/plugins/showActivity';
-import { joinVoice, leaveVoice, setDeafened, setMuted, startCamera, startScreenShare, stopCamera, stopScreenShare, adoptBroadcast } from '@/state/actions/voice';
+import { joinVoice, leaveVoice, setDeafened, setMuted, startCamera, startScreenShare, stopCamera, stopScreenShare } from '@/state/actions/voice';
 import { useAppStore } from '@/state/store';
 import { signalIconOf } from '@/state/voiceStats';
 import { activitySessions, useCameraTracks, useChannelInfo, useChannelStreams, useMusicSettings, useMyVoice, useServer, useVoiceMembers } from '@/state/selectors';
@@ -130,11 +129,6 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
     if (screenOn) report(stopScreenShare(), 'stop screen share');
     else report(startScreenShare(), 'start screen share');
   }, [screenOn]);
-  // A broadcast started from Control Center (iOS) joins this call.
-  useEffect(() => {
-    const subscription = addScreenBroadcastListener(adoptBroadcast);
-    return () => subscription.remove();
-  }, []);
   const activityMenu: MenuAction[] = current
     ? [
         ...(sessions.length > 1
@@ -176,9 +170,11 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
   // Screen shares follow the people, then the activities, oldest first, all counted together.
   const count = sorted.length + streams.length + sessions.length;
   const grid = tileGrid(count, room.width - PADDING * 2, room.height - PADDING * 2, GAP);
+  // The call sheet and the channel page can both show the call: each is its own owner.
+  const wantsOwner = `call:${useId()}`;
   // Each camera that draws asks for the size of its tile; one out of view asks for nothing.
   useVideoWants(
-    'call',
+    wantsOwner,
     sorted.flatMap((member, index) => {
       const track = othersCameras.find((camera) => camera.userId === member.userId);
       if (!canDraw(track)) return [];

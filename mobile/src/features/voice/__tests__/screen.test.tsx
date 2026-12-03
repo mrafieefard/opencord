@@ -195,3 +195,18 @@ it('a broadcast from Control Center joins the call, and is refused outside one',
   expect(screenCalls()).toEqual(['screenShareStart']);
   expect(useAppStore.getState().myVoice?.screenOn).toBe(true);
 });
+
+// Fails if one broadcast answered twice starts two shares (or the second cancels the first).
+it('a broadcast answered twice goes live once', async () => {
+  connect();
+  await settle();
+  await joinLounge();
+  adoptBroadcast({ width: 1170, height: 2532 });
+  adoptBroadcast({ width: 1170, height: 2532 });
+  await act(async () => {
+    await settle();
+  });
+  expect(screenCalls()).toEqual(['screenShareStart']);
+  expect(mockCancel).toHaveBeenCalledTimes(1);
+  expect(useAppStore.getState().myVoice?.screenOn).toBe(true);
+});

@@ -2,12 +2,10 @@
 // foreground service, then the core), leaving, its toggles, and others'
 // volume. The service follows the store: it stops whenever this device's
 // voice ends, however it ended, and its notification follows the channel.
-import { VoiceCueKind } from '@opencord/core-native';
+import { ScreenShareResolution, VoiceCueKind } from '@opencord/core-native';
+import { cancelScreenShare, prepareScreenShare, type ScreenSize } from '@opencord/video-view';
 import { VoiceService, type VoiceNotification } from '@opencord/voice-service';
 import * as Haptics from 'expo-haptics';
-
-import { ScreenShareResolution } from '@opencord/core-native';
-import { cancelScreenShare, prepareScreenShare, type ScreenSize } from '@opencord/video-view';
 
 import { getCore, refusalSentence } from '@/core';
 import { enterVoiceAudio, leaveVoiceAudio } from '@/features/voice/audioSession';
@@ -151,10 +149,11 @@ export async function startCamera(): Promise<boolean> {
     return false;
   }
   try {
-    await getCore().cameraStart();
     setCameraOn(true);
+    await getCore().cameraStart();
     return true;
   } catch (error: unknown) {
+    setCameraOn(false);
     toast(refusalSentence(error), 'error');
     return false;
   }
@@ -176,7 +175,17 @@ export async function startScreenShare(): Promise<boolean> {
   return goLive(size);
 }
 
+/** A share being started: a second start (or a second listener's answer) waits for it. */
+let startingScreen = false;
+
 async function goLive(size: ScreenSize): Promise<boolean> {
+  if (startingScreen) {
+    cancelScreenShare();
+    return false;
+  }
+  startingScreen = true;
+  // On before the core answers: a stop that arrives meanwhile (the system ended it) is then not overwritten.
+  setScreenOn(true);
   try {
     const core = getCore();
     await core.screenShareStart(
@@ -184,12 +193,14 @@ async function goLive(size: ScreenSize): Promise<boolean> {
       size.width,
       size.height,
     );
-    setScreenOn(true);
     return true;
   } catch (error: unknown) {
+    setScreenOn(false);
     cancelScreenShare();
     toast(refusalSentence(error), 'error');
     return false;
+  } finally {
+    startingScreen = false;
   }
 }
 
