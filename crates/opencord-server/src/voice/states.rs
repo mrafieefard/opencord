@@ -24,6 +24,11 @@ pub struct VoiceState {
     pub self_deaf: bool,
     pub self_video: bool,
     pub self_stream: bool,
+    /// The camera is on but paused; only ever set with `self_video`.
+    pub self_video_paused: bool,
+    /// The screen share is live but paused; only ever set with
+    /// `self_stream`.
+    pub self_stream_paused: bool,
     /// As last announced; see [`suppressed`].
     pub suppress: bool,
 }
@@ -166,6 +171,8 @@ impl VoiceStates {
             suppress: state.suppress,
             self_video: state.self_video,
             self_stream: state.self_stream,
+            self_video_paused: state.self_video_paused,
+            self_stream_paused: state.self_stream_paused,
         }
     }
 
@@ -329,6 +336,8 @@ mod tests {
             self_deaf: false,
             self_video: false,
             self_stream: false,
+            self_video_paused: false,
+            self_stream_paused: false,
             suppress: false,
         }
     }

@@ -269,6 +269,12 @@ message VoiceState {
   bool suppress = 8;
   bool self_video = 9;
   bool self_stream = 10;
+  // Set while the camera is on but paused: its call isn't the one in front
+  // on the user's device.
+  bool self_video_paused = 11;
+  // Set while the screen share is on but paused: its call isn't the one in
+  // front on the user's device.
+  bool self_stream_paused = 12;
 }
 
 // A screen share preset is a maximum pixel count, not a fixed size.

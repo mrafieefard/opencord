@@ -311,6 +311,51 @@ async fn ready_lists_live_streams_and_changes_reach_everyone() {
 }
 
 #[tokio::test]
+async fn ending_a_stream_clears_its_pause() {
+    let mut room = room().await;
+    room.member.ok(join_voice(room.voice)).await;
+    let key = stream(room.member.ok(go_live(room.voice, P720, 30)).await).stream_key;
+    room.member
+        .ok(Request::UpdateVoiceState(proto::UpdateVoiceState {
+            channel_id: Some(room.voice),
+            self_stream: true,
+            self_stream_paused: true,
+            ..Default::default()
+        }))
+        .await;
+    let member_id = room.member_id;
+    let paused = room
+        .owner
+        .wait_for(|event| match event {
+            Event::VoiceStateUpdate(update) => update
+                .voice_state
+                .clone()
+                .filter(|state| state.user_id == member_id && state.self_stream_paused),
+            _ => None,
+        })
+        .await;
+    assert!(paused.self_stream, "{paused:?}");
+
+    room.member
+        .ok(Request::DeleteStream(proto::DeleteStream {
+            stream_key: key,
+        }))
+        .await;
+
+    let ended = room
+        .owner
+        .wait_for(|event| match event {
+            Event::VoiceStateUpdate(update) => update
+                .voice_state
+                .clone()
+                .filter(|state| state.user_id == member_id && !state.self_stream),
+            _ => None,
+        })
+        .await;
+    assert!(!ended.self_stream_paused, "{ended:?}");
+}
+
+#[tokio::test]
 async fn going_live_is_rate_limited() {
     let mut room = room().await;
     room.member.ok(join_voice(room.voice)).await;

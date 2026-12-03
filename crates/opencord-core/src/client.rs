@@ -2687,6 +2687,8 @@ impl Client {
             self_deaf: voice.deaf,
             self_video: voice.video,
             self_stream: false,
+            self_video_paused: false,
+            self_stream_paused: false,
         })
     }
 
