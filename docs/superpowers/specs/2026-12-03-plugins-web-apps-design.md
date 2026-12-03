@@ -23,8 +23,8 @@ This document replaces its §11 (client runtime), §12 (blocks), §13.1 and
   nothing beyond the viewer's own device.
 - **Before a plugin with domains opens,** the viewer sees a popup. It says
   that those websites will see their IP address, and it can be expanded to
-  list the websites. The viewer agrees once per plugin; a new domain asks
-  again.
+  list the websites. The answer is remembered, and a new domain asks again
+  (§3, item 10).
 - **The ideas come from Telegram's mini apps** on desktop, Android and
   iPhone: one small message bridge between the page and the app, a private
   origin and storage per app, links leaving through the system browser, and
@@ -78,6 +78,10 @@ and 3D that the old design put off possible without new blocks.
    pushed with a dev token, for admins and the token's holder.
 9. **Hot reload reloads the page.** `sessionStorage` survives the reload,
    so a developer can keep state. This replaces `migrate` (old §11.6).
+10. **The popup is asked once, not on every open.** It's asked once per
+    device, server, plugin and list of domains. After that the plugin opens
+    straight away, until an update adds a domain or the viewer removes the
+    agreement. *(Open question 5.)*
 
 ## 4. What stays, what goes
 
@@ -304,8 +308,11 @@ WebView2 on Windows, WKWebView on macOS.
   Push-to-talk and the global keys already work without focus.
 - **The area's states** from old §14.3 stay: loading, running, error,
   unavailable and too old. "Declined" (§7.3) is added.
-- **WebKitGTK must be installed.** If the library is missing, the area
-  says "Plugins need WebKitGTK 4.1" and names the package to install.
+- **WebKitGTK must be installed.** The app loads it while running, and
+  never links it when it's built, so the Linux app still starts on a
+  machine without it. If the library is missing, the area says "Plugins
+  need WebKitGTK 4.1" and names the package to install. The Linux
+  packaging notes list it as an optional dependency.
 
 ### 9.2 The phone
 
@@ -396,6 +403,7 @@ Plasma, on Wayland and through XWayland:
   - Flutter menus and dialogs over a web view;
   - resizing while panels animate;
   - drawing under X11, where only the logs were read;
+  - loading WebKitGTK while running (the test build linked it when built);
   - Windows and macOS.
 
   These go to the first tasks, and to the per-OS agent on Windows and
@@ -468,3 +476,5 @@ Between W1 and W2, the phone shows plugin channels and activities as
    following the account?
 4. **The 50 idea test plugins:** rewrite them as web apps, or retire them
    and keep the two examples plus the canary test?
+5. **How often the popup asks:** once per plugin and list of domains
+   (recommended, §3, item 10), or on every open?
