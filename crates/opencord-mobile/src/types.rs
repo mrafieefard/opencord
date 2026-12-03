@@ -335,6 +335,8 @@ pub struct ServerSnapshot {
     pub server_access: ServerAccess,
     pub members: Vec<MemberRecord>,
     pub voice_states: Vec<VoiceStateRecord>,
+    /// Screen shares already running when this device connected.
+    pub streams: Vec<ScreenStreamRecord>,
     pub voice_enabled: bool,
     pub soundboard: SoundboardSettingsRecord,
     pub soundboard_sounds: Vec<SoundboardSoundRecord>,

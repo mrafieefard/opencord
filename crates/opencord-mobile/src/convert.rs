@@ -366,6 +366,7 @@ pub(crate) fn snapshot(server_key: String, ready: core::ReadySnapshot) -> Server
         server_access: server_access(ready.server_permissions),
         members: ready.members.into_iter().map(member).collect(),
         voice_states: ready.voice_states.into_iter().map(voice_state).collect(),
+        streams: ready.streams.into_iter().map(screen_stream).collect(),
         voice_enabled: ready.voice_enabled,
         soundboard: soundboard_settings(&ready.voice_settings),
         soundboard_sounds: ready
@@ -1704,6 +1705,29 @@ mod tests {
             plugin_activities: Vec::new(),
             activity_sessions: Vec::new(),
         }
+    }
+
+    // Fails if a screen share already running when the phone connects is lost from the snapshot.
+    #[test]
+    fn the_snapshot_carries_the_screen_shares_already_running() {
+        let mut ready = ready_snapshot();
+        ready.streams = vec![core::ScreenStream {
+            stream_key: "stream:5:7".to_owned(),
+            channel_id: 5,
+            user_id: 7,
+            source_kind: core::StreamSourceKind::Screen,
+            resolution: core::ScreenShareResolution::P720,
+            fps: 30,
+            has_audio: true,
+            viewer_count: 2,
+        }];
+
+        let snapshot = snapshot("srv".to_owned(), ready);
+        assert_eq!(snapshot.streams.len(), 1);
+        assert_eq!(snapshot.streams[0].stream_key, "stream:5:7");
+        assert_eq!(snapshot.streams[0].channel_id, "5");
+        assert_eq!(snapshot.streams[0].user_id, "7");
+        assert_eq!(snapshot.streams[0].viewer_count, 2);
     }
 
     // Fails if ReadySnapshot drops roles, presences, or server_access when converting to ServerSnapshot.
