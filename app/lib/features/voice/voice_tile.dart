@@ -178,7 +178,9 @@ class VoiceTileView extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (paused && (screen || camera))
+                // A stream not watched yet keeps its Watch prompt; its
+                // badge says it's paused.
+                if (paused && (screen ? onWatch == null : camera))
                   PausedVideoOverlay(
                     label: screen ? 'Screen share paused' : 'Camera paused',
                   ),

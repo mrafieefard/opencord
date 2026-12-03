@@ -89,6 +89,27 @@ void main() {
     expect(find.text('LIVE'), findsNothing);
   });
 
+  testWidgets('a paused stream not watched yet keeps its Watch prompt', (
+    tester,
+  ) async {
+    await _tile(
+      tester,
+      VoiceTileView(
+        userId: 1,
+        name: 'Mira',
+        screen: true,
+        // Someone with the camera on too, as the voice view passes it.
+        camera: true,
+        paused: true,
+        onWatch: () {},
+      ),
+    );
+
+    expect(find.text('Screen share paused'), findsNothing);
+    expect(find.text('Watch'), findsOneWidget);
+    expect(find.text('PAUSED'), findsOneWidget);
+  });
+
   testWidgets("a paused stream's badge reads PAUSED in the tile and the list", (
     tester,
   ) async {
