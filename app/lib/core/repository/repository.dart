@@ -794,9 +794,30 @@ abstract interface class OpencordRepository {
     bool? resultsPublic,
   });
 
+  /// Leaves every call, then joins [channelId] on [serverKey].
   Future<void> joinVoice(String serverKey, int channelId);
 
+  /// Leaves every call.
   Future<void> leaveVoice();
+
+  /// Joins [channelId] on [serverKey] with these self flags, keeping calls
+  /// on other servers. A call already on [serverKey] moves (the server
+  /// holds one call per person). The new call gets no microphone and isn't
+  /// heard until a [setVoiceFocus] names it.
+  Future<void> joinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  });
+
+  /// Leaves the call on [serverKey] only.
+  Future<void> leaveCall(String serverKey);
+
+  /// Which call gets the microphone, which are heard, and each call's self
+  /// flags. A camera or screen share on a call other than
+  /// [VoiceFocus.micServer] pauses; on that call it resumes.
+  void setVoiceFocus(VoiceFocus focus);
 
   /// The camera that turning the camera on starts from now on, by its
   /// device id; `null` for the system's. With the camera on, it switches

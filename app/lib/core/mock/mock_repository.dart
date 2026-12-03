@@ -120,7 +120,26 @@ class MockRepository implements OpencordRepository {
   Timer? _musicTick;
   final _music = <String, MockMusic>{};
   final _nowPlaying = <(String, int), MusicNowPlaying?>{};
-  ({String server, int channel})? _voice;
+
+  /// This device's calls: each one's voice channel, by server key, in the
+  /// order they were joined.
+  final _calls = <String, int>{};
+
+  /// What the app last set; null until it sets one, and again after
+  /// [joinVoice], as in the core.
+  VoiceFocus? _focus;
+
+  /// The call with the microphone: the focus's, or without a focus the
+  /// call joined last (the one call, as before tabs).
+  ({String server, int channel})? get _voice {
+    final focus = _focus;
+    final server = focus == null ? _calls.keys.lastOrNull : focus.micServer;
+    final channel = _calls[server];
+    if (server == null || channel == null) return null;
+    return (server: server, channel: channel);
+  }
+
+  /// The user's own flags outside voice, and the call with the microphone.
   var _selfVoice = const VoiceParticipant(userId: 0);
   LocalIdentity? _identity;
   RepoException? _identityUnavailable;
@@ -650,7 +669,7 @@ class MockRepository implements OpencordRepository {
   Future<void> removeServer(String serverKey) async {
     final server = _server(serverKey);
     _retryTimers.remove(serverKey)?.cancel();
-    if (_voice?.server == serverKey) _leaveVoiceNow();
+    _leaveCallNow(serverKey);
     _world.servers.remove(server);
     _emit(const ServersChanged());
   }
@@ -2075,7 +2094,7 @@ class MockRepository implements OpencordRepository {
       );
     }
     final held = server.selfChannelPermissions[channelId] ?? Permissions.none;
-    final connected = _voice == (server: server.key, channel: channelId);
+    final connected = _calls[server.key] == channelId;
     if (!connected && !held.has(Permissions.musicManage)) {
       throw const RepoException(
         RepoErrorKind.forbidden,
@@ -2486,10 +2505,10 @@ class MockRepository implements OpencordRepository {
       );
       return (messageId: null, ephemeral: true);
     }
-    final voice = _voice;
-    final reply = voice == null || voice.server != serverKey
+    final voice = _calls[serverKey];
+    final reply = voice == null
         ? (false, 'Join a voice channel to use music commands')
-        : await _runMusicCommand(server, voice.channel, spec.name, options);
+        : await _runMusicCommand(server, voice, spec.name, options);
     final (public, text) = reply;
     if (public && server.commands.resultsPublic) {
       final now = _clock();
@@ -2586,11 +2605,10 @@ class MockRepository implements OpencordRepository {
       return [CommandChoice(name: 'From plugin', value: value)];
     }
     final server = _server(serverKey);
-    final voice = _voice;
     if (name != 'play' ||
         option != 'query' ||
         value.trim().length < 2 ||
-        voice == null) {
+        !_calls.containsKey(serverKey)) {
       return const [];
     }
     final found = _musicOf(server).search(value, server.music.defaultSource);
@@ -3547,9 +3565,9 @@ class MockRepository implements OpencordRepository {
 
   // Voice -------------------------------------------------------------------------
 
-  @override
-  Future<void> joinVoice(String serverKey, int channelId) async {
-    final server = _server(serverKey);
+  /// The voice channel [channelId] on [server], if this user may join it
+  /// now: connect permission and room.
+  List<VoiceParticipant> _joinable(MockServer server, int channelId) {
     final participants =
         server.voice[channelId] ??
         (throw const RepoException(
@@ -3573,18 +3591,100 @@ class MockRepository implements OpencordRepository {
         'that voice channel is full',
       );
     }
+    return participants;
+  }
+
+  @override
+  Future<void> joinVoice(String serverKey, int channelId) async {
+    final server = _server(serverKey);
+    final participants = _joinable(server, channelId);
     _leaveVoiceNow();
+    // As the core: joining this way returns to the one call's own focus.
+    _focus = null;
     _selfVoice = VoiceParticipant(
       userId: server.selfId,
       muted: _selfVoice.muted,
       deafened: _selfVoice.deafened,
     );
-    participants.add(_selfVoice);
-    _voice = (server: serverKey, channel: channelId);
+    _addSelf(server, channelId, participants, _selfVoice);
+  }
+
+  @override
+  Future<void> joinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  }) async {
+    final server = _server(serverKey);
+    final participants = _joinable(server, channelId);
+    final from = _calls[serverKey];
+    final joining = VoiceParticipant(
+      userId: server.selfId,
+      muted: muted,
+      deafened: deafened,
+    );
+    if (from == null) {
+      return _addSelf(server, channelId, participants, joining);
+    }
+    if (from == channelId) {
+      return _updateSelf((
+        server: serverKey,
+        channel: channelId,
+      ), (self) => self.copyWith(muted: muted, deafened: deafened));
+    }
+    // The server holds one call per person: this one moves, keeping its
+    // camera; a move ends the stream.
+    if (_screenCall?.server == serverKey) _endScreenShare();
+    final old = server.voice[from]!;
+    final index = old.indexWhere((p) => p.userId == server.selfId);
+    final before = index == -1 ? joining : old.removeAt(index);
+    participants.add(
+      before.copyWith(
+        muted: muted,
+        deafened: deafened,
+        screensharing: false,
+        screenPaused: false,
+      ),
+    );
+    _calls[serverKey] = channelId;
+    _emit(VoiceChanged(serverKey, from, List.of(old)));
     _emit(VoiceChanged(serverKey, channelId, List.of(participants)));
     _emit(VoiceConnectionChanged(serverKey, channelId, _connected));
-    if (!simulateLife) return;
+    _leftCall(server, from, server.selfId);
+  }
+
+  void _addSelf(
+    MockServer server,
+    int channelId,
+    List<VoiceParticipant> participants,
+    VoiceParticipant self,
+  ) {
+    participants.add(self);
+    // Last in the map: the call joined last.
+    _calls
+      ..remove(server.key)
+      ..[server.key] = channelId;
+    _emit(VoiceChanged(server.key, channelId, List.of(participants)));
+    _emit(VoiceConnectionChanged(server.key, channelId, _connected));
+    _startSpeaking();
+  }
+
+  /// Others in the call with the microphone speak now and then, and so
+  /// does the user, unless muted there. Calls without it stay quiet.
+  void _startSpeaking() {
+    if (!simulateLife || _speaking != null) return;
     _speaking = Timer.periodic(const Duration(milliseconds: 650), (_) {
+      final call = _voice;
+      if (call == null) return;
+      final server = _world.servers
+          .where((s) => s.key == call.server)
+          .firstOrNull;
+      final participants = server?.voice[call.channel];
+      if (server == null || participants == null) return;
+      final self = participants
+          .where((p) => p.userId == server.selfId)
+          .firstOrNull;
       final speakers = <int>{
         for (final participant in participants)
           if (!participant.muted &&
@@ -3592,44 +3692,139 @@ class MockRepository implements OpencordRepository {
               participant.userId != server.selfId &&
               _random.nextDouble() < 0.45)
             participant.userId,
-        if (!_selfVoice.muted &&
-            !_selfVoice.deafened &&
+        if (self != null &&
+            !self.muted &&
+            !self.deafened &&
             _random.nextDouble() < 0.25)
           server.selfId,
       };
-      _emit(SpeakingChanged(serverKey, speakers));
+      _emit(SpeakingChanged(call.server, speakers));
     });
   }
 
-  void _leaveVoiceNow() {
-    _speaking?.cancel();
-    _speaking = null;
-    if (_screen case final share?) {
-      _screen = null;
-      _emit(const OwnScreenShareChanged(null));
-      if (_voice case final session?) {
-        _emit(StreamEnded(session.server, share.key, session.channel));
-      }
-    }
-    watched.clear();
-    final session = _voice;
-    _voice = null;
-    if (session == null) return;
-    final server = _world.servers
-        .where((s) => s.key == session.server)
+  /// The user's own entry in [call], changed by [change], announced.
+  void _updateSelf(
+    ({String server, int channel}) call,
+    VoiceParticipant Function(VoiceParticipant) change,
+  ) {
+    final server = _server(call.server);
+    final participants = server.voice[call.channel]!;
+    final index = participants.indexWhere((p) => p.userId == server.selfId);
+    if (index != -1) participants[index] = change(participants[index]);
+    _emit(VoiceChanged(call.server, call.channel, List.of(participants)));
+  }
+
+  /// The user's own entry in the call on [serverKey], if there is one.
+  VoiceParticipant? _selfOn(String serverKey) {
+    final channel = _calls[serverKey];
+    final server = _world.servers.where((s) => s.key == serverKey).firstOrNull;
+    if (channel == null || server == null) return null;
+    return server.voice[channel]
+        ?.where((p) => p.userId == server.selfId)
         .firstOrNull;
-    final participants = server?.voice[session.channel];
+  }
+
+  void _endScreenShare() {
+    final (share, call) = (_screen, _screenCall);
+    _screen = null;
+    _screenCall = null;
+    if (share == null || call == null) return;
+    _emit(OwnScreenShareChanged(call.server, null));
+    _emit(StreamEnded(call.server, share.key, call.channel));
+  }
+
+  /// Leaves the call on [serverKey], if there is one.
+  void _leaveCallNow(String serverKey) {
+    if (_screenCall?.server == serverKey) _endScreenShare();
+    final channel = _calls.remove(serverKey);
+    if (_calls.isEmpty) {
+      _speaking?.cancel();
+      _speaking = null;
+    }
+    if (channel == null) return;
+    watched.removeWhere((key) => key.startsWith('stream:$channel:'));
+    final server = _world.servers.where((s) => s.key == serverKey).firstOrNull;
+    final participants = server?.voice[channel];
     if (server == null || participants == null) return;
     participants.removeWhere(
       (participant) => participant.userId == server.selfId,
     );
-    _emit(VoiceChanged(session.server, session.channel, List.of(participants)));
-    _emit(SpeakingChanged(session.server, const {}));
-    _leftCall(server, session.channel, server.selfId);
+    _emit(VoiceChanged(serverKey, channel, List.of(participants)));
+    _emit(SpeakingChanged(serverKey, const {}));
+    _leftCall(server, channel, server.selfId);
+  }
+
+  void _leaveVoiceNow() {
+    _endScreenShare();
+    watched.clear();
+    for (final serverKey in _calls.keys.toList()) {
+      _leaveCallNow(serverKey);
+    }
   }
 
   @override
   Future<void> leaveVoice() async => _leaveVoiceNow();
+
+  @override
+  Future<void> leaveCall(String serverKey) async => _leaveCallNow(serverKey);
+
+  @override
+  void setVoiceFocus(VoiceFocus focus) {
+    final before = _voice;
+    _focus = focus;
+    for (final call in focus.calls) {
+      final channel = _calls[call.serverKey];
+      final self = _selfOn(call.serverKey);
+      if (channel == null || self == null) continue;
+      final mic = call.serverKey == focus.micServer;
+      // Camera and screen share pause in every call but the mic's, and
+      // carry on there.
+      final next = self.copyWith(
+        muted: call.selfMute,
+        deafened: call.selfDeaf,
+        cameraPaused: self.camera && !mic,
+        screenPaused: self.screensharing && !mic,
+      );
+      if (mic) {
+        _selfVoice = _selfVoice.copyWith(
+          muted: call.selfMute,
+          deafened: call.selfDeaf,
+        );
+      }
+      if (next == self) continue;
+      _updateSelf((server: call.serverKey, channel: channel), (_) => next);
+    }
+    if (before != null && before.server != focus.micServer) {
+      _emit(SpeakingChanged(before.server, const {}));
+    }
+  }
+
+  /// As the core would when the camera stops by itself (unplugged,
+  /// failed): it goes off in its call.
+  void debugCameraStopped(String message) {
+    final serverKey = _calls.keys
+        .where((key) => _selfOn(key)?.camera ?? false)
+        .firstOrNull;
+    final channel = _calls[serverKey];
+    if (serverKey == null || channel == null) return;
+    _updateSelf((
+      server: serverKey,
+      channel: channel,
+    ), (self) => self.copyWith(camera: false, cameraPaused: false));
+    if (_voice?.server == serverKey) {
+      _selfVoice = _selfVoice.copyWith(camera: false);
+    }
+    _emit(OwnCameraChanged(serverKey, null));
+    _emit(CameraStopped(serverKey, message));
+  }
+
+  /// As the core would when the microphone moved while the push-to-talk
+  /// key was held: the call with the microphone waits for a fresh press.
+  void debugTalkKeyNeedsRelease() {
+    final call = _voice;
+    if (call == null) return;
+    _emit(TalkKeyNeedsRelease(call.server, call.channel));
+  }
 
   /// The voice channel [userId] is in and their place in it.
   (int, List<VoiceParticipant>, int) _inVoice(MockServer server, int userId) {
@@ -3654,7 +3849,9 @@ class MockRepository implements OpencordRepository {
     final (channel, participants, index) = _inVoice(server, userId);
     _require(server, needed, channel);
     participants[index] = change(participants[index]);
-    if (userId == server.selfId) _selfVoice = participants[index];
+    if (userId == server.selfId && _voice?.server == serverKey) {
+      _selfVoice = participants[index];
+    }
     _emit(VoiceChanged(serverKey, channel, List.of(participants)));
   }
 
@@ -3697,7 +3894,7 @@ class MockRepository implements OpencordRepository {
     if (from == channelId) return;
     destination.add(participants.removeAt(index));
     if (userId == server.selfId) {
-      _voice = (server: serverKey, channel: channelId);
+      _calls[serverKey] = channelId;
       _emit(VoiceConnectionChanged(serverKey, channelId, _connected));
     }
     _emit(VoiceChanged(serverKey, from, List.of(participants)));
@@ -3710,7 +3907,7 @@ class MockRepository implements OpencordRepository {
     final server = _server(serverKey);
     final (channel, participants, index) = _inVoice(server, userId);
     _require(server, Permissions.moveMembers, channel);
-    if (userId == server.selfId) return _leaveVoiceNow();
+    if (userId == server.selfId) return _leaveCallNow(serverKey);
     participants.removeAt(index);
     _emit(VoiceChanged(serverKey, channel, List.of(participants)));
     _leftCall(server, channel, userId);
@@ -3741,9 +3938,9 @@ class MockRepository implements OpencordRepository {
 
   @override
   void setScreenShareAudioFrom(String? app) {
-    if (_screen case final share?) {
+    if ((_screen, _screenCall) case (final share?, final call?)) {
       _screen = share.copyWith(audioFrom: () => app);
-      _emit(OwnScreenShareChanged(_screen));
+      _emit(OwnScreenShareChanged(call.server, _screen));
     }
   }
 
@@ -3789,6 +3986,9 @@ class MockRepository implements OpencordRepository {
   final watched = <String>{};
 
   OwnScreenShare? _screen;
+
+  /// The call [_screen] belongs to, while live.
+  ({String server, int channel})? _screenCall;
 
   /// The sources the share dialog lists where Opencord picks, for tests;
   /// the id last asked to share.
@@ -3858,7 +4058,8 @@ class MockRepository implements OpencordRepository {
         height: 1080,
       ),
     );
-    _emit(OwnScreenShareChanged(_screen));
+    _screenCall = session;
+    _emit(OwnScreenShareChanged(session.server, _screen));
   }
 
   @override
@@ -3866,7 +4067,7 @@ class MockRepository implements OpencordRepository {
     ScreenShareQuality quality, {
     bool audio = true,
   }) async {
-    final (session, share) = (_voice, _screen);
+    final (session, share) = (_screenCall, _screen);
     if (session == null || share == null) return;
     _screen = share.copyWith(quality: quality, audio: audio);
     _emit(
@@ -3882,18 +4083,22 @@ class MockRepository implements OpencordRepository {
         ),
       ),
     );
-    _emit(OwnScreenShareChanged(_screen));
+    _emit(OwnScreenShareChanged(session.server, _screen));
   }
 
   @override
   Future<void> stopScreenShare() async {
-    final (session, share) = (_voice, _screen);
-    _screen = null;
-    if (share == null) return;
-    _emit(const OwnScreenShareChanged(null));
-    if (session == null) return;
-    _emit(StreamEnded(session.server, share.key, session.channel));
-    await setVoiceSelf(screensharing: false);
+    final session = _screenCall;
+    final had = _screen != null;
+    _endScreenShare();
+    if (!had || session == null) return;
+    if (_voice?.server == session.server) {
+      _selfVoice = _selfVoice.copyWith(screensharing: false);
+    }
+    _updateSelf(
+      session,
+      (self) => self.copyWith(screensharing: false, screenPaused: false),
+    );
   }
 
   /// The mock paints its screens; watching is only kept, for tests.
@@ -3912,15 +4117,16 @@ class MockRepository implements OpencordRepository {
     final session = _voice;
     if (session == null) return;
     if (channelId == null) {
-      _leaveVoiceNow();
+      _leaveCallNow(session.server);
       _emit(OwnVoiceChanged(session.server, null));
       return;
     }
     final server = _server(session.server);
-    final from = server.voice[session.channel]!
-      ..removeWhere((participant) => participant.userId == server.selfId);
-    final to = server.voice[channelId]!..add(_selfVoice);
-    _voice = (server: session.server, channel: channelId);
+    final from = server.voice[session.channel]!;
+    final index = from.indexWhere((p) => p.userId == server.selfId);
+    final self = index == -1 ? _selfVoice : from.removeAt(index);
+    final to = server.voice[channelId]!..add(self);
+    _calls[session.server] = channelId;
     _emit(VoiceChanged(session.server, session.channel, List.of(from)));
     _emit(VoiceChanged(session.server, channelId, List.of(to)));
     _emit(OwnVoiceChanged(session.server, channelId));
@@ -3932,7 +4138,7 @@ class MockRepository implements OpencordRepository {
   void debugVoiceElsewhere() {
     final session = _voice;
     if (session == null) return;
-    _leaveVoiceNow();
+    _leaveCallNow(session.server);
     _emit(OwnVoiceChanged(session.server, null, elsewhere: true));
   }
 
@@ -3941,7 +4147,7 @@ class MockRepository implements OpencordRepository {
   void debugRejoinRefused(String message) {
     final session = _voice;
     if (session == null) return;
-    _leaveVoiceNow();
+    _leaveCallNow(session.server);
     _emit(VoiceRejoinFailed(session.server, session.channel, message));
     _emit(OwnVoiceChanged(session.server, null));
   }
@@ -4102,7 +4308,7 @@ class MockRepository implements OpencordRepository {
     ({String serverKey, Sound sound})? from,
   }) async {
     final server = _server(serverKey);
-    if (_voice != (server: serverKey, channel: channelId)) {
+    if (_calls[serverKey] != channelId) {
       throw const RepoException(
         RepoErrorKind.conflict,
         'you are not in a voice channel',
@@ -4115,7 +4321,7 @@ class MockRepository implements OpencordRepository {
         'the soundboard is turned off on this server',
       );
     }
-    if (_selfVoice.deafened) {
+    if (_selfOn(serverKey)?.deafened ?? false) {
       throw const RepoException(
         RepoErrorKind.forbidden,
         "sounds can't be played while deafened",
@@ -4318,12 +4524,17 @@ class MockRepository implements OpencordRepository {
     );
     final session = _voice;
     if (session == null) return;
-    final participants = _server(session.server).voice[session.channel]!;
-    final index = participants.indexWhere(
-      (participant) => participant.userId == _selfVoice.userId,
+    _updateSelf(
+      session,
+      (self) => self.copyWith(
+        muted: muted,
+        deafened: deafened,
+        camera: camera,
+        screensharing: screensharing,
+        cameraPaused: camera == false ? false : null,
+        screenPaused: screensharing == false ? false : null,
+      ),
     );
-    if (index != -1) participants[index] = _selfVoice;
-    _emit(VoiceChanged(session.server, session.channel, List.of(participants)));
   }
 
   @override
@@ -5780,7 +5991,7 @@ class MockRepository implements OpencordRepository {
     String activityKey,
   ) async {
     final server = _server(serverKey);
-    if (_voice != (server: serverKey, channel: channelId)) {
+    if (_calls[serverKey] != channelId) {
       throw const RepoException(
         RepoErrorKind.invalidArgument,
         'join the call to start an activity',
@@ -5873,7 +6084,7 @@ class MockRepository implements OpencordRepository {
           RepoErrorKind.notFound,
           'activity session not found',
         ));
-    if (_voice != (server: serverKey, channel: running.channelId)) {
+    if (_calls[serverKey] != running.channelId) {
       throw const RepoException(
         RepoErrorKind.forbidden,
         'join the call to open this activity',
