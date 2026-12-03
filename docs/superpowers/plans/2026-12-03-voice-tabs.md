@@ -157,8 +157,8 @@ Dart:
   - `removing_a_call_drops_its_voices_streams_and_music`. Mutation: skip music in `remove_call`.
   - `an_inaudible_call_is_not_an_echo_reference`: an inaudible call's sound isn't fed to `processing.render`. Mutation: render before applying the switch.
 - [ ] **Step 2: Run them, see them fail** — `source .superpowers/sdd/media/env.sh && cargo test -p opencord-media --lib audio::`
-- [ ] **Step 3: Implement**, keeping every existing engine test passing.
-- [ ] **Step 4: Run** `cargo test -p opencord-media` and `cargo clippy -p opencord-media --all-targets -- -D warnings`.
+- [ ] **Step 3: Implement**, keeping every existing engine test passing. Update every caller so each commit builds. Today that is `crates/opencord-core/src/media.rs` (`rg -n "AudioEngine|\.receive\(|receive_music|set_user_volume|set_local_mute|receive_stream|remove_user" crates/`). Callers pass a fixed `CallSlot(0)` until Task 2.
+- [ ] **Step 4: Run** `cargo test -p opencord-media`, `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings`.
 - [ ] **Step 5: Commit** `feat(media): voices from several calls in one engine`
 
 ### Task 2 (Opus, 5): One engine, many sessions
@@ -216,6 +216,8 @@ Dart:
   - `send_self_flags` / `sync_self_flags` (D98) run per server, with their coalescing and retry.
   - `voice_join` keeps leaving every other call (the phone path).
   - `voice_set_focus` stores each call's wanted flags, sends the ones that changed, and gives media its `MediaFocus`.
+  - **Without a focus** (none set yet, or reset by `voice_join`), media derives it from the one call as today: mic, audible, `set_voice_self`'s flags. This is the phone path and the desktop's start-up rejoin.
+  - **A `voice_join_call` in flight:** the new call joins with the flags given, is inaudible and gets no frames. The mic stays with the old focus's call until a focus names the new one.
   - `voice_leave` leaves all.
   - `OwnVoiceChanged` stays per server.
   - The idle reporter reports to every server with a call.
@@ -226,6 +228,8 @@ Dart:
   - `leaving_one_call_keeps_the_others`.
   - `focus_sends_each_server_its_own_flags` (live: own flags; heard: mute; other: mute and deaf, per spec §3.5's table).
   - `focus_bursts_end_on_the_last_flags_per_server` (Review Focus 1: ten focus changes in 2 s, the server's state equals the last). Mutation: drop the coalescing.
+  - `a_call_without_a_focus_behaves_as_before`: `voice_join` then `set_voice_self(mute)`; frames flow unmuted before, none after. Mutation: never derive the default.
+  - `a_joining_call_gets_no_frames_until_the_focus_names_it`. Mutation: make a new call the mic on join.
 - [ ] **Step 2: Run, see them fail.**
 - [ ] **Step 3: Implement; regenerate bindings** (`cd app && flutter_rust_bridge_codegen generate`).
 - [ ] **Step 4: Run** `cargo test -p opencord-core` and clippy; `cd app && flutter analyze` (the generated Dart compiles).
@@ -407,17 +411,20 @@ test('closing a tab leaves its call', ...);                      // mock recorde
     - `toggleMute`, `toggleDeafen`, `restoreSelf`
     - `toggleCamera` as today
   - `voiceFocusSyncProvider` listens to `voiceCallsProvider` and calls `repository.setVoiceFocus(focusOf(state))` whenever the focus changes (compare with `==`, send only on change).
-- Consumers to change, each to read `voiceCallsProvider` because they ask "am I in this channel / on this server". For each, the question it answers:
-  - `voice_channel_row.dart:280`: is the user in this channel, in any tab?
-  - `voice_view.dart:45`: is the user in this channel? (a call in another tab counts)
-  - `chat_header.dart:303`: same.
-  - `music_access.dart:78,111`: in voice in that channel, in any tab.
-  - `activity_sessions.dart:71`: in that call, any tab.
-  - `stream_state.dart:53`: streams of the call being viewed.
-  - `activity_picker.dart:70`: the live call (keep).
-  - `user_audio.dart:31`: user volumes apply per call on its server.
+- Consumers to change, each to read `voiceCallsProvider.inChannel(server, channel) != null` because they ask "am I in this channel" (a call in another tab counts):
+  - `voice_channel_row.dart:280` (`_watch`): call `goToCall` (Task 9) first; join only when no tab holds the call.
+  - `voice_view.dart:45` (`connected`): show the call view, not the join prompt.
+  - `chat_header.dart:303` (`inCall`).
+  - `music_access.dart:78` (`musicAccessProvider`'s check that you're in the music's channel).
 
-  All other users keep `voiceSessionProvider` (they mean the call you talk in): the user panel, tray, macOS menu bar, soundboard, voice controls, dock, mic test, composer, desktop shell intents, the reconnect bar.
+  Everything else keeps `voiceSessionProvider`, because it means the call you talk in:
+  - the user panel, tray, macOS menu bar, soundboard, voice controls, dock, mic test, composer, desktop shell intents and the reconnect bar;
+  - `music_access.dart:111` (the music shown when no voice channel is open: the live call's);
+  - `activity_sessions.dart:71`, `stream_state.dart:53` (both reset when the live call changes);
+  - `user_audio.dart:31` (the volume menu for the live call's members; the core already keeps volumes per server);
+  - `activity_picker.dart:70`.
+
+  If reading one of these shows the classification is wrong, follow the question it answers and note it in the ledger as a deviation.
 - `VoiceConnectionNotifier` and the stats notifiers follow the live call. `VoiceConnectionChanged` for other calls goes to `voiceCalls.connectionChanged` (reconnecting while the phase isn't connected).
 
 - [ ] **Step 1: Write the failing tests:**
@@ -432,7 +439,7 @@ test('a background call reconnecting doesn\'t show the reconnect bar', ...);
 
   Mutations: the session reads the front tab's call instead of `live`; the sync sends on every rebuild.
 - [ ] **Step 2: Run, see them fail. Step 3: Implement. Step 4: Run** the new tests and `flutter test test/unit test/widget` (everything else still passes; update a test only where the behaviour changed on purpose, and list it in the ledger).
-- [ ] **Step 5: Grep:** `rg -n "voiceSessionProvider" app/lib` must show none of the eight files above, except `activity_picker.dart`.
+- [ ] **Step 5: Grep:** `rg -n "voiceSessionProvider" app/lib/features/voice/voice_view.dart app/lib/features/chat/chat_header.dart` must come back empty; in `voice_channel_row.dart` and `music_access.dart` only the kept uses remain (paste the hits).
 - [ ] **Step 6: Commit** `feat(app): the voice session follows the live call`
 
 ### Task 8 (Sonnet, 2): Sounds for hearing changes
@@ -503,7 +510,7 @@ testWidgets('TalkKeyNeedsRelease shows the release toast', ...);
 ### Task 10 (Sonnet, 3): `+`, divider, strip bounds, layout math, keys
 
 **Files:**
-- Modify: `app/lib/features/window/app_title_bar.dart`, `app/lib/features/shell/shortcuts.dart`, `desktop_shell.dart` (title bar construction near line 512)
+- Modify: `app/lib/features/window/app_title_bar.dart`, `app/lib/features/shell/shortcuts.dart`, `desktop_shell.dart` (title bar construction near line 512), `mac_menu_bar.dart` (the Window menu's `Close Window` item, ⌘W, line ~296)
 - Create: `app/lib/features/tabs/tab_layout.dart`, `app/lib/features/tabs/new_tab_button.dart`
 - Test: `app/test/unit/shell/tab_layout_test.dart`, `app/test/widget/shell/title_bar_tabs_test.dart`
 
@@ -529,6 +536,11 @@ testWidgets('TalkKeyNeedsRelease shows the release toast', ...);
     - disabled with the tooltip `Six tabs is the most` when there are `maxTabs` tabs;
     - pressed, it calls `voiceTabsProvider.notifier.add()`.
   - Intents `NewTabIntent` (`Ctrl+T` / `⌘T`) and `CloseTabIntent` (`Ctrl+W` / `⌘W`) in `shortcuts.dart`, using its `primary(...)` helper; handled in `desktop_shell.dart`'s actions like `ToggleMuteIntent`.
+  - ⌘W on macOS is the menu bar's `Close Window` today; keep one owner for the key there.
+    - With two or more tabs, the item reads `Close Tab` and closes the front tab.
+    - With one tab, it reads `Close Window` and closes the window as now.
+
+    `Ctrl+W` with one tab does nothing on Windows and Linux.
 
 - [ ] **Step 1: Write the failing tests:**
 
@@ -539,6 +551,8 @@ test('six_tabs_fit_at_the_minimum_width', ...);                  // Review Focus
 testWidgets('plus sits left of the Windows buttons with a divider', ...);  // plusX == width - 138 - 8 - 8 - 28
 testWidgets('plus sits at the right edge on macOS', ...);
 testWidgets('Ctrl+T adds a tab and Ctrl+W closes it', ...);
+testWidgets('Ctrl+W with one tab does nothing', ...);
+test('the macOS Close item closes the tab with two tabs and the window with one', ...);
 ```
 
   Mutations: the cap shrinks only the longest name; `plusX` ignores the divider.
@@ -571,7 +585,7 @@ testWidgets('Ctrl+T adds a tab and Ctrl+W closes it', ...);
   - **Birth** (spec §3.1): from the `+` centre, scale 0.55 → 1 on `OcSpring.pop`, opacity on a 0.16 s bounce-0 spring, x on `OcSpring.move`. The pill starts at `plusX`, 28 wide.
   - **Close:** opacity → 0, scale → 0.85 on `OcSpring.paneOut`; the others and the morph back on `paneOut`.
   - **A label change** (the call's channel, a new text place) cross-fades old and new faces over a 0.16 s bounce-0 spring; the width springs on `move`. Name width limits from `layoutTabs` are applied at once.
-  - **Pill:** `selected` (dark) / `surface` with `BoxShadow(color: Color(0x1A111114), offset: Offset(0, 1), blurRadius: 2)` (light), radius 8, behind the front tab; its x and width spring on `move`.
+  - **Pill:** `selected` (dark) / `surface` (light), radius 8, behind the front tab, with shadows from a new token `OcShadows.tab(OcColors colors)` in `app/lib/ui/theme/oc_theme.dart`: none in dark; in light one shadow of `0x1A111114`, offset (0, 1), blur 2, written like `_menuLight`. Its x and width spring on `move`.
   - **Hover** on other tabs: `hover`, 80 ms, no spring. **`×`** (20 × 20, radius 5, `close` 15 px) replaces the badge on hover and focus.
   - **Colours:** spec §3.1 (name, glyph, avatar).
   - **Push-to-talk pulse:** opacity 1 → 0.45 alternating every 0.9 s while talking. Reduced motion (`MediaQuery.disableAnimations`): springs jump, no pulse.
@@ -590,7 +604,9 @@ testWidgets('the crumb ignores the pointer and the row still drags', ...);
 
   Mutations: x on `pop` instead of `move` (the overshoot test: x never exceeds its target); the name limit animated.
 - [ ] **Step 2–4: fail, implement, pass.**
-- [ ] **Step 5: Film check:** render the prototype and the app at the same moments (0, 50, 100, 150, 300 ms after `+`) with the floating UI's film tools (`.superpowers/sdd/floating-ui/tools/`). Put the frames side by side in the ledger.
+- [ ] **Step 5: Film check:** frames at 0, 50, 100, 150 and 300 ms after `+`, from both sides; put them side by side in the ledger.
+  - The app: a widget test that pumps those durations and writes each frame with the review test's output (Task 14's gating).
+  - The prototype: headless Chromium runs no animation frames. Load a copy with `<script>window.requestAnimationFrame=cb=>setTimeout(()=>cb(performance.now()),16)</script>` before the page, plus a script that clicks `#plus` after 3 s. Take `chromium --headless=new --virtual-time-budget=<3000 + ms> --screenshot` once per moment.
 - [ ] **Step 6: Commit** `feat(app): the tab strip`
 
 ### Task 12 (Sonnet, 2): The tab menu

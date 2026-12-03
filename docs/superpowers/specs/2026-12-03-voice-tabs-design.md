@@ -109,7 +109,8 @@ In the order they came (2026-12-02 and 2026-12-03):
 - **Six tabs at most** (my call). At six, `+` is disabled with the tooltip "Six
   tabs is the most".
 - **Closing** (`×` on hover in the badge slot, the menu, or `Ctrl+W`/`⌘W`, my
-  call to bind it since the menu shows it): the tab fades to 0 and scales to 0.85
+  call to bind it since the menu shows it; with one tab, `⌘W` keeps closing the
+  window on macOS as it does today, and `Ctrl+W` does nothing elsewhere): the tab fades to 0 and scales to 0.85
   on `OcSpring.paneOut`, the others close up on `paneOut`. Closing the front tab
   brings its right neighbour, or its left one if it was last. Closing a tab with a
   call leaves the call. With one tab left, it morphs back into the crumb
@@ -287,6 +288,16 @@ in one call, which one gets the microphone and which are heard (§5.1).
   `voice_set_focus(focus: VoiceFocus)`, where `VoiceFocus` lists every call by
   server key with `self_mute`, `self_deaf`, `audible`, and names at most one `mic`
   call. Applying it is atomic: no moment where two calls get frames.
+- **Without a focus, nothing changes.**
+  - Until `voice_set_focus` is first called, media derives the focus from the one
+    call, exactly as today: that call has the mic, is audible, and follows
+    `set_voice_self`.
+  - `voice_join` (leave all, then join) returns to that default.
+  - So the phone app, which never sets a focus, keeps working.
+- **A desktop join in flight** (`voice_join_call` returned, no focus naming the new
+  call yet): the new call is inaudible and gets no frames. The mic stays with the
+  old live call until a focus names the new one; the app sends that focus as soon
+  as its state changes.
 - **Self flags per server.** `send_self_flags`/`sync_self_flags` (D98) work per
   server key, each keeping its coalescing and retry, so fast switching stays
   under the server's 10 updates in 10 s.
