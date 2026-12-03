@@ -1436,6 +1436,17 @@ pub(crate) fn ban(ban: core::Ban) -> BanRecord {
     }
 }
 
+pub(crate) fn screen_stream(stream: opencord_core::api::types::ScreenStream) -> ScreenStreamRecord {
+    ScreenStreamRecord {
+        stream_key: stream.stream_key,
+        channel_id: id(stream.channel_id),
+        user_id: id(stream.user_id),
+        fps: stream.fps,
+        has_audio: stream.has_audio,
+        viewer_count: stream.viewer_count,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3021,16 +3032,5 @@ mod tests {
             assert!(!text.contains("hunter2"), "{text}");
             assert!(text.contains("token"), "{text}");
         }
-    }
-}
-
-pub(crate) fn screen_stream(stream: opencord_core::api::types::ScreenStream) -> ScreenStreamRecord {
-    ScreenStreamRecord {
-        stream_key: stream.stream_key,
-        channel_id: id(stream.channel_id),
-        user_id: id(stream.user_id),
-        fps: stream.fps,
-        has_audio: stream.has_audio,
-        viewer_count: stream.viewer_count,
     }
 }
