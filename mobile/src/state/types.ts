@@ -130,6 +130,8 @@ export interface MyVoice {
   link: VoiceLinkState | null;
   muted: boolean;
   deafened: boolean;
+  /** This device's camera is on in the call (the core announces no track for your own). */
+  cameraOn?: boolean;
 }
 
 export interface MusicUploadState {

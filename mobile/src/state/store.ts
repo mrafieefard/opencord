@@ -123,6 +123,8 @@ function serverOf(event: MobileEvent): string | null {
     case MobileEvent_Tags.PlaybackEnded:
     case MobileEvent_Tags.PlaybackFailed:
     case MobileEvent_Tags.VideoSizeChanged:
+    case MobileEvent_Tags.CameraStopped:
+    case MobileEvent_Tags.ScreenShareStopped:
     case MobileEvent_Tags.Private:
       return null;
     default:
@@ -184,6 +186,7 @@ export function onEvents(events: MobileEvent[]): void {
   for (const event of events) {
     if (MobileEvent.MusicNotice.instanceOf(event)) toaster(event.inner.text);
     if (MobileEvent.PlaybackFailed.instanceOf(event)) toaster("Couldn't play that voice message.");
+    if (MobileEvent.CameraStopped.instanceOf(event)) toaster(event.inner.message);
     if (
       MobileEvent.InputLevel.instanceOf(event) ||
       MobileEvent.NoiseSuppressionFellBack.instanceOf(event) ||

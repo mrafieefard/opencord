@@ -1,23 +1,21 @@
 // Your own camera in a call (phone P7, Task 11): a small tile in a corner
 // of the call, which you can drag to another corner, and tap to turn the
-// camera round (front and back). It draws the preview the camera's own
-// native view shows, so what you see is what the others get.
+// camera round (front and back). The picture is the camera's own preview view
+// (the core announces no track, and so no view id, for your own camera).
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
-import { flipCamera } from '@opencord/video-view';
+import { CameraPreview, flipCamera } from '@opencord/video-view';
 
-import type { VideoTrackState } from '@/state/types';
 import { space } from '@/ui';
-
-import { canDraw, VideoTile } from './VideoTile';
 
 export const PREVIEW_WIDTH = 96;
 export const PREVIEW_HEIGHT = 128;
 
 export interface SelfPreviewProps {
-  track: VideoTrackState | undefined;
+  /** The camera is on: its preview shows. */
+  on: boolean;
   /** The room it moves in: the call's grid. */
   width: number;
   height: number;
@@ -35,7 +33,7 @@ function cornerPosition(corner: { right: boolean; bottom: boolean }, width: numb
   };
 }
 
-export function SelfPreview({ track, width, height }: SelfPreviewProps) {
+export function SelfPreview({ on, width, height }: SelfPreviewProps) {
   const [corner] = useState({ right: true, bottom: false });
   const start = cornerPosition(corner, width, height);
   const x = useSharedValue(start.x);
@@ -58,12 +56,12 @@ export function SelfPreview({ track, width, height }: SelfPreviewProps) {
   const flip = Gesture.Tap().runOnJS(true).onEnd(() => flipCamera());
   const moved = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }, { translateY: y.get() }] }));
 
-  if (!canDraw(track)) return null;
+  if (!on) return null;
   return (
     <GestureDetector gesture={Gesture.Exclusive(drag, flip)}>
       <Animated.View testID="self-preview" accessible accessibilityRole="button" accessibilityLabel="Your camera. Tap to turn it round" style={[styles.preview, moved]}>
         <View style={styles.clip}>
-          <VideoTile track={track} style={StyleSheet.absoluteFill} />
+          <CameraPreview style={StyleSheet.absoluteFill} />
         </View>
       </Animated.View>
     </GestureDetector>

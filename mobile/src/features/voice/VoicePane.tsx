@@ -73,7 +73,7 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
   const streams = useChannelStreams(serverKey, channelId);
   // Your own camera draws as the small preview, not in your tile; the others' fill theirs.
   const selfId = members.find((member) => member.isSelf)?.userId;
-  const ownCamera = cameras.find((camera) => camera.userId === selfId);
+  const cameraOn = myVoice?.cameraOn === true;
   const othersCameras = cameras.filter((camera) => camera.userId !== selfId);
   // Where the grid is scrolled to, once it stops: which tiles are in view.
   const [scrollTop, setScrollTop] = useState(0);
@@ -120,9 +120,9 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
   const snapshot = server?.snapshot;
   const canCamera = getCore().videoSupport().camera && (snapshot?.voiceSettings.cameraAllowed ?? false) && (snapshot?.serverAccess.video ?? false);
   const toggleCamera = useCallback(() => {
-    if (ownCamera) stopCamera();
+    if (cameraOn) stopCamera();
     else report(startCamera(), 'start camera');
-  }, [ownCamera]);
+  }, [cameraOn]);
   const activityMenu: MenuAction[] = current
     ? [
         ...(sessions.length > 1
@@ -302,7 +302,7 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
           ) : (
             tiles
           )}
-          {here && <SelfPreview track={ownCamera} width={room.width} height={room.height} />}
+          {here && <SelfPreview on={cameraOn} width={room.width} height={room.height} />}
           {here ? (
             <View style={{ paddingBottom: bottom }}>
               <ControlBar
@@ -312,7 +312,7 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
                 onToggleDeafen={() => setDeafened(!here.deafened)}
                 onOpenSoundboard={openSoundboard}
                 onToggleCamera={canCamera ? toggleCamera : undefined}
-                cameraOn={ownCamera !== undefined}
+                cameraOn={cameraOn}
                 onOpenActivities={canOpenActivities ? openActivities : undefined}
                 activityActive={current !== undefined}
                 activityMenu={activityMenu}

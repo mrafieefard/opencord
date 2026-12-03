@@ -149,6 +149,7 @@ export async function startCamera(): Promise<boolean> {
   }
   try {
     await getCore().cameraStart();
+    setCameraOn(true);
     return true;
   } catch (error: unknown) {
     toast(refusalSentence(error), 'error');
@@ -158,6 +159,11 @@ export async function startCamera(): Promise<boolean> {
 
 export function stopCamera(): void {
   getCore().cameraStop();
+  setCameraOn(false);
+}
+
+function setCameraOn(cameraOn: boolean): void {
+  useAppStore.setState((state) => (state.myVoice ? { myVoice: { ...state.myVoice, cameraOn } } : state));
 }
 
 /** How loud a screen share's sound is, from 0 to 2, for this device only. */

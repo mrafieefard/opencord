@@ -7,7 +7,7 @@ import { ConnectionRecord, MobileError, MobileEvent } from '@opencord/core-nativ
 import { startEventLoop } from '@/core';
 import type { FakeCore } from '@/core/fake/FakeCore';
 import { CHANNELS, NIGHT_OWLS, snapshot } from '@/core/fake/world';
-import { onEvents, useAppStore } from '@/state/store';
+import { onEvents, setToaster, useAppStore } from '@/state/store';
 import { freshStore, settle } from '@/test/store';
 
 import { nearestCorner, PREVIEW_HEIGHT, PREVIEW_WIDTH } from '../SelfPreview';
@@ -21,6 +21,7 @@ jest.mock('@opencord/video-view', () => {
   return {
     available: true,
     flipCamera: jest.fn(),
+    CameraPreview: () => React.createElement(View, { testID: 'camera-preview' }),
     VideoTile: ({ viewId }: { viewId: string }) => React.createElement(View, { testID: `video-${viewId}` }),
   };
 });
@@ -29,6 +30,11 @@ jest.mock('expo-audio', () => ({
   requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: true, canAskAgain: true, status: 'granted' })),
   requestNotificationPermissionsAsync: jest.fn(async () => ({ granted: true, canAskAgain: true, status: 'granted' })),
   setAudioModeAsync: jest.fn(async () => {}),
+}));
+const mockGranted = jest.fn(async () => ({ granted: true }));
+jest.mock('expo-image-picker', () => ({
+  getCameraPermissionsAsync: jest.fn(async () => ({ granted: false })),
+  requestCameraPermissionsAsync: () => mockGranted(),
 }));
 const mockConfirm = jest.fn();
 jest.mock('@/ui/confirm', () => ({ confirm: (...args: unknown[]) => mockConfirm(...args) }));
@@ -121,14 +127,37 @@ it('on and off reach the core, and you see yourself as the preview', async () =>
   });
   expect(cameraCalls()).toEqual(['cameraStart']);
   expect(screen.getByTestId('self-preview')).toBeTruthy();
-  // Once, in the preview: not also in your tile.
-  expect(screen.getAllByTestId('video-504')).toHaveLength(1);
+  // The camera's own preview, once: the core announces no track for your own camera, and your tile stays an avatar.
+  expect(screen.getAllByTestId('camera-preview')).toHaveLength(1);
   await fireEvent.press(screen.getByLabelText('Turn camera off'));
   await act(async () => {
     await settle();
   });
   expect(cameraCalls()).toEqual(['cameraStart', 'cameraStop']);
   expect(screen.queryByTestId('self-preview')).toBeNull();
+});
+
+// Fails if the camera ending by itself (another app took it) leaves the button and the preview showing it on.
+it('the camera stopping by itself turns the button and the preview off and says so', async () => {
+  connect();
+  await settle();
+  await joinLounge();
+  await draw();
+  const shown: string[] = [];
+  setToaster((text) => shown.push(text));
+  await fireEvent.press(screen.getByLabelText('Turn camera on'));
+  await act(async () => {
+    await settle();
+  });
+  expect(screen.getByTestId('self-preview')).toBeTruthy();
+  await act(async () => {
+    onEvents([new MobileEvent.CameraStopped({ message: 'Another app is using the camera' })]);
+    await settle();
+  });
+  expect(screen.queryByTestId('self-preview')).toBeNull();
+  expect(screen.getByLabelText('Turn camera on')).toBeTruthy();
+  expect(shown).toEqual(['Another app is using the camera']);
+  setToaster(() => {});
 });
 
 // Fails if the server's refusal (a full call of cameras) isn't shown in its own words.
@@ -166,6 +195,21 @@ it('without the permission nothing starts and it says why', async () => {
   } finally {
     Object.defineProperty(Platform, 'OS', { value: original, configurable: true });
   }
+});
+
+// Fails if a refusal on iOS, asked from JavaScript, still starts the camera or says nothing.
+it('on iOS a refused camera is explained before anything starts', async () => {
+  mockGranted.mockResolvedValueOnce({ granted: false });
+  connect();
+  await settle();
+  await joinLounge();
+  await draw();
+  await fireEvent.press(screen.getByLabelText('Turn camera on'));
+  await act(async () => {
+    await settle();
+  });
+  expect(cameraCalls()).toEqual([]);
+  expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Opencord needs the camera to show you in a call.' }));
 });
 
 // Fails if the preview doesn't settle into the corner nearest where it was let go.
