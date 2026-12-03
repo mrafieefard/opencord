@@ -21,6 +21,7 @@ jest.mock('@opencord/video-view', () => {
   return {
     available: true,
     flipCamera: jest.fn(),
+    addScreenBroadcastListener: () => ({ remove() {} }),
     CameraPreview: () => React.createElement(View, { testID: 'camera-preview' }),
     VideoTile: ({ viewId }: { viewId: string }) => React.createElement(View, { testID: `video-${viewId}` }),
   };

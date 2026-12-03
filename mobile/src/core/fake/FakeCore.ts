@@ -1611,7 +1611,7 @@ export class FakeCore implements CoreApi {
 
   videoSupport(): VideoSupportRecord {
     this.enter('videoSupport', []);
-    return { receive: true, camera: true, screen: false, screenReason: undefined, screenSound: false };
+    return { receive: true, camera: true, screen: true, screenReason: undefined, screenSound: false };
   }
 
   async cameraStart(): Promise<CameraStartedRecord> {

@@ -238,6 +238,7 @@ function voiceStateChanged(state: AppState, serverKey: string, voiceState: Voice
               muted: voiceState.selfMute,
               deafened: voiceState.selfDeaf,
               cameraOn: next.myVoice?.channelId === voiceState.channelId && next.myVoice.serverKey === serverKey ? next.myVoice.cameraOn : false,
+              screenOn: next.myVoice?.channelId === voiceState.channelId && next.myVoice.serverKey === serverKey ? next.myVoice.screenOn : false,
             },
           };
   }
@@ -437,9 +438,9 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
         return streams.length === current.snapshot.streams.length ? current : { ...current, snapshot: { ...current.snapshot, streams } };
       });
     // The camera ended by itself (another app took it, it failed, it was refused): off, and the store says so.
-    // A screen share ending by itself is handled with the screen button (Task 14).
+    // So does a screen share (the system ended it, or the broadcast stopped).
     case MobileEvent_Tags.ScreenShareStopped:
-      return state;
+      return state.myVoice?.screenOn ? { ...state, myVoice: { ...state.myVoice, screenOn: false } } : state;
     case MobileEvent_Tags.CameraStopped:
       return state.myVoice?.cameraOn ? { ...state, myVoice: { ...state.myVoice, cameraOn: false } } : state;
     case MobileEvent_Tags.VideoSizeChanged: {

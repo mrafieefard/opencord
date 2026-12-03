@@ -132,6 +132,8 @@ export interface MyVoice {
   deafened: boolean;
   /** This device's camera is on in the call (the core announces no track for your own). */
   cameraOn?: boolean;
+  /** This device is sharing its screen in the call. */
+  screenOn?: boolean;
 }
 
 export interface MusicUploadState {

@@ -6,6 +6,9 @@ import { VoiceCueKind } from '@opencord/core-native';
 import { VoiceService, type VoiceNotification } from '@opencord/voice-service';
 import * as Haptics from 'expo-haptics';
 
+import { ScreenShareResolution } from '@opencord/core-native';
+import { cancelScreenShare, prepareScreenShare, type ScreenSize } from '@opencord/video-view';
+
 import { getCore, refusalSentence } from '@/core';
 import { enterVoiceAudio, leaveVoiceAudio } from '@/features/voice/audioSession';
 import { clearLeaveCueHandled, markLeaveCueHandled } from '@/features/voice/voiceCues';
@@ -160,6 +163,57 @@ export async function startCamera(): Promise<boolean> {
 export function stopCamera(): void {
   getCore().cameraStop();
   setCameraOn(false);
+}
+
+/**
+ * Shares the screen: the system's consent first (Android's dialog; iOS's
+ * broadcast picker), then the core goes live at the size the system gave.
+ * False when the person said no, or the core refused (a toast says why).
+ */
+export async function startScreenShare(): Promise<boolean> {
+  const size = await prepareScreenShare();
+  if (!size) return false;
+  return goLive(size);
+}
+
+async function goLive(size: ScreenSize): Promise<boolean> {
+  try {
+    const core = getCore();
+    await core.screenShareStart(
+      { resolution: ScreenShareResolution.P720, fps: 30, hasAudio: core.videoSupport().screenSound },
+      size.width,
+      size.height,
+    );
+    setScreenOn(true);
+    return true;
+  } catch (error: unknown) {
+    cancelScreenShare();
+    toast(refusalSentence(error), 'error');
+    return false;
+  }
+}
+
+export async function stopScreenShare(): Promise<void> {
+  setScreenOn(false);
+  try {
+    await getCore().screenShareStop();
+  } catch (error: unknown) {
+    toast(refusalSentence(error), 'error');
+  }
+}
+
+/** A broadcast started from Control Center (iOS): joins the call when there is one, else is refused. */
+export function adoptBroadcast(size: ScreenSize): void {
+  const state = useAppStore.getState();
+  if (!state.myVoice || state.myVoice.screenOn) {
+    cancelScreenShare();
+    return;
+  }
+  void goLive(size);
+}
+
+function setScreenOn(screenOn: boolean): void {
+  useAppStore.setState((state) => (state.myVoice ? { myVoice: { ...state.myVoice, screenOn } } : state));
 }
 
 function setCameraOn(cameraOn: boolean): void {

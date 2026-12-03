@@ -4,7 +4,8 @@
 // Not connected: tiles, Join voice button (or disabled reason).
 import { AudioRouteButton, hasAudioRouteButton } from '@opencord/voice-service';
 import { type Href, router } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { addScreenBroadcastListener } from '@opencord/video-view';
 import { type LayoutChangeEvent, Modal, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
@@ -18,7 +19,7 @@ import { ActivityTile } from '@/features/plugins/ActivityTile';
 import { activityActions, runActivityAction } from '@/features/plugins/activityActions';
 import { useOpenActivity } from '@/features/plugins/activityHolder';
 import { showActivity } from '@/features/plugins/showActivity';
-import { joinVoice, leaveVoice, setDeafened, setMuted, startCamera, stopCamera } from '@/state/actions/voice';
+import { joinVoice, leaveVoice, setDeafened, setMuted, startCamera, startScreenShare, stopCamera, stopScreenShare, adoptBroadcast } from '@/state/actions/voice';
 import { useAppStore } from '@/state/store';
 import { signalIconOf } from '@/state/voiceStats';
 import { activitySessions, useCameraTracks, useChannelInfo, useChannelStreams, useMusicSettings, useMyVoice, useServer, useVoiceMembers } from '@/state/selectors';
@@ -123,6 +124,17 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
     if (cameraOn) stopCamera();
     else report(startCamera(), 'start camera');
   }, [cameraOn]);
+  const screenOn = myVoice?.screenOn === true;
+  const canScreen = getCore().videoSupport().screen && (snapshot?.serverAccess.screenshare ?? false);
+  const toggleScreen = useCallback(() => {
+    if (screenOn) report(stopScreenShare(), 'stop screen share');
+    else report(startScreenShare(), 'start screen share');
+  }, [screenOn]);
+  // A broadcast started from Control Center (iOS) joins this call.
+  useEffect(() => {
+    const subscription = addScreenBroadcastListener(adoptBroadcast);
+    return () => subscription.remove();
+  }, []);
   const activityMenu: MenuAction[] = current
     ? [
         ...(sessions.length > 1
@@ -313,6 +325,8 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
                 onOpenSoundboard={openSoundboard}
                 onToggleCamera={canCamera ? toggleCamera : undefined}
                 cameraOn={cameraOn}
+                onToggleScreen={canScreen ? toggleScreen : undefined}
+                screenOn={screenOn}
                 onOpenActivities={canOpenActivities ? openActivities : undefined}
                 activityActive={current !== undefined}
                 activityMenu={activityMenu}

@@ -187,6 +187,7 @@ export function onEvents(events: MobileEvent[]): void {
     if (MobileEvent.MusicNotice.instanceOf(event)) toaster(event.inner.text);
     if (MobileEvent.PlaybackFailed.instanceOf(event)) toaster("Couldn't play that voice message.");
     if (MobileEvent.CameraStopped.instanceOf(event)) toaster(event.inner.message);
+    if (MobileEvent.ScreenShareStopped.instanceOf(event)) toaster(event.inner.message);
     if (
       MobileEvent.InputLevel.instanceOf(event) ||
       MobileEvent.NoiseSuppressionFellBack.instanceOf(event) ||

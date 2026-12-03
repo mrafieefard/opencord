@@ -53,6 +53,8 @@ export function ControlBar({
   onOpenSoundboard,
   onToggleCamera,
   cameraOn = false,
+  onToggleScreen,
+  screenOn = false,
   onOpenActivities,
   activityActive = false,
   activityMenu = [],
@@ -116,6 +118,9 @@ export function ControlBar({
           {onToggleCamera &&
             control(cameraOn ? 'video' : 'videoOff', cameraOn ? 'Turn camera off' : 'Turn camera on', cameraOn ? 'on' : 'plain', 'control-camera', onToggleCamera)}
           {onToggleCamera && <Spacer />}
+          {onToggleScreen &&
+            control('screenShare', screenOn ? 'Stop sharing screen' : 'Share screen', screenOn ? 'on' : 'plain', 'control-screen', onToggleScreen)}
+          {onToggleScreen && <Spacer />}
           {control('soundboard', 'Soundboard', 'plain', 'control-soundboard', onOpenSoundboard)}
           {showActivities && <Spacer />}
           {showActivities &&

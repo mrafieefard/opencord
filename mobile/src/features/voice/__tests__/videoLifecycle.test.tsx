@@ -46,7 +46,7 @@ jest.mock('@opencord/video-view', () => {
     }, [viewId]);
     return React.createElement(NativeView, { testID: `video-${viewId}` });
   }
-  return { available: true, VideoTile, setVideoActive: jest.fn() };
+  return { available: true, VideoTile, setVideoActive: jest.fn(), addScreenBroadcastListener: () => ({ remove() {} }) };
 });
 jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: jest.fn() } }));
 jest.mock('expo-audio', () => ({

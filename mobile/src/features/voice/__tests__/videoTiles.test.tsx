@@ -23,6 +23,7 @@ jest.mock('@opencord/video-view', () => {
   const React = jest.requireActual('react');
   return {
     available: true,
+    addScreenBroadcastListener: () => ({ remove() {} }),
     VideoTile: ({ viewId }: { viewId: string }) => React.createElement(View, { testID: `video-${viewId}` }),
   };
 });

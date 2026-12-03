@@ -29,6 +29,9 @@ export interface ControlBarProps {
   /** Given when this device can show a camera and the server and the user's access allow one. */
   onToggleCamera?: () => void;
   cameraOn?: boolean;
+  /** Given when this device can share its screen and the user's access allows it. */
+  onToggleScreen?: () => void;
+  screenOn?: boolean;
   /** Given when this call can start an activity (plugins M4 Task 14): the picker. */
   onOpenActivities?: () => void;
   /** An activity runs in the call: the button is on, and offers `activityMenu`. */
@@ -108,6 +111,8 @@ export function ControlBar({
   onOpenSoundboard,
   onToggleCamera,
   cameraOn = false,
+  onToggleScreen,
+  screenOn = false,
   onOpenActivities,
   activityActive = false,
   activityMenu = [],
@@ -116,7 +121,7 @@ export function ControlBar({
 }: ControlBarProps) {
   const priority = usePrioritySpeaker();
   const { width } = useWindowDimensions();
-  const count = 4 + (onToggleCamera ? 1 : 0) + (onOpenActivities || activityActive ? 1 : 0);
+  const count = 4 + (onToggleCamera ? 1 : 0) + (onToggleScreen ? 1 : 0) + (onOpenActivities || activityActive ? 1 : 0);
   const size = buttonSize(count, width);
   return (
     <ControlFrame>
@@ -151,6 +156,17 @@ export function ControlBar({
           selected={cameraOn}
           onPress={onToggleCamera}
           testID="control-camera"
+          size={size}
+        />
+      )}
+      {onToggleScreen && (
+        <Control
+          icon="screenShare"
+          label={screenOn ? 'Stop sharing screen' : 'Share screen'}
+          tone={screenOn ? 'on' : 'plain'}
+          selected={screenOn}
+          onPress={onToggleScreen}
+          testID="control-screen"
           size={size}
         />
       )}
