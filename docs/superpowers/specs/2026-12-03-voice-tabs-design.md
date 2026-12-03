@@ -65,6 +65,12 @@ In the order they came (2026-12-02 and 2026-12-03):
 12. Switching plays the app's deafen and undeafen sounds by whether you start or
     stop hearing a call.
 13. Sonnet 5.5 implements the plan (it replaces Gemini).
+14. Camera and screen share **pause** when their call stops being live, show as
+    paused (to the user and to others), and **resume** by themselves when the
+    call is live again (§3.9).
+15. Tab keys are Chrome's and Safari's (§3.10).
+16. Switching tabs fades the audio between calls (§3.5).
+17. My other choices in §3.8 are accepted (2026-12-03).
 
 ## 3. Behaviour
 
@@ -79,7 +85,7 @@ In the order they came (2026-12-02 and 2026-12-03):
     buttons' area.
   - Linux, buttons on the left, and macOS: 8 px from the right edge, no divider.
   - In macOS fullscreen (no traffic lights) it stays at the right edge.
-- **Pressing `+`** (my call: also `Ctrl+T`, `⌘T`):
+- **Pressing `+`** (or the New Tab key, §3.10):
   - The crumb morphs into the first tab: the server name and slash fade out
     (opacity `1 − 2.5·m`), the icon goes from 20 to 18 px, the channel part slides
     left, and the whole moves from the centre to the first slot. One spring value
@@ -108,9 +114,8 @@ In the order they came (2026-12-02 and 2026-12-03):
     the same spring; the old and new labels cross-fade over 0.16 s.
 - **Six tabs at most** (my call). At six, `+` is disabled with the tooltip "Six
   tabs is the most".
-- **Closing** (`×` on hover in the badge slot, the menu, or `Ctrl+W`/`⌘W`, my
-  call to bind it since the menu shows it; with one tab, `⌘W` keeps closing the
-  window on macOS as it does today, and `Ctrl+W` does nothing elsewhere): the tab fades to 0 and scales to 0.85
+- **Closing** (`×` on hover in the badge slot, the menu, or the Close Tab key,
+  §3.10): the tab fades to 0 and scales to 0.85
   on `OcSpring.paneOut`, the others close up on `paneOut`. Closing the front tab
   brings its right neighbour, or its left one if it was last. Closing a tab with a
   call leaves the call. With one tab left, it morphs back into the crumb
@@ -190,6 +195,15 @@ their motion (grows from the corner nearest the pointer, closes at once).
 - The mute and deafen buttons, tray items, menu bar items and hotkeys act on the
   live call (outside voice, on the flags for the next join), as today.
 
+- **The audio fades between calls** (owner, 2026-12-03). Whenever a call starts
+  or stops being heard (a tab switch, Hear on or off, deafening the live call),
+  its gain moves over **200 ms** on an equal-power curve: in on `sin(π/2 · t)`,
+  out on `cos(π/2 · t)`, `t` from 0 to 1. A switch fades one call out while the
+  other fades in. A fade that reverses midway goes back from where it is, never
+  jumping. The master deafen of the whole engine stays instant, as today. A
+  newly heard call's voices only start once its server holds you undeafened, so
+  its fade-in usually ends before its first sound (§6).
+
 What each call's server is told (its self flags):
 
 | Call | self mute | self deaf |
@@ -228,8 +242,8 @@ stay silent.
 
 My calls, for the owner to check:
 
-- **Camera and screen share** belong to the live call. When their call stops being
-  live, they stop. The buttons show off; nothing turns back on by itself.
+- **Camera and screen share** belong to the live call and pause when it stops
+  being live (§3.9, the owner's change to my first proposal).
 - **Others' video** comes only for the front tab's view, which is how video wants
   work already (tiles in view).
 - **The reconnect bar** is for the live call. A background call reconnects
@@ -239,6 +253,68 @@ My calls, for the owner to check:
   in a background call too.
 - **The window title** names the front tab's place, as it does today.
 - **Connection info and stats** (signal bars, ping) are for the live call.
+
+### 3.9 Paused camera and screen share
+
+When a call with your camera or screen share on stops being live, they pause.
+When it is live again, they resume and carry on, with nothing to press.
+
+- **Camera paused:** capture stops, so the camera light goes off. The voice
+  state keeps `self_video` and sets a new `self_video_paused`. Resuming starts the
+  same camera again. If it can't start (unplugged, taken), the camera goes off
+  with today's error and both flags clear.
+- **Screen share paused:** the capture session stays open (no picker on resume,
+  no portal prompt on Linux), but nothing is encoded or sent. The stream stays
+  live with its viewers. The voice state sets a new `self_stream_paused`. Resuming
+  starts with a keyframe, so viewers see a picture at once. If the shared window
+  or screen went away meanwhile, the share ends as it does today.
+- **What others see** (my calls on the look, the owner's on the behaviour):
+  - the paused person's tile keeps its last frame, dimmed to 40 %, with a centred
+    pill `Camera paused` or `Screen share paused` (`OcText.meta`, `elevated`
+    background, radius 8);
+  - in the channel list, the person's `LIVE` badge reads `PAUSED`, in
+    `textMuted` on `selected`;
+  - watching a paused stream keeps the viewer watching; frames come back on
+    resume.
+- **What you see:** your own tile in that call shows the same pill. The voice
+  card in a tab where the live call is elsewhere still says `In another tab`; the
+  paused call's tab tooltip gets a third line, `Camera paused`,
+  `Screen share paused` or `Camera and screen share paused`.
+- The pause flags travel with the self flags (§5.1), in the same voice state
+  update, so pausing costs no extra request against the server's limit.
+- Ending a stream or turning the camera off clears its pause flag. Leaving the
+  call ends both as today.
+- The phone apps and the plugin API ignore the new flags: phones show a frozen
+  last frame for a paused person, plugins see `self_video`/`self_stream` as
+  before.
+
+### 3.10 Keys
+
+Chrome's on Windows and Linux; Safari's and Chrome's on macOS (owner,
+2026-12-03). With the focus in a text field they work the same.
+
+| Action | Windows, Linux | macOS |
+|---|---|---|
+| New tab | `Ctrl+T` | `⌘T` |
+| Close tab | `Ctrl+W` | `⌘W` |
+| Reopen closed tab | `Ctrl+Shift+T` | `⇧⌘T` |
+| Next tab | `Ctrl+Tab`, `Ctrl+PageDown` | `⌃Tab`, `⇧⌘]`, `⌥⌘→` |
+| Previous tab | `Ctrl+Shift+Tab`, `Ctrl+PageUp` | `⌃⇧Tab`, `⇧⌘[`, `⌥⌘←` |
+| Tab 1 to 8 | `Ctrl+1` … `Ctrl+8` | `⌘1` … `⌘8` |
+| Last tab | `Ctrl+9` | `⌘9` |
+
+- Next and previous wrap around; a number past the last tab does nothing.
+- **Close with one tab:** `⌘W` closes the window on macOS, as browsers and the
+  app today do. `Ctrl+W` does nothing on Windows and Linux (my call: the app
+  doesn't close its window from the keyboard there today).
+- **Reopen closed tab** brings back the last closed tab, up to 10 back, in this
+  session. It comes back at its old position with its place and history. Its call
+  is rejoined with its mute, deafen and Hear, unless another tab has a call on
+  that server; then it comes back without the call (my calls).
+- **On macOS** the menu bar's Window menu shows `New Tab`, `Reopen Closed Tab`,
+  `Close Tab` (it reads `Close Window` with one tab), `Show Previous Tab` and
+  `Show Next Tab`, with their keys; the other keys work without menu items.
+- Existing keys don't clash: history is `Alt+←/→` and `⌘[`/`⌘]` without Shift.
 
 ## 4. Approaches
 
@@ -251,8 +327,8 @@ Three ways to carry several calls in the core:
    - The echo canceller's reference is everything played
      (`Processor::play` → `processing.render`). So a heard background call is
      cancelled from the microphone and doesn't leak into the live call.
-   - Switching is a switch in the mix plus self flags to the servers, not a new
-     device.
+   - Switching is a 200 ms crossfade in the mix plus self flags to the servers,
+     not a new device.
 2. **One engine per call.** Each opens the microphone and the speakers. Rejected:
    - each engine's echo canceller hears only its own call, so a heard background
      call would go out through the microphone;
@@ -306,8 +382,8 @@ in one call, which one gets the microphone and which are heard (§5.1).
     connection, task) per call.
   - The engine keys its sources by call as well as user: user ids from two servers
     can be equal.
-  - A per-call audible switch takes a call's voices, streams and music out of the
-    mix.
+  - A per-call audible switch fades a call's voices, streams and music in or out
+    of the mix over 200 ms (§3.5).
   - Encoded frames go to the `mic` call's session only. When the `mic` call
     changes, the old connection's speaking flag is cleared.
 - **Push to talk** needs a fresh press after the `mic` call changes. This lives in
@@ -320,8 +396,24 @@ in one call, which one gets the microphone and which are heard (§5.1).
   - local media;
   - video's audio engine;
   - the mic test.
-- **Camera and screen share** publish on the `mic` call's connection and stop when
-  it changes (§3.8).
+- **Camera and screen share** publish on their call's connection. They pause
+  when that call stops being the `mic` call and resume when it is again (§3.9).
+  Each call's self flags carry `self_video_paused` and `self_stream_paused`.
+
+### 5.1a Server and protocol
+
+The only server change:
+- **`models.proto`:** `VoiceState` gains `bool self_video_paused = 11;` and
+  `bool self_stream_paused = 12;`.
+- **`requests.proto`:** `UpdateVoiceState` gains `bool self_video_paused = 6;`
+  and `bool self_stream_paused = 7;`.
+- **The server** stores them in its voice states and relays them like
+  `self_video`.
+  - `self_video_paused` is cleared whenever `self_video` is false.
+  - `self_stream_paused` is cleared when the stream ends (`streams.rs`), whoever
+    ends it.
+- **Older clients** send neither flag (both false) and see a paused stream as a
+  frozen one.
 - **The idle reporter** reports to every server with a call.
 
 ### 5.2 App (Flutter)
@@ -376,7 +468,12 @@ as today.
   - a held talk key across a `mic` change sends nothing until a fresh press;
   - the old connection's speaking flag clears;
   - an inaudible call's voices aren't in the mix;
-  - self flags coalesce per server.
+  - a switch crossfades over 200 ms, and a reversed fade never jumps;
+  - self flags coalesce per server, with the pause flags in the same update;
+  - a camera pauses and resumes with its call, a screen share resumes with a
+    keyframe, and a camera that can't resume goes off.
+- Server tests: the pause flags reach others, and turning the camera off or
+  ending a stream clears them.
 - Dart unit tests: the live call rule, the sound choice, tab snapshots and
   restore, the restart note.
 - Widget tests for the strip, menu, card and rows, and showcase scenes for review
@@ -390,9 +487,9 @@ as today.
 - Unread and mention badges on tabs.
 - The hover card on call tabs.
 - Ctrl+click, middle-click and drag to open a tab.
-- Ctrl+1–9, Ctrl+Tab, Ctrl+Shift+T.
 - Reordering tabs by drag.
-- Undo after closing a call tab.
+- An Undo toast after closing a call tab (Reopen Closed Tab covers it).
+- "Paused" on the phone apps and in the plugin API.
 - Icon-only overflow.
 - Restoring tabs after a normal restart.
 - A speaking ring on background tabs.
