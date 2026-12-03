@@ -67,10 +67,9 @@ class CameraSenderTest : InstrumentationTestCase() {
     val sender = CameraSender(7, layers, instrumentation.targetContext, recorder)
     this.sender = sender
     sender.start()
-    assertTrue(
-      "both layers send pictures (frames ${sender.frames}, stopped ${recorder.stopped})",
-      Streams.waitFor(15_000) { recorder.of(0).size >= 3 && recorder.of(1).size >= 3 },
-    )
+    // The wait first: the message shows the state after it.
+    val sending = Streams.waitFor(15_000) { recorder.of(0).size >= 3 && recorder.of(1).size >= 3 }
+    assertTrue("both layers send pictures (frames ${sender.frames}, stopped ${recorder.stopped})", sending)
     return sender
   }
 
@@ -206,7 +205,8 @@ class CameraSenderTest : InstrumentationTestCase() {
     val sender = CameraSender(8, listOf(LayerSpec(99_000, 99_000, 30, 500_000)), instrumentation.targetContext, recorder)
     this.sender = sender
     sender.start()
-    assertTrue("told (${recorder.stopped})", Streams.waitFor(10_000) { recorder.stopped.isNotEmpty() })
+    val told = Streams.waitFor(10_000) { recorder.stopped.isNotEmpty() }
+    assertTrue("told (${recorder.stopped})", told)
     assertEquals(listOf("8 1 The camera's encoder could not start."), recorder.stopped)
     assertTrue(recorder.pictures.isEmpty())
   }
