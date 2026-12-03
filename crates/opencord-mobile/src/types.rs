@@ -1178,6 +1178,17 @@ pub struct VideoSupportRecord {
     pub screen_reason: Option<String>,
 }
 
+/// This device's camera, just turned on.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CameraStartedRecord {
+    /// Its track, for `video_set_wants` (the preview's tile).
+    pub track_id: String,
+    /// The native tile view that draws the preview, as a decimal string.
+    pub view_id: Option<String>,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// A screen share in progress in a call this user can see.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ScreenStreamRecord {

@@ -20,6 +20,7 @@ import type {
   SoundSelectionRecord,
   SoundboardSoundChangesRecord,
   SoundboardSoundRecord,
+  CameraStartedRecord,
   VideoSupportRecord,
   VideoWantRecord,
   VoiceSettingsChangesRecord,
@@ -143,6 +144,9 @@ export interface CoreApi {
   /** The tiles showing video and their sizes in pixels; a track not named is not received. */
   videoSetWants(wants: VideoWantRecord[]): void;
   videoSupport(): VideoSupportRecord;
+  /** Turns this device's camera on in its call; the preview draws in the view `viewId` names. */
+  cameraStart(): Promise<CameraStartedRecord>;
+  cameraStop(): void;
   /** A screen share reaches this phone only while it watches. */
   streamWatch(streamKey: string, watching: boolean): Promise<void>;
   setStreamVolume(serverKey: string, userId: string, volume: number): void;

@@ -21,6 +21,7 @@ import {
   type SoundSelectionRecord,
   type SoundboardSoundChangesRecord,
   type SoundboardSoundRecord,
+  type CameraStartedRecord,
   type VideoSupportRecord,
   VideoTrackKindRecord,
   type VideoWantRecord,
@@ -1608,7 +1609,27 @@ export class FakeCore implements CoreApi {
 
   videoSupport(): VideoSupportRecord {
     this.enter('videoSupport', []);
-    return { receive: true, camera: false, screen: false, screenReason: undefined };
+    return { receive: true, camera: true, screen: false, screenReason: undefined };
+  }
+
+  async cameraStart(): Promise<CameraStartedRecord> {
+    this.enter('cameraStart', []);
+    const serverKey = this.voiceServer;
+    const voice = this.voice;
+    if (!serverKey || !voice?.channelId) throw new Error('not in a call');
+    const track = { channelId: voice.channelId, userId: SELF_ID, trackId: 'camera-self' };
+    if (!this.liveTracks.some((live) => live.trackId === track.trackId)) this.liveTracks.push(track);
+    this.emit(new MobileEvent.VideoTrackAdded({ serverKey, ...track, kind: VideoTrackKindRecord.Camera, viewId: '504', width: 640, height: 360 }));
+    return { trackId: track.trackId, viewId: '504', width: 640, height: 360 };
+  }
+
+  cameraStop(): void {
+    this.enter('cameraStop', []);
+    const serverKey = this.voiceServer;
+    const track = this.liveTracks.find((live) => live.trackId === 'camera-self');
+    if (!serverKey || !track) return;
+    this.liveTracks = this.liveTracks.filter((live) => live !== track);
+    this.emit(new MobileEvent.VideoTrackRemoved({ serverKey, ...track }));
   }
 
   async streamWatch(streamKey: string, watching: boolean): Promise<void> {

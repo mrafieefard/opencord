@@ -5,7 +5,8 @@ use opencord_core::api::types::VideoWant;
 use crate::MobileError;
 use crate::ids::parse_id;
 use crate::mobile::{mobile, on_runtime};
-use crate::types::{VideoSupportRecord, VideoWantRecord};
+use crate::ids::id;
+use crate::types::{CameraStartedRecord, VideoSupportRecord, VideoWantRecord};
 
 /// The tiles the app shows video in, with their sizes in pixels. A track not
 /// named here is not received; a hidden tile wants 0 by 0.
@@ -55,5 +56,28 @@ pub fn set_stream_volume(server_key: String, user_id: String, volume: f32) -> Re
 pub fn set_stream_mute(server_key: String, user_id: String, muted: bool) -> Result<(), MobileError> {
     let user_id = parse_id(&user_id)?;
     mobile()?.client().set_stream_mute(&server_key, user_id, muted);
+    Ok(())
+}
+
+/// Turns this device's camera on in its call and publishes it; the native
+/// side picks the camera (front first) and draws the preview in the tile
+/// `view_id` names.
+#[uniffi::export]
+pub async fn camera_start() -> Result<CameraStartedRecord, MobileError> {
+    on_runtime(move |client| async move {
+        let started = client.camera_start(None).await?;
+        Ok(CameraStartedRecord {
+            track_id: started.track_id,
+            view_id: started.texture_id.map(id),
+            width: started.width,
+            height: started.height,
+        })
+    })
+    .await
+}
+
+#[uniffi::export]
+pub fn camera_stop() -> Result<(), MobileError> {
+    mobile()?.client().camera_stop();
     Ok(())
 }
