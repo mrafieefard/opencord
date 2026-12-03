@@ -413,6 +413,60 @@ export async function cacheSize(asyncOpts_?: { signal: AbortSignal }): Promise<n
     }
 
 /**
+ * Turns this device's camera on in its call and publishes it; the native
+ * side picks the camera (front first) and draws the preview in the tile
+ * `view_id` names.
+ */
+export async function cameraStart(asyncOpts_?: { signal: AbortSignal }): Promise<CameraStartedRecord> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_opencord_mobile_fn_func_camera_start(
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_opencord_mobile_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeCameraStartedRecord.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+export function cameraStop(): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeMobileError.lift.bind(FfiConverterTypeMobileError),
+            /*caller:*/ (callStatus) => { nativeModule().ubrn_uniffi_opencord_mobile_fn_func_camera_stop(
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+
+/**
  * Suggestions for a command's option as typed so far.
  */
 export async function commandAutocomplete(serverKey: string, channelId: string, name: string, source: string, option: string, value: string, asyncOpts_?: { signal: AbortSignal }): Promise<Array<CommandChoiceRecord>> /*throws*/ {
@@ -5758,6 +5812,66 @@ const FfiConverterTypeBanRecord = (() => {
              FfiConverterOptionalString.allocationSize(value.reason) +
              FfiConverterOptionalString.allocationSize(value.bannedBy) +
              FfiConverterFloat64.allocationSize(value.createdAtMs);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * This device's camera, just turned on.
+ */
+export type CameraStartedRecord = {
+    /**
+     * Its track, for `video_set_wants` (the preview's tile).
+     */
+    trackId: string,
+    /**
+     * The native tile view that draws the preview, as a decimal string.
+     */
+    viewId?: string,
+    width: number,
+    height: number
+}
+
+/**
+ * Generated factory for {@link CameraStartedRecord} record objects.
+ */
+export const CameraStartedRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<CameraStartedRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<CameraStartedRecord>,
+    });
+})();
+
+const FfiConverterTypeCameraStartedRecord = (() => {
+    type TypeName = CameraStartedRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                trackId: FfiConverterString.readFromCursor(c), 
+                viewId: FfiConverterOptionalString.readFromCursor(c), 
+                width: FfiConverterUInt32.readFromCursor(c), 
+                height: FfiConverterUInt32.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.trackId, c);
+            FfiConverterOptionalString.writeIntoCursor(value.viewId, c);
+            FfiConverterUInt32.writeIntoCursor(value.width, c);
+            FfiConverterUInt32.writeIntoCursor(value.height, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.trackId) +
+             FfiConverterOptionalString.allocationSize(value.viewId) +
+             FfiConverterUInt32.allocationSize(value.width) +
+             FfiConverterUInt32.allocationSize(value.height);
             
         }
     };
@@ -17380,6 +17494,12 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_cache_size() !== 56842) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_cache_size");
     }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_camera_start() !== 16483) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_camera_start");
+    }
+    if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_camera_stop() !== 52168) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_camera_stop");
+    }
     if (nativeModule().ubrn_uniffi_opencord_mobile_checksum_func_command_autocomplete() !== 4979) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_opencord_mobile_checksum_func_command_autocomplete");
     }
@@ -17903,6 +18023,7 @@ export default Object.freeze({
     FfiConverterTypeAttachmentRecord,
     FfiConverterTypeAttachmentVariant,
     FfiConverterTypeBanRecord,
+    FfiConverterTypeCameraStartedRecord,
     FfiConverterTypeChannelAccess,
     FfiConverterTypeChannelChangesRecord,
     FfiConverterTypeChannelKind,

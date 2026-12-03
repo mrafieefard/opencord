@@ -79,6 +79,8 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_fn_func_block_from_music(serverKey: Uint8Array, userId: Uint8Array, blocked: number, reason: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_cache_clear(): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_cache_size(): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_camera_start(): bigint;
+    ubrn_uniffi_opencord_mobile_fn_func_camera_stop(uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_opencord_mobile_fn_func_command_autocomplete(serverKey: Uint8Array, channelId: Uint8Array, name: Uint8Array, source: Uint8Array, option: Uint8Array, value: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_command_execute(serverKey: Uint8Array, channelId: Uint8Array, name: Uint8Array, source: Uint8Array, options: Uint8Array, nonce: Uint8Array): bigint;
     ubrn_uniffi_opencord_mobile_fn_func_command_settings(serverKey: Uint8Array): bigint;
@@ -262,6 +264,8 @@ interface NativeModuleInterface {
     ubrn_uniffi_opencord_mobile_checksum_func_block_from_music(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_cache_clear(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_cache_size(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_camera_start(): number;
+    ubrn_uniffi_opencord_mobile_checksum_func_camera_stop(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_command_autocomplete(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_command_execute(): number;
     ubrn_uniffi_opencord_mobile_checksum_func_command_settings(): number;
