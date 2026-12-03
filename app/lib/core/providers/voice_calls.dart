@@ -257,14 +257,20 @@ class VoiceCallsNotifier extends Notifier<VoiceCallsState> {
   }
 
   /// Joins [channelId] from [tabId] (spec §3.4). Returns whether a call
-  /// moved here from another tab.
-  Future<bool> join(int tabId, String serverKey, int channelId) async {
+  /// moved here from another tab. A new call starts with outside voice's
+  /// flags, or with the flags and Hear of [like] (a reopened tab's call).
+  Future<bool> join(
+    int tabId,
+    String serverKey,
+    int channelId, {
+    OwnCall? like,
+  }) async {
     if (state.inChannel(serverKey, channelId) != null) return false;
     final here = state.byTab[tabId];
     if (here != null && here.serverKey != serverKey) await leave(tabId);
     final existing = state.onServer(serverKey);
-    final muted = existing?.muted ?? state.muted;
-    final deafened = existing?.deafened ?? state.deafened;
+    final muted = existing?.muted ?? like?.muted ?? state.muted;
+    final deafened = existing?.deafened ?? like?.deafened ?? state.deafened;
     _joining.add(serverKey);
     try {
       await _repository.joinCall(
@@ -286,7 +292,10 @@ class VoiceCallsNotifier extends Notifier<VoiceCallsState> {
           channelId: channelId,
           muted: muted,
           deafened: deafened,
-          mutedBeforeDeafen: deafened ? state.mutedBeforeDeafen : false,
+          mutedBeforeDeafen:
+              like?.mutedBeforeDeafen ??
+              (deafened ? state.mutedBeforeDeafen : false),
+          hear: like?.hear ?? false,
         );
     final byTab = {
       for (final MapEntry(:key, :value) in state.byTab.entries)

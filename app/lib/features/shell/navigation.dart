@@ -220,6 +220,12 @@ class NavigationNotifier extends Notifier<Selection> {
     _save();
   }
 
+  /// Puts back a tab's selection (voice tabs).
+  void restore(Selection selection) {
+    state = selection;
+    _save();
+  }
+
   void _save() => ref
       .read(keyValueStoreProvider)
       .write(
