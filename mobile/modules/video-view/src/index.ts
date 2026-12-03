@@ -3,10 +3,21 @@
 // and gives each the view id the core announced with its track.
 import { requireOptionalNativeModule } from 'expo';
 
-const native = requireOptionalNativeModule('VideoView');
+const native = requireOptionalNativeModule<{ setActive(active: boolean): void }>('VideoView');
 
 /** False when the native module isn't in the build: tiles draw nothing. */
 export const available: boolean = native != null;
+
+/**
+ * Whether the app is in front (AppState `active`). Out of it, every tile's
+ * decoder stops, and so does the camera sender; back in it, tiles decode
+ * again and each asks the core for a keyframe. The native side also hears
+ * the app's own background and foreground events; whichever comes first
+ * counts. Without the module it does nothing.
+ */
+export function setVideoActive(active: boolean): void {
+  native?.setActive(active);
+}
 
 export { VideoTile } from './VideoTile';
 export type { VideoTileProps } from './VideoView.types';

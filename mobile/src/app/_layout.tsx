@@ -13,6 +13,7 @@ import { SHEET_DETENTS } from '@/features/serverMenu/ServerSheet';
 import { chrome } from '@/features/servers/chrome';
 import { CallSheet } from '@/features/voice/CallSheet';
 import { ReconnectOverlay } from '@/features/voice/ReconnectBar';
+import { useVideoLifecycle } from '@/features/voice/useVideoLifecycle';
 import { useVoiceCues } from '@/features/voice/useVoiceCues';
 import { useBoot } from '@/state/selectors';
 import { DialogHost, ThemeProvider, ToastHost, sheetLook, useTheme } from '@/ui';
@@ -31,6 +32,7 @@ LogBox.ignoreLogs([
 
 function Routes() {
   useVoiceCues();
+  useVideoLifecycle();
   const boot = useBoot();
   const { colors, scheme } = useTheme();
   const { width } = useWindowDimensions();

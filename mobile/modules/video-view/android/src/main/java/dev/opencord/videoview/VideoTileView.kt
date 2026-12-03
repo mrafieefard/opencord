@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import expo.modules.kotlin.AppContext
+import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 
 /**
@@ -11,12 +12,21 @@ import expo.modules.kotlin.views.ExpoView
  * never through Kotlin, React Native or the core. `cover` fills the tile and
  * crops (the codec's scaling); `contain` sizes the surface to the picture's
  * shape inside the tile.
+ *
+ * Only [VIDEO_DECODERS_MAX] tiles decode at once (DecoderBudget); a tile
+ * without a decoder sends `onWaiting` and React Native draws the avatar
+ * over it until it gets one.
  */
 class VideoTileView(context: Context, appContext: AppContext) :
   ExpoView(context, appContext),
   SurfaceHolder.Callback {
   private val surfaceView = SurfaceView(context)
-  private val tile = TileSurface(onVideoSize = { width, height -> post { videoSized(width, height) } })
+  private val onWaiting by EventDispatcher<Map<String, Any>>()
+  private val tile =
+    TileSurface(
+      onVideoSize = { width, height -> post { videoSized(width, height) } },
+      onWaiting = { waiting -> onWaiting(mapOf("waiting" to waiting)) },
+    )
   private var contain = false
   private var videoWidth = 0
   private var videoHeight = 0

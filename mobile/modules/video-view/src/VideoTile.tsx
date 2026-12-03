@@ -6,6 +6,7 @@ import type { VideoTileProps } from './VideoView.types';
 interface NativeProps {
   viewId: string;
   fit: 'cover' | 'contain';
+  onWaiting?: (event: { nativeEvent: { waiting: boolean } }) => void;
   style?: VideoTileProps['style'];
 }
 
@@ -19,7 +20,14 @@ const NativeView: ComponentType<NativeProps> | null =
  * the native module (jest, a build without it) it draws nothing, and the
  * caller shows the avatar instead (`available`).
  */
-export function VideoTile({ viewId, fit = 'cover', style }: VideoTileProps) {
+export function VideoTile({ viewId, fit = 'cover', onWaitingChange, style }: VideoTileProps) {
   if (!NativeView) return null;
-  return <NativeView viewId={viewId ?? ''} fit={fit} style={style} />;
+  return (
+    <NativeView
+      viewId={viewId ?? ''}
+      fit={fit}
+      onWaiting={onWaitingChange ? (event) => onWaitingChange(event.nativeEvent.waiting) : undefined}
+      style={style}
+    />
+  );
 }

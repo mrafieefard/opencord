@@ -67,18 +67,29 @@ final class Tiles {
 }
 
 /// One tile's layer and view id, on the main thread, as TileSurface in
-/// Tiles.kt. A feed runs while the tile is in a window and has an id. When
-/// either goes, the feed is stopped **first** (nothing more reaches the
-/// layer, and its picture is cleared), and only then the core hears that
-/// the view is gone.
-final class TileHost {
+/// Tiles.kt. While the tile is in a window and has an id it asks the
+/// `budget` for a decoder (here a feed into its display layer, which
+/// decodes in hardware); until it has one it is `waiting` (`onWaiting`:
+/// React Native shows the avatar over it) and the core hears nothing. When
+/// the window or the id goes, the feed is stopped **first** (nothing more
+/// reaches the layer, and its picture is cleared), then the core hears that
+/// the view is gone, and only then is the decoder given to the tile that
+/// waited longest.
+final class TileHost: DecoderClaimant {
   private let sink: SampleSink
   private let tiles: Tiles
+  private let budget: DecoderBudget
   private let native: () -> VideoNative?
   private let now: () -> UInt64
   private let makeFormat: TileFeed.MakeFormat
+  private let onWaiting: (Bool) -> Void
   private var viewId: Int64 = 0
   private var inWindow = false
+  // In the budget: holding a decoder or waiting for one.
+  private var asked = false
+
+  /// What `onWaiting` last said.
+  private(set) var waiting = false
 
   /// The running feed; nil while the tile shows nothing.
   private(set) var feed: TileFeed?
@@ -86,15 +97,19 @@ final class TileHost {
   init(
     sink: SampleSink,
     tiles: Tiles = .shared,
+    budget: DecoderBudget = .shared,
     native: @escaping () -> VideoNative? = { Tiles.native },
     now: @escaping () -> UInt64 = TileFeed.monotonicNs,
-    makeFormat: @escaping TileFeed.MakeFormat = TileFeed.formatDescription
+    makeFormat: @escaping TileFeed.MakeFormat = TileFeed.formatDescription,
+    onWaiting: @escaping (Bool) -> Void = { _ in }
   ) {
     self.sink = sink
     self.tiles = tiles
+    self.budget = budget
     self.native = native
     self.now = now
     self.makeFormat = makeFormat
+    self.onWaiting = onWaiting
   }
 
   /// The view id from the core's VideoTrackAdded; 0 shows nothing.
@@ -130,24 +145,71 @@ final class TileHost {
     stop(tellCore: false)
   }
 
+  func granted() {
+    guard canDecode else {
+      asked = false
+      budget.leave(self)
+      return
+    }
+    begin()
+  }
+
+  // The app left the foreground: the feed stops and the core stops sending
+  // pictures to the view; the tile stays in the queue and the core asks for
+  // a keyframe (viewReady) when it is granted again.
+  func paused() {
+    end(tellCore: true)
+    setWaiting(true)
+  }
+
+  private var canDecode: Bool { inWindow && viewId > 0 }
+
   private func start() {
-    guard inWindow, viewId > 0, feed == nil else { return }
+    guard !asked, feed == nil, canDecode else { return }
+    asked = true
+    if budget.request(self) {
+      begin()
+    } else {
+      setWaiting(true)
+    }
+  }
+
+  private func begin() {
     let id = viewId
     let native = self.native
     let feed = TileFeed(sink: sink, label: "dev.opencord.video-tile-\(id)", now: now, makeFormat: makeFormat) {
       native()?.requestKeyframe(id)
     }
     self.feed = feed
+    setWaiting(false)
     if let before = tiles.bind(id, self, feed), before !== self { before.takenOver() }
+    // The core asks the track for a keyframe for a view that is ready.
     native()?.viewReady(id)
   }
 
-  private func stop(tellCore: Bool) {
+  /// Stops the feed, first, then tells the core; the budget isn't touched.
+  private func end(tellCore: Bool) {
     guard let feed else { return }
     let id = viewId
     self.feed = nil
     tiles.unbind(id, self)
     feed.stop()
     if tellCore { native()?.viewGone(id) }
+  }
+
+  private func stop(tellCore: Bool) {
+    end(tellCore: tellCore)
+    setWaiting(false)
+    if asked {
+      asked = false
+      // Last: the freed decoder may start another tile at once.
+      budget.leave(self)
+    }
+  }
+
+  private func setWaiting(_ waiting: Bool) {
+    if waiting == self.waiting { return }
+    self.waiting = waiting
+    onWaiting(waiting)
   }
 }

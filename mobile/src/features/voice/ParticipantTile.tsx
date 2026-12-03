@@ -3,6 +3,10 @@
 // it, with a 3 pt voice ring while speaking, name and glyphs.
 // While a sound they played plays, a dashed ring sits outside the voice
 // ring (Phase 2 plan §11.7, as the desktop's soundboard_ring.dart).
+// A camera draws in place of the avatar; while its tile waits for one of
+// the phone's few decoders (or the app is in the background), the avatar is
+// drawn over it, the tile staying underneath to keep its place.
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Touchable } from 'react-native-gesture-handler';
 
@@ -36,6 +40,24 @@ export function ParticipantTile({ serverKey, channelId, member, width, height, a
   const avatarFile = useImageFile(serverKey, member.avatarHash);
   const playing = useSoundRing(serverKey, channelId, member.userId);
   const video = canDraw(track) ? track : undefined;
+  // The view id that waits for a decoder: a new view starts not waiting.
+  const [waitingView, setWaitingView] = useState<string | null>(null);
+  const waiting = video !== undefined && waitingView === video.viewId;
+  const viewId = video?.viewId;
+  const onWaitingChange = (now: boolean) => setWaitingView(now ? (viewId ?? null) : null);
+
+  const avatarRing = (
+    <View style={styles.ringed}>
+      <Avatar name={member.name} file={avatarFile} size={avatar} speaking={member.speaking} />
+      {playing && (
+        <View
+          testID="participant-sound-ring"
+          pointerEvents="none"
+          style={[styles.soundRing, { borderColor: colors.text, borderRadius: avatar }]}
+        />
+      )}
+    </View>
+  );
 
   return (
     <Touchable onPress={onPress} accessible accessibilityRole="button" accessibilityLabel={member.name}>
@@ -51,17 +73,13 @@ export function ParticipantTile({ serverKey, channelId, member, width, height, a
           },
         ]}
       >
-        {video && <VideoTile track={video} style={StyleSheet.absoluteFill} />}
-        {!video && <View style={styles.ringed}>
-          <Avatar name={member.name} file={avatarFile} size={avatar} speaking={member.speaking} />
-          {playing && (
-            <View
-              testID="participant-sound-ring"
-              pointerEvents="none"
-              style={[styles.soundRing, { borderColor: colors.text, borderRadius: avatar }]}
-            />
-          )}
-        </View>}
+        {video && <VideoTile track={video} onWaitingChange={onWaitingChange} style={StyleSheet.absoluteFill} />}
+        {video && waiting && (
+          <View testID="participant-video-waiting" style={[styles.overlay, { backgroundColor: colors.surface }]}>
+            {avatarRing}
+          </View>
+        )}
+        {!video && avatarRing}
         <View style={video ? [styles.footer, styles.overVideo] : styles.footer}>
           <Text variant="callout" numberOfLines={1} style={styles.name}>
             {member.name}
@@ -78,6 +96,12 @@ export function ParticipantTile({ serverKey, channelId, member, width, height, a
 }
 
 const styles = StyleSheet.create({
+  // Over a video tile that waits for a decoder.
+  overlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   ringed: {
     padding: SOUND_RING + SOUND_GAP,
   },

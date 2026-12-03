@@ -15,4 +15,12 @@ describe('@opencord/video-view without its native module', () => {
     const { toJSON } = await render(createElement(VideoView.VideoTile, { viewId: '7', fit: 'contain' }));
     expect(toJSON()).toBeNull();
   });
+
+  // Fails if the app going to the background throws where there is no module.
+  it('saying the app is in front or not does nothing', () => {
+    expect(() => {
+      VideoView.setVideoActive(false);
+      VideoView.setVideoActive(true);
+    }).not.toThrow();
+  });
 });

@@ -9,5 +9,12 @@ export interface VideoTileProps {
   viewId?: string | null;
   /** `cover` fills the tile and crops; `contain` shows the whole picture. */
   fit?: 'cover' | 'contain';
+  /**
+   * The tile has no decoder (at most four decode at once, and none in the
+   * background) and waits for one; false when it has one again. The caller
+   * shows the avatar over a waiting tile, which stays mounted to keep its
+   * place in the queue.
+   */
+  onWaitingChange?: (waiting: boolean) => void;
   style?: ViewStyle;
 }

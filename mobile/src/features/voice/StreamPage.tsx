@@ -39,6 +39,10 @@ export function StreamPage({ serverKey, streamKey }: StreamPageProps) {
   const sharer = useVoiceMembers(serverKey, channelId).find((member) => member.userId === userId);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
+  // The view id that waits for one of the phone's decoders (all in use by camera tiles).
+  const [waitingView, setWaitingView] = useState<string | null>(null);
+  const viewId = canDraw(track) ? track.viewId : undefined;
+  const waiting = viewId !== undefined && waitingView === viewId;
 
   // Watching lasts as long as the page is open.
   useEffect(() => {
@@ -71,7 +75,21 @@ export function StreamPage({ serverKey, streamKey }: StreamPageProps) {
         <>
           <View style={styles.stage}>
             {canDraw(track) ? (
-              <VideoTile track={track} fit="contain" style={{ width: pictureWidth, height: pictureHeight }} />
+              <View style={{ width: pictureWidth, height: pictureHeight }}>
+                <VideoTile
+                  track={track}
+                  fit="contain"
+                  onWaitingChange={(now) => setWaitingView(now ? track.viewId : null)}
+                  style={StyleSheet.absoluteFill}
+                />
+                {waiting && (
+                  <View testID="stream-waiting" style={[styles.waiting, { backgroundColor: colors.chat }]}>
+                    <Text variant="callout" color="textSecondary">
+                      Waiting for the picture…
+                    </Text>
+                  </View>
+                )}
+              </View>
             ) : (
               <Text variant="callout" color="textSecondary">
                 Waiting for the picture…
@@ -114,6 +132,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.sm },
   title: { flex: 1 },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  waiting: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   sound: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.md },
   slider: { flex: 1 },
 });

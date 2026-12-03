@@ -14,9 +14,11 @@ export function canDraw(track: VideoTrackState | undefined): track is VideoTrack
 export interface VideoTileProps {
   track: VideoTrackState & { viewId: string };
   fit?: 'cover' | 'contain';
+  /** The tile waits for a decoder (or has one again): the caller draws over it meanwhile. */
+  onWaitingChange?: (waiting: boolean) => void;
   style?: ViewStyle;
 }
 
-export function VideoTile({ track, fit = 'cover', style }: VideoTileProps) {
-  return <NativeVideoTile viewId={track.viewId} fit={fit} style={style} />;
+export function VideoTile({ track, fit = 'cover', onWaitingChange, style }: VideoTileProps) {
+  return <NativeVideoTile viewId={track.viewId} fit={fit} onWaitingChange={onWaitingChange} style={style} />;
 }

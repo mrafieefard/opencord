@@ -31,8 +31,14 @@ export function wantsFor(tiles: WantTile[], ratio: number): VideoWantRecord[] {
 }
 
 const owners = new Map<string, VideoWantRecord[]>();
+// Out of the foreground nothing is wanted (useVideoLifecycle).
+let suspended = false;
 
 function publish(): void {
+  if (suspended) {
+    getCore().videoSetWants([]);
+    return;
+  }
   const merged = new Map<string, VideoWantRecord>();
   for (const list of owners.values()) {
     for (const want of list) {
@@ -46,6 +52,21 @@ function publish(): void {
 /** For tests: forget every screen's wants. */
 export function forgetVideoWants(): void {
   owners.clear();
+  suspended = false;
+}
+
+/**
+ * Out of the foreground (true) the core is told nothing is wanted, so the
+ * node stops sending pictures nobody can see and the core drops its
+ * decoders' receivers; screens may go on registering what they show. Back
+ * in front (false) every screen's wants are sent again: each watched track
+ * then gets a new receiver, and the core asks its node for a keyframe
+ * (video.rs apply_wants).
+ */
+export function suspendVideoWants(suspend: boolean): void {
+  if (suspend === suspended) return;
+  suspended = suspend;
+  publish();
 }
 
 /** Registers what `owner` shows now; what it showed before it is replaced, and it is dropped when it unmounts. */

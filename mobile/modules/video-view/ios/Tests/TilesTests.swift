@@ -8,11 +8,17 @@ final class TilesTests: XCTestCase {
   private let journal = Journal()
   private lazy var native = FakeNative(journal)
   private let tiles = Tiles(onMain: { $0() })
+  // Each test's own: the app's shared one would carry tiles across tests.
+  private let budget = DecoderBudget()
+  private var said: [Int64: [Bool]] = [:]
 
-  private func makeTile(_ name: String = "sink") -> (TileHost, FakeSink) {
+  private func makeTile(_ name: String = "sink", id: Int64 = 0) -> (TileHost, FakeSink) {
     let sink = FakeSink(journal, name: name)
     let native = self.native
-    let tile = TileHost(sink: sink, tiles: tiles, native: { native }, makeFormat: fakeFormat)
+    let tile = TileHost(
+      sink: sink, tiles: tiles, budget: budget, native: { native }, makeFormat: fakeFormat,
+      onWaiting: { [unowned self] waiting in self.said[id, default: []].append(waiting) }
+    )
     return (tile, sink)
   }
 
@@ -109,5 +115,64 @@ final class TilesTests: XCTestCase {
     tile.attached()
     tiles.decode(9, pictureUnit, keyframe: false)
     XCTAssertEqual(journal.all, ["ready 9", "keyframe 9"])
+  }
+
+  // Phone P7, Task 8, as TileSurfaceTest.kt. Fails if a fifth tile starts
+  // a feed of its own (more hardware decoders than the phone has stall
+  // them all), if it doesn't say it is waiting (React Native then shows a
+  // blank tile, not the avatar), if the core is told it is ready before it
+  // decodes, or if it isn't given the decoder another tile frees, after
+  // that tile's feed stopped and the core heard it went.
+  func test_a_fifth_tile_waits_for_a_decoder() {
+    let made = (1...5).map { makeTile("sink\($0)", id: Int64($0)) }
+    for (index, (tile, _)) in made.enumerated() {
+      tile.setViewId(Int64(index + 1))
+      tile.attached()
+    }
+    XCTAssertEqual(journal.all, ["ready 1", "ready 2", "ready 3", "ready 4"])
+    XCTAssertEqual(made.filter { $0.0.feed != nil }.count, 4)
+    XCTAssertNil(made[4].0.feed)
+    XCTAssertTrue(made[4].0.waiting)
+    XCTAssertEqual(said, [5: [true]])
+
+    made[0].0.detached()
+    XCTAssertEqual(journal.all, ["ready 1", "ready 2", "ready 3", "ready 4", "sink1 removed", "gone 1", "ready 5"])
+    XCTAssertNotNil(made[4].0.feed)
+    XCTAssertFalse(made[4].0.waiting)
+    XCTAssertEqual(said[5], [true, false])
+    XCTAssertEqual(budget.held, 4)
+
+    // The tile that got it draws the core's pictures.
+    tiles.decode(5, keyframeUnit(), keyframe: true)
+    made[4].0.feed?.drain()
+    XCTAssertEqual(made[4].1.enqueued.count, 1)
+    for (tile, _) in made { tile.detached() }
+    XCTAssertEqual(budget.held, 0)
+  }
+
+  // Phone P7, Task 8. Fails if a feed keeps running in the background (iOS
+  // fails the display layer there), if the core keeps sending pictures to a
+  // view whose feed stopped, or if, back in front, the tile doesn't feed
+  // again and the core isn't told the view is ready (it asks the track for
+  // a keyframe then: video_bridge.rs view_ready -> keyframe_needed).
+  func test_the_background_stops_decoders_and_the_foreground_asks_for_keyframes() throws {
+    let (tile, sink) = makeTile()
+    tile.setViewId(5)
+    tile.attached()
+    let before = try XCTUnwrap(tile.feed)
+
+    budget.setActive(false)
+    XCTAssertTrue(before.isStopped)
+    XCTAssertNil(tile.feed)
+    XCTAssertEqual(journal.all, ["ready 5", "sink removed", "gone 5"])
+    tiles.decode(5, keyframeUnit(), keyframe: true)
+    XCTAssertEqual(sink.enqueued.count, 0)
+
+    budget.setActive(true)
+    XCTAssertEqual(journal.all, ["ready 5", "sink removed", "gone 5", "ready 5"])
+    let after = try XCTUnwrap(tile.feed)
+    tiles.decode(5, keyframeUnit(), keyframe: true)
+    after.drain()
+    XCTAssertEqual(sink.enqueued.count, 1)
   }
 }

@@ -14,7 +14,15 @@ class VideoTileView: ExpoView {
     return layer
   }()
 
-  private lazy var tile = TileHost(sink: DisplayLayerSink(displayLayer))
+  /// `{ waiting }`: the tile has no decoder (DecoderBudget: at most
+  /// videoDecodersMax decode at once) and React Native draws the avatar
+  /// over it, or it has one again.
+  let onWaiting = EventDispatcher()
+
+  private lazy var tile = TileHost(
+    sink: DisplayLayerSink(displayLayer),
+    onWaiting: { [weak self] waiting in self?.onWaiting(["waiting": waiting]) }
+  )
 
   /// The decimal view id from the core's VideoTrackAdded; empty or not a
   /// number shows nothing.

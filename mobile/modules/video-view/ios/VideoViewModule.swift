@@ -11,7 +11,22 @@ public class VideoViewModule: Module {
       _ = Bridge.install()
     }
 
+    // The background takes decoders (and the camera) away: VideoLifecycle
+    // stops every tile's feed as the app goes, and starts them again when
+    // it is active. JavaScript's AppState says the same through setActive
+    // (and also for `inactive`); whichever comes first counts.
+    OnAppEntersBackground {
+      VideoLifecycle.shared.post(false)
+    }
+    OnAppBecomesActive {
+      VideoLifecycle.shared.post(true)
+    }
+    Function("setActive") { (active: Bool) in
+      VideoLifecycle.shared.post(active)
+    }
+
     View(VideoTileView.self) {
+      Events("onWaiting")
       Prop("viewId") { (view: VideoTileView, viewId: String) in
         view.setViewId(viewId)
       }
