@@ -415,7 +415,8 @@ class _Participant extends ConsumerWidget {
                 onTap: () => _watch(context, ref),
                 semanticLabel: 'Watch $name',
                 focusRadius: BorderRadius.circular(5),
-                builder: (context, state) => const LivePill(),
+                builder: (context, state) =>
+                    LivePill(paused: participant.screenPaused),
               ),
             ],
           ],

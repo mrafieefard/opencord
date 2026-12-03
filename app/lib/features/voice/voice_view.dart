@@ -261,6 +261,9 @@ class _StageState extends ConsumerState<_Stage> {
               ? watched && streamMutedHere.contains(id.userId)
               : mutedHere.contains(id.userId),
           camera: participant?.camera ?? false,
+          paused: id.screen
+              ? participant?.screenPaused ?? false
+              : participant?.cameraPaused ?? false,
           video: video,
           speaking: speaking.contains(id.userId),
           sound: id.screen ? null : sounds[id.userId],
