@@ -352,7 +352,7 @@ Old §21 stands. These are new or changed:
 | Events to a view / from a view | 60 / 30 per second (unchanged) |
 | Event payload | 64 KB (unchanged) |
 | Web storage per plugin and server | The engine's own quota |
-| Web views open at once | 8 per app *(Claude's number; activities can open several)* |
+| Web views open at once | 4 per session (the server's existing `VIEWS_PER_SESSION`, unchanged) |
 
 ## 11. Dev mode
 
@@ -428,8 +428,9 @@ Plasma, on Wayland and through XWayland:
 
 ## 14. Protocol changes
 
-- `Identify.features` gains `"web_apps"`. Apps without it see an
-  `api = 2` plugin's channels and activities in the "too old" state.
+- No new `Identify` feature: an app from before W1 already shows "too
+  old" for a plugin whose `api` is above its own (old §11.7). The phone
+  shows it for every plugin view until W2.
 - The core's view stream to the app changes from drawing batches to
   bridge messages. The server's `ViewMessage` and `SendViewEvent` are
   unchanged.

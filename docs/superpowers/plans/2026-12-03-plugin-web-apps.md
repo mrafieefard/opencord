@@ -1,0 +1,408 @@
+# Plugin Web Apps on Desktop (W1) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** On the desktop (Linux, Windows, macOS), a plugin's channel and activity screens are web apps from its signed package, shown by the system's web view. They reach only the websites the developer listed, the admin approved and the viewer agreed to.
+
+**Architecture:**
+- **Server:** reads `api = 2` manifests with a `web` table, keeps the admin's approval of each domain, and serves the `web/` files as it serves assets.
+- **Core (Rust):** replaces the Lua client runtime. It checks the viewer's agreement, opens the view, serves every file with the content policy, and carries messages between the page and the server script.
+- **App:** a new Flutter package, `opencord_web_area`, has one native part per system. The plugin area and activity tiles show it in place of the block renderer.
+
+The native parts get their bytes from the core through Dart (native → method channel → Dart → core), so the three native parts hold no plugin logic.
+
+**Tech Stack:** Rust (`opencord-plugins`, `opencord-server`, `opencord-core`, sqlx, protobuf, flutter_rust_bridge), Flutter with Riverpod, WebKitGTK 4.1, WebView2, WKWebView, JavaScript for the bridge and the examples.
+
+**Spec:** `docs/superpowers/specs/2026-12-03-plugins-web-apps-design.md`. "§" below means its sections. Where it's silent, `docs/superpowers/specs/2026-11-07-plugins-design.md` stands ("old §").
+
+## Global Constraints
+
+- **Branches and worktrees:**
+
+  | Track | Branch | Worktree | Pull request |
+  |---|---|---|---|
+  | Sonnet | `feat/plugin-web-apps`, from `docs/plugins-web-apps` (it holds the design and this plan) | `/home/amin/dev/opencord-webapps` | One **draft** PR into `beta`, opened at CP1, never merged by Claude |
+  | Opus | `feat/plugin-web-apps-native`, from CP1's commit | `/home/amin/dev/opencord-webapps-native` | None; Sonnet merges it in at Task 15 |
+- **Commands:** every `cargo`, `flutter`, `dart` and `flutter_rust_bridge_codegen` command starts with `source .superpowers/sdd/media/env.sh &&` (use the main working copy's `env.sh` by absolute path from a worktree). Run `df -h /` before each `.github/check.sh` and each Flutter desktop build. Stop and report if less than 5 GB is free. Never run `cargo clean`. Both tracks may share one `CARGO_TARGET_DIR`: after merging the other track, `touch` the changed Rust files before building.
+- **Codegen:** after changing `crates/opencord-core/src/api/`, run `cd app && flutter_rust_bridge_codegen generate` and commit the generated files with the change. Only the Opus track changes the core's API before Task 15.
+- **No input injected into the owner's desktop.** Never run `ydotool`, `xdotool` or anything like them against it. Keystroke tests run only inside Xvfb (`xvfb-run`), where `xdotool` is allowed. Otherwise, use in-app test hooks or list the check as a hand check.
+- **The phone doesn't change in W1.** `app/packages/opencord_blocks`, `mobile/flutter_module`, `mobile/modules/plugin-area` and `mobile/plugins/withPluginArea.ts` stay, since the phone still uses them. For `ViewPlatform::Phone`, the core sends the one batch `{"seq":1,"ops":[{"op":"too_old"}]}` for every plugin view and runs nothing. The phone's CI jobs must stay green.
+- **Standing rules for Sonnet:** you are Sonnet 5.5 in Claude Code; `CLAUDE.md` loads by itself. Follow `GEMINI.md`'s "How to write code here" (all subsections), "Write docs from the code, not from memory" and "Reports and the ledger". Ignore its "Current work" and "When you're stuck". Don't edit `GEMINI.md`.
+- **Origin and URLs:**
+  - scheme `opencord-plugin`;
+  - origin host `<plugin id>--<first 12 hex chars of SHA-256 of the server key>`; that host is also the storage id;
+  - package path `web/<p>` is served at `/<p>`;
+  - the entry URL is `opencord-plugin://<host>/<entry without "web/">`;
+  - `/_opencord/…` is reserved for the core (§6).
+- **Content policy,** exactly, from the core on every response (`{domains}` is each approved domain as `https://d`, plus `wss://d` in `connect-src` only; a `*.` domain becomes `https://*.x`):
+
+  ```
+  default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {domains}; media-src 'self' data: blob: {domains}; font-src 'self' data: {domains}; connect-src 'self' {domains}; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; manifest-src 'none'; frame-ancestors 'none'
+  ```
+
+  Every response also carries `X-Content-Type-Options: nosniff`. Inline scripts and `eval` are blocked; the docs say so.
+- **Domains:** at most 20, lowercase host names, optional `*.` prefix, and `https`/`wss` only. Refused:
+  - IP addresses;
+  - `localhost`;
+  - names ending `.localhost`, `.local`, `.internal`, `.lan`, `.home.arpa`, `.invalid` or `.test`.
+
+  They need no server permission, and they're not the server's `domains`.
+- **Exact copy:**
+  - Popup title `{Plugin} connects to other websites`; after an update adds a domain, `{Plugin} now connects to more websites`
+  - Popup body `While it's open, {Plugin} talks to websites outside {Server}. They'll see your IP address and whatever the plugin sends them.`
+  - Expander `Show the websites ({n})` / `Hide the websites`; a wildcard row `Any address ending in .{rest}`; new rows tagged `New`
+  - Buttons `Cancel`, `Open`
+  - Declined area `{Plugin} needs to connect to other websites`, button `Review`
+  - Old-plugin area `This plugin needs an update`
+  - WebKitGTK missing: `Plugins need WebKitGTK 4.1`, then `Install libwebkit2gtk-4.1-0 (Debian, Ubuntu) or webkit2gtk-4.1 (Arch, Fedora), then restart Opencord.`
+  - Admin review heading `Websites this plugin's screens connect to`, new rows tagged `New`
+  - Privacy section `Plugin websites`; a row `{Plugin} on {Server}` with its domains joined by `, `, button `Remove`; empty `You haven't agreed to any plugin websites.`
+  - Manifest errors: `client scripts were replaced by web/ in plugin API 2`, `web needs api = 2`, `web.entry must be an .html file under web/`, `web.domains can't be an IP address: {d}`, `web.domains has an invalid name: {d}`, `web.domains can't be a local name: {d}`, `web.domains has more than 20 names`, `web/_opencord is reserved`
+- **UI rules:** `OcIcons`, `OcText`, `context.oc`, `OcSpring`, `OcButton`, `OcDialog`, `pushPopup`/`OcMenu` only. No Material icons, `InkWell` or literal colours.
+- **Numbers taken:** migration `0018` (none used on any branch as of 2026-12-03); decisions entry **D102** (D100 and D101 are taken by other branches).
+
+## Review Focus
+
+1. **A redirect from a listed domain to an unlisted one** (`fetch`, image, WebSocket upgrade): refused. Tested in Task 8 (`a_redirect_to_an_unlisted_site_reaches_nothing`).
+2. **A page that tries to leave its origin** (`location`, meta refresh, `window.open`, a link click, a form post): nothing loads, and the page stays. Tested in Task 8 (`the_page_cannot_leave_its_origin`).
+3. **An update that adds a domain while the view is open:** the open page keeps its old policy, and the next open asks. Tested in Task 4 (`a_new_domain_asks_again_and_leaves_the_open_view_alone`).
+4. **The same plugin on two servers:** two origins, two storages, two agreements. Tested in Task 4 (`one_plugin_on_two_servers_shares_nothing`) and Task 5 (`storage_is_per_storage_id`).
+5. **The viewer declines, or removes an agreement, while a view is open:** declining loads nothing, and Remove closes the open view. Tested in Task 10 (`declining_loads_nothing`, `remove_closes_the_open_view`).
+6. **Covering the area while the viewer types in the page:** after the swap back, the page still has its text and focus. Tested in Task 11 (`the_page_keeps_focus_after_a_cover`) on the fake; a hand check for the native views.
+
+## Working Rules
+
+1. **Owners.** Scores 4–5 are Opus's (native code, real time, security); 1–3 are Sonnet's. Sonnet never starts an Opus task.
+2. **Order:**
+   - **Sonnet:** Tasks 1–3, CP1, then 9–14 (CP2), without waiting for Opus. They use the fakes from Task 3.
+   - **Opus:** Tasks 4–8, from CP1's commit, alongside Sonnet.
+   - **Task 15** starts once the ledger says `Native track done at <commit>`. If it doesn't, stop and report "waiting for the native track".
+3. **Ledger:** `/home/amin/dev/opencord/.superpowers/sdd/plugin-web-apps/ledger.md` (untracked; both tracks write to it). One entry per task:
+   - the commit;
+   - the test command with its RED and GREEN output, pasted;
+   - each mutation with its failing output, pasted;
+   - deviations, or "none".
+4. **Mutations.** Every test named below names the mutation that must fail it. Run it, paste the failure, undo it.
+5. **Checkpoints:** run `.github/check.sh` (with no argument at CP1 and CP4, `client` otherwise), push, read every failed check with `gh run view <id> --log-failed`, fix on the branch, paste the finished `gh pr checks`, then stop for Opus's review. At CP1, open the draft PR. No later milestone starts before the review's PASS.
+6. **When stuck** (the same step fails three times, or the plan and code disagree): write the question at the end of the ledger and stop.
+7. **Commits:** Conventional Commits, each ending with the `Co-Authored-By` line Claude Code gives you.
+
+## Milestones
+
+| Task | What | Score | Owner |
+|---|---|---|---|
+| **M1 Server, package, shared shapes** | | | |
+| 1 | `api = 2`, `web` table, `web/` folder, domain rules | 3 | Sonnet |
+| 2 | Approving domains: migration, review, dev push, `GetPluginWebApp`, serving `web/` | 3 | Sonnet |
+| 3 | `opencord_web_area` Dart side with a fake; repository shapes and mock; admin review UI | 3 | Sonnet |
+| CP1 | | | |
+| **Native track** (Opus, alongside M2) | | | |
+| 4 | Core: open, agreement, policy, serving, storage record; remove the Lua client runtime; phone `too_old` | 5 | Opus |
+| 5 | Linux native web area (WebKitGTK), proven by tests under Xvfb | 5 | Opus |
+| 6 | Windows native web area (WebView2) and its check document | 5 | Opus |
+| 7 | macOS native web area (WKWebView) and its check document | 5 | Opus |
+| 8 | Bridge script and canary test | 5 | Opus |
+| **M2 App on the fake** | | | |
+| 9 | Plugin area and activity tiles on `WebArea`; bridge actions | 3 | Sonnet |
+| 10 | The popup, the declined state, the Privacy list | 3 | Sonnet |
+| 11 | Covering: picture swap under overlays | 3 | Sonnet |
+| 12 | App shortcuts while the page has focus | 2 | Sonnet |
+| 13 | CLI starter, `opencord.d.ts`, type and doc cleanup | 2 | Sonnet |
+| 14 | Examples as web apps; retire the 50 test plugins; docs | 3 | Sonnet |
+| CP2 | | | |
+| **M3 Together** | | | |
+| 15 | Merge the native track; repository on the real core; remove desktop blocks code | 3 | Sonnet |
+| CP3 | | | |
+| 16 | Live check on a real server with mixed latency; Windows and macOS agent checks; final review | 5 | Opus |
+| CP4 | | | |
+
+## File Map
+
+- `crates/opencord-plugins/src/manifest.rs`, `package.rs`, `limits.rs`, `lib.rs`: Task 1. `crates/opencord-plugins/web/bridge.js` (Task 8), `web/opencord.d.ts` (Task 13).
+- `proto/opencord/v1/plugins.proto`, `requests.proto`; `crates/opencord-server/migrations/0018_plugin_web_domains.sql`; `crates/opencord-server/src/plugins/{install,review,dev,assets,mod}.rs`, `handlers/plugins.rs`: Task 2.
+- `crates/opencord-core/src/views/`: `client.rs` (rewired), `client_files.rs` (kept), and new `web/{mod,origin,policy,serve,agreements,bridge}.rs`. Removed: the Lua runtime modules and their tests. `crates/opencord-core/src/api/views.rs`, `api/types.rs`: Task 4.
+- `app/packages/opencord_web_area/`: Dart side (Task 3); `linux/` (Task 5), `windows/` (Task 6), `macos/` (Task 7). `app/linux/runner/my_application.cc`: Task 5.
+- `app/lib/features/plugins/`, `app/lib/core/providers/plugin_views.dart`, `app/lib/core/rust/`: Tasks 3, 9, 15. `features/settings/user/privacy_page.dart`: Task 10. `ui/web_area_cover.dart` (new), `ui/widgets/toast.dart`, `features/chat/message_item.dart`: Task 11. `features/shell/shortcuts.dart`: Task 12.
+- `examples/plugins/{tickets,paint}/`, `docs/plugins.md`, `docs/decisions.md`, `docs/plans/plugin-ui-test-ideas.md`, `docs/plans/web-apps-check-{windows,macos}.md`.
+- CI: `.github/workflows/cicd.yml` and `.github/check.sh` (the Linux WebKitGTK headers, the web area package's analyze and test, the Xvfb canary).
+
+---
+
+## M1 Server, package, shared shapes
+
+### Task 1: `api = 2`, the `web` table, the `web/` folder, domain rules
+
+**Owner:** Sonnet. **Score:** 3 (what may reach the network).
+
+**Files:** Modify `crates/opencord-plugins/src/{lib,manifest,package,limits}.rs`; tests beside them.
+
+**Interfaces:**
+- `pub const API_VERSION: u32 = 2;`
+- `pub struct WebApp { pub entry: String, pub domains: Vec<String> }` and `Manifest.web: Option<WebApp>` (serde).
+- `Manifest.client` stays for `api = 1` manifests, which still install (their screens show "This plugin needs an update").
+- Rules:
+  - with `api = 2`, `client` is refused and `web` is optional (a bot has no screen);
+  - with `api = 1`, `web` is refused;
+  - `web.entry` must be an `.html` path under `web/` that exists (checked in `check_files`).
+- Domain checks reuse `valid_host` and `is_ip`, and add the local-name rules of Global Constraints. The `internet` permission isn't needed.
+- `package.rs`:
+  - the folder `web/` joins `server`, `client` and `assets`, with extensions `html, css, js, mjs, json, wasm, png, jpg, jpeg, webp, gif, svg, woff2, woff, ttf, otf, ogg, mp3, wav, m4a, mp4, webm`;
+  - a path starting `web/_opencord/` or equal to `web/_opencord` is refused.
+
+- [ ] **Step 0:** in `/home/amin/dev/opencord-webapps`, `git switch -c feat/plugin-web-apps` (the plan and design are already on this branch).
+- [ ] **Step 1: Write failing tests** in `manifest.rs` and `package.rs`:
+  - `an_api_2_plugin_names_its_web_app` (a manifest with `api = 2` and `web = { entry = "web/index.html", domains = {"api.example.com","*.cdn.example.com"} }` evaluates; `domains` come back in order);
+  - `api_2_refuses_client_and_api_1_refuses_web` (both exact messages);
+  - `a_web_entry_is_html_under_web` (`web/main.js`, `index.html`, `web/../x.html` each refused with the exact message; `check_files` refuses a missing entry);
+  - `local_and_odd_domains_are_refused`: each of `localhost`, `a.localhost`, `x.local`, `x.internal`, `x.lan`, `x.home.arpa`, `x.invalid`, `x.test`, `1.2.3.4`, `[::1]`, `*`, `*.`, `EXAMPLE.com`, `a b.com`, `x.com/path`, `x.com:80`, `https://x.com`, `foo..bar` gives its exact message; `xn--bcher-kva.example`, `*.cdn.example.com` pass; 21 domains refused;
+  - `a_package_may_hold_a_web_folder` (every listed extension accepted under `web/`; `web/.env`, `web/x.exe`, `web/_opencord/x.js` refused);
+  - `web_files_count_toward_the_package_limits` (a 21 MB `web/big.wasm` refused).
+  - Update existing tests that pin `API_VERSION` or the folder list.
+- [ ] **Step 2: Run them**, expecting failures naming `web` or the missing constants.
+- [ ] **Step 3: Implement.** A domain list starting `*.` is stored as written. Error wording: exactly the Global Constraints strings (with `{d}` shown by the existing `shown`).
+- [ ] **Step 4: Run:** `cargo test -p opencord-plugins` → all pass.
+- [ ] **Mutations:** drop the `.internal` rule → `local_and_odd_domains_are_refused` fails; allow `client` with api 2 → `api_2_refuses_client_and_api_1_refuses_web` fails.
+- [ ] **Step 5: Commit** `feat(plugins): web apps in the manifest and the package`.
+
+### Task 2: Approving domains; `GetPluginWebApp`; serving `web/`
+
+**Owner:** Sonnet. **Score:** 3 (the admin's approval decides what the network may reach).
+
+**Files:** Modify `proto/opencord/v1/plugins.proto`, `requests.proto`; create `crates/opencord-server/migrations/0018_plugin_web_domains.sql`; modify `crates/opencord-server/src/plugins/{mod,install,review,dev,assets}.rs`, `handlers/plugins.rs`, `.sqlx/`; tests in `crates/opencord-server/tests/plugins/`.
+
+**Interfaces:**
+- **Migration 0018:** `plugin_web_domains(plugin_id TEXT NOT NULL REFERENCES plugins (id) ON DELETE CASCADE, domain TEXT NOT NULL, granted_by INTEGER NOT NULL REFERENCES users (id), granted_at INTEGER NOT NULL, PRIMARY KEY (plugin_id, domain))`. One row per approved domain.
+- **Proto:**
+  - `message WebDomainGrant { string domain = 1; bool granted = 2; }`
+  - `Plugin` gains `repeated WebDomainGrant web_domains = <next free field>`
+  - `PluginReview` gains `repeated string new_web_domains = 8`
+  - `ConfirmPluginReview` gains `repeated string granted_domains = 5`
+  - `message GetPluginWebApp { string plugin_id = 1; }` (a request; next free request number) answered by `message PluginWebApp { string plugin_id = 1; string name = 2; string author = 3; string icon_hash = 4; bool verified = 5; uint32 api = 6; repeated string domains = 7; }`, where `domains` are the approved ones of a running plugin; else `NotFound`. Any member may ask.
+  - `ViewOpened` gains `repeated string web_domains = 7` (the approved domains) and `bool dev = 8`.
+- **Review:** domains start granted for a new install (like permissions) and keep their state for an update; new ones are ungranted until ticked, and listed in `new_web_domains`.
+- **Install and update** write the granted set into `plugin_web_domains`; domains the new version no longer lists are removed.
+- **`asks_for_more`** also checks `web.domains`, so a dev push with a new domain waits for review.
+- **`ClientFiles`:** lists `web/` and `assets/` (not `client/`). `entry` is `web.entry` for `api = 2`. `ViewOpened.entry` is that for api 2.
+- **`PluginInstalled`/update events** carry the plugin with its grants as today.
+
+- [ ] **Step 1: Write failing tests** (in `crates/opencord-server/tests/plugins/web_domains.rs`):
+  - `a_new_domain_waits_for_the_admin` (install with `a.com`; update adds `b.com`; before confirming, `GetPluginWebApp.domains` is `["a.com"]` and the review's `new_web_domains` is `["b.com"]`; after confirming with `granted_domains=["a.com","b.com"]`, both);
+  - `an_unticked_domain_is_not_approved` (confirm with only `a.com`);
+  - `removed_domains_lose_their_approval`;
+  - `a_dev_push_with_a_new_domain_waits_for_review`;
+  - `a_stopped_plugin_has_no_web_app` (NotFound);
+  - `any_member_may_ask_for_a_web_app` (no permission needed);
+  - `web_files_are_served_and_client_files_are_not` (`GET /plugins/{id}/assets/web/index.html?v=<hash>` answers the file; `client/main.luau` is 404, and `ViewOpened.files` lists `web/index.html` and no `client/` path);
+  - `the_review_lists_domains_per_plugin` (plugin A's `x.com` approval doesn't cover plugin B's).
+- [ ] **Step 2: Run them**, expecting compile failures for the proto fields.
+- [ ] **Step 3: Implement.** Refresh `.sqlx/` with `cargo sqlx prepare --workspace` against a scratch SQLite database with every migration applied (see `.sqlx` changes in the commit of migration 0016).
+- [ ] **Step 4: Run:** `cargo test -p opencord-server --test plugins` and `cargo test -p opencord-plugins` → pass.
+- [ ] **Mutations:** grant a new domain automatically on update → `a_new_domain_waits_for_the_admin` fails; keep removed domains → `removed_domains_lose_their_approval` fails.
+- [ ] **Step 5: Commit** `feat(server): web app domains, approved by the admin`.
+
+### Task 3: The web area's Dart side with a fake; repository shapes; the admin review
+
+**Owner:** Sonnet. **Score:** 3 (every later task builds on these shapes).
+
+**Files:** Create `app/packages/opencord_web_area/{pubspec.yaml, lib/opencord_web_area.dart, lib/src/{controller,platform,channel_platform,fake_platform,web_area}.dart, test/*}`; modify `app/pubspec.yaml`, `app/lib/core/rust/core_api.dart`, `app/lib/core/repository/*`, `app/test/support/fake_core.dart`, `app/lib/features/settings/server/...` review page (find where permissions show today) and its test.
+
+**Interfaces** (exact, the native tasks implement the same channel):
+- `class WebAreaResponse { final int status; final Map<String, String> headers; final Uint8List body; }`
+- `abstract class WebAreaFiles { Future<WebAreaResponse> fetch(String url); }`
+- `class WebAreaConfig { final String storageId; final String origin; final String entryUrl; final String initScript; final bool devTools; final WebAreaFiles files; }`
+- `sealed class WebAreaEvent`: `WebAreaLoadFailed(String message)`, `WebAreaGone`, `WebAreaNavigationBlocked(String url)`, `WebAreaFocus(bool focused)`, `WebAreaShortcut(int index)`.
+- `enum WebAreaAvailability { checking, ready, webkitMissing, failed }`
+- `class WebAreaController { WebAreaController(WebAreaConfig config, {WebAreaPlatform? platform}); Stream<String> get messages; Stream<WebAreaEvent> get events; ValueListenable<WebAreaAvailability> get availability; void post(String json); Future<void> reload(); Future<ui.Image?> snapshot(); set shortcuts(List<SingleActivator> value); Future<void> dispose(); }`
+- `class WebArea extends StatefulWidget { const WebArea({required this.controller, this.covered = false}); }`: reports its frame and visibility to the platform on every layout change. While `covered`, it shows `controller.snapshot()` (nothing for `null`) and hides the native view.
+- `abstract class WebAreaPlatform` with `ChannelWebAreaPlatform` (method channel `opencord/web_area`) and `FakeWebAreaPlatform` (records calls; `deliver(areaId, json)`, `fail(areaId, message)`, `pressShortcut(areaId, index)`; serves `fetch` through the config's files).
+- **Channel protocol.** Dart → native: `create {area, storageId, origin, entryUrl, initScript, devTools, shortcuts}`, `setFrame {area, x, y, width, height, visible}` (logical pixels in the Flutter view), `post {area, json}`, `reload {area}`, `focus {area}`, `snapshot {area}` (PNG bytes or null), `setShortcuts {area, shortcuts}`, `dispose {area}`, `clearStorage {storageId}`. Shortcuts are `{key: <logical key id>, control, shift, alt, meta}`. Native → Dart: `fetch {area, url}` → `{status, headers, body}`, `message {area, json}`, `loadFailed {area, message}`, `processGone {area}`, `navigationBlocked {area, url}`, `focus {area, focused}`, `shortcut {area, index}`. `create` fails with code `webkit_missing` on Linux without WebKitGTK.
+- **Repository shapes** (Dart, with the mock; `RustRepository` throws `RepoException('Web apps arrive with the native track')` until Task 15):
+  - `sealed class ViewOpen`: `ViewOpenWeb(viewId, storageId, origin, entryUrl, showErrors, dev)`, `ViewOpenNeedsAgreement(WebAppInfo info, List<String> newDomains)`, `ViewOpenTooOld(viewId)`, `ViewOpenNeedsUpdate(viewId)`
+  - `class WebAppInfo { String pluginId, name, author; String? iconHash; bool verified; List<String> domains; }`
+  - `Future<ViewOpen> openView(server, channel)` and `openActivityView(server, session)` (replacing the context argument, which is gone)
+  - `Future<void> agreeToWebsites(server, pluginId, domains)`, `Future<List<WebsiteAgreement>> websiteAgreements()` (`server`, `pluginId`, `pluginName`, `serverName`, `domains`, `agreedAt`), `Future<void> forgetWebsites(server, pluginId)`
+  - `Future<String> webAppInitScript(String viewId, String contextJson)` (the context is built by the app: theme, insets and locale change per open)
+  - `Future<WebAreaResponse> fetchForView(String viewId, String url)`
+  - `Future<List<String>> webStorageIds(server, {String? pluginId})`
+  - `viewInput`, `viewOutputs` and `closeView` stay.
+- **Admin review UI:** under the permissions list, `Websites this plugin's screens connect to` with a switch per domain and a `New` tag from `new_web_domains`. The confirm sends `grantedDomains`. The installed plugin's page lists its domains read-only.
+
+- [ ] **Step 1: Write failing tests:** package tests `the_controller_forwards_messages_and_events`, `a_covered_area_shows_its_picture_and_hides_the_view`, `the_frame_follows_the_widget` (move and resize in a `ListView`, frame reported), `a_missing_webkit_reports_webkit_missing`; app tests `review_lists_web_domains_with_new_tags`, `confirming_sends_the_ticked_domains`.
+- [ ] **Step 2: Run:** `cd app/packages/opencord_web_area && flutter test`; expect missing files.
+- [ ] **Step 3: Implement** the Dart package, the repository shapes and the mock, the review page.
+- [ ] **Step 4: Run:** `flutter test` in the package and `app`; `flutter analyze` in both.
+- [ ] **Mutations:** skip hiding the native view while covered → `a_covered_area_shows_its_picture_and_hides_the_view` fails; send every domain as granted → `confirming_sends_the_ticked_domains` fails.
+- [ ] **Step 5: Commit** `feat(app): the web area package, its fake and the domain review`.
+
+**CP1** (Sonnet): as Working Rules 5. Opus reviews and starts the native track from this commit.
+
+---
+
+## Native track (Opus)
+
+### Task 4: Core: open, agreement, policy, serving
+
+**Owner:** Opus. **Score:** 5 (what leaves the device, and which credentials reach a page).
+
+**Files:** `crates/opencord-core/src/views/` (rewired; new `web/{mod,origin,policy,serve,agreements}.rs`), `api/{views,types}.rs`, `connection.rs` if the event routing changes; remove the Lua runtime modules and tests (`api_app, api_ui, back, call, carry, context, dialogs, draw, frames, handlers, lists, modals, runtime, storage, timers, definitions_tests, tests/{paint,tickets}.rs`), `opencord_plugins::view` and `blocks.rs` once nothing uses them (check `crates/opencord-server/tests/plugins/definitions.rs`; keep or adapt it to what's left).
+
+**Interfaces (Rust, FRB):**
+- `pub async fn view_open(server_key, channel_id) -> Result<ViewOpen, CoreError>`, `view_open_activity(server_key, session_id) -> Result<ViewOpen, CoreError>`; `ViewOpen` as Task 3's Dart sealed class (`NeedsAgreement` carries `WebAppInfo { plugin_id, name, author, icon_hash, verified, domains }` and `new_domains`).
+- The core never sends `OpenView` before the agreement covers every approved domain; it first asks `GetPluginWebApp`.
+- `api = 1` → `NeedsUpdate`; `api > 2` → `TooOld`; on the phone every plugin view → `TooOld` (the literal batch) with no request sent. The per-session view cap stays the server's.
+- `pub async fn web_app_fetch(view_id, url) -> Result<WebAppResponse, CoreError>` (`status`, `headers: Vec<(String, String)>`, `body: Vec<u8>`): serves `/…` from the plugin's `web/` files by hash (reusing the client file cache), `/_opencord/avatar/{user}`, `/_opencord/attachment/{id}` (decrypted in memory, never written to disk), `/_opencord/file/{path}`, `/_opencord/file-token/{token}`, `/_opencord/image?url=…` (the server's image route), each with the policy header. Anything else → 404 with the policy header. An unknown view → an error.
+- `pub fn web_app_init_script(view_id, context_json) -> Result<String>` (FRB sync): `bridge.js` with the context inlined; the app passes it as `WebAreaConfig.initScript`.
+- Page messages `{"t":"send","name":…,"data":…}` and `{"t":"error",…}` arrive by `view_input`; `send` goes to the server as a view event, `error` as `ReportViewError`. Server view events, reload (`ViewScriptsUpdate`) and close reach the app as `ViewOutput { view_id, json }` with `{"t":"event",…}`, `{"t":"state","state":"reload"|"closed","reason":…}`.
+- Agreements: `<data>/plugins/web-agreements.json`, atomic writes, keyed by server key and plugin id, holding the exact domain list and time. A domain list grows → asks again; shrinks → no asking; another server → its own agreement. `web_app_agree`, `web_app_agreements`, `web_app_forget` (FRB).
+- Storage ids: recorded per server and plugin in `<data>/plugins/web-storage.json` at open; `web_app_storage_ids(server_key, plugin_id: Option<String>)`. Not deleted by the core: the app clears the native storage, then drops the ids.
+
+- [ ] **Step 1:** Tests (names only, the assertions are the test names): `the_origin_host_is_plugin_dashes_server_hash`, `the_policy_lists_exactly_the_approved_domains` (exact string, wildcards, `wss` only in connect-src), `a_response_carries_the_policy_on_every_status` (200, 404, /_opencord/…), `a_fetch_serves_package_files_by_hash`, `attachments_are_decrypted_in_memory_and_never_written`, `no_open_request_before_agreement`, `agreement_covers_exactly_the_approved_list`, `a_new_domain_asks_again_and_leaves_the_open_view_alone`, `one_plugin_on_two_servers_shares_nothing`, `an_api_1_plugin_needs_an_update`, `the_phone_gets_the_too_old_batch`, `page_messages_reach_the_server_and_back`, `view_errors_are_reported_once_per_window`, `a_reload_reaches_the_page`, `removing_the_lua_runtime_leaves_no_lua_in_the_core` (grep: no `mlua` in `crates/opencord-core/Cargo.toml`).
+- [ ] **Step 2:** Implement; regenerate bindings; commit `feat(core): plugin web apps`.
+- [ ] **Step 3:** `cargo test -p opencord_core`, `cargo clippy -p opencord_core -p opencord-mobile --all-targets -- -D warnings`, `cargo test -p opencord-mobile` (the phone crate compiles against the new API).
+
+### Task 5: Linux native web area (WebKitGTK)
+
+**Owner:** Opus. **Score:** 5.
+
+**Files:** `app/packages/opencord_web_area/linux/`: the Flutter plugin `.so` (never links WebKitGTK) and a second library `libopencord_web_area_webkit.so` linked against `webkit2gtk-4.1`, `dlopen`ed on first use, exposing a C ABI (`oc_web_create`, `oc_web_set_frame`, `oc_web_post`, …). `app/linux/runner/my_application.cc`: the FlView goes into a `GtkOverlay` owned by the runner; the plugin finds it.
+
+**Rules:**
+- Context per storage id (`WebKitWebsiteDataManager` under `<data>/web-apps/<storage id>/`), WebKit sandbox on, scheme registered as secure and CORS-enabled, `enable-webrtc` and `enable-media-stream` off, DNS prefetch off, downloads refused, permission requests refused, `decide-policy` allows only the own origin's main frame, new windows refused. Dev tools only with `devTools`.
+- Scheme requests go to Dart `fetch` (answered asynchronously, ended with a WebKit error after 30 s).
+- Messages from the page's script message handler `opencord` only (bridge JS posts to it); one per view, no frames (the policy forbids frames).
+- `create` fails with `webkit_missing` when the library can't be loaded; the app never fails to start (test: run with `LD_LIBRARY_PATH` hiding it).
+- Shortcut combinations from `setShortcuts` are checked in the key handler before the page gets them and reported; all other keys go to the page.
+- First, the test build's unchecked items (§13), as checks inside Xvfb:
+  - typing with `xdotool` inside the Xvfb display (IME: at least dead-key `é`), focus moving between Flutter and the page. `xdotool` isn't installed on this machine, so locally these tests skip with a printed note; CI installs it and runs them;
+  - the Flutter menu over the page (picture swap);
+  - the WebKitGTK missing path;
+  - persistence of `localStorage` across restarts, separate per storage id.
+
+**Tests:** an integration test in `app/integration_test/web_area_linux_test.dart` run with `xvfb-run`: `it_loads_a_page_with_its_policy_header`, `keystrokes_reach_the_page_and_app_shortcuts_do_not`, `storage_is_per_storage_id`, `the_area_follows_its_widget`, `a_covered_area_shows_a_picture`, `webkit_missing_is_reported_and_the_app_starts`. CI's Linux client job installs `libwebkit2gtk-4.1-dev` and runs them.
+
+- [ ] Commit per step as needed: `feat(web-area): WebKitGTK on Linux`.
+
+### Task 6: Windows native web area (WebView2)
+
+**Owner:** Opus. **Score:** 5.
+
+Child window of the Flutter window, `create` via `CoreWebView2Environment` with `AdditionalBrowserArguments="--webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy"` and a custom scheme registration; one profile per storage id (`ProfileName`), cleared by deleting the profile; `WebResourceRequested` on the scheme → Dart `fetch`; navigation start cancelled off-origin; new windows, permission requests, downloads, dev tools (unless dev) and password prompts off; messages via `WebMessageReceived` with the source checked against the origin; shortcuts via the controller's `AcceleratorKeyPressed`; `CapturePreview` for `snapshot`; the bridge script and the WebRTC lock injected at document start in every frame. Pin an exact WebView2 SDK version and fetch it at build.
+
+- [ ] CI builds it. Write `docs/plans/web-apps-check-windows.md`: the canary test steps, and hand checks for typing with an IME, focus, shortcuts, the area following panels, pictures under menus, a missing WebView2 runtime.
+
+### Task 7: macOS native web area (WKWebView)
+
+**Owner:** Opus. **Score:** 5.
+
+`AppKitView` platform view (Flutter draws over it; `snapshot` may return null). `WKURLSchemeHandler` for the scheme with the policy header; `WKWebsiteDataStore(forIdentifier:)` per storage id on macOS 14+, else the default store with per-origin removal; a message handler accepting only main-frame messages from the own origin; document-start scripts for the bridge and the WebRTC lock (all frames); `WKNavigationDelegate` allows only the own origin; no new windows, no media capture; `isInspectable` with `devTools`; key equivalents forwarded for `setShortcuts`; deployment target stays 13.0.
+
+- [ ] CI builds it. Write `docs/plans/web-apps-check-macos.md` with the same checks as Windows, plus: Flutter over the page works, so no picture swap there.
+
+### Task 8: Bridge script and canary test
+
+**Owner:** Opus. **Score:** 5 (the page's only way out, and the proof that there's no other).
+
+- `crates/opencord-plugins/web/bridge.js`: `window.opencord` (§8); receives from the app through a non-configurable `__opencordReceive`; posts only `{t: …}` messages; `host` events theme, insets, connection, pause, resume, call_members, speaking, back; calls return promises where they answer (`pickFile`, `openLink`…); defines nothing else; freezes its surface.
+- `tests/canary/`: a canary server (Rust test binary or Python in CI) logging every TCP request and UDP packet; a test plugin page trying every route of §12 and Review Focus 1–2; the listed domain must be reached. Runs under Xvfb in CI on Linux; on Windows and macOS from the check documents. Mutations: drop the policy header → fails; allow a second navigation → fails.
+- [ ] Commit `feat(plugins): the bridge and the canary test`. Then write `Native track done at <commit>` in the ledger.
+
+---
+
+## M2 App on the fake
+
+### Task 9: Plugin area and activity tiles on `WebArea`
+
+**Owner:** Sonnet. **Score:** 3.
+
+**Files:** `app/lib/core/providers/plugin_views.dart`, `app/lib/features/plugins/{plugin_area,activity_tile,activity_picker}.dart`, removal of `blocks_host.dart`, `blocks_theme.dart` use (they stay until Task 15 deletes the package dependency if the phone needs them: the phone doesn't, so delete the app files here).
+
+**Interfaces:** `pluginViewProvider` (family by `ViewPlaceRef`) now exposes `PluginViewState`: `loading`, `open(WebAreaController, viewId)`, `needsAgreement(info, newDomains)`, `declined(info)`, `needsUpdate`, `tooOld`, `error(message, details?)`, `closed(reason)`, `webkitMissing`. `WebAreaFiles` for a view is `repository.fetchForView(viewId, url)`.
+
+Behaviour: the init script from `repository.webAppInitScript(viewId, contextJson)`, with a context of viewer, server name, place, theme, platform, input, locale, text scale and insets (§8); the page must call `opencord.ready()` within 15 s or the loading state shows "This plugin is taking too long" with Reload (old error style); page actions `close`, `open_link` (the leave dialog of `features/chat/links.dart`), `open_channel`, `copy` (only within 1 s of a press in the area), `pick_file` (file picker → existing view upload → `{"t":"picked",…}`); theme/insets/pause/resume/back/connection/call_members/speaking sent to the page as host events (call events from the voice state, only for activities); `{"t":"state","state":"reload"}` reloads; `closed` shows "This plugin closed its view" with Reload.
+
+**Tests** (widget, on the fake platform): `the_area_shows_loading_until_ready`, `messages_route_to_the_server_and_actions_to_the_app`, `host_events_reach_the_page`, `a_dev_push_reloads_the_page`, `a_link_asks_before_leaving`, `an_api_1_plugin_shows_needs_update`, `an_activity_tile_opens_and_closes_its_own_view`, `uploads_answer_the_page`. Update `plugin_area_test.dart`, `activity_tile_test.dart`, `activity_picker_test.dart`.
+
+- [ ] Commit `feat(app): plugin areas are web apps`.
+
+### Task 10: The popup, the declined state, the Privacy list
+
+**Owner:** Sonnet. **Score:** 3 (the owner's consent popup).
+
+**Files:** new `app/lib/features/plugins/website_agreement.dart`; `app/lib/features/settings/user/privacy_page.dart`; tests.
+
+Behaviour (copy exactly from Global Constraints): the popup on `needsAgreement` with plugin name, icon, author, Verified badge, expander listing the domains (wildcards as written), new domains tagged; `Cancel` → declined state; `Open` → `agreeToWebsites` then reopen. `Review` in the declined area reopens it. Privacy page: the list, `Remove` → `forgetWebsites` and close every open view of that plugin on that server (provider invalidation), and clear its web storage (`clearStorage` for each `webStorageIds`). Leaving a server, and a plugin's uninstall (its `PluginUser.installed` turning false), also clear the storage of its web apps.
+
+**Tests:** `the_popup_shows_the_websites_and_the_ip_text`, `the_expander_lists_domains_with_wildcards`, `declining_loads_nothing` (no `openView` after Cancel, no `fetchForView`), `agreeing_reopens_the_view`, `an_update_with_a_new_domain_marks_it_new`, `the_privacy_page_lists_and_removes`, `remove_closes_the_open_view`, `leaving_a_server_clears_its_web_storage`, `an_uninstall_clears_its_web_storage`. Showcase scene: the popup in dark and light.
+
+- [ ] Commit `feat(app): agree to a plugin's websites before opening it`.
+
+### Task 11: Covering: the picture swap
+
+**Owner:** Sonnet. **Score:** 3.
+
+**Files:** new `app/lib/ui/web_area_cover.dart` (`WebAreaCovers` registry: rects of visible covers, and a counter of popup routes); `app/lib/main.dart` (or where the root navigator lives) registers a `NavigatorObserver` counting `PopupRoute`s; `toast.dart` and `message_item.dart`'s overlay entries wrap their content in `WebAreaCover`; floating panels register while animating; `WebArea` reads `WebAreaCovers` and sets `covered` when a route is open or a cover's rect intersects it. On macOS (`snapshot` null) nothing is swapped.
+
+**Tests:** `a_popup_route_covers_every_web_area`, `a_toast_covers_only_the_areas_under_it`, `the_page_keeps_focus_after_a_cover`, `a_menu_far_away_does_not_cover` (a cover rect elsewhere). Showcase: a plugin area with a menu open over it.
+
+- [ ] Commit `feat(app): pictures stand in for web views under menus and dialogs`.
+
+### Task 12: App shortcuts while the page has focus
+
+**Owner:** Sonnet. **Score:** 2.
+
+`plugin_area.dart` computes the `SingleActivator`s of `shellShortcuts(platform)` plus the bound in-app keybinds, sends them with `controller.shortcuts`, and on `WebAreaShortcut(index)` invokes the matching intent through `Actions.maybeInvoke` of the shell's context. Push-to-talk and global hotkeys already work without focus (native hooks), so they're not sent.
+
+**Tests:** `shortcuts_are_sent_to_the_native_view`, `a_pressed_shortcut_runs_its_intent`, `editing_keys_are_not_sent` (Ctrl+C/V/X/A/Z/Y never in the list).
+
+- [ ] Commit `feat(app): shortcuts work while a plugin has focus`.
+
+### Task 13: CLI starter, types, doc and type cleanup
+
+**Owner:** Sonnet. **Score:** 2.
+
+`opencord-plugin init` makes `manifest.lua` (`api = 2`, `web`), `server/main.luau`, `web/index.html` (external `app.js`, a strict `<meta>` is not added; the core sends the policy), `web/app.js`, `web/style.css`, `opencord.d.ts` (from `crates/opencord-plugins/web/opencord.d.ts`: the `opencord` global of Task 8's bridge, `OpencordContext`), `.vscode/settings.json`; `opencord.d.luau` keeps only the server API. `dev` and `pack` check the manifest and package of Task 1 already; `dev` prints page errors from the log. Tests in the CLI crate: `init_makes_a_working_web_app` (pack of the starter passes `check_files`), `init_files_parse` (the d.ts passes `tsc --noEmit` if `node_modules` is available, else the test is skipped with a printed note), `the_definitions_cover_the_bridge` (names in `bridge.js` and `opencord.d.ts` agree).
+
+- [ ] Commit `feat(cli): opencord-plugin starts web apps`.
+
+### Task 14: Examples as web apps; retire the 50 test plugins; docs
+
+**Owner:** Sonnet. **Score:** 3.
+
+- `examples/plugins/tickets/`: `web/index.html`, `web/app.js`, `web/style.css`; same server events as today; tickets, filters, modals as plain HTML; `opencord.pickFile` for attachments; no domains.
+- `examples/plugins/paint/`: `<canvas>` drawing with pointer events, shared through the server script's existing events; no domains.
+- The server scripts stay as they are. Their server tests still pass. The Lua client test fixtures of the old examples go.
+- `docs/plans/plugin-ui-test-ideas.md` (and any 50-plugin folder `opencord-plugin/idea-test` if it's in the repo): replaced by a short note that the test plugins were retired with blocks (owner, 2026-12-03).
+- `docs/plugins.md`: rewrite the client chapters for web apps from the code (package `web/`, manifest `web`, domains and approval, the popup, the bridge API, storage, the content policy and what it blocks, dev mode, limits); `docs/decisions.md` **D102** (what changed, why, how the domains are approved and agreed to, the security rules, what was removed).
+
+**Tests:** `the_example_plugins_pack` (each example passes `check_files` and `pack`), the existing server tests of both examples, `no_docs_mention_removed_client_lua` (grep the docs for the removed names; write the list in the test).
+
+- [ ] Commit per item: `feat(examples): tickets as a web app`, `feat(examples): paint as a web app`, `docs: plugins are web apps; D102`.
+
+**CP2** (Sonnet).
+
+---
+
+## M3 Together
+
+### Task 15: Merge the native track; the real core; remove the desktop blocks code
+
+**Owner:** Sonnet. **Score:** 3.
+
+- Merge `feat/plugin-web-apps-native` (a merge commit). `touch` changed Rust files, rebuild. `RustRepository` uses the real core API; regenerate bindings. The mock stays for tests.
+- Delete from the app: `blocks_host.dart`, `blocks_theme.dart`, leftover `PluginBlocksController`, the app's dependency on `opencord_blocks` in `app/pubspec.yaml`. `opencord_blocks` and `opencord_plugin_host` stay in the repo (the phone). Grep: no `opencord_blocks` in `app/lib`.
+- CI: `.github/check.sh` gains `web area analyze` / `web area test`; `cicd.yml` gets `libwebkit2gtk-4.1-dev` on the Linux client job and runs the Linux integration and canary tests under `xvfb-run`.
+- Tests: all of both tracks. The integration test and the canary run locally under Xvfb.
+
+- [ ] Commit `feat: plugin web apps on the desktop`.
+
+**CP3** (Sonnet).
+
+### Task 16: Live check; per-OS checks; final review
+
+**Owner:** Opus. **Score:** 5.
+
+- The real desktop app on the dev server with the tickets and paint examples, several members with mixed latency (as `live.sh` does), the popup with a test plugin listing domains, the canary plugin, a dev push, a redirecting domain. Typing, IME, focus, shortcuts and the picture swap by hand (the owner's hand checks are listed, not injected).
+- The Windows and macOS agent runs `docs/plans/web-apps-check-{windows,macos}.md`; their results go into the ledger.
+- Final whole-branch review; fix pass; GEMINI.md lessons if the owner approves; `gh pr ready` after the owner says so.
+
+**CP4** (Opus): the PR checks green, the ledger complete, then report to the owner.
