@@ -337,6 +337,10 @@ export function snapshot(serverKey: string): ServerSnapshot {
       serverKey === NIGHT_OWLS
         ? [voiceState('1001', CHANNELS.lounge), voiceState('1002', CHANNELS.lounge, true)]
         : [],
+    streams:
+      serverKey === NIGHT_OWLS
+        ? [{ streamKey: `stream:${CHANNELS.lounge}:1001`, channelId: CHANNELS.lounge, userId: '1001', fps: 30, hasAudio: true, viewerCount: 1 }]
+        : [],
     voiceEnabled: true,
     soundboard: { enabled: true, allowDefaultSounds: true, allowExternalSounds: true, cooldownMs: 3_000 },
     soundboardSounds: soundboardSounds(serverKey),

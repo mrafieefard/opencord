@@ -22,6 +22,7 @@ import {
   type SoundboardSoundChangesRecord,
   type SoundboardSoundRecord,
   type VideoSupportRecord,
+  VideoTrackKindRecord,
   type VideoWantRecord,
   type VoiceSettingsChangesRecord,
   AddServerResult,
@@ -1376,7 +1377,23 @@ export class FakeCore implements CoreApi {
       new MobileEvent.VoiceLink({ serverKey, channelId, state: new VoiceLinkState.Connected() }),
     );
     this.startStats(serverKey, channelId);
+    this.fakeCameras(serverKey, channelId);
     return state;
+  }
+
+  /** Tracks the fake has put on screen (they end when the call does). */
+  private liveTracks: { channelId: string; userId: string; trackId: string }[] = [];
+
+  /** The lounge has two cameras on (the video tiles' fake: their view ids draw a test pattern). */
+  private fakeCameras(serverKey: string, channelId: string): void {
+    if (serverKey !== NIGHT_OWLS || channelId !== CHANNELS.lounge) return;
+    const cameras = ['1001', '1002'].map((userId, index) => ({ channelId, userId, trackId: `camera-${userId}`, viewId: String(501 + index) }));
+    this.liveTracks.push(...cameras.map(({ viewId: _view, ...track }) => track));
+    this.emit(
+      ...cameras.map(
+        (camera) => new MobileEvent.VideoTrackAdded({ serverKey, ...camera, kind: VideoTrackKindRecord.Camera, width: 640, height: 360 }),
+      ),
+    );
   }
 
   async voiceLeave(): Promise<void> {
@@ -1387,7 +1404,12 @@ export class FakeCore implements CoreApi {
     this.voice = null;
     this.voiceServer = null;
     this.stopStats();
-    this.emit(new MobileEvent.VoiceStateChanged({ serverKey, state }));
+    const ended = this.liveTracks;
+    this.liveTracks = [];
+    this.emit(
+      new MobileEvent.VoiceStateChanged({ serverKey, state }),
+      ...ended.map((track) => new MobileEvent.VideoTrackRemoved({ serverKey, ...track })),
+    );
   }
 
   /** What a Ready after moderation carries: the others' voice states as changed. */
@@ -1591,6 +1613,17 @@ export class FakeCore implements CoreApi {
 
   async streamWatch(streamKey: string, watching: boolean): Promise<void> {
     this.enter('streamWatch', [streamKey, watching]);
+    const serverKey = this.voiceServer;
+    const stream = serverKey ? snapshot(serverKey).streams.find((entry) => entry.streamKey === streamKey) : undefined;
+    if (!serverKey || !stream) return;
+    const track = { channelId: stream.channelId, userId: stream.userId, trackId: `screen-${stream.userId}` };
+    if (watching) {
+      if (!this.liveTracks.some((live) => live.trackId === track.trackId)) this.liveTracks.push(track);
+      this.emit(new MobileEvent.VideoTrackAdded({ serverKey, ...track, kind: VideoTrackKindRecord.Screen, viewId: '503', width: 1280, height: 720 }));
+    } else {
+      this.liveTracks = this.liveTracks.filter((live) => live.trackId !== track.trackId);
+      this.emit(new MobileEvent.VideoTrackRemoved({ serverKey, ...track }));
+    }
   }
 
   setStreamVolume(serverKey: string, userId: string, volume: number): void {

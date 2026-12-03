@@ -422,13 +422,19 @@ function applyEvent(state: AppState, event: MobileEvent, nowMs: number): AppStat
       const { [event.inner.trackId]: _gone, ...rest } = state.videoTracks;
       return { ...state, videoTracks: rest };
     }
+    // Screen shares live in the server's snapshot with the people in its calls.
     case MobileEvent_Tags.StreamUpserted:
-      return { ...state, streams: { ...state.streams, [event.inner.stream.streamKey]: event.inner.stream } };
-    case MobileEvent_Tags.StreamDeleted: {
-      if (!(event.inner.streamKey in state.streams)) return state;
-      const { [event.inner.streamKey]: _ended, ...rest } = state.streams;
-      return { ...state, streams: rest };
-    }
+      return withServer(state, event.inner.serverKey, (current) => {
+        if (!current.snapshot) return current;
+        const others = current.snapshot.streams.filter((stream) => stream.streamKey !== event.inner.stream.streamKey);
+        return { ...current, snapshot: { ...current.snapshot, streams: [...others, event.inner.stream] } };
+      });
+    case MobileEvent_Tags.StreamDeleted:
+      return withServer(state, event.inner.serverKey, (current) => {
+        if (!current.snapshot) return current;
+        const streams = current.snapshot.streams.filter((stream) => stream.streamKey !== event.inner.streamKey);
+        return streams.length === current.snapshot.streams.length ? current : { ...current, snapshot: { ...current.snapshot, streams } };
+      });
     case MobileEvent_Tags.VideoSizeChanged: {
       const held = state.videoTracks[event.inner.trackId];
       if (!held) return state;

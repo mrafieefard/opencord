@@ -21,7 +21,7 @@ import { showActivity } from '@/features/plugins/showActivity';
 import { joinVoice, leaveVoice, setDeafened, setMuted } from '@/state/actions/voice';
 import { useAppStore } from '@/state/store';
 import { signalIconOf } from '@/state/voiceStats';
-import { activitySessions, useChannelInfo, useMusicSettings, useMyVoice, useServer, useVoiceMembers } from '@/state/selectors';
+import { activitySessions, useCameraTracks, useChannelInfo, useChannelStreams, useMusicSettings, useMyVoice, useServer, useVoiceMembers } from '@/state/selectors';
 import { Button, EmptyState, IconButton, PaneHeader, space, useTheme, type MenuAction } from '@/ui';
 
 import { chrome } from '@/features/servers/chrome';
@@ -32,7 +32,10 @@ import { ConnectedBar } from './ConnectedBar';
 import { ControlBar } from './ControlBar';
 import { LinkBanner } from './LinkBanner';
 import { ParticipantTile } from './ParticipantTile';
-import { tileGrid } from './tileGrid';
+import { StreamTile } from './StreamTile';
+import { tileGrid, tileVisible } from './tileGrid';
+import { canDraw } from './VideoTile';
+import { useVideoWants } from './videoWants';
 
 export interface VoicePaneProps {
   serverKey: string;
@@ -65,6 +68,10 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
   const musicSettings = useMusicSettings(serverKey);
   const myVoice = useMyVoice();
   const members = useVoiceMembers(serverKey, channelId);
+  const cameras = useCameraTracks(serverKey, channelId);
+  const streams = useChannelStreams(serverKey, channelId);
+  // Where the grid is scrolled to, once it stops: which tiles are in view.
+  const [scrollTop, setScrollTop] = useState(0);
   const server = useServer(serverKey);
   const sessions = activitySessions(server, channelId);
   // The activity the Activities menu is about: the one open on this device,
@@ -142,9 +149,33 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
     if (width > 0 && height > 0) setRoom({ width, height });
   }, []);
 
-  // Activities follow the people, oldest first, and are counted with them.
-  const count = sorted.length + sessions.length;
+  // Screen shares follow the people, then the activities, oldest first, all counted together.
+  const count = sorted.length + streams.length + sessions.length;
   const grid = tileGrid(count, room.width - PADDING * 2, room.height - PADDING * 2, GAP);
+  // Each camera that draws asks for the size of its tile; one out of view asks for nothing.
+  useVideoWants(
+    'call',
+    sorted.flatMap((member, index) => {
+      const track = cameras.find((camera) => camera.userId === member.userId);
+      if (!canDraw(track)) return [];
+      const wide = index === count - 1;
+      return [
+        {
+          trackId: track.trackId,
+          width: wide ? grid.lastWidth : grid.tileWidth,
+          height: grid.tileHeight,
+          visible: tileVisible(index, grid, scrollTop, room.height, PADDING, GAP),
+        },
+      ];
+    }),
+  );
+  const openStream = useCallback(
+    (streamKey: string) => {
+      if (asCall) closeCall();
+      router.push(`/server/${serverKey}/stream/${streamKey}`);
+    },
+    [asCall, serverKey],
+  );
   const userLimit = info?.channel.userLimit ?? 0;
   const reason =
     info?.access.connect === false
@@ -196,6 +227,8 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
       onScroll={onScroll}
       scrollEventThrottle={16}
       scrollEnabled={grid.scrolls}
+      onScrollEndDrag={(event) => setScrollTop(event.nativeEvent.contentOffset.y)}
+      onMomentumScrollEnd={(event) => setScrollTop(event.nativeEvent.contentOffset.y)}
       // At its top a pull takes the call down instead of stretching the grid.
       bounces={!asCall}
     >
@@ -212,7 +245,17 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
               width={index === count - 1 ? grid.lastWidth : grid.tileWidth}
               height={grid.tileHeight}
               avatar={grid.avatar}
+              track={cameras.find((camera) => camera.userId === member.userId)}
               onPress={() => openMember(member.userId)}
+            />
+          ))}
+          {streams.map((stream, index) => (
+            <StreamTile
+              key={stream.streamKey}
+              name={sorted.find((member) => member.userId === stream.userId)?.name ?? 'Someone'}
+              width={sorted.length + index === count - 1 ? grid.lastWidth : grid.tileWidth}
+              height={grid.tileHeight}
+              onPress={() => openStream(stream.streamKey)}
             />
           ))}
           {sessions.map((session, index) => (
@@ -220,7 +263,7 @@ export function VoicePane({ serverKey, channelId, onOpenSidebar, onOpenChannel, 
               key={session.id}
               serverKey={serverKey}
               session={session}
-              width={sorted.length + index === count - 1 ? grid.lastWidth : grid.tileWidth}
+              width={sorted.length + streams.length + index === count - 1 ? grid.lastWidth : grid.tileWidth}
               height={grid.tileHeight}
             />
           ))}

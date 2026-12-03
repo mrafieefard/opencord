@@ -8,8 +8,10 @@ import { Touchable } from 'react-native-gesture-handler';
 
 import { useImageFile } from '@/features/servers/useImageFile';
 import { useSoundRing } from '@/state/selectors';
-import type { VoiceMember } from '@/state/types';
-import { Avatar, Icon, radius, space, Text, useTheme } from '@/ui';
+import type { VideoTrackState, VoiceMember } from '@/state/types';
+import { Avatar, Icon, onMedia, radius, space, Text, useTheme, withAlpha } from '@/ui';
+
+import { canDraw, VideoTile } from './VideoTile';
 
 export interface ParticipantTileProps {
   serverKey: string;
@@ -19,6 +21,8 @@ export interface ParticipantTileProps {
   height: number;
   /** The avatar's size: it grows with the tile. */
   avatar?: number;
+  /** Their camera, when it is on: drawn in place of the avatar. */
+  track?: VideoTrackState;
   onPress?: () => void;
 }
 
@@ -27,10 +31,11 @@ const AVATAR = 64;
 const SOUND_RING = 2;
 const SOUND_GAP = 2;
 
-export function ParticipantTile({ serverKey, channelId, member, width, height, avatar = AVATAR, onPress }: ParticipantTileProps) {
+export function ParticipantTile({ serverKey, channelId, member, width, height, avatar = AVATAR, track, onPress }: ParticipantTileProps) {
   const { colors } = useTheme();
   const avatarFile = useImageFile(serverKey, member.avatarHash);
   const playing = useSoundRing(serverKey, channelId, member.userId);
+  const video = canDraw(track) ? track : undefined;
 
   return (
     <Touchable onPress={onPress} accessible accessibilityRole="button" accessibilityLabel={member.name}>
@@ -41,10 +46,13 @@ export function ParticipantTile({ serverKey, channelId, member, width, height, a
             width,
             height,
             backgroundColor: colors.surface,
+            // A video surface ignores rounded corners (Android's SurfaceView), so its tile has none.
+            borderRadius: video ? 0 : radius.tile,
           },
         ]}
       >
-        <View style={styles.ringed}>
+        {video && <VideoTile track={video} style={StyleSheet.absoluteFill} />}
+        {!video && <View style={styles.ringed}>
           <Avatar name={member.name} file={avatarFile} size={avatar} speaking={member.speaking} />
           {playing && (
             <View
@@ -53,8 +61,8 @@ export function ParticipantTile({ serverKey, channelId, member, width, height, a
               style={[styles.soundRing, { borderColor: colors.text, borderRadius: avatar }]}
             />
           )}
-        </View>
-        <View style={styles.footer}>
+        </View>}
+        <View style={video ? [styles.footer, styles.overVideo] : styles.footer}>
           <Text variant="callout" numberOfLines={1} style={styles.name}>
             {member.name}
           </Text>
@@ -95,5 +103,15 @@ const styles = StyleSheet.create({
   },
   name: {
     flexShrink: 1,
+  },
+  // The name sits over the picture, on a scrim.
+  overVideo: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    maxWidth: undefined,
+    paddingVertical: space.xs,
+    backgroundColor: withAlpha(onMedia.rail, 0.55),
   },
 });

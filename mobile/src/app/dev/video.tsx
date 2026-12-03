@@ -15,7 +15,8 @@ const TILE_WIDTH = 320;
 export default function VideoDev() {
   const insets = useSafeAreaInsets();
   const tracks = useAppStore((state) => state.videoTracks);
-  const streams = Object.values(useAppStore((state) => state.streams));
+  const call = useAppStore((state) => state.call);
+  const streams = useAppStore((state) => (call ? state.servers[call.serverKey]?.snapshot?.streams : undefined)) ?? [];
   const list = Object.values(tracks);
   const ratio = PixelRatio.get();
   const shape = list.map((track) => `${track.trackId}:${track.width}x${track.height}`).join(',');

@@ -21,8 +21,10 @@ import {
   type PrivateContactRecord,
   type PrivateMessageRecord,
   type RoleRecord,
+  type ScreenStreamRecord,
   type ServerAccess,
   type ServerSnapshot,
+  VideoTrackKindRecord,
 } from '@opencord/core-native';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -45,6 +47,7 @@ import {
   type ServerRow,
   type ServerState,
   type UserAudio,
+  type VideoTrackState,
   type VoiceMember,
 } from './types';
 
@@ -331,6 +334,29 @@ export function useVoiceMembers(serverKey: string, channelId: string): VoiceMemb
   const speaking = useAppStore((state) => state.speaking[channelKey(serverKey, channelId)]);
   return useMemo(() => (server ? buildVoiceMembers(server, channelId, speaking ?? []) : []), [server, channelId, speaking]);
 }
+
+/** The camera of someone in a call: its track, when it has one. */
+export const useCameraTracks = (serverKey: string, channelId: string): VideoTrackState[] => {
+  const tracks = useAppStore((state) => state.videoTracks);
+  return useMemo(
+    () => Object.values(tracks).filter((track) => track.serverKey === serverKey && track.channelId === channelId && track.kind === VideoTrackKindRecord.Camera),
+    [tracks, serverKey, channelId],
+  );
+};
+
+/** The screen shares running in a channel, from the server's snapshot. */
+export function useChannelStreams(serverKey: string, channelId: string): ScreenStreamRecord[] {
+  const streams = useServer(serverKey)?.snapshot?.streams;
+  return useMemo(() => (streams ?? []).filter((stream) => stream.channelId === channelId), [streams, channelId]);
+}
+
+/** The track a watched screen share arrives on, once the core has it. */
+export const useScreenTrack = (serverKey: string, channelId: string, userId: string): VideoTrackState | undefined =>
+  useAppStore((state) =>
+    Object.values(state.videoTracks).find(
+      (track) => track.serverKey === serverKey && track.channelId === channelId && track.userId === userId && track.kind === VideoTrackKindRecord.Screen,
+    ),
+  );
 
 export const useNowPlaying = (serverKey: string, channelId: string): MusicNowPlayingRecord | null =>
   useAppStore((state) => state.servers[serverKey]?.nowPlaying[channelId] ?? null);

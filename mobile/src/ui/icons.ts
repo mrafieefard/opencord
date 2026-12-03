@@ -69,6 +69,9 @@ export const icons = {
   upload: { ios: 'square.and.arrow.up', android: 'upload' },
   retry: { ios: 'arrow.clockwise', android: 'refresh' },
   volume: { ios: 'speaker.wave.2.fill', android: 'volume_up' },
+  // A shared screen, and a camera.
+  screenShare: { ios: 'rectangle.on.rectangle', android: 'screen_share' },
+  video: { ios: 'video.fill', android: 'videocam' },
   volumeOff: { ios: 'speaker.slash.fill', android: 'volume_off' },
   share: { ios: 'square.and.arrow.up', android: 'share' },
   jumpDown: { ios: 'chevron.down', android: 'keyboard_arrow_down' },

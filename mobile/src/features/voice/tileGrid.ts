@@ -58,3 +58,21 @@ export function tileGrid(count: number, width: number, height: number, gap: numb
   );
   return { ...best, lastWidth: lone ? width : best.tileWidth, avatar };
 }
+
+/**
+ * Whether the tile at `index` shows in a grid scrolled to `scrollTop` in a
+ * pane `viewHeight` tall (`padding` is the grid's own, `gap` between rows).
+ * A grid that doesn't scroll shows every tile.
+ */
+export function tileVisible(
+  index: number,
+  grid: Pick<TileGrid, 'columns' | 'tileHeight' | 'scrolls'>,
+  scrollTop: number,
+  viewHeight: number,
+  padding: number,
+  gap: number,
+): boolean {
+  if (!grid.scrolls) return true;
+  const top = padding + Math.floor(index / grid.columns) * (grid.tileHeight + gap);
+  return top + grid.tileHeight > scrollTop && top < scrollTop + viewHeight;
+}

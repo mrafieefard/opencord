@@ -10619,6 +10619,10 @@ export type ServerSnapshot = {
     serverAccess: ServerAccess,
     members: Array<MemberRecord>,
     voiceStates: Array<VoiceStateRecord>,
+    /**
+     * Screen shares already running when this device connected.
+     */
+    streams: Array<ScreenStreamRecord>,
     voiceEnabled: boolean,
     soundboard: SoundboardSettingsRecord,
     soundboardSounds: Array<SoundboardSoundRecord>,
@@ -10672,6 +10676,7 @@ const FfiConverterTypeServerSnapshot = (() => {
                 serverAccess: FfiConverterTypeServerAccess.readFromCursor(c), 
                 members: FfiConverterSequenceTypeMemberRecord.readFromCursor(c), 
                 voiceStates: FfiConverterSequenceTypeVoiceStateRecord.readFromCursor(c), 
+                streams: FfiConverterSequenceTypeScreenStreamRecord.readFromCursor(c), 
                 voiceEnabled: FfiConverterBool.readFromCursor(c), 
                 soundboard: FfiConverterTypeSoundboardSettingsRecord.readFromCursor(c), 
                 soundboardSounds: FfiConverterSequenceTypeSoundboardSoundRecord.readFromCursor(c), 
@@ -10702,6 +10707,7 @@ const FfiConverterTypeServerSnapshot = (() => {
             FfiConverterTypeServerAccess.writeIntoCursor(value.serverAccess, c);
             FfiConverterSequenceTypeMemberRecord.writeIntoCursor(value.members, c);
             FfiConverterSequenceTypeVoiceStateRecord.writeIntoCursor(value.voiceStates, c);
+            FfiConverterSequenceTypeScreenStreamRecord.writeIntoCursor(value.streams, c);
             FfiConverterBool.writeIntoCursor(value.voiceEnabled, c);
             FfiConverterTypeSoundboardSettingsRecord.writeIntoCursor(value.soundboard, c);
             FfiConverterSequenceTypeSoundboardSoundRecord.writeIntoCursor(value.soundboardSounds, c);
@@ -10731,6 +10737,7 @@ const FfiConverterTypeServerSnapshot = (() => {
              FfiConverterTypeServerAccess.allocationSize(value.serverAccess) +
              FfiConverterSequenceTypeMemberRecord.allocationSize(value.members) +
              FfiConverterSequenceTypeVoiceStateRecord.allocationSize(value.voiceStates) +
+             FfiConverterSequenceTypeScreenStreamRecord.allocationSize(value.streams) +
              FfiConverterBool.allocationSize(value.voiceEnabled) +
              FfiConverterTypeSoundboardSettingsRecord.allocationSize(value.soundboard) +
              FfiConverterSequenceTypeSoundboardSoundRecord.allocationSize(value.soundboardSounds) +
@@ -17224,6 +17231,9 @@ const FfiConverterSequenceTypeMemberRecord = new FfiConverterArray(FfiConverterT
 
 // FfiConverter for Array<VoiceStateRecord>
 const FfiConverterSequenceTypeVoiceStateRecord = new FfiConverterArray(FfiConverterTypeVoiceStateRecord);
+
+// FfiConverter for Array<ScreenStreamRecord>
+const FfiConverterSequenceTypeScreenStreamRecord = new FfiConverterArray(FfiConverterTypeScreenStreamRecord);
 
 // FfiConverter for Array<SoundboardSoundRecord>
 const FfiConverterSequenceTypeSoundboardSoundRecord = new FfiConverterArray(FfiConverterTypeSoundboardSoundRecord);

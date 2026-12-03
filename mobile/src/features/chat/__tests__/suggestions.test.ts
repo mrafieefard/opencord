@@ -123,6 +123,7 @@ describe('suggestions', () => {
     serverAccess: defaultServerAccess,
     presences: [],
     voiceStates: [],
+    streams: [],
     voiceEnabled: true,
     soundboard: { enabled: true, allowDefaultSounds: true, allowExternalSounds: true, cooldownMs: 0 },
     soundboardSounds: [],

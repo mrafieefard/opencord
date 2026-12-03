@@ -136,6 +136,15 @@ export function setUserLocalMute(serverKey: string, userId: string, muted: boole
   getCore().voiceSetUserLocalMute(serverKey, userId, muted);
 }
 
+/** How loud a screen share's sound is, from 0 to 2, for this device only. */
+export function setStreamVolume(serverKey: string, userId: string, volume: number): void {
+  getCore().setStreamVolume(serverKey, userId, volume);
+}
+
+export function setStreamMute(serverKey: string, userId: string, muted: boolean): void {
+  getCore().setStreamMute(serverKey, userId, muted);
+}
+
 /** Keeps the service in step with this device's voice; returns the unsubscribe. */
 export function watchVoiceService(): () => void {
   shown = null;
