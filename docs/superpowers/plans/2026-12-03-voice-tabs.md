@@ -1,0 +1,690 @@
+# Voice Tabs Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Tabs in the desktop title row, each with its own place and its own voice call, so one person can be in several calls (on different servers) with exactly one live call that hears and gets the microphone.
+
+**Architecture:** The core keeps several calls by server key, all sharing one audio engine (one capture, one mix, one echo canceller). The app tells it, in one call (`setVoiceFocus`), which call gets the microphone and which are heard. Tabs live in the app only: a calls provider in `core/providers` holds every call, its tab and the live-call rule. The tab feature in `features/tabs` swaps navigation snapshots in and out of the existing providers and draws the strip. `voiceSessionProvider` becomes the live call's view, so most of the app doesn't change.
+
+**Tech Stack:** Rust (`opencord-core`, `opencord-media`, flutter_rust_bridge), Flutter with Riverpod, the app's design system (`OcIcons`, `OcText`, `context.oc`, `OcSpring`, `OcMenu`).
+
+**Spec:** `docs/superpowers/specs/2026-12-03-voice-tabs-design.md` (behaviour, section numbers below refer to it). Prototype: `docs/superpowers/specs/2026-12-02-voice-tabs-prototype.html` (motion and layout; open it in a browser, it runs on its own).
+
+## Global Constraints
+
+- Branch `feat/voice-tabs` (already made from `origin/beta`, holds the design and prototype). One **draft** pull request into `beta`, opened at CP1 and kept open to the end. Never merge; the owner merges with a merge commit.
+- Every `cargo`, `flutter`, `dart` and `flutter_rust_bridge_codegen` command starts with `source .superpowers/sdd/media/env.sh &&` (each shell is fresh). Run `df -h /` before `.github/check.sh` (the disk is ~98 % full). Never run `cargo clean`.
+- After changing `crates/opencord-core/src/api/`, regenerate: `source .superpowers/sdd/media/env.sh && cd app && flutter_rust_bridge_codegen generate`, and commit the generated files with the change.
+- **You are Sonnet 5.5 in Claude Code. `CLAUDE.md` loads by itself; `GEMINI.md` doesn't.** Read and follow these `GEMINI.md` sections as standing rules: "How to write code here" (all subsections), "Write docs from the code, not from memory", "Reports and the ledger". Ignore its "Current work" and "When you're stuck: ask Claude" (see Working Rules). Don't edit `GEMINI.md`.
+- The phone apps don't change. `voice_join` (core) and `joinVoice` (Dart repository) keep their meaning: leave every other call, then join. Nothing in `crates/opencord-mobile/` or `mobile/` changes.
+- No server change. The server holds one voice state per person per server.
+- Design system only:
+  - icons: `OcIcons` (all needed exist: `add`, `close`, `graphicEq`, `headphones`, `headsetOff`, `mic`, `micOff`, `volumeUp`, `tag`, `group`, `sync`);
+  - text: `OcText`;
+  - colours: `context.oc`;
+  - motion: `OcSpring` presets;
+  - menus: `showOcMenu` / `OcMenuItem` / `OcMenuDivider`;
+  - pointer: `Hoverable`.
+
+  No Material `Icons.*`, `InkWell`, `PopupMenuButton` or literal colours.
+- Motion rules (owner):
+  - layout never overshoots: positions and widths use bounce-0 springs;
+  - text never rewraps or re-truncates while it moves: name limits are set at once;
+  - closing is faster than opening (`paneOut` 0.2 s vs `move` 0.3 s);
+  - no spring on hover.
+- Exact copy (no other wording):
+  - `New tab`, `Six tabs is the most`, `Close tab`, `Hear in background`, `In another tab`
+  - `Your {server name} call moved to this tab. A server holds one call per person.`
+  - `Let go and press again to talk in {channel name}.`
+  - tooltips as in §3.1: `{channel} · {server}`, then on the next line one of:
+    - `Live: others hear you`
+    - `Hold {key} to talk in this call`
+    - `Talking: only this call hears you`
+    - `You muted this call`
+    - `You deafened this call`
+    - `You hear this call. Your mic stays with the front tab, so it sees you muted`
+    - `Set to Hear, but you are deafened`
+    - `Deafened while another tab is in front. Right-click to hear it`
+    - `Reconnecting`
+- Decisions entry: **D101** in `docs/decisions.md` (D100 is taken by another branch).
+
+## Review Focus
+
+1. **Rapid switching between two calls** (ten switches in two seconds): each server must end holding the flags of the last state, and no update may be left refused. Tested in Task 3 (`focus_bursts_end_on_the_last_flags_per_server`).
+2. **Leaving or closing the live call while push to talk is held:** the call that becomes live must get nothing until a fresh press. Tested in Task 2 (`leaving_the_mic_call_while_talking_sends_nothing_to_the_next`).
+3. **A background call's connection dropping:** it reconnects quietly, its tab shows `sync`, and the live call, the reconnect bar and the sounds don't react. Tested in Task 5 (`a_background_call_reconnecting_leaves_the_live_call_alone`) and Task 11 (badge).
+4. **Global mute or deafen hotkey while the front tab has no call:** it must act on the live call from another tab, not on the outside-voice flags. Tested in Task 7 (`mute_in_a_tab_without_a_call_mutes_the_live_call`).
+5. **Six tabs at the minimum window width (940 px)** on every platform layout: names shrink, nothing overlaps the `+` or the window buttons. Tested in Task 10 (`six_tabs_fit_at_the_minimum_width`).
+
+## Working Rules
+
+1. **Owners.** Each task has a score (1–5) and an owner.
+   - 4–5 belong to Claude Opus, the planner: threads, real time, audio, FFI, external protocols.
+   - 1–3 belong to Sonnet 5.5, the implementer.
+
+   Sonnet never starts an Opus task. When the next task is an Opus one and it isn't marked done in the ledger, stop and report "waiting for Task N (Opus)".
+2. **Order.** Tasks run in number order. A milestone's Opus tasks come first, because later tasks build on their interfaces.
+3. **Ledger:** `.superpowers/sdd/voice-tabs/ledger.md` (git-ignored; created at Task 1, Opus's tasks write to it too). One entry per task:
+   - the commit;
+   - the test command and its RED and GREEN output, pasted;
+   - each claimed mutation with its failing output, pasted (or don't claim it);
+   - deviations: behaviour, copy, interface or dependency that differs from this plan, or "none".
+4. **Mutations.** Every test in this plan names the mutation that must fail it. Run it (make the change, run the test, see it fail, undo) and paste the failure in the ledger.
+5. **Checkpoints** CP1–CP4 end each milestone. At each:
+   - run `source .superpowers/sdd/media/env.sh && .github/check.sh client`;
+   - push the branch, and at CP1 open the draft PR (`gh pr create --draft --base beta`);
+   - wait for `gh pr checks` to **finish**, read every failure with `gh run view --log-failed`, fix it on the branch;
+   - paste the finished checks in the ledger;
+   - stop for Opus's review. The next milestone starts only after its PASS.
+6. **Greps.** Where a step gives a grep that must come back empty, run it and paste the output (empty) in the ledger.
+7. **When stuck** (the same step fails three times, or the plan and the code disagree), stop and write the question at the end of the ledger, then report. Don't guess around it.
+8. **Commits:** Conventional Commits (`feat(app): …`, `feat(core): …`, `test(app): …`), each ending with the `Co-Authored-By` line Claude Code gives you.
+
+## Milestones
+
+| Task | What | Score | Owner |
+|---|---|---|---|
+| **M1 Core: several calls** | | | |
+| 1 | Engine: sources by call, per-call audible switch | 5 | Opus |
+| 2 | Media: one engine, many sessions, frames to the mic call, push-to-talk release | 5 | Opus |
+| 3 | Client and API: calls by server, join/leave one, focus, flags per server; codegen | 5 | Opus |
+| 4 | Dart repository: `joinCall`, `leaveCall`, `setVoiceFocus`; mock with several calls | 3 | Sonnet |
+| CP1 | | | |
+| **M2 App: calls and tabs state** | | | |
+| 5 | `voiceCallsProvider`: calls by tab, live-call rule, Hear, focus | 3 | Sonnet |
+| 6 | `voiceTabsProvider`: tabs, navigation snapshots, text places | 3 | Sonnet |
+| 7 | `voiceSessionProvider` as the live call; consumers; focus sync | 3 | Sonnet |
+| 8 | Sounds for hearing changes | 2 | Sonnet |
+| 9 | Voice card, voice rows, toasts | 2 | Sonnet |
+| CP2 | | | |
+| **M3 The title row** | | | |
+| 10 | `+`, divider, strip bounds, tab layout math, keys | 3 | Sonnet |
+| 11 | The tab strip: crumb morph, birth, close, badges | 3 | Sonnet |
+| 12 | The tab menu | 2 | Sonnet |
+| CP3 | | | |
+| **M4 Restart, review, live check** | | | |
+| 13 | Update restart with tabs and calls | 3 | Sonnet |
+| 14 | Review scenes, D101 | 2 | Sonnet |
+| 15 | Live check on two servers with mixed latency; final review | 5 | Opus |
+| CP4 | | | |
+
+## File Map
+
+Rust:
+- `crates/opencord-media/src/audio/engine.rs`, `playback.rs`, `mixer.rs`: sources keyed by `(CallSlot, user_id)`; `set_call_audible`, `remove_call`.
+- `crates/opencord-core/src/media.rs`: becomes `media/mod.rs` with `media/session.rs` (one call's node connection and task) and `media/focus.rs` (which call gets frames, push-to-talk release). It's 1,538 lines now.
+- `crates/opencord-core/src/client.rs`: `Voice` holds calls by server key; join/leave one; focus; flags per server.
+- `crates/opencord-core/src/api/client.rs`, `api/types.rs`: `voice_join_call`, `voice_leave_call`, `voice_set_focus`, `VoiceFocus`, `VoiceFocusCall`, event `TalkKeyNeedsRelease`.
+
+Dart:
+- `app/lib/core/model/voice.dart`: `VoiceFocus`, `VoiceFocusCall`.
+- `app/lib/core/repository/repository.dart`, `events.dart`, `app/lib/core/rust/rust_repository.dart`, `app/lib/core/mock/mock_repository.dart`.
+- Create `app/lib/core/providers/voice_calls.dart`: `OwnCall`, `VoiceCallsState`, `VoiceCallsNotifier`, `voiceCallsProvider`, `focusOf`.
+- Modify `app/lib/core/providers/providers.dart`: `voiceSessionProvider` projects the live call.
+- `app/lib/core/providers/voice_cues.dart`: hearing scene and `focusCue`.
+- Create `app/lib/features/tabs/`:
+  - `voice_tabs.dart`: `VoiceTab`, `TextPlace`, `VoiceTabsNotifier`, `voiceTabsProvider`;
+  - `tab_layout.dart`: pure layout;
+  - `tab_strip.dart`: the widget;
+  - `tab_menu.dart`;
+  - `tab_badge.dart`.
+- `app/lib/features/window/app_title_bar.dart`, `app/lib/features/shell/desktop_shell.dart`, `shortcuts.dart`, `navigation.dart`, `navigation_history.dart`, `title_crumb.dart`.
+- `app/lib/features/channels/voice_panel.dart`, `voice_channel_row.dart`.
+- `app/lib/features/updates/restart_note.dart`, `restart_handoff.dart`, `voice_rejoin.dart`.
+- Tests under `app/test/unit/voice/`, `app/test/unit/shell/`, `app/test/widget/shell/`, `app/test/showcase/voice_tabs_review_test.dart`.
+
+---
+
+## M1 Core: several calls
+
+### Task 1 (Opus, 5): Engine sources by call
+
+**Files:**
+- Modify: `crates/opencord-media/src/audio/engine.rs`, `playback.rs`, `mixer.rs` (and any `Command` users)
+- Test: the `tests` modules of `engine.rs` / `playback.rs`
+
+**Interfaces:**
+- Produces:
+  - `pub struct CallSlot(pub u32)` in `audio::engine` (`Copy, Clone, Eq, Hash, Debug`).
+  - `AudioEngine::{receive, remove_user, receive_stream, remove_stream, set_stream_volume, set_stream_mute, set_user_volume, set_local_mute, set_priority, receive_music, remove_music}` take `call: CallSlot` as their first argument, other parameters unchanged.
+  - New `AudioEngine::set_call_audible(&self, call: CallSlot, audible: bool)` (a new call starts audible) and `AudioEngine::remove_call(&self, call: CallSlot)` (drops its voices, streams and music).
+  - `set_deafened` stays the master switch: deafened, nothing from any call is played.
+- The echo canceller's reference stays everything played (`Processor::play`), so heard calls are cancelled from the microphone.
+
+- [ ] **Step 1: Write the failing tests**
+  - `the_same_user_on_two_calls_is_two_voices`: user 7 on `CallSlot(1)` and user 7 on `CallSlot(2)` with different tones; both are in the mix. Mutation: key sources by user only.
+  - `an_inaudible_call_is_not_in_the_mix`: `set_call_audible(CallSlot(2), false)` removes call 2's tone, keeps call 1's. Mutation: ignore the flag in the mixer.
+  - `removing_a_call_drops_its_voices_streams_and_music`. Mutation: skip music in `remove_call`.
+  - `an_inaudible_call_is_not_an_echo_reference`: an inaudible call's sound isn't fed to `processing.render`. Mutation: render before applying the switch.
+- [ ] **Step 2: Run them, see them fail** — `source .superpowers/sdd/media/env.sh && cargo test -p opencord-media --lib audio::`
+- [ ] **Step 3: Implement**, keeping every existing engine test passing.
+- [ ] **Step 4: Run** `cargo test -p opencord-media` and `cargo clippy -p opencord-media --all-targets -- -D warnings`.
+- [ ] **Step 5: Commit** `feat(media): voices from several calls in one engine`
+
+### Task 2 (Opus, 5): One engine, many sessions
+
+**Files:**
+- Split `crates/opencord-core/src/media.rs` into `media/mod.rs`, `media/session.rs`, `media/focus.rs`
+- Test: the tests module in `media/mod.rs` and `media/focus.rs`
+
+**Interfaces:**
+- Consumes: Task 1.
+- Produces:
+  - `pub struct MediaCall { pub server_key: String, pub channel_id: i64, pub audible: bool }`
+  - `pub struct MediaFocus { pub calls: Vec<MediaCall>, pub mic: Option<String>, pub muted: bool, pub deafened: bool }`. `mic` is a server key. `muted` and `deafened` are the mic call's effective flags, server mute and suppress included. `deafened` is the master switch.
+  - `Media::on_focus(&self, client: &Client, focus: MediaFocus)` replaces `on_target`. It is applied atomically under the state lock.
+  - `MediaEvent::TalkKeyNeedsRelease { server_key: String, channel_id: i64 }`
+  - `Media::call_engine()` returns the shared engine while any call exists.
+- Behaviour:
+  - One `AudioEngine` from the first call to the last.
+  - A `CallSlot` per server key; a session per call.
+  - Encoded frames go to the `mic` session only; none when `mic` is `None`.
+  - When `mic` changes:
+    - the old connection's speaking flag is cleared (`set_speaking(0)`);
+    - the camera and screen share stop (and send `cameraChanged(false)` / `screenShareChanged(false)` as today when they end);
+    - if push to talk is held, sending stops and stays stopped until a release reaches `set_push_to_talk(false)`, from either path (`on_hotkey` or the API), and `TalkKeyNeedsRelease` is sent once.
+  - The soundboard, the recorder's capture tap, local media, `video.set_audio_engine` and the mic test use the shared engine.
+
+- [ ] **Step 1: Write the failing tests**
+  - `frames_reach_only_the_mic_call`: two sessions; focus `mic = a`; frames go to `a` only; focus `mic = b`; to `b` only. Mutation: send to every session.
+  - `a_held_talk_key_needs_a_fresh_press_after_the_mic_moves`: hold, move `mic`, assert no frames on either, release, press, frames on the new one; `TalkKeyNeedsRelease` once. Mutation: carry `push_to_talk_held` over.
+  - `leaving_the_mic_call_while_talking_sends_nothing_to_the_next` (Review Focus 2). Mutation: reset the guard on leave.
+  - `the_old_mic_call_stops_showing_speaking`. Mutation: skip `set_speaking(0)`.
+  - `the_engine_lives_from_the_first_call_to_the_last`. Mutation: stop it when one of two calls leaves.
+- [ ] **Step 2: Run them, see them fail** — `cargo test -p opencord-core --lib media::`
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `cargo test -p opencord-core --lib` and clippy.
+- [ ] **Step 5: Commit** `feat(core): several voice sessions on one audio engine`
+
+### Task 3 (Opus, 5): Calls by server, focus, flags per server
+
+**Files:**
+- Modify: `crates/opencord-core/src/client.rs`, `api/client.rs`, `api/types.rs` (`CoreEventPayload`), and the generated bindings
+- Test: client tests; core integration tests against the test server where voice already has some
+
+**Interfaces:**
+- Consumes: Task 2.
+- Produces (FRB):
+  - `pub async fn voice_join_call(server_key: String, channel_id: i64, muted: bool, deafened: bool) -> Result<VoiceState, CoreError>`
+  - `pub async fn voice_leave_call(server_key: String) -> Result<(), CoreError>`
+  - `pub fn voice_set_focus(focus: VoiceFocus) -> Result<(), CoreError>`
+  - `pub struct VoiceFocus { pub calls: Vec<VoiceFocusCall>, pub mic_server: Option<String> }`
+  - `pub struct VoiceFocusCall { pub server_key: String, pub self_mute: bool, pub self_deaf: bool, pub audible: bool }`
+  - `CoreEventPayload::TalkKeyNeedsRelease { channel_id: i64 }`, with the server key carried the way other per-server events carry it.
+- Behaviour:
+  - `Voice` holds calls by server key, each with its channel, server-side flags and its own self-flag sync state (`self_dirty`, `self_syncing`).
+  - `send_self_flags` / `sync_self_flags` (D98) run per server, with their coalescing and retry.
+  - `voice_join` keeps leaving every other call (the phone path).
+  - `voice_set_focus` stores each call's wanted flags, sends the ones that changed, and gives media its `MediaFocus`.
+  - `voice_leave` leaves all.
+  - `OwnVoiceChanged` stays per server.
+  - The idle reporter reports to every server with a call.
+
+- [ ] **Step 1: Write the failing tests**
+  - `joining_a_call_keeps_calls_on_other_servers`. Mutation: leave the other.
+  - `voice_join_still_leaves_every_other_call`. Mutation: make it keep them.
+  - `leaving_one_call_keeps_the_others`.
+  - `focus_sends_each_server_its_own_flags` (live: own flags; heard: mute; other: mute and deaf, per spec §3.5's table).
+  - `focus_bursts_end_on_the_last_flags_per_server` (Review Focus 1: ten focus changes in 2 s, the server's state equals the last). Mutation: drop the coalescing.
+- [ ] **Step 2: Run, see them fail.**
+- [ ] **Step 3: Implement; regenerate bindings** (`cd app && flutter_rust_bridge_codegen generate`).
+- [ ] **Step 4: Run** `cargo test -p opencord-core` and clippy; `cd app && flutter analyze` (the generated Dart compiles).
+- [ ] **Step 5: Commit** `feat(core): several calls, a voice focus and self flags per server`
+
+### Task 4 (Sonnet, 3): Dart repository and mock
+
+**Files:**
+- Modify:
+  - `app/lib/core/model/voice.dart`
+  - `app/lib/core/repository/repository.dart`
+  - `app/lib/core/repository/events.dart`
+  - `app/lib/core/rust/rust_repository.dart`
+  - `app/lib/core/mock/mock_repository.dart`
+- Test: `app/test/unit/mock/mock_calls_test.dart` (new)
+
+**Interfaces:**
+- Consumes: Task 3's generated `voiceJoinCall`, `voiceLeaveCall`, `voiceSetFocus`, `VoiceFocus`, `VoiceFocusCall`, `CoreEventPayload.talkKeyNeedsRelease` (read the generated names in `app/lib/src/rust/`; don't guess them).
+- Produces:
+  - In `voice.dart`:
+    - `@immutable class VoiceFocusCall { const VoiceFocusCall({required this.serverKey, required this.selfMute, required this.selfDeaf, required this.audible}); }`
+    - `@immutable class VoiceFocus { const VoiceFocus({this.calls = const [], this.micServer}); final List<VoiceFocusCall> calls; final String? micServer; }`
+    - both with `==` and `hashCode`.
+  - In `OpencordRepository`:
+    - `Future<void> joinCall(String serverKey, int channelId, {required bool muted, required bool deafened});`
+    - `Future<void> leaveCall(String serverKey);`
+    - `void setVoiceFocus(VoiceFocus focus);`
+    - `joinVoice` and `leaveVoice` stay as they are.
+  - In `events.dart`: `final class TalkKeyNeedsRelease extends RepoEvent { const TalkKeyNeedsRelease(super.serverKey, this.channelId); final int channelId; }`
+- Mock behaviour:
+  - `_voice` (one call) becomes calls by server key.
+  - `joinCall` keeps calls on other servers. On a server with a call, it moves it and emits the voice state as the real server does.
+  - `leaveCall` leaves one.
+  - `setVoiceFocus` sets each call's participant flags for this user (`selfMute`, `selfDeaf`) and emits the voice update.
+  - `joinVoice` still leaves every call first.
+  - The mock's speaking simulation runs only in the focus's `micServer` call.
+
+- [ ] **Step 1: Read the ledger** `.superpowers/sdd/voice-tabs/ledger.md` (Tasks 1–3 are there, with any deviations in the core's names), then start the Task 4 entry.
+- [ ] **Step 2: Write the failing tests** in `mock_calls_test.dart`, driving `MockRepository` through its public methods and reading its events (never by building events by hand):
+
+```dart
+test('joinCall keeps a call on another server', ...);          // both participants lists hold the user
+test('joinCall on a server with a call moves it', ...);         // old channel empty, new one has the user
+test('joinVoice still leaves every call', ...);
+test('leaveCall leaves only that server', ...);
+test('setVoiceFocus shows a heard call muted and the others deafened', ...);
+```
+
+  Mutations: make `joinCall` call `_leaveVoiceNow()`; make `setVoiceFocus` a no-op.
+- [ ] **Step 3: Run, see them fail** — `source .superpowers/sdd/media/env.sh && cd app && flutter test test/unit/mock/mock_calls_test.dart`
+- [ ] **Step 4: Implement** the model, interface, `RustRepository` (maps to the generated functions; maps the event in the same switch as `OwnVoiceChanged`) and mock.
+- [ ] **Step 5: Run** the new tests and `test/unit/mock/` (all still pass), then `flutter analyze`.
+- [ ] **Step 6: Commit** `feat(app): join and leave single calls and set the voice focus`
+
+**CP1.** Run the checks and open the draft PR (Working Rule 5). Its description: what M1 adds and that the PR stays draft until CP4.
+
+---
+
+## M2 App: calls and tabs state
+
+### Task 5 (Sonnet, 3): Calls by tab and the live call
+
+**Files:**
+- Create: `app/lib/core/providers/voice_calls.dart`
+- Test: `app/test/unit/voice/voice_calls_test.dart`
+
+**Interfaces:**
+- Consumes: Task 4.
+- Produces:
+  - `@immutable class OwnCall { tabId (int), serverKey, channelId, muted, deafened, mutedBeforeDeafen, hear (bool), reconnecting (bool) }` with `copyWith`.
+  - `@immutable class VoiceCallsState`:
+    - fields: `Map<int, OwnCall> byTab`, `int frontTab`, `List<int> liveOrder` (tab ids, newest first), and the outside-voice flags `muted`, `deafened`, `mutedBeforeDeafen`;
+    - getters: `OwnCall? get live`, `bool hears(OwnCall c)`, `OwnCall? onServer(String key)`, `OwnCall? inChannel(String key, int channelId)`.
+  - `VoiceFocus focusOf(VoiceCallsState s)`, a top-level pure function.
+  - `class VoiceCallsNotifier extends Notifier<VoiceCallsState>` with:
+    - `Future<void> join(int tabId, String serverKey, int channelId)`
+    - `Future<void> leave(int tabId)`
+    - `Future<void> leaveAll()`
+    - `void setFront(int tabId)`
+    - `void removeTab(int tabId)` (leaves its call)
+    - `Future<void> toggleMute()`, `Future<void> toggleDeafen()`
+    - `void setHear(int tabId, bool on)`
+    - `void apply(OwnVoiceChanged e)`
+    - `void connectionChanged(String serverKey, bool reconnecting)`
+    - `Future<void> restoreSelf({required bool muted, required bool deafened})`
+  - `voiceCallsProvider`.
+- Rules (spec §3.4, §3.5), each a test:
+  - **live** = the front tab's call; else the first id in `liveOrder` whose tab has a call. Every time the front tab holds a call, it moves to the head of `liveOrder`.
+  - **`hears`**: the live call unless it is deafened; another call when `hear` is on and the live call (or, with none, the outside flags) isn't deafened.
+  - **`focusOf`**: one `VoiceFocusCall` per call. Live: its own `muted`/`deafened`. Heard: `selfMute: true, selfDeaf: false`. Other: both true. `audible` = `hears`. `micServer` = the live call's server.
+  - **`join`**:
+    - a tab with a call in this exact channel: nothing (the caller switches tabs, Task 9);
+    - a call on the same server in another tab: it moves to `tabId` with its flags and `hear`, through `joinCall` (the server moves it);
+    - `tabId` holds a call on another server: `leaveCall` first;
+    - a new call starts with the outside flags.
+  - **`toggleMute` / `toggleDeafen`** act on `live` (outside flags when none), with today's rules: unmuting while deafened undeafens; deafening remembers mute; undeafening restores it.
+  - **`apply(OwnVoiceChanged)`**: the call on that server moves channel, or goes.
+
+- [ ] **Step 1: Write the failing tests** (a `ProviderContainer` with the mock repository; assert on state and on the mock's recorded calls):
+
+```dart
+test('the front tab\'s call is live', ...);
+test('a tab without a call keeps the last live call live', ...);           // spec §3.5, owner rule 11
+test('leaving the live call makes the one before it live', ...);
+test('deafening the live call silences heard calls', ...);                 // hears() false for a heard call
+test('focusOf: live own flags, heard mute only, others mute and deaf', ...);
+test('joining on a server with a call in another tab moves it there', ...);
+test('mute in a tab without a call mutes the live call', ...);             // Review Focus 4 (named in Task 7 too)
+test('a background call reconnecting leaves the live call alone', ...);    // Review Focus 3: live unchanged, reconnecting flag set
+```
+
+  Mutations: `live` ignores `liveOrder`; `hears` ignores the live call's deafen; `focusOf` sends `selfDeaf: false` for unheard calls.
+- [ ] **Step 2: Run, see them fail** — `flutter test test/unit/voice/voice_calls_test.dart`
+- [ ] **Step 3: Implement.** `connectionChanged` is fed from `VoiceConnectionChanged` for calls that aren't live (Task 7 wires it).
+- [ ] **Step 4: Run, pass.**
+- [ ] **Step 5: Commit** `feat(app): calls by tab and the live call rule`
+
+### Task 6 (Sonnet, 3): Tabs and navigation snapshots
+
+**Files:**
+- Create: `app/lib/features/tabs/voice_tabs.dart`
+- Modify: `app/lib/features/shell/navigation.dart`, `navigation_history.dart`
+- Test: `app/test/unit/shell/voice_tabs_test.dart`
+
+**Interfaces:**
+- Consumes: Task 5 (`setFront`, `removeTab`, `join`).
+- Produces:
+  - `sealed class TextPlace` with `ChannelPlace(serverKey, channelId)`, `ConversationPlace(peer)`, `FriendsPlace()`.
+  - `@immutable class VoiceTab { id (int), TextPlace? text, Selection selection, HistoryState history, FriendsTab friendsTab }`.
+  - `@immutable class VoiceTabsState { List<VoiceTab> tabs; int front; }`, where `tabs[0]` exists from the start with id 1.
+  - `class VoiceTabsNotifier extends Notifier<VoiceTabsState>` with:
+    - `int add()`: a new tab after the last, in front. Disallowed at 6 (returns -1).
+    - `void activate(int id)`
+    - `void close(int id)`: refused when it is the only tab. If it is in front, its right neighbour comes to the front, else its left. Calls `voiceCalls.removeTab`.
+  - `voiceTabsProvider`.
+  - `const maxTabs = 6;`
+  - In `navigation.dart`: `NavigationNotifier.restore(Selection s)` (sets and saves).
+  - In `navigation_history.dart`: `NavigationHistory.restore(HistoryState s)`. It must not push an entry: set `_stepping` around it, as `_applyEntry` does.
+- Behaviour:
+  - The front tab's place lives in `navigationProvider`, `friendsTabProvider` and `navigationHistoryProvider`. `VoiceTab.selection`, `.history` and `.friendsTab` are only read for tabs not in front.
+  - `activate`:
+    - saves the three into the outgoing tab;
+    - restores the incoming tab's;
+    - calls `voiceCalls.setFront(id)`.
+  - `add`:
+    - the new tab's selection opens the outgoing tab's text place (a `ChannelPlace` opens that channel; a conversation opens it; friends opens home);
+    - its history starts with that one entry.
+  - The front tab's `text` updates when `navigationProvider` changes to a text-like channel (`ChannelKind.isTextLike`), a conversation, or friends. A voice channel leaves it as it was.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```dart
+test('activating a tab restores its place and history', ...);   // back target is the tab's own
+test('a new tab opens on the text place of the tab it came from', ...);
+test('opening a voice channel keeps the text place', ...);
+test('a seventh tab is refused', ...);
+test('closing the front tab brings its right neighbour, or its left when last', ...);
+test('closing a tab leaves its call', ...);                      // mock recorded leaveCall
+```
+
+  Mutations: `activate` skips the history restore; `restore` pushes an entry.
+- [ ] **Step 2: Run, see them fail.** **Step 3: Implement.** **Step 4: Run, pass.**
+- [ ] **Step 5: Commit** `feat(app): tabs keep their own place and history`
+
+### Task 7 (Sonnet, 3): The live call as the voice session
+
+**Files:**
+- Modify: `app/lib/core/providers/providers.dart` (`VoiceSession`, `VoiceSessionNotifier`, `voiceSessionProvider`, `VoiceConnectionNotifier`, the stats notifiers), and the consumers listed below
+- Create: `app/lib/core/providers/voice_focus_sync.dart` (`voiceFocusSyncProvider`, kept alive by the shell like `voiceCuesProvider`)
+- Test: `app/test/unit/voice/voice_session_live_test.dart`
+
+**Interfaces:**
+- Consumes: Tasks 5 and 6.
+- Produces:
+  - `voiceSessionProvider` keeps type `VoiceSession` and its fields. `serverKey`/`channelId`/`muted`/`deafened` come from `voiceCallsProvider.live` (the outside flags when none). `camera` and `screensharing` belong to the live call: reset to false when the live call changes, and set by `cameraChanged` / `screenShareChanged` as today.
+  - `VoiceSessionNotifier` methods act on the live call, through `voiceCallsProvider`:
+    - `join(serverKey, channelId)` → `voiceCalls.join(front tab, …)`
+    - `leave()` → leave the live call
+    - `toggleMute`, `toggleDeafen`, `restoreSelf`
+    - `toggleCamera` as today
+  - `voiceFocusSyncProvider` listens to `voiceCallsProvider` and calls `repository.setVoiceFocus(focusOf(state))` whenever the focus changes (compare with `==`, send only on change).
+- Consumers to change, each to read `voiceCallsProvider` because they ask "am I in this channel / on this server". For each, the question it answers:
+  - `voice_channel_row.dart:280`: is the user in this channel, in any tab?
+  - `voice_view.dart:45`: is the user in this channel? (a call in another tab counts)
+  - `chat_header.dart:303`: same.
+  - `music_access.dart:78,111`: in voice in that channel, in any tab.
+  - `activity_sessions.dart:71`: in that call, any tab.
+  - `stream_state.dart:53`: streams of the call being viewed.
+  - `activity_picker.dart:70`: the live call (keep).
+  - `user_audio.dart:31`: user volumes apply per call on its server.
+
+  All other users keep `voiceSessionProvider` (they mean the call you talk in): the user panel, tray, macOS menu bar, soundboard, voice controls, dock, mic test, composer, desktop shell intents, the reconnect bar.
+- `VoiceConnectionNotifier` and the stats notifiers follow the live call. `VoiceConnectionChanged` for other calls goes to `voiceCalls.connectionChanged` (reconnecting while the phase isn't connected).
+
+- [ ] **Step 1: Write the failing tests:**
+
+```dart
+test('the voice session is the live call', ...);
+test('mute in a tab without a call mutes the live call', ...);   // Review Focus 4, through VoiceSessionNotifier.toggleMute
+test('the camera resets when the live call changes', ...);
+test('the focus is sent once per change', ...);                  // mock records setVoiceFocus
+test('a background call reconnecting doesn\'t show the reconnect bar', ...);
+```
+
+  Mutations: the session reads the front tab's call instead of `live`; the sync sends on every rebuild.
+- [ ] **Step 2: Run, see them fail. Step 3: Implement. Step 4: Run** the new tests and `flutter test test/unit test/widget` (everything else still passes; update a test only where the behaviour changed on purpose, and list it in the ledger).
+- [ ] **Step 5: Grep:** `rg -n "voiceSessionProvider" app/lib` must show none of the eight files above, except `activity_picker.dart`.
+- [ ] **Step 6: Commit** `feat(app): the voice session follows the live call`
+
+### Task 8 (Sonnet, 2): Sounds for hearing changes
+
+**Files:**
+- Modify: `app/lib/core/providers/voice_cues.dart`
+- Test: `app/test/unit/voice/voice_cues_test.dart` (add to it if it exists, else create)
+
+**Interfaces:**
+- Consumes: Task 5 (`VoiceCallsState`, `hears`).
+- Produces:
+  - `@immutable class EarScene { final Set<String> heard; final String talkTo; }`. `heard` holds `'$server|$channel'` keys. `talkTo` is the live call's key when it is neither muted nor deafened, else `''`.
+  - `EarScene earOf(VoiceCallsState s)`
+  - `VoiceCue? focusCue(EarScene before, EarScene after)`, implementing spec §3.7's three rules in order.
+- Behaviour:
+  - `cueSceneProvider` keeps following the live call through `voiceSessionProvider` (others joining and leaving, streams: the live call only).
+  - `voiceCuesProvider` also listens to `earOf(voiceCallsProvider)`. When `cuesBetween` yields a join or leave for the same change, `focusCue` is skipped. That's spec §3.7: a join or leave plays only its own sound, and a change that only moves the live call makes no join or leave.
+  - Muted groups (`cuePrefsProvider`) are respected for both.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```dart
+test('starting to hear a call plays undeafen', ...);
+test('a call going quiet with nothing new plays deafen', ...);
+test('only the mic reaching a call plays unmute', ...);
+test('nothing changing plays nothing', ...);
+test('joining on a server with a call elsewhere plays only join', ...);   // drive VoiceCallsNotifier.join, collect playCue
+test('a muted group stays silent', ...);
+```
+
+  Mutations: swap rules 1 and 2; drop the join guard.
+- [ ] **Step 2: Run, fail. Step 3: Implement. Step 4: Run, pass. Step 5: Commit** `feat(app): sounds when what you hear changes`
+
+### Task 9 (Sonnet, 2): Voice card, voice rows, toasts
+
+**Files:**
+- Modify: `app/lib/features/channels/voice_panel.dart`, `voice_channel_row.dart`, and the `joinVoice(context, ref, …)` helper they call
+- Test: `app/test/widget/channels/voice_tabs_card_test.dart`
+
+**Interfaces:**
+- Consumes: Tasks 5–7.
+- Produces:
+  - `Future<void> goToCall(WidgetRef ref, String serverKey, int channelId)`: if a tab holds that call, `activate` it and `openChannel(serverKey, channelId)` there. Returns whether it did.
+- Behaviour:
+  - Voice row tap and the card's channel line call `goToCall` first, and join only when it returns false.
+  - The card shows the live call in every tab. Under the channel line, `In another tab` when the live call's tab isn't in front; the card's title is `textMuted` when the live call isn't heard. It never lists heard calls.
+  - When `voiceCalls.join` moved a call between tabs, a toast with the exact copy, using the app's existing toast/snack helper.
+  - On `TalkKeyNeedsRelease`, a toast with the exact copy and the live call's channel name.
+
+- [ ] **Step 1: Write the failing widget tests:**
+
+```dart
+testWidgets('tapping a call held by another tab switches to that tab', ...);
+testWidgets('the card says In another tab when the live call is elsewhere', ...);
+testWidgets('moving a call shows the move toast', ...);
+testWidgets('TalkKeyNeedsRelease shows the release toast', ...);
+```
+
+  Mutation: the row joins without asking `goToCall`.
+- [ ] **Step 2–4: fail, implement, pass. Step 5: Commit** `feat(app): the voice card and rows know about tabs`
+
+**CP2.** As CP1, and paste a screenshot of the card in a tab without a call (showcase or a running app) in the ledger.
+
+---
+
+## M3 The title row
+
+### Task 10 (Sonnet, 3): `+`, divider, strip bounds, layout math, keys
+
+**Files:**
+- Modify: `app/lib/features/window/app_title_bar.dart`, `app/lib/features/shell/shortcuts.dart`, `desktop_shell.dart` (title bar construction near line 512)
+- Create: `app/lib/features/tabs/tab_layout.dart`, `app/lib/features/tabs/new_tab_button.dart`
+- Test: `app/test/unit/shell/tab_layout_test.dart`, `app/test/widget/shell/title_bar_tabs_test.dart`
+
+**Interfaces:**
+- Consumes: Task 6.
+- Produces:
+  - `@immutable class StripBounds { final double start; final double end; final double plusX; }`, in title-row pixels:
+    - `start` = arrows' left + 58 + 8 (arrows: two 28 px buttons and 2 px);
+    - `end` = `plusX − 8`.
+  - `AppTitleBar` gains `Widget Function(StripBounds bounds)? strip` and `Widget? plus`. It places `plus` at `plusX`, y 6, and the divider, per spec §3.1:
+    - Windows: divider at window width − 138 − 8, 1 × 16 at y 12, `border` colour; `plusX` = divider − 8 − 28.
+    - Linux, buttons right: divider at the buttons' left edge − 7, same `plusX` rule.
+    - Linux, buttons left, and macOS (fullscreen too): `plusX` = width − 8 − 28, no divider.
+  - `List<TabSlot> layoutTabs({required List<double> naturalNameWidths, required StripBounds bounds})`, where `@immutable class TabSlot { final double x; final double width; final double nameWidth; }`:
+    - width = 79 + nameWidth;
+    - gap 4, starting at `bounds.start`;
+    - every name is capped at 140; if the total exceeds `end − start`, the cap drops by 2 down to 32;
+    - the cap applies to all names alike.
+  - `const tabFixedWidth = 79.0, tabGap = 4.0, tabNameMax = 140.0, tabNameMin = 32.0;`
+  - `class NewTabButton extends ConsumerWidget` in `app/lib/features/tabs/new_tab_button.dart`:
+    - an `OcIconButton` of `OcIconButtonSize.compact` (28 px hit area) with `OcIcons.add` (`onPressed: null` disables it);
+    - tooltip `New tab`;
+    - disabled with the tooltip `Six tabs is the most` when there are `maxTabs` tabs;
+    - pressed, it calls `voiceTabsProvider.notifier.add()`.
+  - Intents `NewTabIntent` (`Ctrl+T` / `⌘T`) and `CloseTabIntent` (`Ctrl+W` / `⌘W`) in `shortcuts.dart`, using its `primary(...)` helper; handled in `desktop_shell.dart`'s actions like `ToggleMuteIntent`.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```dart
+test('tabs start after the arrows with a gap of 4', ...);        // x0 == start; x1 == x0 + 79 + n0 + 4
+test('names cap at 140', ...);
+test('six_tabs_fit_at_the_minimum_width', ...);                  // Review Focus 5: 940 px, every platform; last.x + last.width <= end
+testWidgets('plus sits left of the Windows buttons with a divider', ...);  // plusX == width - 138 - 8 - 8 - 28
+testWidgets('plus sits at the right edge on macOS', ...);
+testWidgets('Ctrl+T adds a tab and Ctrl+W closes it', ...);
+```
+
+  Mutations: the cap shrinks only the longest name; `plusX` ignores the divider.
+- [ ] **Step 2–4: fail, implement, pass. Step 5: Commit** `feat(app): the title row gets a new-tab button`
+
+### Task 11 (Sonnet, 3): The tab strip
+
+**Files:**
+- Create: `app/lib/features/tabs/tab_strip.dart`, `tab_badge.dart`
+- Modify: `app/lib/features/shell/title_crumb.dart` (extract the crumb's face so the strip draws it), `desktop_shell.dart` (passes `strip:` instead of `center: TitleCrumb()`)
+- Test: `app/test/widget/shell/tab_strip_test.dart`
+
+**Interfaces:**
+- Consumes: Tasks 5, 6, 10.
+- Produces: `class VoiceTabStrip extends ConsumerStatefulWidget { const VoiceTabStrip({super.key, required this.bounds}); }`. `tabBadgeOf(VoiceCallsState, OwnCall, {required bool pushToTalk, required bool talking})` returns `(IconData, Color role, String tooltipLine)` per the badge table in spec §3.1, plus `sync` / `Reconnecting` when `reconnecting`.
+- Motion and layout: everything in spec §3.1 is binding. Read the prototype's `draw()` and `layout()` for the exact interpolation. Each tab has its own spring values (x, morph `m`, opacity, scale, name width), driven by `OcSpring.simulation`; changing a target mid-flight keeps the velocity.
+  - **A tab's face** (two or more tabs), from its call or its `TextPlace` (spec §3.3):
+    - a call: the server avatar, `volumeUp`, the voice channel's name;
+    - a `ChannelPlace`: the server avatar, `tag`, the channel's name;
+    - a `ConversationPlace`: `ContactAvatar` (18 px, no presence dot) in the avatar's place, no glyph, the contact's name (`contactNameProvider`);
+    - `FriendsPlace`: the crumb's home square in the avatar's place, `group`, `Friends`.
+  - **One tab:** the face is the crumb (`TitleCrumb`'s server avatar 20 px radius 6, server name 13 px w500 `textSecondary`, `/` `textMuted`, glyph 16, channel 13 px w600 `text`, gaps 7), centred on the window.
+  - **Morph** with `m` (0 crumb → 1 tab), as in the prototype:
+    - avatar at x `6m`, y `4+m`, scale `1 − 0.1m`;
+    - server name and slash opacity `max(0, 1 − 2.5m)`;
+    - glyph x `lerp(34 + serverPartWidth, 30, m)`, y 6;
+    - name x `glyphX + 16 + lerp(7, 5, m)`;
+    - badge slot at `lerp(57 + serverPartWidth, 51, m) + nameWidth + 6`, opacity `clamp((m − 0.5)·2)`;
+    - width `lerp(57 + serverPartWidth + nameWidth, 79 + nameWidth, m)`.
+  - **Birth** (spec §3.1): from the `+` centre, scale 0.55 → 1 on `OcSpring.pop`, opacity on a 0.16 s bounce-0 spring, x on `OcSpring.move`. The pill starts at `plusX`, 28 wide.
+  - **Close:** opacity → 0, scale → 0.85 on `OcSpring.paneOut`; the others and the morph back on `paneOut`.
+  - **A label change** (the call's channel, a new text place) cross-fades old and new faces over a 0.16 s bounce-0 spring; the width springs on `move`. Name width limits from `layoutTabs` are applied at once.
+  - **Pill:** `selected` (dark) / `surface` with `BoxShadow(color: Color(0x1A111114), offset: Offset(0, 1), blurRadius: 2)` (light), radius 8, behind the front tab; its x and width spring on `move`.
+  - **Hover** on other tabs: `hover`, 80 ms, no spring. **`×`** (20 × 20, radius 5, `close` 15 px) replaces the badge on hover and focus.
+  - **Colours:** spec §3.1 (name, glyph, avatar).
+  - **Push-to-talk pulse:** opacity 1 → 0.45 alternating every 0.9 s while talking. Reduced motion (`MediaQuery.disableAnimations`): springs jump, no pulse.
+  - **The crumb** isn't clickable (`IgnorePointer`) and the title row still drags through empty strip space (`WindowDragArea` stays underneath).
+
+- [ ] **Step 1: Write the failing widget tests**, pumping to settle unless stated:
+
+```dart
+testWidgets('one tab draws the crumb at the centre', ...);
+testWidgets('pressing plus makes two tabs at their slots, the new one in front', ...);  // positions == layoutTabs
+testWidgets('halfway through the morph the server name is faded and text keeps its width', ...); // pump 150 ms; nameWidth unchanged
+testWidgets('closing back to one tab returns the crumb', ...);
+testWidgets('badges follow the call state', ...);   // one case per row of the table, incl. reconnecting
+testWidgets('the crumb ignores the pointer and the row still drags', ...);
+```
+
+  Mutations: x on `pop` instead of `move` (the overshoot test: x never exceeds its target); the name limit animated.
+- [ ] **Step 2–4: fail, implement, pass.**
+- [ ] **Step 5: Film check:** render the prototype and the app at the same moments (0, 50, 100, 150, 300 ms after `+`) with the floating UI's film tools (`.superpowers/sdd/floating-ui/tools/`). Put the frames side by side in the ledger.
+- [ ] **Step 6: Commit** `feat(app): the tab strip`
+
+### Task 12 (Sonnet, 2): The tab menu
+
+**Files:**
+- Create: `app/lib/features/tabs/tab_menu.dart`
+- Test: `app/test/widget/shell/tab_menu_test.dart`
+
+**Interfaces:**
+- Consumes: Tasks 5, 6, 11.
+- Produces: `Future<void> showTabMenu(BuildContext context, WidgetRef ref, int tabId, {Offset? at})`, called from the strip on secondary tap and on `Shift+F10` / the context-menu key while a tab has focus. From the keyboard, it anchors under the tab.
+- Entries:
+  - `OcMenuItem(label: 'Hear in background', icon: OcIcons.headphones, checked: call.hear, onSelected: () => setHear(...))`, on call tabs only;
+  - `OcMenuDivider()` (only when Hear is there);
+  - `OcMenuItem(label: 'Close tab', icon: OcIcons.close, shortcut: CloseTabIntent's activator, onSelected: close)`.
+- The check flips in place and the menu stays open: use the menu's check-row behaviour (`oc_menu.dart` "A menu row with a check mark that flips in place"). Only with two or more tabs.
+
+- [ ] **Step 1: Write the failing widget tests:**
+
+```dart
+testWidgets('right-click on a call tab shows Hear and Close', ...);
+testWidgets('a tab without a call shows only Close', ...);
+testWidgets('Hear flips in place and keeps the menu open', ...);
+testWidgets('Shift+F10 opens the menu under the focused tab', ...);
+```
+
+- [ ] **Step 2–4: fail, implement, pass. Step 5: Commit** `feat(app): the tab menu`
+
+**CP3.** As CP1, plus the review scenes of Task 14's list for the strip if they're ready; otherwise screenshots of one tab, two tabs and the menu, dark and light.
+
+---
+
+## M4 Restart, review, live check
+
+### Task 13 (Sonnet, 3): Update restart with tabs and calls
+
+**Files:**
+- Modify: `app/lib/features/updates/restart_note.dart`, `restart_handoff.dart`, `voice_rejoin.dart`
+- Test: `app/test/unit/updates/` (add to the existing restart and rejoin tests)
+
+**Interfaces:**
+- Consumes: Tasks 5, 6.
+- Produces: the restart note's voice part becomes `List<TabNote>`, each `{text place, call: {serverKey, channelId, muted, deafened, hear}?}`, plus `front` (index). An old note with one `VoiceNote` still reads, as one tab.
+- Behaviour:
+  - `_voice()` writes every tab; `_leaveVoice()` leaves all calls (`leaveVoice`).
+  - On the start after an update, tabs are restored in order, then each call is rejoined per server: the same `rejoinWait` (30 s) and the same log lines. "Already in a call the user chose" is checked per tab and per server.
+  - Hear and the front tab are restored last.
+  - A normal start: one tab, no call.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```dart
+test('the note keeps every tab and call', ...);
+test('an old single-call note restores as one tab', ...);
+test('each call rejoins on its own server', ...);
+test('a server that never connects skips only its call', ...);
+```
+
+- [ ] **Step 2–4: fail, implement, pass. Step 5: Commit** `feat(app): update restarts keep tabs and calls`
+
+### Task 14 (Sonnet, 2): Review scenes and D101
+
+**Files:**
+- Create: `app/test/showcase/voice_tabs_review_test.dart` (same gating and output as `floating_review_test.dart`: `OPENCORD_REVIEW`, `OPENCORD_REVIEW_SCENES`, `OPENCORD_REVIEW_WIDTHS`; skipped without them, so CI writes nothing)
+- Modify: `docs/decisions.md` (D101)
+
+**Interfaces:** Consumes Tasks 1–13.
+
+- Scenes, each at wide-1280 and the minimum 940, dark and light, on Windows, Linux-right, Linux-left and macOS chrome:
+  1. one tab with `+`;
+  2. two tabs, live call and deafened call;
+  3. a heard background call;
+  4. push to talk idle and talking;
+  5. the menu open with Hear ticked;
+  6. six tabs;
+  7. the card in a tab without a call;
+  8. a background call reconnecting.
+
+- [ ] **Step 1: Write the scenes; render them** with the command at the top of `floating_review_test.dart`. List the files in the ledger.
+- [ ] **Step 2: Write D101** from `git diff origin/beta...HEAD`, not from this plan: what changed, the approach and the rejected ones (spec §4), the known limits (spec §6), the owner's decisions, and my calls. Every name in it must exist: `rg` each one and paste the hits.
+- [ ] **Step 3: Commit** `docs: voice tabs (D101)` and `test(app): voice tabs review scenes`
+
+### Task 15 (Opus, 5): Live check and final review
+
+- Run two servers with voicebots and mixed latency. Use `crates/opencord-voicebot/latency-lab.sh` once per server, with members at 10–25 ms and 60–75 ms, jitter and loss as its default call. Give the two runs separate ports; add an option to the script if it lacks one. Then join both from the desktop app.
+- Check by hand and by the bots' reports:
+  - only the live call gets the voice;
+  - switching moves it within a round trip;
+  - Hear plays the background call, and the bots there see the user muted;
+  - deafen silences both;
+  - push to talk held across a switch sends nothing;
+  - closing the live tab;
+  - a background call's link cut and restored (the `--spike` option);
+  - an update restart with two calls.
+- Score every review scene; review the whole diff (`gh pr diff`); fix what's needed; update the findings log in memory with what Sonnet got wrong. Mark the PR ready only when the owner says so.
+
+**CP4.** As CP1. The PR stays draft until the owner says otherwise.
