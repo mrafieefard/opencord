@@ -1,6 +1,6 @@
 # Plugins: web apps instead of blocks
 
-**Status:** for the owner's review (2026-12-03). Nothing is built yet.
+**Status:** the owner answered the open questions on 2026-12-03 (§17); the design stands with those answers. Nothing is built yet.
 
 **Changes:** `2026-11-07-plugins-design.md` (the approved plugin design).
 This document replaces its §11 (client runtime), §12 (blocks), §13.1 and
@@ -46,23 +46,28 @@ and 3D that the old design put off possible without new blocks.
    domains.
 4. Telegram's desktop, Android and iPhone apps are the model, to learn
    from, not to copy.
+5. Web apps replace blocks and Lua client scripts (§3, item 1).
+6. Scripts come only from the package (§3, item 2).
+7. The popup's answer is kept per device (§3, item 4).
+8. The 50 idea test plugins are retired; the two examples and the canary
+   test stay (§4).
+9. The popup asks once per plugin and list of domains (§3, item 10).
 
-## 3. Claude's calls (for the owner to check)
+## 3. Claude's calls (items 1, 2, 4 and 10 confirmed by the owner)
 
 1. **Web apps replace blocks and Lua client scripts.** They don't sit
    beside them. One way to draw a plugin keeps the app, the docs and the
    tests half the size. `api = 2` marks a web app plugin. An `api = 1`
    plugin's server half still runs (bots, commands), but its channels and
-   activities show "This plugin needs an update".
+   activities show "This plugin needs an update". *(Confirmed.)*
 2. **Scripts only from the package.** Domains are for data, images, media,
    fonts and WebSockets, not scripts. A script from a website would change
-   the plugin without a new signature or an admin's review. *(Open
-   question 2.)*
+   the plugin without a new signature or an admin's review. *(Confirmed.)*
 3. **The page is never a website,** unlike Telegram's mini apps. It's
    always the package's `web/` folder, served by the core.
 4. **The viewer's agreement is kept on the device,** per server and
    plugin, for the exact list of domains. An IP address belongs to the
-   device and its network, so each device asks. *(Open question 3.)*
+   device and its network, so each device asks. *(Confirmed.)*
 5. **The admin approves domains too.** Domains show in the install review.
    An update that adds a domain waits for the admin, like a new
    permission. Until then the web view gets only the domains already
@@ -81,7 +86,7 @@ and 3D that the old design put off possible without new blocks.
 10. **The popup is asked once, not on every open.** It's asked once per
     device, server, plugin and list of domains. After that the plugin opens
     straight away, until an update adds a domain or the viewer removes the
-    agreement. *(Open question 5.)*
+    agreement. *(Confirmed.)*
 
 ## 4. What stays, what goes
 
@@ -108,7 +113,8 @@ and 3D that the old design put off possible without new blocks.
 | The phone's Flutter module, and its native wrapper and Expo config plugin | about 1,700 |
 | The Flutter toolchain in the phone's builds and CI | — |
 | The client half of `opencord.d.luau`, and the client chapters of `docs/plugins.md` | — |
-| The client scripts of the examples (`tickets`, `paint`) and of the 50 test plugins | rewritten *(open question 4)* |
+| The client scripts of the examples (`tickets`, `paint`) | rewritten as web apps |
+| The 50 idea test plugins | retired *(owner's decision)* |
 
 ## 5. The package
 
@@ -477,15 +483,10 @@ Plasma, on Wayland and through XWayland:
 Between W1 and W2, the phone shows plugin channels and activities as
 "needs an update". Only `beta` has them so far.
 
-## 17. Open questions for the owner
+## 17. The owner's answers (2026-12-03)
 
-1. **Replace or beside:** web apps replace blocks and Lua client scripts
-   (§3, item 1). Agreed?
-2. **Scripts from websites:** only from the package (recommended), or
-   also from listed domains, which lets a plugin change without review?
-3. **Where the popup's answer lives:** per device (recommended), or
-   following the account?
-4. **The 50 idea test plugins:** rewrite them as web apps, or retire them
-   and keep the two examples plus the canary test?
-5. **How often the popup asks:** once per plugin and list of domains
-   (recommended, §3, item 10), or on every open?
+1. Web apps replace blocks and Lua client scripts: yes.
+2. Scripts only from the package.
+3. The popup's answer is kept per device.
+4. The 50 idea test plugins are retired.
+5. The popup asks once per plugin and list of domains.
