@@ -5,6 +5,10 @@
        doesn't grant it: `adb shell pm grant dev.opencord.videoview.test
        android.permission.CAMERA` after installing. -->
   <uses-permission android:name="android.permission.CAMERA" />
+  <!-- The screen sender's sound test reads the emulator's microphone:
+       `adb shell pm grant dev.opencord.videoview.test
+       android.permission.RECORD_AUDIO`. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <application>
     <uses-library android:name="android.test.runner" android:required="true" />
   </application>

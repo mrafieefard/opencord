@@ -12,6 +12,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
+import android.os.ResultReceiver
+import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -27,17 +29,74 @@ import androidx.core.content.ContextCompat
  */
 class VoiceService : Service() {
   private var focus: AudioFocusRequest? = null
+  private var title = DEFAULT_TITLE
+  private var text = ""
+
+  // A screen share's consent was given: the mediaProjection type is held
+  // (Android 14 allows it only after consent, and the projection only
+  // after it is held). The video-view module asks by action, by name.
+  private var projecting = false
+
+  // In the foreground for a call (or a consent) already.
+  private var running = false
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    val title = intent?.getStringExtra(EXTRA_TITLE) ?: DEFAULT_TITLE
-    val text = intent?.getStringExtra(EXTRA_TEXT).orEmpty()
     ensureChannel()
-    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(title, text), serviceTypes())
+    when (intent?.action) {
+      ACTION_PROJECTION_ON -> {
+        projecting = true
+        val held = foreground()
+        // Without it, the service must still be in the foreground in time.
+        if (!held) {
+          projecting = false
+          foreground()
+        }
+        answer(intent, held)
+      }
+      ACTION_PROJECTION_OFF -> {
+        projecting = false
+        // The call ended first: this ask alone would start the service
+        // again (startService, so no foreground is owed).
+        if (!running) {
+          stopSelf()
+          return START_NOT_STICKY
+        }
+        foreground()
+      }
+      else -> {
+        title = intent?.getStringExtra(EXTRA_TITLE) ?: DEFAULT_TITLE
+        text = intent?.getStringExtra(EXTRA_TEXT).orEmpty()
+        foreground()
+      }
+    }
     holdAudioFocus()
     // A restarted service would hold a call the core no longer has.
     return START_NOT_STICKY
+  }
+
+  /** In the foreground with the types the call needs now; false when the system refused them. */
+  private fun foreground(): Boolean =
+    try {
+      ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(title, text), serviceTypes())
+      running = true
+      true
+    } catch (error: RuntimeException) {
+      // SecurityException or ForegroundServiceTypeException (Android 14).
+      Log.w(TAG, "the foreground service types were refused: $error")
+      false
+    }
+
+  @Suppress("DEPRECATION") // getParcelableExtra(String) before Android 13
+  private fun answer(intent: Intent, held: Boolean) {
+    val receiver =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableExtra(EXTRA_ANSWER, ResultReceiver::class.java)
+      } else {
+        intent.getParcelableExtra(EXTRA_ANSWER)
+      }
+    receiver?.send(if (held) 0 else 1, null)
   }
 
   // Swiping the app away ends the call with it, as leaving would.
@@ -74,20 +133,10 @@ class VoiceService : Service() {
     focus = request
   }
 
-  /**
-   * Android 14 refuses the microphone type without RECORD_AUDIO granted,
-   * so it is claimed only then; playback alone still keeps listening going.
-   */
   private fun serviceTypes(): Int {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
-    val playback = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
     val microphone =
       ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    return if (microphone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      playback or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-    } else {
-      playback
-    }
+    return ServiceTypes.of(Build.VERSION.SDK_INT, microphone, projecting)
   }
 
   private fun ensureChannel() {
@@ -125,11 +174,34 @@ class VoiceService : Service() {
   }
 
   companion object {
+    private const val TAG = "OpencordVoice"
     const val EXTRA_TITLE = "title"
     const val EXTRA_TEXT = "text"
+
+    // The video-view module's ProjectionService sends these by name.
+    const val ACTION_PROJECTION_ON = "dev.opencord.voiceservice.action.PROJECTION_ON"
+    const val ACTION_PROJECTION_OFF = "dev.opencord.voiceservice.action.PROJECTION_OFF"
+    const val EXTRA_ANSWER = "answer"
     private const val DEFAULT_TITLE = "In voice"
     private const val CHANNEL_ID = "voice"
     private const val CHANNEL_NAME = "Voice"
     private const val NOTIFICATION_ID = 7710
+  }
+}
+
+/**
+ * The foreground service's types. Android 14 refuses the microphone type
+ * without RECORD_AUDIO granted, so it is claimed only then (playback alone
+ * still keeps listening going), and the mediaProjection type only after the
+ * person consented to a screen share (`projecting`): claimed before, the
+ * system refuses the whole call.
+ */
+internal object ServiceTypes {
+  fun of(sdk: Int, microphone: Boolean, projecting: Boolean): Int {
+    if (sdk < Build.VERSION_CODES.Q) return 0
+    var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+    if (microphone && sdk >= Build.VERSION_CODES.R) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+    if (projecting) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+    return types
   }
 }

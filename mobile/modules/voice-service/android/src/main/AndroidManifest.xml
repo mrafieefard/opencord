@@ -1,10 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <application>
     <!-- The voice call's foreground service (design §11). The permissions are
-         in app.config.ts. -->
+         in app.config.ts. mediaProjection is claimed only while a screen is
+         shared, after the person's consent (phone P7, Task 12). -->
     <service
       android:name=".VoiceService"
       android:exported="false"
-      android:foregroundServiceType="microphone|mediaPlayback" />
+      android:foregroundServiceType="microphone|mediaPlayback|mediaProjection" />
   </application>
 </manifest>

@@ -29,4 +29,13 @@ describe('@opencord/video-view without its native module', () => {
       VideoView.setVideoActive(true);
     }).not.toThrow();
   });
+
+  // Fails if sharing the screen throws, or claims a size, where there is no
+  // module: the app must hear null and show nothing started.
+  it('sharing the screen prepares nothing', async () => {
+    await expect(VideoView.prepareScreenShare()).resolves.toBeNull();
+    expect(() => VideoView.cancelScreenShare()).not.toThrow();
+    const subscription = VideoView.addScreenBroadcastListener(() => {});
+    expect(() => subscription.remove()).not.toThrow();
+  });
 });

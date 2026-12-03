@@ -59,6 +59,9 @@ const config: ExpoConfig = {
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_MICROPHONE',
       'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+      // The voice service's mediaProjection type while the screen is shared
+      // (phone P7, Task 12), claimed only after the person's consent.
+      'android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION',
       'android.permission.POST_NOTIFICATIONS',
       'android.permission.WAKE_LOCK',
     ],

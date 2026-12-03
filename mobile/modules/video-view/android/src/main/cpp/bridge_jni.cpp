@@ -59,6 +59,9 @@ struct Core {
     decltype(&oc_video_request_keyframe) request_keyframe = nullptr;
     decltype(&oc_video_push_encoded) push_encoded = nullptr;
     decltype(&oc_video_sender_stopped) sender_stopped = nullptr;
+    // Optional: a core older than the screen's sound (phone P7, Task 12)
+    // still decodes and sends pictures; the sound is then dropped.
+    decltype(&oc_video_push_screen_audio) push_screen_audio = nullptr;
 };
 Core g_core;
 std::atomic<bool> g_core_found{false};
@@ -254,6 +257,9 @@ bool find_core() {
         reinterpret_cast<decltype(found.push_encoded)>(dlsym(core, "oc_video_push_encoded"));
     found.sender_stopped =
         reinterpret_cast<decltype(found.sender_stopped)>(dlsym(core, "oc_video_sender_stopped"));
+    found.push_screen_audio = reinterpret_cast<decltype(found.push_screen_audio)>(
+        dlsym(core, "oc_video_push_screen_audio"));
+    if (found.push_screen_audio == nullptr) LOG_WARN("the core takes no screen sound");
     if (found.register_callbacks == nullptr || found.view_ready == nullptr ||
         found.view_gone == nullptr || found.request_keyframe == nullptr ||
         found.push_encoded == nullptr || found.sender_stopped == nullptr) {
@@ -263,6 +269,18 @@ bool find_core() {
     g_core = found;
     g_core_found.store(true);
     return true;
+}
+
+// A screen share's sound where AudioRecord left it (a direct buffer of
+// native-order floats): `frames` stereo frames, or null when the buffer is
+// not direct or holds fewer.
+const float *screen_samples(JNIEnv *env, jobject buffer, jint frames) {
+    if (buffer == nullptr || frames <= 0) return nullptr;
+    void *address = env->GetDirectBufferAddress(buffer);
+    jlong capacity = env->GetDirectBufferCapacity(buffer);
+    const jlong needed = static_cast<jlong>(frames) * 2 * static_cast<jlong>(sizeof(float));
+    if (address == nullptr || capacity < needed) return nullptr;
+    return static_cast<const float *>(address);
 }
 
 }  // namespace
@@ -342,6 +360,16 @@ extern "C" JNIEXPORT void JNICALL Java_dev_opencord_videoview_Bridge_nativeSende
     const char *chars = message == nullptr ? nullptr : env->GetStringUTFChars(message, nullptr);
     g_core.sender_stopped(sender_id, reason, chars);
     if (chars != nullptr) env->ReleaseStringUTFChars(message, chars);
+}
+
+// The screen's sound to the core, on the sender's sound thread, read where
+// AudioRecord wrote it: no copy here (the core copies what it keeps).
+extern "C" JNIEXPORT void JNICALL Java_dev_opencord_videoview_Bridge_nativePushScreenAudio(
+    JNIEnv *env, jclass, jlong sender_id, jobject buffer, jint frames) {
+    if (!g_core_found.load() || g_core.push_screen_audio == nullptr) return;
+    const float *samples = screen_samples(env, buffer, frames);
+    if (samples == nullptr) return;
+    g_core.push_screen_audio(sender_id, samples, static_cast<size_t>(frames));
 }
 
 // For the instrumented tests: calls the callbacks the core would get, as
@@ -433,5 +461,16 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_opencord_videoview_Bridge_nativ
     if (out != nullptr && data != nullptr) {
         env->SetByteArrayRegion(out, 0, static_cast<jsize>(len), reinterpret_cast<const jbyte *>(data));
     }
+    return out;
+}
+
+// What nativePushScreenAudio would hand the core, as floats (empty when it
+// would hand nothing).
+extern "C" JNIEXPORT jfloatArray JNICALL Java_dev_opencord_videoview_Bridge_nativeTestScreenAudio(
+    JNIEnv *env, jclass, jobject buffer, jint frames) {
+    const float *samples = screen_samples(env, buffer, frames);
+    jsize count = samples == nullptr ? 0 : static_cast<jsize>(frames) * 2;
+    jfloatArray out = env->NewFloatArray(count);
+    if (out != nullptr && count > 0) env->SetFloatArrayRegion(out, 0, count, samples);
     return out;
 }

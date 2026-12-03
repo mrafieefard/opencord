@@ -17,7 +17,7 @@ internal object Bridge {
   private const val CORE_LIBRARY = "opencord_mobile"
   private const val SHIM_LIBRARY = "opencord_video"
 
-  /** opencord_video.h's OC_VIDEO_RECEIVE; the camera's bit is added where there is one (the screen: Task 12). */
+  /** opencord_video.h's OC_VIDEO_RECEIVE; the camera's and the screen's bits are added (CameraSenders, ScreenSenders). */
   const val RECEIVE = 1
 
   /** What the core's callbacks reach; tests put a fake here. */
@@ -68,13 +68,16 @@ internal object Bridge {
 
     /** The sender ended by itself: 0 the person or the system ended it, 1 it failed. */
     fun senderStopped(senderId: Long, reason: Int, message: String)
+
+    /** A screen share's sound: [frames] frames of 48 kHz float stereo from the start of [samples] (direct, native order). */
+    fun pushScreenAudio(senderId: Long, samples: ByteBuffer, frames: Int) {}
   }
 
   @Volatile var target: Target = Tiles
 
   @Volatile var native: Native = Core
 
-  @Volatile var senders: Senders = CameraSenders
+  @Volatile var senders: Senders = SenderRouter
 
   @Volatile var sending: Sending = CoreSending
 
@@ -102,7 +105,10 @@ internal object Bridge {
    */
   @Synchronized
   fun install(context: Context? = null): Boolean {
-    if (context != null) CameraSenders.context = context.applicationContext
+    if (context != null) {
+      CameraSenders.context = context.applicationContext
+      ScreenSenders.context = context.applicationContext
+    }
     try {
       // The core is loaded already, as core-native's library; loading it
       // from Java too lets the shim find it (dlopen without loading).
@@ -112,7 +118,8 @@ internal object Bridge {
       return false
     }
     if (!loadShim()) return false
-    val support = RECEIVE or (CameraSenders.context?.let { CameraSenders.support(it) } ?: 0)
+    val support =
+      RECEIVE or (CameraSenders.context?.let { CameraSenders.support(it) or ScreenSenders.support() } ?: 0)
     val answer = nativeRegister(support)
     // OC_VIDEO_OK, or OC_VIDEO_ALREADY_REGISTERED after a reload.
     return answer == 0 || answer == -1
@@ -170,6 +177,10 @@ internal object Bridge {
     override fun senderStopped(senderId: Long, reason: Int, message: String) {
       if (shimLoaded) nativeSenderStopped(senderId, reason, message)
     }
+
+    override fun pushScreenAudio(senderId: Long, samples: ByteBuffer, frames: Int) {
+      if (shimLoaded) nativePushScreenAudio(senderId, samples, frames)
+    }
   }
 
   private object Core : Native {
@@ -208,6 +219,11 @@ internal object Bridge {
   )
 
   @JvmStatic private external fun nativeSenderStopped(senderId: Long, reason: Int, message: String)
+
+  @JvmStatic private external fun nativePushScreenAudio(senderId: Long, samples: ByteBuffer, frames: Int)
+
+  /** What nativePushScreenAudio hands the core for these samples, as floats (for the shim's tests). */
+  @JvmStatic external fun nativeTestScreenAudio(samples: ByteBuffer, frames: Int): FloatArray
 
   // The shim's callbacks called as the core calls them, from a native
   // thread of their own: for the instrumented tests.
