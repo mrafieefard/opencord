@@ -41,11 +41,10 @@ class VoiceView extends ConsumerWidget {
     if (!ref.read(repositoryProvider).capabilities.voice) {
       return _ComingSoon(channel: channel);
     }
+    // A call in another tab counts: this channel's call is the user's.
     final connected = ref.watch(
-      voiceSessionProvider.select(
-        (voice) =>
-            voice.serverKey == channel.server &&
-            voice.channelId == channel.channel,
+      voiceCallsProvider.select(
+        (calls) => calls.inChannel(channel.server, channel.channel) != null,
       ),
     );
     final participants = ref.watch(

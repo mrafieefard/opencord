@@ -4134,6 +4134,13 @@ class MockRepository implements OpencordRepository {
     _leftCall(server, session.channel, server.selfId);
   }
 
+  /// The call on [serverKey], or with none named the mic's.
+  ({String server, int channel})? _callOn(String? serverKey) {
+    if (serverKey == null) return _voice;
+    final channel = _calls[serverKey];
+    return channel == null ? null : (server: serverKey, channel: channel);
+  }
+
   /// As another of the user's devices would: takes the call over.
   void debugVoiceElsewhere() {
     final session = _voice;
@@ -4142,10 +4149,10 @@ class MockRepository implements OpencordRepository {
     _emit(OwnVoiceChanged(session.server, null, elsewhere: true));
   }
 
-  /// As the core would when getting back into the call after a fresh
-  /// session is refused, for [message].
-  void debugRejoinRefused(String message) {
-    final session = _voice;
+  /// As the core would when getting back into the call (or the call on
+  /// [serverKey]) after a fresh session is refused, for [message].
+  void debugRejoinRefused(String message, {String? serverKey}) {
+    final session = _callOn(serverKey);
     if (session == null) return;
     _leaveCallNow(session.server);
     _emit(VoiceRejoinFailed(session.server, session.channel, message));
@@ -4157,9 +4164,9 @@ class MockRepository implements OpencordRepository {
   );
 
   /// As voice media would report: the connection of the current voice
-  /// session is now [status].
-  void debugVoiceConnection(VoiceConnectionStatus status) {
-    final session = _voice;
+  /// session (or the call on [serverKey]) is now [status].
+  void debugVoiceConnection(VoiceConnectionStatus status, {String? serverKey}) {
+    final session = _callOn(serverKey);
     if (session == null) return;
     _emit(VoiceConnectionChanged(session.server, session.channel, status));
   }

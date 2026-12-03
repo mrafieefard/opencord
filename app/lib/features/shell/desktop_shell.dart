@@ -134,6 +134,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
     }, fireImmediately: true);
     // Voice sounds play while the shell is up (Phase 2 §12).
     ref.listenManual(voiceCuesProvider, (_, _) {});
+    // The core hears which call is live and each call's flags (voice tabs).
+    ref.listenManual(voiceFocusSyncProvider, (_, _) {});
     // Whatever asks for Music opens the pane too (§5.9), `/music` for one.
     ref.listenManual(rightPanelModeProvider, (_, mode) {
       if (mode == RightPanelMode.music && mounted) _openRightPanel();

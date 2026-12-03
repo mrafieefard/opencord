@@ -277,8 +277,7 @@ class _Participant extends ConsumerWidget {
   /// (§9.5).
   Future<void> _watch(BuildContext context, WidgetRef ref) async {
     ref.read(navigationProvider.notifier).openChannel(serverKey, channelId);
-    final voice = ref.read(voiceSessionProvider);
-    if (voice.serverKey != serverKey || voice.channelId != channelId) {
+    if (ref.read(voiceCallsProvider).inChannel(serverKey, channelId) == null) {
       await joinVoice(context, ref, serverKey, channelId);
     }
     if (!context.mounted) return;

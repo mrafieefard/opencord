@@ -23,10 +23,20 @@ class _Recording extends MockRepository {
   RepoException? joinError;
 
   @override
-  Future<void> joinVoice(String serverKey, int channelId) async {
+  Future<void> joinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  }) async {
     calls.add('join $channelId');
     if (joinError case final error?) throw error;
-    await super.joinVoice(serverKey, channelId);
+    await super.joinCall(
+      serverKey,
+      channelId,
+      muted: muted,
+      deafened: deafened,
+    );
   }
 
   @override

@@ -35,6 +35,7 @@ import 'package:opencord/core/providers/sound_state.dart';
 import 'package:opencord/core/providers/stream_state.dart';
 import 'package:opencord/core/providers/typing_state.dart';
 import 'package:opencord/core/providers/user_audio.dart';
+import 'package:opencord/core/providers/voice_calls.dart';
 import 'package:opencord/core/providers/voice_reconnect.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
@@ -60,6 +61,8 @@ export 'package:opencord/core/providers/sound_state.dart';
 export 'package:opencord/core/providers/stream_state.dart';
 export 'package:opencord/core/providers/typing_state.dart';
 export 'package:opencord/core/providers/user_audio.dart';
+export 'package:opencord/core/providers/voice_calls.dart';
+export 'package:opencord/core/providers/voice_focus_sync.dart';
 
 /// A channel on a server: the key of per-channel providers.
 typedef ChannelRef = ({String server, int channel});
@@ -391,18 +394,20 @@ void _route(Ref ref, RepoEvent event) {
     case VideoSizeChanged(:final trackId, :final width, :final height):
       ref.read(videoFeedsProvider.notifier).resized(trackId, width, height);
       return;
-    case OwnCameraChanged(:final feed):
+    case OwnCameraChanged(:final serverKey, :final feed):
       ref.read(videoFeedsProvider.notifier).setOwn(feed);
-      ref.read(voiceSessionProvider.notifier).cameraChanged(on: feed != null);
+      ref
+          .read(voiceCallsProvider.notifier)
+          .cameraChanged(serverKey, on: feed != null);
       return;
     case CameraStopped():
       ref.read(audioNoticeProvider.notifier).show('Your camera stopped.');
       return;
-    case OwnScreenShareChanged(:final share):
+    case OwnScreenShareChanged(:final serverKey, :final share):
       ref.read(ownScreenShareProvider.notifier).set(share);
       ref
-          .read(voiceSessionProvider.notifier)
-          .screenShareChanged(on: share != null);
+          .read(voiceCallsProvider.notifier)
+          .screenShareChanged(serverKey, on: share != null);
       return;
     case ScreenShareStopped(:final message):
       ref.read(audioNoticeProvider.notifier).show(message);
@@ -521,7 +526,7 @@ void _route(Ref ref, RepoEvent event) {
       _toChannel(ref, key, channelId, event);
     case OwnVoiceChanged():
       ref.read(voiceReconnectProvider.notifier).ownVoiceChanged(event);
-      ref.read(voiceSessionProvider.notifier).apply(event);
+      ref.read(voiceCallsProvider.notifier).apply(event);
     case VoiceRejoinFailed():
       ref.read(voiceReconnectProvider.notifier).rejoinFailed(event);
     case VoiceConnectionChanged():
@@ -846,6 +851,28 @@ class VoiceSession {
 
   bool get connected => channelId != null;
 
+  @override
+  bool operator ==(Object other) =>
+      other is VoiceSession &&
+      other.serverKey == serverKey &&
+      other.channelId == channelId &&
+      other.muted == muted &&
+      other.deafened == deafened &&
+      other.camera == camera &&
+      other.screensharing == screensharing &&
+      other.mutedBeforeDeafen == mutedBeforeDeafen;
+
+  @override
+  int get hashCode => Object.hash(
+    serverKey,
+    channelId,
+    muted,
+    deafened,
+    camera,
+    screensharing,
+    mutedBeforeDeafen,
+  );
+
   VoiceSession copyWith({
     String? Function()? serverKey,
     int? Function()? channelId,
@@ -865,119 +892,80 @@ class VoiceSession {
   );
 }
 
+/// The live call (voice tabs spec §3.5) as the one voice session the app
+/// talks in; outside voice's flags when there is none.
 class VoiceSessionNotifier extends Notifier<VoiceSession> {
   @override
-  VoiceSession build() => const VoiceSession();
+  VoiceSession build() {
+    // Followed at once, not on a rebuild: listeners (the mic test) tell
+    // their own changes apart by when they hear them.
+    ref.listen(voiceCallsProvider, (_, calls) {
+      final next = _project(calls);
+      if (next != state) state = next;
+    });
+    return _project(ref.read(voiceCallsProvider));
+  }
+
+  static VoiceSession _project(VoiceCallsState calls) {
+    final live = calls.live;
+    if (live == null) {
+      return VoiceSession(
+        muted: calls.muted,
+        deafened: calls.deafened,
+        mutedBeforeDeafen: calls.mutedBeforeDeafen,
+      );
+    }
+    return VoiceSession(
+      serverKey: live.serverKey,
+      channelId: live.channelId,
+      muted: live.muted,
+      deafened: live.deafened,
+      camera: live.camera,
+      screensharing: live.screensharing,
+      mutedBeforeDeafen: live.mutedBeforeDeafen,
+    );
+  }
 
   OpencordRepository get _repository => ref.read(repositoryProvider);
 
-  /// Joins [channelId]; already in it on this device, nothing changes, so
-  /// the call, camera and screen share carry on.
-  Future<void> join(String serverKey, int channelId) async {
-    if (state.serverKey == serverKey && state.channelId == channelId) return;
-    await _repository.joinVoice(serverKey, channelId);
-    state = state.copyWith(
-      serverKey: () => serverKey,
-      channelId: () => channelId,
-      camera: false,
-      screensharing: false,
-    );
-    await _push();
-  }
+  VoiceCallsNotifier get _calls => ref.read(voiceCallsProvider.notifier);
 
+  /// Joins [channelId] from the front tab; already in it on this device,
+  /// nothing changes, so the call, camera and screen share carry on.
+  /// Returns whether a call moved here from another tab.
+  Future<bool> join(String serverKey, int channelId) =>
+      _calls.join(ref.read(voiceCallsProvider).frontTab, serverKey, channelId);
+
+  /// Leaves the live call.
   Future<void> leave() async {
-    await _repository.leaveVoice();
-    _left();
+    final live = ref.read(voiceCallsProvider).live;
+    if (live == null) return;
+    await _calls.leave(live.tabId);
   }
 
   /// Mute and deafen as an update restart left them, before rejoining: the
   /// core keeps them for the next join, which then starts with them.
   /// [muted] is the user's own mute, under a deafen when [deafened].
-  Future<void> restoreSelf({
-    required bool muted,
-    required bool deafened,
-  }) async {
-    state = deafened
-        ? state.copyWith(deafened: true, muted: true, mutedBeforeDeafen: muted)
-        : state.copyWith(deafened: false, muted: muted);
-    await _repository.setVoiceSelf(
-      muted: state.muted,
-      deafened: state.deafened,
-    );
-  }
+  Future<void> restoreSelf({required bool muted, required bool deafened}) =>
+      _calls.restoreSelf(muted: muted, deafened: deafened);
 
-  void _left() => state = state.copyWith(
-    serverKey: () => null,
-    channelId: () => null,
-    camera: false,
-    screensharing: false,
-  );
+  Future<void> toggleMute() => _calls.toggleMute();
 
-  /// The server moved this device, or it is no longer in voice there.
-  void apply(OwnVoiceChanged event) {
-    switch (event.channelId) {
-      case null when state.serverKey == event.serverKey:
-        _left();
-      case null:
-        break;
-      case final channelId:
-        state = state.copyWith(
-          serverKey: () => event.serverKey,
-          channelId: () => channelId,
-        );
-    }
-  }
+  Future<void> toggleDeafen() => _calls.toggleDeafen();
 
-  Future<void> toggleMute() async {
-    if (state.deafened) {
-      // Unmuting while deafened also undeafens, like Discord.
-      state = state.copyWith(muted: false, deafened: false);
-    } else {
-      state = state.copyWith(muted: !state.muted);
-    }
-    await _push();
-  }
-
-  Future<void> toggleDeafen() async {
-    state = state.deafened
-        ? state.copyWith(deafened: false, muted: state.mutedBeforeDeafen)
-        : state.copyWith(
-            deafened: true,
-            mutedBeforeDeafen: state.muted,
-            muted: true,
-          );
-    await _push();
-  }
-
-  /// Turns the camera on or off; if it cannot start, it stays off and
-  /// the [RepoException] says why.
+  /// Turns the live call's camera on or off; if it cannot start, it stays
+  /// off and the [RepoException] says why.
   Future<void> toggleCamera() async {
+    if (ref.read(voiceCallsProvider).live == null) return;
     final on = !state.camera;
-    state = state.copyWith(camera: on);
+    _calls.setLiveVideo(camera: on);
     try {
-      await _push();
+      await _repository.setVoiceSelf(camera: on);
     } on RepoException {
-      state = state.copyWith(camera: !on);
+      _calls.setLiveVideo(camera: !on);
       rethrow;
     }
   }
-
-  /// The camera went on or off by itself (stopped, or left with voice).
-  void cameraChanged({required bool on}) {
-    if (state.camera != on) state = state.copyWith(camera: on);
-  }
-
-  /// This device's screen share went live or ended (§9).
-  void screenShareChanged({required bool on}) {
-    if (state.screensharing != on) state = state.copyWith(screensharing: on);
-  }
-
-  Future<void> _push() => _repository.setVoiceSelf(
-    muted: state.muted,
-    deafened: state.deafened,
-    camera: state.camera,
-    screensharing: state.screensharing,
-  );
 }
 
 final voiceSessionProvider =
@@ -1132,6 +1120,14 @@ class VoiceConnectionNotifier extends Notifier<VoiceConnectionStatus?> {
 
   void apply(VoiceConnectionChanged event) {
     _latest[(event.serverKey, event.channelId)] = event.status;
+    // Every call's tab shows its own reconnecting; only the live call's
+    // shows here, in the reconnect bar and the connection info.
+    ref
+        .read(voiceCallsProvider.notifier)
+        .connectionChanged(
+          event.serverKey,
+          event.status.phase != VoiceConnectionPhase.connected,
+        );
     final session = ref.read(voiceSessionProvider);
     if (session.serverKey == event.serverKey &&
         session.channelId == event.channelId) {
