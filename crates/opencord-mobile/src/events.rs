@@ -240,6 +240,11 @@ pub enum MobileEvent {
         width: u32,
         height: u32,
     },
+    /// This device's camera stopped by itself: another app took it, it
+    /// failed, the permission was refused, or the server no longer allows it.
+    CameraStopped { message: String },
+    /// This device's screen share ended by itself.
+    ScreenShareStopped { message: String },
     /// Someone went live, or a stream's numbers changed.
     StreamUpserted {
         server_key: String,
@@ -993,10 +998,9 @@ pub(crate) fn media_event(event: MediaEvent) -> Option<MobileEvent> {
             width,
             height,
         },
-        MediaEvent::DevicesChanged(_)
-        | MediaEvent::HotkeyPressed { .. }
-        | MediaEvent::CameraStopped { .. }
-        | MediaEvent::ScreenShareStopped { .. } => return None,
+        MediaEvent::CameraStopped { message } => MobileEvent::CameraStopped { message },
+        MediaEvent::ScreenShareStopped { message } => MobileEvent::ScreenShareStopped { message },
+        MediaEvent::DevicesChanged(_) | MediaEvent::HotkeyPressed { .. } => return None,
     })
 }
 
@@ -1325,6 +1329,28 @@ mod tests {
 
     // Fails if a video track's event is dropped again, or its view id is not
     // a decimal string (a native view's id is an i64 in the core).
+    // Fails if the camera or the screen share ending by itself (another app took the camera, the
+    // permission was refused) never reaches the app, which would go on showing it as on.
+    #[test]
+    fn this_devices_senders_stopping_reaches_javascript() {
+        assert_eq!(
+            media_event(MediaEvent::CameraStopped {
+                message: "Another app is using the camera".to_owned()
+            }),
+            Some(MobileEvent::CameraStopped {
+                message: "Another app is using the camera".to_owned()
+            })
+        );
+        assert_eq!(
+            media_event(MediaEvent::ScreenShareStopped {
+                message: "The screen went".to_owned()
+            }),
+            Some(MobileEvent::ScreenShareStopped {
+                message: "The screen went".to_owned()
+            })
+        );
+    }
+
     #[test]
     fn video_events_reach_javascript() {
         let added = media_event(MediaEvent::VideoTrackAdded {
