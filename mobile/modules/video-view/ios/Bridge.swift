@@ -9,9 +9,11 @@ import os
 /// The core calls these callbacks on its own threads; they hand the work to
 /// the mounted tiles (Tiles) and return at once.
 enum Bridge {
-  /// opencord_video.h's support bits: this build only receives (camera:
-  /// Task 10, screen: Task 13).
-  static let support: UInt32 = 1  // OC_VIDEO_RECEIVE
+  /// opencord_video.h's support bits: receive, and the camera where the
+  /// phone has one (the screen: Task 13).
+  static var support: UInt32 {
+    1 | (CameraSenders.hasCamera ? 2 : 0)  // OC_VIDEO_RECEIVE | OC_VIDEO_CAMERA
+  }
 
   private static let log = Logger(subsystem: "dev.opencord.video", category: "OpencordVideo")
   private static let lock = NSLock()
@@ -39,11 +41,25 @@ enum Bridge {
     callbacks.decode = { _, viewId, keyframe, _, data, count in
       Tiles.shared.decode(viewId, keyframe: keyframe, data: data, count: count)
     }
-    // Sending is Tasks 10 and 13: no sender starts yet.
-    callbacks.start_sender = { _, _, _, _, _ in -1 }
-    callbacks.encode = { _, _, _, _, _, _, _ in }
-    callbacks.keyframe = { _, _, _ in }
-    callbacks.stop_sender = { _, _ in }
+    // The camera (Task 10; the screen is Task 13's). The layers are
+    // borrowed for the call: copied here.
+    callbacks.start_sender = { _, senderId, kind, layers, count in
+      guard let layers, count > 0, count <= 32 else { return -1 }
+      let specs = UnsafeBufferPointer(start: layers, count: count).map {
+        LayerSpec(width: Int($0.width), height: Int($0.height), fps: Int($0.fps), maxBitrate: Int($0.max_bitrate))
+      }
+      return CameraSenders.shared.start(senderId, kind: kind, layers: specs)
+    }
+    callbacks.encode = { _, senderId, mask, bitrates, count, _, _ in
+      let given = bitrates.map { UnsafeBufferPointer(start: $0, count: min(count, 32)).map { Int($0) } } ?? []
+      CameraSenders.shared.encode(senderId, mask: mask, bitrates: given)
+    }
+    callbacks.keyframe = { _, senderId, layer in
+      CameraSenders.shared.keyframe(senderId, layer: Int(layer))
+    }
+    callbacks.stop_sender = { _, senderId in
+      CameraSenders.shared.stop(senderId)
+    }
 
     let answer = oc_video_register(&callbacks)
     // OC_VIDEO_OK, or OC_VIDEO_ALREADY_REGISTERED (a second module instance).
@@ -54,6 +70,23 @@ enum Bridge {
       log.error("the core refused the video callbacks: \(answer)")
     }
     return installed
+  }
+
+  /// One encoded picture of a sender's layer, in Annex B, to the core.
+  static func pushEncoded(
+    _ senderId: Int64, layer: Int, keyframe: Bool, width: Int, height: Int, capturedNs: Int64, data: Data
+  ) {
+    guard (0...255).contains(layer), !data.isEmpty else { return }
+    data.withUnsafeBytes { bytes in
+      oc_video_push_encoded(
+        senderId, UInt8(layer), keyframe, UInt16(clamping: width), UInt16(clamping: height), capturedNs,
+        bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+    }
+  }
+
+  /// The sender ended by itself: 0 the person or the system ended it, 1 it failed.
+  static func senderStopped(_ senderId: Int64, reason: Int32, message: String) {
+    message.withCString { oc_video_sender_stopped(senderId, reason, $0) }
   }
 
   /// A new tile view's id: no UIKit call, the tile gets it as a prop later.

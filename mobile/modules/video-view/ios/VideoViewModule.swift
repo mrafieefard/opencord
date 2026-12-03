@@ -25,6 +25,15 @@ public class VideoViewModule: Module {
       VideoLifecycle.shared.post(active)
     }
 
+    // The camera that is on flips to the one facing the other way; its
+    // track, sender and encoders stay. Nothing when no camera is on.
+    Function("flipCamera") {
+      CameraSenders.shared.flip()
+    }
+
+    // Where the camera's own picture shows while it is on.
+    View(CameraPreviewView.self) {}
+
     View(VideoTileView.self) {
       Events("onWaiting")
       Prop("viewId") { (view: VideoTileView, viewId: String) in

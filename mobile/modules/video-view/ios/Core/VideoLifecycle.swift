@@ -4,7 +4,7 @@ import Foundation
 /// video (phone P7, Task 8), as VideoLifecycle.kt. In the background iOS
 /// takes the hardware decoders (a display layer fails) and the camera away,
 /// so every tile's feed stops (DecoderBudget listens) and so does the
-/// camera sender (Task 10 adds its listener); the track itself stays, and a
+/// camera sender (CameraSenders listens); the track itself stays, and a
 /// screen share (its own extension) keeps going.
 ///
 /// Told by the module's app events (background, active) and by
