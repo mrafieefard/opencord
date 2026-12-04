@@ -1,6 +1,6 @@
 // The colors (design §9.1): the desktop's OcColors, value for value
 // (app/lib/ui/theme/oc_colors.dart; tokens.test.ts holds them equal).
-// Monochrome, with `voice` and `recording` the only hues. No other file
+// Monochrome, with `voice`, `recording` and `warning` the only hues. No other file
 // writes a color literal (noColorLiterals.test.ts).
 
 export interface ColorTokens {
@@ -24,6 +24,7 @@ export interface ColorTokens {
   iconDisabled: string;
   avatarShades: readonly string[];
   voice: string;
+  warning: string;
   recording: string;
 }
 
@@ -51,6 +52,7 @@ const dark: ColorTokens = {
   scrim: '#000000B3',
   avatarShades: ['#2B2B30', '#34343A', '#3E3E45', '#494951', '#55555D'],
   voice: '#4C8DFF',
+  warning: '#F5C451',
   recording: '#F2555A',
 };
 
@@ -75,6 +77,7 @@ const light: ColorTokens = {
   scrim: '#00000066',
   avatarShades: ['#D9D9DE', '#CDCDD3', '#C1C1C8', '#E3E3E7', '#B6B6BE'],
   voice: '#2F6FEB',
+  warning: '#8A6100',
   recording: '#DC3E42',
 };
 

@@ -25,6 +25,7 @@ class OcColors extends ThemeExtension<OcColors> {
     required this.avatarShades,
     required this.voice,
     required this.recording,
+    required this.warning,
     required this.iconDisabled,
   });
 
@@ -55,6 +56,7 @@ class OcColors extends ThemeExtension<OcColors> {
     ],
     voice: Color(0xFF4C8DFF),
     recording: Color(0xFFF2555A),
+    warning: Color(0xFFF5C451),
     iconDisabled: Color(0xFF27272C),
   );
 
@@ -85,6 +87,7 @@ class OcColors extends ThemeExtension<OcColors> {
     ],
     voice: Color(0xFF2F6FEB),
     recording: Color(0xFFDC3E42),
+    warning: Color(0xFF8A6100),
     iconDisabled: Color(0xFFC1C1C8),
   );
 
@@ -153,6 +156,9 @@ class OcColors extends ThemeExtension<OcColors> {
   /// The recording dot and the cancel state only.
   final Color recording;
 
+  /// Warnings the user should act on: the yellow of the icon and border.
+  final Color warning;
+
   /// Disabled icons (§2.3).
   final Color iconDisabled;
 
@@ -207,6 +213,7 @@ class OcColors extends ThemeExtension<OcColors> {
     List<Color>? avatarShades,
     Color? voice,
     Color? recording,
+    Color? warning,
     Color? iconDisabled,
   }) {
     return OcColors(
@@ -230,6 +237,7 @@ class OcColors extends ThemeExtension<OcColors> {
       avatarShades: avatarShades ?? this.avatarShades,
       voice: voice ?? this.voice,
       recording: recording ?? this.recording,
+      warning: warning ?? this.warning,
       iconDisabled: iconDisabled ?? this.iconDisabled,
     );
   }
@@ -262,6 +270,7 @@ class OcColors extends ThemeExtension<OcColors> {
       ],
       voice: mix(voice, other.voice),
       recording: mix(recording, other.recording),
+      warning: mix(warning, other.warning),
       iconDisabled: mix(iconDisabled, other.iconDisabled),
     );
   }

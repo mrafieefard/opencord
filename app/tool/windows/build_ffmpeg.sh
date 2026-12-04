@@ -19,6 +19,11 @@ nvcodec=${3:?}
 make -C "$nvcodec" install PREFIX="$prefix" > /dev/null
 
 cd "$ffmpeg"
+# Microsoft's H.264 encoder takes CODECAPI_AVLowLatencyMode as a VT_BOOL. FFmpeg
+# sends a VT_UI4 and ignores the answer, and the encoder holds pictures back.
+# -1 is VARIANT_TRUE. The check stops the build if FFmpeg's line changes.
+sed -i 's/^\( *\)ICodecAPI_SetValue(c->codec_api, &ff_CODECAPI_AVLowLatencyMode, FF_VAL_VT_UI4(1));/\1if (FAILED(ICodecAPI_SetValue(c->codec_api, \&ff_CODECAPI_AVLowLatencyMode, FF_VAL_VT_BOOL(-1))))\n\1    av_log(avctx, AV_LOG_ERROR, "low latency mode refused\\n");/' libavcodec/mfenc.c
+grep -q 'AVLowLatencyMode, FF_VAL_VT_BOOL(-1)' libavcodec/mfenc.c
 # The decoders, demuxers, parsers and bitstream filters are ../build_ffmpeg.sh's.
 # The encoders and the hardware are Windows': D3D11VA decoding, then NVENC,
 # AMF, Quick Sync (through libvpl) and Media Foundation.
