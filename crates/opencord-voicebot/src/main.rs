@@ -100,9 +100,16 @@ struct Args {
     /// and dropouts.
     #[arg(long)]
     playout: bool,
+    /// Print when each voice heard starts and stops, and others' mute and
+    /// deafen as they change, in Unix milliseconds.
+    #[arg(long)]
+    timeline: bool,
     #[arg(long, default_value_t = 10)]
     seconds: u64,
 }
+
+/// With --timeline, a voice silent this long has stopped.
+const TIMELINE_GAP: Duration = Duration::from_millis(250);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -116,6 +123,16 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: Args) -> anyhow::Result<()> {
+    // For --timeline: a moment on both clocks, to turn arrivals into Unix
+    // milliseconds.
+    let clock = (std::time::Instant::now(), std::time::SystemTime::now());
+    let unix_ms = move |at: std::time::Instant| -> u128 {
+        let since = clock
+            .1
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        (since + at.saturating_duration_since(clock.0)).as_millis()
+    };
     let mut bot = Voicebot::connect(&args.server, args.claim, &args.name).await?;
     if let Some(cap) = args.server_screen_cap {
         bot.client
@@ -279,6 +296,18 @@ async fn run(args: Args) -> anyhow::Result<()> {
                     effect.user_id,
                     started.elapsed().as_millis(),
                 ),
+                Some(CoreEventPayload::VoiceStateUpdate(state))
+                    if args.timeline && state.user_id != self_id =>
+                {
+                    println!(
+                        "state user {} channel {:?} mute {} deaf {} at {} ms",
+                        state.user_id,
+                        state.channel_id,
+                        state.self_mute,
+                        state.self_deaf,
+                        unix_ms(std::time::Instant::now()),
+                    );
+                }
                 Some(_) => {}
                 None => break,
             },
@@ -312,6 +341,17 @@ async fn run(args: Args) -> anyhow::Result<()> {
             heard.peak_dbfs,
             tones(&heard)
         );
+    }
+    if args.timeline {
+        for (user, heard) in session.heard() {
+            for (first, last, packets) in opencord_voicebot::spans(&heard.arrivals, TIMELINE_GAP) {
+                println!(
+                    "voice user {user}: {} to {} ms, {packets} packets",
+                    unix_ms(first),
+                    unix_ms(last)
+                );
+            }
+        }
     }
     for (user, heard) in session.stream_heard() {
         println!(
