@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/core/providers/voice_calls.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/updates/restart_note.dart';
 
 import '../../support/fake_updates.dart';
@@ -28,6 +30,70 @@ void main() {
     expect(note.window?.width, 1280);
     expect(note.cover, isTrue);
     expect(note.toJson(), json);
+  });
+
+  test('the note keeps every tab and call', () {
+    // Fails if a tab, its text place, its call's flags or Hear, or the
+    // front tab is lost on the way to the file and back.
+    const open = VoiceTabsState(
+      tabs: [
+        VoiceTab(id: 1, text: TextChannelPlace('srv', 10)),
+        VoiceTab(id: 4, text: ConversationPlace('peer-1')),
+        VoiceTab(id: 6, text: FriendsPlace()),
+      ],
+      front: 4,
+    );
+    const calls = VoiceCallsState(
+      byTab: {
+        1: OwnCall(
+          tabId: 1,
+          serverKey: 'srv',
+          channelId: 12,
+          muted: true,
+          deafened: true,
+          hear: true,
+        ),
+        6: OwnCall(tabId: 6, serverKey: 'other', channelId: 3, muted: true),
+      },
+    );
+
+    final (:tabs, :front) = tabNotesOf(open, calls);
+    final note = RestartNote(
+      from: '0.0.1',
+      to: '0.0.2',
+      at: 1,
+      cover: false,
+      tabs: tabs,
+      front: front,
+    );
+    final back = RestartNote.fromJson(jsonDecode(jsonEncode(note.toJson())));
+
+    expect(front, 1);
+    expect(tabs, const [
+      TabNote(
+        text: TextChannelPlace('srv', 10),
+        // Under the deafen, the mute to go back to (false).
+        call: VoiceNote(serverKey: 'srv', channelId: 12, deafened: true),
+        hear: true,
+      ),
+      TabNote(text: ConversationPlace('peer-1')),
+      TabNote(
+        text: FriendsPlace(),
+        call: VoiceNote(serverKey: 'other', channelId: 3, muted: true),
+      ),
+    ]);
+    expect(back?.tabs, tabs);
+    expect(back?.front, 1);
+  });
+
+  test('an old single-call note restores as one tab', () {
+    // Fails if a note from before tabs (only `voice`) loses its call.
+    final json = jsonDecode(File(_restartFixture).readAsStringSync());
+    final note = RestartNote.fromJson(json)!;
+
+    expect(note.tabs, isEmpty);
+    expect(note.allTabs, [TabNote(call: note.voice)]);
+    expect(note.front, 0);
   });
 
   test('the_rgba_header_matches_the_launchers', () {

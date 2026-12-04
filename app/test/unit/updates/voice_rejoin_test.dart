@@ -10,6 +10,7 @@ import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/updates/restart_note.dart';
 import 'package:opencord/features/updates/voice_rejoin.dart';
 
@@ -20,6 +21,9 @@ class _Recording extends MockRepository {
   _Recording({super.clock}) : super(random: Random(3), simulateLife: false);
 
   final calls = <String>[];
+
+  /// Mute and deafen each join carried.
+  final joinFlags = <(bool, bool)>[];
   RepoException? joinError;
 
   @override
@@ -30,6 +34,7 @@ class _Recording extends MockRepository {
     required bool deafened,
   }) async {
     calls.add('join $channelId');
+    joinFlags.add((muted, deafened));
     if (joinError case final error?) throw error;
     await super.joinCall(
       serverKey,
@@ -214,8 +219,9 @@ void main() {
             ),
           );
       async.elapse(const Duration(seconds: 1));
-      expect(repo.calls.first, 'self muted=true deafened=true');
-      expect(repo.calls.indexOf('join $channel'), greaterThan(0));
+      // The flags go with the join itself: no moment with a live mic.
+      expect(repo.calls.first, 'join $channel');
+      expect(repo.joinFlags, [(true, true)]);
       final session = container.read(voiceSessionProvider);
       expect(session.connected, isTrue);
       expect((session.muted, session.deafened), (true, true));
@@ -274,6 +280,93 @@ void main() {
       async.elapse(const Duration(seconds: 1));
       final session = container.read(voiceSessionProvider);
       expect((session.muted, session.deafened), (false, false));
+    });
+  });
+
+  test('each call rejoins on its own server', () {
+    // Fails if only one call comes back, a call lands in the wrong tab, or
+    // Hear and the front tab aren't restored.
+    withApp((async, container, repo, connect) {
+      final world = buildMockWorld(_base);
+      int voiceIn(int server, String name) => world
+          .servers[server]
+          .channels
+          .values
+          .firstWhere((c) => c.kind == ChannelKind.voice && c.name == name)
+          .id;
+      final (dev, home) = (world.servers[0].key, world.servers[2].key);
+      final general = voiceIn(0, 'General');
+      final garage = voiceIn(2, 'Garage');
+      container.listen(voiceTabsProvider, (_, _) {});
+      container.read(voiceRejoinProvider).restoreTabs([
+        TabNote(
+          call: VoiceNote(serverKey: dev, channelId: general),
+        ),
+        TabNote(
+          call: VoiceNote(serverKey: home, channelId: garage, muted: true),
+          hear: true,
+        ),
+        const TabNote(text: FriendsPlace()),
+      ], front: 2);
+
+      connect();
+      async.elapse(const Duration(seconds: 3));
+
+      final calls = container.read(voiceCallsProvider);
+      final tabs = container.read(voiceTabsProvider);
+      expect(tabs.tabs.map((t) => t.id), [1, 2, 3]);
+      expect(tabs.front, 3);
+      expect(tabs.byId(3)?.text, const FriendsPlace());
+      expect(
+        (calls.byTab[1]?.serverKey, calls.byTab[1]?.channelId),
+        (dev, general),
+      );
+      expect(
+        (calls.byTab[2]?.serverKey, calls.byTab[2]?.channelId),
+        (home, garage),
+      );
+      expect((calls.byTab[2]?.muted, calls.byTab[2]?.hear), (true, true));
+      expect(
+        logs.where((l) => l.contains('rejoined voice after the update')),
+        hasLength(2),
+      );
+    });
+  });
+
+  test('a server that never connects skips only its call', () {
+    // Fails if one server's wait holds back or cancels the others.
+    withApp((async, container, repo, connect) {
+      final world = buildMockWorld(_base);
+      final home = world.servers[2];
+      final garage = home.channels.values
+          .firstWhere((c) => c.kind == ChannelKind.voice && c.name == 'Garage')
+          .id;
+      container.listen(voiceTabsProvider, (_, _) {});
+      var done = false;
+      container
+          .read(voiceRejoinProvider)
+          .restoreTabs([
+            const TabNote(
+              call: VoiceNote(serverKey: 'nowhere.example:7710', channelId: 5),
+            ),
+            TabNote(
+              call: VoiceNote(serverKey: home.key, channelId: garage),
+            ),
+          ])
+          .then((_) => done = true);
+
+      connect();
+      async.elapse(const Duration(seconds: 3));
+      final early = container.read(voiceCallsProvider).byTab[2]?.channelId;
+      async.elapse(const Duration(seconds: 30));
+
+      expect(early, garage);
+      expect(done, isTrue);
+      expect(container.read(voiceCallsProvider).byTab.keys, [2]);
+      expect(
+        logs.join('\n'),
+        contains("nowhere.example:7710 didn't connect in 30 s"),
+      );
     });
   });
 }

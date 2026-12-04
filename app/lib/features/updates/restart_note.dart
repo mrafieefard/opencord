@@ -5,7 +5,9 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/logs/app_log.dart';
+import 'package:opencord/core/providers/voice_calls.dart';
 import 'package:opencord/features/desktop/installation.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/src/rust/api/logs.dart' show LogLevel;
 
 /// How long a restart note stays fresh: `opencord_update::restart::RESTART_FOR`.
@@ -62,6 +64,97 @@ class VoiceNote {
   int get hashCode => Object.hash(serverKey, channelId, muted, deafened);
 }
 
+/// A tab across an update restart (voice tabs): its text place, its call
+/// with mute and deafen as [VoiceNote] keeps them, and Hear. Only the app
+/// reads these; the launcher's `RestartNote` has no field for them and
+/// ignores them.
+class TabNote {
+  const TabNote({this.text, this.call, this.hear = false});
+
+  static TabNote? fromJson(Object? json) {
+    if (json is! Map) return null;
+    return TabNote(
+      text: _placeFromJson(json['text']),
+      call: VoiceNote.fromJson(json['call']),
+      hear: json['hear'] == true,
+    );
+  }
+
+  final TextPlace? text;
+  final VoiceNote? call;
+  final bool hear;
+
+  Map<String, Object?> toJson() => {
+    'text': _placeToJson(text),
+    'call': call?.toJson(),
+    'hear': hear,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is TabNote &&
+      other.text == text &&
+      other.call == call &&
+      other.hear == hear;
+
+  @override
+  int get hashCode => Object.hash(text, call, hear);
+
+  @override
+  String toString() => 'TabNote($text, $call, hear: $hear)';
+}
+
+TextPlace? _placeFromJson(Object? json) {
+  if (json is! Map) return null;
+  return switch ((json['kind'], json['server_key'], json['channel_id'])) {
+    ('channel', final String server, final int channel) => TextChannelPlace(
+      server,
+      channel,
+    ),
+    ('conversation', _, _) when json['peer'] is String => ConversationPlace(
+      json['peer']! as String,
+    ),
+    ('friends', _, _) => const FriendsPlace(),
+    _ => null,
+  };
+}
+
+Map<String, Object?>? _placeToJson(TextPlace? place) => switch (place) {
+  TextChannelPlace(:final serverKey, :final channelId) => {
+    'kind': 'channel',
+    'server_key': serverKey,
+    'channel_id': channelId,
+  },
+  ConversationPlace(:final peer) => {'kind': 'conversation', 'peer': peer},
+  FriendsPlace() => {'kind': 'friends'},
+  null => null,
+};
+
+/// Every tab, in order, with its call, and the front tab's index.
+({List<TabNote> tabs, int front}) tabNotesOf(
+  VoiceTabsState tabs,
+  VoiceCallsState calls,
+) => (
+  tabs: [
+    for (final tab in tabs.tabs)
+      switch (calls.byTab[tab.id]) {
+        final call? => TabNote(
+          text: tab.text,
+          call: VoiceNote(
+            serverKey: call.serverKey,
+            channelId: call.channelId,
+            // Under a deafen the mic is muted by it: keep the user's own.
+            muted: call.deafened ? call.mutedBeforeDeafen : call.muted,
+            deafened: call.deafened,
+          ),
+          hear: call.hear,
+        ),
+        null => TabNote(text: tab.text),
+      },
+  ],
+  front: tabs.frontIndex,
+);
+
 /// The window's place and size in physical pixels, where the launcher
 /// opens its cover: `opencord_update::restart::WindowNote`.
 class WindowNote {
@@ -110,6 +203,8 @@ class RestartNote {
     this.voice,
     this.window,
     required this.cover,
+    this.tabs = const [],
+    this.front = 0,
   });
 
   static RestartNote? fromJson(Object? json) {
@@ -130,6 +225,11 @@ class RestartNote {
       voice: VoiceNote.fromJson(json['voice']),
       window: WindowNote.fromJson(json['window']),
       cover: cover,
+      tabs: [
+        if (json['tabs'] case final List<Object?> tabs)
+          for (final tab in tabs) ?TabNote.fromJson(tab),
+      ],
+      front: json['front'] is int ? json['front']! as int : 0,
     );
   }
 
@@ -145,6 +245,17 @@ class RestartNote {
   /// Whether the launcher holds the cover (false on Wayland).
   final bool cover;
 
+  /// Every tab and its call (voice tabs), and the front one's index. The
+  /// app writes [voice] too, the live call, for an older app to rejoin.
+  final List<TabNote> tabs;
+  final int front;
+
+  /// The tabs to restore: [tabs], or for an older app's note, one tab with
+  /// its [voice] call.
+  List<TabNote> get allTabs => tabs.isNotEmpty
+      ? tabs
+      : [if (voice case final voice?) TabNote(call: voice)];
+
   /// As `RestartNote::is_fresh`: one written in the future counts as fresh
   /// (`saturating_sub`).
   bool isFresh(DateTime now) =>
@@ -157,6 +268,10 @@ class RestartNote {
     'voice': voice?.toJson(),
     'window': window?.toJson(),
     'cover': cover,
+    if (tabs.isNotEmpty) ...{
+      'tabs': [for (final tab in tabs) tab.toJson()],
+      'front': front,
+    },
   };
 }
 
