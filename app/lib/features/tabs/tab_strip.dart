@@ -872,7 +872,13 @@ class _TabTargetState extends State<_TabTarget> {
               (key == LogicalKeyboardKey.f10 &&
                   HardwareKeyboard.instance.isShiftPressed);
           if (menu && widget.onMenu != null) {
-            widget.onMenu!(null);
+            // From the keyboard it opens under the tab.
+            final box = context.findRenderObject();
+            widget.onMenu!(
+              box is RenderBox && box.hasSize
+                  ? box.localToGlobal(Offset(0, box.size.height + 4))
+                  : null,
+            );
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;

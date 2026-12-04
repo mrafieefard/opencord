@@ -295,9 +295,13 @@ class OcMenuToggle extends StatelessWidget {
     required this.label,
     required this.checked,
     required this.onChanged,
+    this.icon,
   });
 
   final String label;
+
+  /// Before the label, as an [OcMenuItem]'s.
+  final IconData? icon;
   final bool checked;
   final ValueChanged<bool>? onChanged;
 
@@ -323,6 +327,14 @@ class OcMenuToggle extends StatelessWidget {
           ),
           child: Row(
             children: [
+              if (icon case final icon?) ...[
+                Icon(
+                  icon,
+                  size: 18,
+                  color: enabled ? colors.textSecondary : colors.textMuted,
+                ),
+                const SizedBox(width: 10),
+              ],
               Expanded(
                 child: Text(
                   label,

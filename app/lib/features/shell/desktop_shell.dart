@@ -31,6 +31,7 @@ import 'package:opencord/features/servers/server_rail.dart';
 import 'package:opencord/features/shell/debug_menu.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/tabs/new_tab_button.dart';
+import 'package:opencord/features/tabs/tab_menu.dart';
 import 'package:opencord/features/tabs/tab_strip.dart';
 import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/shell/navigation_history.dart';
@@ -551,7 +552,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                     children: [
                       AppTitleBar(
                         leading: const HistoryArrows(),
-                        strip: (bounds) => VoiceTabStrip(bounds: bounds),
+                        strip: (bounds) => VoiceTabStrip(
+                          bounds: bounds,
+                          onMenu: (context, ref, tabId, at) =>
+                              showTabMenu(context, ref, tabId, at: at),
+                        ),
                         plus: const NewTabButton(),
                       ),
                       const VoiceReconnectBar(),
