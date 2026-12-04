@@ -84,10 +84,22 @@ final class ScreenSocket {
     return (ScreenSocket(fds[0]), ScreenSocket(fds[1]))
   }
 
-  /// The next connection; nil once closed.
+  /// The next connection; nil once closed. A call the system broke off
+  /// (EINTR) or a peer that went before it was taken (ECONNABORTED) is
+  /// waited past, not taken for the end.
   func accept() -> ScreenSocket? {
-    let fd = Darwin.accept(current(), nil, nil)
-    return fd >= 0 ? ScreenSocket(fd) : nil
+    while true {
+      let listening = current()
+      guard listening >= 0 else { return nil }
+      let fd = Darwin.accept(listening, nil, nil)
+      if fd >= 0 { return ScreenSocket(fd) }
+      if !ScreenSocket.acceptGoesOn(errno) { return nil }
+    }
+  }
+
+  /// Whether accept() failing with [error] leaves the socket listening.
+  static func acceptGoesOn(_ error: Int32) -> Bool {
+    error == EINTR || error == ECONNABORTED
   }
 
   /// Writes all of [data]; false when the other side is gone.
@@ -197,4 +209,30 @@ final class ScreenConnection {
     stateLock.unlock()
     if !was { socket.close() }
   }
+}
+
+/// The app's listening socket and its accepting thread: each connection
+/// goes to [connected]; [ended] once, when the socket stops listening (then
+/// the app may listen again).
+final class ScreenListener {
+  private let socket: ScreenSocket
+
+  private init(_ socket: ScreenSocket) {
+    self.socket = socket
+  }
+
+  static func start(
+    at path: String, connected: @escaping (ScreenSocket) -> Void, ended: @escaping () -> Void
+  ) throws -> ScreenListener {
+    let listener = ScreenListener(try ScreenSocket.listen(at: path))
+    let thread = Thread { [socket = listener.socket] in
+      while let client = socket.accept() { connected(client) }
+      ended()
+    }
+    thread.name = "opencord-screen-listen"
+    thread.start()
+    return listener
+  }
+
+  func close() { socket.close() }
 }

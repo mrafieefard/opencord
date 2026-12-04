@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 import XCTest
 
@@ -178,5 +179,47 @@ final class ScreenBroadcastTests: XCTestCase {
     XCTAssertNoThrow(try ScreenSocket.path(in: short))
     let long = URL(fileURLWithPath: "/" + String(repeating: "a", count: 100))
     XCTAssertThrowsError(try ScreenSocket.path(in: long))
+  }
+
+  // Fails if a broken-off accept (EINTR) or a peer gone before it was taken
+  // (ECONNABORTED) stops the app listening: no broadcast could reach it
+  // again until it restarted.
+  func test_accept_goes_on_past_an_interruption_or_a_gone_peer() {
+    XCTAssertTrue(ScreenSocket.acceptGoesOn(EINTR))
+    XCTAssertTrue(ScreenSocket.acceptGoesOn(ECONNABORTED))
+    XCTAssertFalse(ScreenSocket.acceptGoesOn(EBADF))
+    XCTAssertFalse(ScreenSocket.acceptGoesOn(EINVAL))
+  }
+
+  // Fails if the listener doesn't hand over a connection, or doesn't say
+  // when it stopped listening (the app keeps a dead listener and never
+  // listens again).
+  func test_a_listener_hands_over_connections_and_says_when_it_ends() throws {
+    let path = "/tmp/oc-\(getpid()).sock"
+    let connected = expectation(description: "connected")
+    let ended = expectation(description: "ended")
+    let listener = try ScreenListener.start(
+      at: path, connected: { _ in connected.fulfill() }, ended: { ended.fulfill() })
+    let client = try ScreenSocket.connect(to: path)
+    wait(for: [connected], timeout: 5)
+
+    listener.close()
+    wait(for: [ended], timeout: 5)
+    client.close()
+    unlink(path)
+  }
+
+  // Fails if a picture drawn again now (a keyframe on a still screen) can
+  // be followed by one stamped earlier: an encoder session takes times in
+  // order only.
+  func test_presentation_times_only_go_forward() {
+    var clock = ForwardClock()
+    let now = CMTime(value: 10_000, timescale: 1_000)
+    let earlier = CMTime(value: 9_990, timescale: 1_000)
+    let later = CMTime(value: 10_050, timescale: 1_000)
+
+    XCTAssertEqual(clock.next(now), now)
+    XCTAssertEqual(clock.next(earlier), CMTime(value: 10_001, timescale: 1_000))
+    XCTAssertEqual(clock.next(later), later)
   }
 }

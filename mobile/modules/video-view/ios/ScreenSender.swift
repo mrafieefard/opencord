@@ -26,7 +26,7 @@ final class ScreenSenders: ScreenBroadcastOutlet {
   static let extensionId = Bundle.main.object(forInfoDictionaryKey: "OpencordBroadcastExtension") as? String
 
   private let lock = NSLock()
-  private var listener: ScreenSocket?
+  private var listener: ScreenListener?
   private var current: (broadcast: ScreenBroadcast, connection: ScreenConnection)?
   private var waiting: ((Int, Int)?) -> Void = { _ in }
   private var isWaiting = false
@@ -56,13 +56,16 @@ final class ScreenSenders: ScreenBroadcastOutlet {
       let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
     else { return }
     do {
-      let socket = try ScreenSocket.listen(at: try ScreenSocket.path(in: container))
-      listener = socket
-      let thread = Thread { [weak self] in
-        while let client = socket.accept() { self?.connected(client) }
-      }
-      thread.name = "opencord-screen-listen"
-      thread.start()
+      listener = try ScreenListener.start(
+        at: try ScreenSocket.path(in: container),
+        connected: { [weak self] client in self?.connected(client) },
+        ended: { [weak self] in
+          // Listening stopped: the next prepare (or start) listens again.
+          guard let self else { return }
+          self.lock.lock()
+          self.listener = nil
+          self.lock.unlock()
+        })
     } catch {
       ScreenSenders.log.error("the screen's socket can't listen: \(String(describing: error))")
     }

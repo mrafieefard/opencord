@@ -28,6 +28,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
   private var layers: CameraLayers<LayerEncoder>?
   private var said = false
   private var last: CVPixelBuffer?
+  private var clock = ForwardClock()
   private var finishing = false
 
   override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
@@ -58,7 +59,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         connection.send(.hello(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels)))
       }
       last = pixels
-      layers?.picture(pixels, at: time)
+      layers?.picture(pixels, at: clock.next(time))
     }
   }
 
@@ -79,10 +80,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
     switch message {
     case .layers(let specs):
       layers?.stop()
-      let made = CameraLayers<LayerEncoder>(specs) { [weak self] layer, spec, bitrate in
+      // The encoders' output threads send on this connection, captured
+      // once here: never `self.connection`, which the queue changes.
+      guard let connection else { return }
+      let made = CameraLayers<LayerEncoder>(specs) { layer, spec, bitrate in
         LayerEncoder(layer: layer, width: spec.width, height: spec.height, fps: spec.fps, bitrate: bitrate) {
           layer, keyframe, width, height, capturedNs, annexB in
-          self?.connection?.send(
+          connection.send(
             .picture(
               ScreenPicture(
                 layer: layer, keyframe: keyframe, width: width, height: height, capturedNs: capturedNs, data: annexB)))
@@ -116,7 +120,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
   /// and a screen that doesn't change sends none.
   private func again() {
     guard let last, let layers else { return }
-    layers.picture(last, at: CMClockGetTime(CMClockGetHostTimeClock()))
+    layers.picture(last, at: clock.next(CMClockGetTime(CMClockGetHostTimeClock())))
   }
 
   private func finish(_ message: String) {

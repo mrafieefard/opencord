@@ -203,3 +203,21 @@ enum CameraChoice {
     return cameras.first { $0.front != now.front }
   }
 }
+
+/**
+ Presentation times that only go forward, as Android's screen sender keeps
+ them: a picture drawn again now (a keyframe on a still screen) must not be
+ followed by a captured one stamped earlier.
+ */
+struct ForwardClock {
+  private var last: CMTime?
+  /// At least this much after the last time.
+  private let step = CMTime(value: 1, timescale: 1_000)
+
+  mutating func next(_ time: CMTime) -> CMTime {
+    var out = time
+    if let last, CMTimeCompare(out, CMTimeAdd(last, step)) < 0 { out = CMTimeAdd(last, step) }
+    last = out
+    return out
+  }
+}
