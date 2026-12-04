@@ -226,6 +226,9 @@ class FakeCoreApi extends Fake implements CoreApi {
   @override
   void cameraStop() => calls.add('cameraStop');
 
+  @override
+  void cameraChoose(String? deviceId) => calls.add('cameraChoose:$deviceId');
+
   /// What screenShareStart answers, or throws.
   core.ScreenShareStarted screen = const core.ScreenShareStarted(
     streamKey: 'stream:5:1',

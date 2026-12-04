@@ -194,6 +194,9 @@ struct Hub {
     /// share send only there, and pause in any other (spec §3.9).
     mic: Option<String>,
     camera: Option<camera::Camera>,
+    /// The camera the user picked last (`None`: the system's first). A
+    /// start or a resume, in any call, opens it.
+    chosen_camera: Option<String>,
     screen: Option<screen::Share>,
     /// Counts camera pauses and starts, so a resume that ends late knows
     /// whether it is still wanted.
@@ -829,6 +832,12 @@ impl Video {
         started
     }
 
+    /// The camera the user picked: every later start or resume opens it.
+    /// Nothing starts now.
+    pub fn choose_camera(&self, device_id: Option<String>) {
+        lock(&self.hub).chosen_camera = device_id;
+    }
+
     /// What of this device's camera and screen share is paused in
     /// `server_key`'s call: (camera, screen).
     pub fn paused(&self, server_key: &str) -> (bool, bool) {
@@ -850,6 +859,7 @@ impl Video {
         {
             let mut hub = lock(&self.hub);
             let mic = hub.mic.clone();
+            let chosen = hub.chosen_camera.clone();
             let runs = hub.camera_runs + 1;
             if let Some(camera) = hub.camera.as_mut() {
                 let away = mic.as_deref() != Some(camera.server_key.as_str());
@@ -859,7 +869,9 @@ impl Video {
                 } else if !away && camera.paused {
                     camera.paused = false;
                     camera.run = runs;
-                    resume = Some((camera.device_id.clone(), runs));
+                    // On the camera picked last, which may have changed
+                    // while it was paused.
+                    resume = Some((chosen, runs));
                     changed.push(camera.server_key.clone());
                 }
             }
@@ -994,7 +1006,6 @@ mod camera {
         pub sender: VideoSender,
         pub preview_size: Arc<Mutex<(u32, u32)>>,
         preview: Option<Arc<dyn FrameSink>>,
-        pub device_id: Option<String>,
         /// What keeps the camera capturing; none while paused or starting
         /// again.
         capture: Option<Box<dyn Send>>,
@@ -1122,10 +1133,7 @@ mod camera {
         switching: bool,
     ) -> Result<(Camera, CameraStarted), CoreError> {
         let (frames, captured) = std::sync::mpsc::sync_channel(4);
-        let OpenCamera { capture, mode } = video
-            .cameras
-            .open(device_id.clone(), frames, switching)
-            .await?;
+        let OpenCamera { capture, mode } = video.cameras.open(device_id, frames, switching).await?;
         let layers = camera_layers(mode.width, mode.height);
         let track_id = format!("camera-{:016x}", rand_id());
         let request = TrackRequest {
@@ -1156,7 +1164,6 @@ mod camera {
             sender,
             preview_size,
             preview,
-            device_id,
             capture: Some(capture),
             paused: false,
             run: 0,
@@ -1182,7 +1189,12 @@ mod camera {
         device_id: Option<String>,
     ) -> Result<CameraStarted, CoreError> {
         let not_in_voice = || camera_error(CameraProblem::NotInVoice, "not in a voice channel");
-        let server_key = lock(&video.hub).mic.clone().ok_or_else(not_in_voice)?;
+        let server_key = {
+            let mut hub = lock(&video.hub);
+            // The camera started is the one picked last, here or on resume.
+            hub.chosen_camera = device_id.clone();
+            hub.mic.clone().ok_or_else(not_in_voice)?
+        };
         let Some(connection) = lock(&video.outlet(&server_key)).clone() else {
             return Err(not_in_voice());
         };
@@ -1319,6 +1331,8 @@ mod tests {
         opened: AtomicUsize,
         open_now: Arc<AtomicUsize>,
         fail_from: usize,
+        /// The device each open asked for, in order.
+        devices: Mutex<Vec<Option<String>>>,
     }
 
     struct FakeCapture {
@@ -1338,10 +1352,11 @@ mod tests {
     impl Cameras for FakeCameras {
         fn open(
             &self,
-            _device_id: Option<String>,
+            device_id: Option<String>,
             frames: SyncSender<RawFrame>,
             _switching: bool,
         ) -> BoxFuture<'static, Result<OpenCamera, CoreError>> {
+            lock(&self.devices).push(device_id);
             let index = self.opened.fetch_add(1, Ordering::SeqCst);
             let fails = index >= self.fail_from;
             let open_now = Arc::clone(&self.open_now);
@@ -1424,6 +1439,7 @@ mod tests {
                 opened: AtomicUsize::new(0),
                 open_now: Arc::new(AtomicUsize::new(0)),
                 fail_from,
+                devices: Mutex::new(Vec::new()),
             });
             let video = Arc::new(Video::with_cameras(
                 Handle::current(),
@@ -1751,5 +1767,72 @@ mod tests {
             asked(&mut a).await,
             [StandInCall::Published(first.started.track_id)]
         );
+    }
+
+    /// The owner's rule: a camera picked while it is paused in a (the mic
+    /// in b) is only saved. Nothing opens and no flag changes; when a has
+    /// the mic again, the camera comes back on the one picked.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_picked_while_paused_starts_nothing_and_resumes_on_it() {
+        let mut watched = Watched::new(usize::MAX);
+        let mut a = watched.connect("a", Ok(()));
+        let mut b = watched.connect("b", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        let first = watched.video.start_camera(None).await.unwrap();
+        watched.video.follow_mic(Some("b"));
+        wait_for("the capture to close", || watched.open_now() == 0).await;
+        watched.notices();
+
+        watched.video.choose_camera(Some("usb-camera".to_owned()));
+        let picked = watched.notices();
+        let opened = watched.cameras.opened.load(Ordering::SeqCst);
+        watched.video.follow_mic(Some("a"));
+        wait_for("the camera again", || watched.open_now() == 1).await;
+
+        assert!(picked.is_empty(), "no flag changes anywhere: {picked:?}");
+        assert_eq!(opened, 1, "nothing opens when picked");
+        let in_b = asked(&mut b).await;
+        assert!(in_b.is_empty(), "nothing published in b: {in_b:?}");
+        assert_eq!(
+            asked(&mut a).await,
+            [StandInCall::Published(first.track_id)],
+            "the same track in a"
+        );
+        assert_eq!(
+            *lock(&watched.cameras.devices),
+            [None, Some("usb-camera".to_owned())],
+            "it resumes on the camera picked last"
+        );
+        assert!(watched.video.camera_on_in("a"));
+    }
+
+    /// A camera picked while paused that can't open on resume goes off
+    /// the way any camera that can't resume does.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_picked_camera_that_cannot_open_on_resume_goes_off() {
+        let mut watched = Watched::new(1);
+        let _a = watched.connect("a", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        watched.video.start_camera(None).await.unwrap();
+        watched.video.follow_mic(Some("b"));
+        watched.video.choose_camera(Some("usb-camera".to_owned()));
+
+        watched.video.follow_mic(Some("a"));
+        wait_for("the camera to go off", || !watched.video.camera_on()).await;
+
+        assert_eq!(
+            *lock(&watched.cameras.devices),
+            [None, Some("usb-camera".to_owned())]
+        );
+        let notices = watched.notices();
+        assert!(
+            notices.contains(&MediaNotice::CameraOff {
+                server_key: "a".to_owned()
+            }),
+            "{notices:?}"
+        );
+        let stopped = std::iter::from_fn(|| watched.events.try_recv().ok())
+            .any(|event| matches!(event, MediaEvent::CameraStopped { .. }));
+        assert!(stopped, "the app hears the camera stopped");
     }
 }

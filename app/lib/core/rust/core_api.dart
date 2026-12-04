@@ -74,6 +74,10 @@ abstract interface class CoreApi {
 
   void cameraStop();
 
+  /// The camera the user picked: every later start or resume, in any call,
+  /// opens it. Nothing starts now.
+  void cameraChoose(String? deviceId);
+
   Future<core.ScreenShareStarted> screenShareStart(
     core.ScreenShareRequest request,
     String? sourceId,
@@ -997,6 +1001,9 @@ class FrbCoreApi implements CoreApi {
 
   @override
   void cameraStop() => frb.cameraStop();
+
+  @override
+  void cameraChoose(String? deviceId) => frb.cameraChoose(deviceId: deviceId);
 
   @override
   Future<core.ScreenShareStarted> screenShareStart(

@@ -2604,22 +2604,19 @@ class RustRepository implements OpencordRepository {
     // (V4L2, Media Foundation) while the old capture closes.
     if (deviceId == _cameraDevice) return;
     _cameraDevice = deviceId;
-    if (!_cameraOn) return;
-    // Starting again replaces the camera that's on (a new track), in the
-    // microphone's call; one paused in another call moves there.
-    final call = _micCall;
-    final here = _cameraCall == call;
+    // Every later start or resume opens it, in any call.
+    _now(() => _core.cameraChoose(deviceId));
+    // Off, or paused in another call: only the choice changes (the owner's
+    // rule). A paused camera comes back on it when its call is live again.
+    if (!_cameraOn || _cameraCall != _micCall) return;
+    // Live: starting again replaces the camera that's on (a new track).
     try {
       final started = await _call(() => _core.cameraStart(deviceId));
-      _cameraMoved(call);
       _cameraStarted(started);
     } on RepoException {
-      // In its own call the old camera closed before the new one could
-      // open, so it is off now. Paused in another call, it stays there.
-      if (here) {
-        _now(_core.cameraStop);
-        _cameraOff();
-      }
+      // The old camera closed before the new one could open: it is off.
+      _now(_core.cameraStop);
+      _cameraOff();
       rethrow;
     }
   }

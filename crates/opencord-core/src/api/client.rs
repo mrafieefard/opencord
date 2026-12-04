@@ -1187,6 +1187,15 @@ pub fn camera_stop() -> Result<(), CoreError> {
     Ok(())
 }
 
+/// The camera the user picked (`None`: the system's first). Every later
+/// start or resume, in any call, opens it. Nothing starts now: a camera
+/// paused in another call stays paused.
+#[frb(sync)]
+pub fn camera_choose(device_id: Option<String>) -> Result<(), CoreError> {
+    client()?.camera_choose(device_id);
+    Ok(())
+}
+
 /// Goes live in this device's voice channel (Phase 2 plan §9): where the
 /// system has a picker (`VideoSupport::own_screen_picker` false) it chooses
 /// a screen or a window first; otherwise `source_id` is one of

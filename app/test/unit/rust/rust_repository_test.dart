@@ -1187,24 +1187,38 @@ void main() {
       },
     );
 
-    test('a camera chosen while it is paused in another call keeps that '
-        'call when it cannot start', () async {
+    // The owner's rule: a camera picked while it is paused in another call
+    // is only saved; it resumes on it (the core's tests show that).
+    test('a camera picked while it is paused in another call is only '
+        'saved', () async {
       final harness = await inTwoCalls();
       await harness.repository.setVoiceSelf(camera: true);
       harness.repository.setVoiceFocus(const VoiceFocus(micServer: other));
-      harness.core.cameraError = const core.CoreError.camera(
-        problem: core.CameraProblem.failed,
-        message: 'the camera is busy',
-      );
+      harness.core.calls.clear();
 
-      await expectLater(
-        harness.repository.chooseCamera('pipewire:usb-camera'),
-        throwsA(isA<RepoException>()),
-      );
+      await harness.repository.chooseCamera('pipewire:usb-camera');
       await harness.settle();
 
-      expect(harness.core.calls, isNot(contains('cameraStop')));
+      expect(harness.core.calls, ['cameraChoose:pipewire:usb-camera']);
       expect(ownCamera(harness), [(_server, true)]);
+      // Turned on later in this call, it starts on the camera picked.
+      await harness.repository.setVoiceSelf(camera: true);
+      expect(harness.core.calls.last, 'cameraStart:pipewire:usb-camera');
+    });
+
+    test('a camera picked while it is live starts again on it', () async {
+      final harness = await inTwoCalls();
+      await harness.repository.setVoiceSelf(camera: true);
+      harness.core.calls.clear();
+
+      await harness.repository.chooseCamera('pipewire:usb-camera');
+      await harness.settle();
+
+      expect(harness.core.calls, [
+        'cameraChoose:pipewire:usb-camera',
+        'cameraStart:pipewire:usb-camera',
+      ]);
+      expect(ownCamera(harness), [(_server, true), (_server, true)]);
     });
 
     test('a camera chosen in its own call that cannot start is off', () async {

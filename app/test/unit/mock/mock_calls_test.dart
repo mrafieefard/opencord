@@ -363,6 +363,36 @@ void main() {
     });
   });
 
+  test('a camera picked while it is paused in another call is only saved', () {
+    withCalls((async, repo, events, places) {
+      join(async, repo, places.dev);
+      join(async, repo, places.home);
+      final (dev, home) = (places.dev.server, places.home.server);
+      setFocus(
+        async,
+        repo,
+        focus(dev, {dev: (false, false), home: (true, true)}),
+      );
+      repo.setVoiceSelf(camera: true);
+      async.flushMicrotasks();
+      setFocus(
+        async,
+        repo,
+        focus(home, {dev: (true, true), home: (false, false)}),
+      );
+      final before = events.length;
+
+      repo.chooseCamera('usb-camera');
+      async.flushMicrotasks();
+
+      expect(events.skip(before), isEmpty, reason: 'no flag changes');
+      expect(repo.cameraDevice, 'usb-camera');
+      final first = selfIn(events, places.dev);
+      expect((first?.camera, first?.cameraPaused), (true, true));
+      expect(selfIn(events, places.home)?.camera, isFalse);
+    });
+  });
+
   test('debugTalkKeyNeedsRelease names the mic call', () {
     withCalls((async, repo, events, places) {
       join(async, repo, places.dev);

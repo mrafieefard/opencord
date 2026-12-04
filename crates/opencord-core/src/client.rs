@@ -2343,6 +2343,13 @@ impl Client {
         self.set_voice_video(false);
     }
 
+    /// The camera the user picked: every later start or resume opens it.
+    pub fn camera_choose(&self, device_id: Option<String>) {
+        if let Some(media) = self.inner.media.get() {
+            media.video().choose_camera(device_id);
+        }
+    }
+
     /// Goes live: picks the source (the system's picker, or `source_id`
     /// from Opencord's own), creates the stream on the server, then
     /// publishes and sends the screen. Live already, it changes the source
