@@ -27,11 +27,16 @@ class VoiceRejoin {
   Future<void> rejoin(VoiceNote voice) => restoreTabs([TabNote(call: voice)]);
 
   /// Brings back [tabs] in order (the first is the tab already open), each
-  /// on its text place, then rejoins each call on its own server (see
-  /// [_rejoin]). Hear and the front tab ([front]) come back last, so the
-  /// focus changes once. Camera and screen share stay off, as every join
-  /// leaves them.
+  /// on its text place, with [front] in front; then rejoins each call on
+  /// its own server (see [_rejoin]), all at once. Until the call that was
+  /// live is back (or given up), no other call is live: one back first
+  /// would take the microphone with its own flags, in a call that heard
+  /// the user muted ([VoiceCallsNotifier.holdLive]). Hear comes back last.
+  /// Camera and screen share stay off, as every join leaves them.
   Future<void> restoreTabs(List<TabNote> tabs, {int front = 0}) async {
+    // The start after an update calls this from a widget's initState:
+    // providers may change only once that build is done.
+    await Future<void>.delayed(Duration.zero);
     final notifier = _ref.read(voiceTabsProvider.notifier);
     final ids = <int>[];
     for (final (index, tab) in tabs.indexed) {
@@ -42,15 +47,23 @@ class VoiceRejoin {
       ids.add(id);
       _open(tab.text);
     }
+    if (front >= 0 && front < ids.length) notifier.activate(ids[front]);
+    final calls = _ref.read(voiceCallsProvider.notifier);
+    // The note says which call was live; an older one, the front tab's.
+    final marked = tabs.indexWhere((tab) => tab.live && tab.call != null);
+    final live = marked >= 0 ? marked : front;
+    final held = live >= 0 && live < ids.length && tabs[live].call != null;
+    if (held) calls.holdLive(ids[live]);
     await Future.wait([
       for (final (index, id) in ids.indexed)
-        if (tabs[index].call case final call?) _rejoin(id, call),
+        if (tabs[index].call case final call?)
+          index == live && held
+              ? _rejoin(id, call).whenComplete(calls.releaseLive)
+              : _rejoin(id, call),
     ]);
-    final calls = _ref.read(voiceCallsProvider.notifier);
     for (final (index, id) in ids.indexed) {
       if (tabs[index].hear) calls.setHear(id, true);
     }
-    if (front >= 0 && front < ids.length) notifier.activate(ids[front]);
   }
 
   /// Opens [place] in the front tab.

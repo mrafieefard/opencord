@@ -69,7 +69,7 @@ class VoiceNote {
 /// reads these; the launcher's `RestartNote` has no field for them and
 /// ignores them.
 class TabNote {
-  const TabNote({this.text, this.call, this.hear = false});
+  const TabNote({this.text, this.call, this.hear = false, this.live = false});
 
   static TabNote? fromJson(Object? json) {
     if (json is! Map) return null;
@@ -77,6 +77,7 @@ class TabNote {
       text: _placeFromJson(json['text']),
       call: VoiceNote.fromJson(json['call']),
       hear: json['hear'] == true,
+      live: json['live'] == true,
     );
   }
 
@@ -84,10 +85,14 @@ class TabNote {
   final VoiceNote? call;
   final bool hear;
 
+  /// Its call was the live one: it heard the user and had the microphone.
+  final bool live;
+
   Map<String, Object?> toJson() => {
     'text': _placeToJson(text),
     'call': call?.toJson(),
     'hear': hear,
+    'live': live,
   };
 
   @override
@@ -95,13 +100,14 @@ class TabNote {
       other is TabNote &&
       other.text == text &&
       other.call == call &&
-      other.hear == hear;
+      other.hear == hear &&
+      other.live == live;
 
   @override
-  int get hashCode => Object.hash(text, call, hear);
+  int get hashCode => Object.hash(text, call, hear, live);
 
   @override
-  String toString() => 'TabNote($text, $call, hear: $hear)';
+  String toString() => 'TabNote($text, $call, hear: $hear, live: $live)';
 }
 
 TextPlace? _placeFromJson(Object? json) {
@@ -148,6 +154,7 @@ Map<String, Object?>? _placeToJson(TextPlace? place) => switch (place) {
             deafened: call.deafened,
           ),
           hear: call.hear,
+          live: calls.live?.tabId == tab.id,
         ),
         null => TabNote(text: tab.text),
       },

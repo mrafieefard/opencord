@@ -112,6 +112,7 @@ class VoiceCallsState {
     this.muted = false,
     this.deafened = false,
     this.mutedBeforeDeafen = false,
+    this.heldLive,
   });
 
   final Map<int, OwnCall> byTab;
@@ -119,6 +120,12 @@ class VoiceCallsState {
 
   /// Tabs whose call was live, the most recent first.
   final List<int> liveOrder;
+
+  /// While an update restart's calls come back, the tab whose call was
+  /// live before: until its call is back, no other call is live unless it
+  /// is the front tab's. A call back first would otherwise be live and
+  /// take the microphone, in a call that heard the user muted.
+  final int? heldLive;
 
   /// Mute and deafen outside voice: what the next new call starts with.
   final bool muted;
@@ -129,6 +136,7 @@ class VoiceCallsState {
   /// the one live most recently that still exists.
   OwnCall? get live {
     if (byTab[frontTab] case final call?) return call;
+    if (heldLive case final tab?) return byTab[tab];
     for (final tab in liveOrder) {
       if (byTab[tab] case final call?) return call;
     }
@@ -157,6 +165,7 @@ class VoiceCallsState {
     bool? muted,
     bool? deafened,
     bool? mutedBeforeDeafen,
+    int? Function()? heldLive,
   }) => VoiceCallsState(
     byTab: byTab ?? this.byTab,
     frontTab: frontTab ?? this.frontTab,
@@ -164,6 +173,7 @@ class VoiceCallsState {
     muted: muted ?? this.muted,
     deafened: deafened ?? this.deafened,
     mutedBeforeDeafen: mutedBeforeDeafen ?? this.mutedBeforeDeafen,
+    heldLive: heldLive == null ? this.heldLive : heldLive(),
   );
 
   @override
@@ -174,7 +184,8 @@ class VoiceCallsState {
       listEquals(other.liveOrder, liveOrder) &&
       other.muted == muted &&
       other.deafened == deafened &&
-      other.mutedBeforeDeafen == mutedBeforeDeafen;
+      other.mutedBeforeDeafen == mutedBeforeDeafen &&
+      other.heldLive == heldLive;
 
   @override
   int get hashCode => Object.hash(
@@ -184,6 +195,7 @@ class VoiceCallsState {
     muted,
     deafened,
     mutedBeforeDeafen,
+    heldLive,
   );
 }
 
@@ -225,18 +237,32 @@ class VoiceCallsNotifier extends Notifier<VoiceCallsState> {
 
   OpencordRepository get _repository => ref.read(repositoryProvider);
 
-  /// Sets the state with the front tab's call at the head of `liveOrder`.
+  /// Sets the state with the live call (the front tab's, or a held one)
+  /// at the head of `liveOrder`.
   void _set(VoiceCallsState next) {
     final front = next.frontTab;
+    final live = next.live?.tabId;
+    bool rest(int tab) => tab != front && tab != live;
     final order = [
       if (next.byTab.containsKey(front)) front,
+      if (live != null && live != front) live,
       for (final tab in next.liveOrder)
-        if (tab != front && next.byTab.containsKey(tab)) tab,
+        if (rest(tab) && next.byTab.containsKey(tab)) tab,
       // A call that was never live waits behind the ones that were.
       for (final tab in next.byTab.keys)
-        if (tab != front && !next.liveOrder.contains(tab)) tab,
+        if (rest(tab) && !next.liveOrder.contains(tab)) tab,
     ];
     state = next.copyWith(liveOrder: order);
+  }
+
+  /// While an update restart's calls come back: only [tabId]'s call may
+  /// be live, unless the front tab has one ([VoiceCallsState.heldLive]).
+  void holdLive(int tabId) => _set(state.copyWith(heldLive: () => tabId));
+
+  /// The held call is back, or won't be: the usual rule again.
+  void releaseLive() {
+    if (state.heldLive == null) return;
+    _set(state.copyWith(heldLive: () => null));
   }
 
   Map<int, OwnCall> _with(int tabId, OwnCall? call) => {
@@ -306,19 +332,28 @@ class VoiceCallsNotifier extends Notifier<VoiceCallsState> {
     return from != null && from.tabId != tabId;
   }
 
-  /// Leaves the call [tabId] holds, if any.
+  /// Leaves the call [tabId] holds, if any. The core forgets a call before
+  /// it tells the server, so the call is gone here too even when telling
+  /// fails (an unreachable server); the error still comes back.
   Future<void> leave(int tabId) async {
     final call = state.byTab[tabId];
     if (call == null) return;
-    await _repository.leaveCall(call.serverKey);
-    _drop(call.serverKey);
+    try {
+      await _repository.leaveCall(call.serverKey);
+    } finally {
+      _drop(call.serverKey);
+    }
   }
 
-  /// Leaves every call.
+  /// Leaves every call; as [leave], they are gone here even when telling
+  /// a server fails.
   Future<void> leaveAll() async {
     final live = state.live;
-    await _repository.leaveVoice();
-    _set(_leftLast(state.copyWith(byTab: const {}), live));
+    try {
+      await _repository.leaveVoice();
+    } finally {
+      _set(_leftLast(state.copyWith(byTab: const {}), live));
+    }
   }
 
   /// Forgets the call on [serverKey], which is gone.

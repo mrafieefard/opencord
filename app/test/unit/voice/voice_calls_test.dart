@@ -17,6 +17,10 @@ class _Recording extends MockRepository {
 
   final calls = <String>[];
 
+  /// Thrown by leaveCall after the call is left here, as the real
+  /// repository does when the server can't be told.
+  RepoException? leaveError;
+
   @override
   Future<void> joinCall(
     String serverKey,
@@ -34,9 +38,16 @@ class _Recording extends MockRepository {
   }
 
   @override
-  Future<void> leaveCall(String serverKey) {
+  Future<void> leaveCall(String serverKey) async {
     calls.add('leaveCall $serverKey');
-    return super.leaveCall(serverKey);
+    await super.leaveCall(serverKey);
+    if (leaveError case final error?) throw error;
+  }
+
+  @override
+  Future<void> leaveVoice() async {
+    await super.leaveVoice();
+    if (leaveError case final error?) throw error;
   }
 }
 
@@ -139,6 +150,73 @@ void main() {
       expect(before?.serverKey, places.home.server);
       expect(state().live?.serverKey, places.dev.server);
       expect(repo.calls.last, 'leaveCall ${places.home.server}');
+    });
+  });
+
+  test("a call left while its server can't be told is gone here too", () {
+    // Fails if the call stays when leaveCall throws: the core and the
+    // repository forgot it before they sent the leave, so the app would
+    // show a call that no longer exists.
+    _withCalls((async, calls, state, repo, places) {
+      _join(async, calls, 1, places.dev);
+      calls.setFront(2);
+      _join(async, calls, 2, places.home);
+      repo.leaveError = const RepoException(
+        RepoErrorKind.notConnected,
+        'Not connected to that server.',
+      );
+
+      Object? thrown;
+      calls.leave(2).catchError((Object error) => thrown = error);
+      async.flushMicrotasks();
+
+      expect(thrown, isA<RepoException>(), reason: 'the app still hears why');
+      expect(state().byTab.keys, [1]);
+      expect(state().live?.serverKey, places.dev.server);
+    });
+  });
+
+  test("every call left while a server can't be told is gone here too", () {
+    // Fails if leaveAll keeps the calls when leaveVoice throws.
+    _withCalls((async, calls, state, repo, places) {
+      _join(async, calls, 1, places.dev);
+      calls.setFront(2);
+      _join(async, calls, 2, places.home);
+      repo.leaveError = const RepoException(
+        RepoErrorKind.notConnected,
+        'Not connected to that server.',
+      );
+
+      Object? thrown;
+      calls.leaveAll().catchError((Object error) => thrown = error);
+      async.flushMicrotasks();
+
+      expect(thrown, isA<RepoException>());
+      expect(state().byTab, isEmpty);
+      expect(state().live, isNull);
+    });
+  });
+
+  test("while a call is held, no other call is live but the front tab's", () {
+    // Fails if the held tab doesn't block the most-recent rule, if it
+    // blocks the front tab's own call, or if releasing it leaves another
+    // call ahead of it.
+    _withCalls((async, calls, state, repo, places) {
+      calls.setFront(3);
+      calls.holdLive(1);
+      _join(async, calls, 2, places.home);
+      final whileHeld = state().live;
+      _join(async, calls, 1, places.dev);
+      final heldBack = state().live?.tabId;
+      calls.releaseLive();
+      final released = state().live?.tabId;
+      calls.setFront(2);
+      final front = state().live?.tabId;
+
+      expect(whileHeld, isNull, reason: 'the call back first waits');
+      expect(heldBack, 1);
+      expect(released, 1, reason: 'the held call stays live');
+      expect(front, 2);
     });
   });
 

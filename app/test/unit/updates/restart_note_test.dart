@@ -33,8 +33,8 @@ void main() {
   });
 
   test('the note keeps every tab and call', () {
-    // Fails if a tab, its text place, its call's flags or Hear, or the
-    // front tab is lost on the way to the file and back.
+    // Fails if a tab, its text place, its call's flags or Hear, the front
+    // tab, or which call was live is lost on the way to the file and back.
     const open = VoiceTabsState(
       tabs: [
         VoiceTab(id: 1, text: TextChannelPlace('srv', 10)),
@@ -75,6 +75,8 @@ void main() {
         // Under the deafen, the mute to go back to (false).
         call: VoiceNote(serverKey: 'srv', channelId: 12, deafened: true),
         hear: true,
+        // The calls' front tab (1) holds it: live.
+        live: true,
       ),
       TabNote(text: ConversationPlace('peer-1')),
       TabNote(
