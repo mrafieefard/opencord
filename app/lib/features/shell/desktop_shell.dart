@@ -31,6 +31,7 @@ import 'package:opencord/features/servers/server_rail.dart';
 import 'package:opencord/features/shell/debug_menu.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/tabs/new_tab_button.dart';
+import 'package:opencord/features/tabs/tab_strip.dart';
 import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/shell/navigation_history.dart';
 import 'package:opencord/features/shell/pane_button.dart';
@@ -42,7 +43,6 @@ import 'package:opencord/features/shell/shell_layout.dart';
 import 'package:opencord/features/shell/shell_splitter.dart';
 import 'package:opencord/features/shell/shortcuts.dart';
 import 'package:opencord/features/shell/side_slot.dart';
-import 'package:opencord/features/shell/title_crumb.dart';
 import 'package:opencord/features/shell/window_title.dart';
 import 'package:opencord/features/settings/user_settings.dart';
 import 'package:opencord/features/soundboard/soundboard_picker.dart';
@@ -549,10 +549,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const AppTitleBar(
-                        leading: HistoryArrows(),
-                        center: TitleCrumb(),
-                        plus: NewTabButton(),
+                      AppTitleBar(
+                        leading: const HistoryArrows(),
+                        strip: (bounds) => VoiceTabStrip(bounds: bounds),
+                        plus: const NewTabButton(),
                       ),
                       const VoiceReconnectBar(),
                       Expanded(

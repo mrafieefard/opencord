@@ -19,6 +19,7 @@ import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/app_settings.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/window/native_window.dart';
 import 'package:opencord/features/window/window_mode.dart';
@@ -134,6 +135,10 @@ final _scenes = <(String, Future<void> Function(SceneDriver))>[
   ('paused', playPaused),
 ];
 
+/// Task 13's film check: the title row at [_filmMoments] after `+`, at the
+/// prototype's own window (1040 wide, Windows).
+const _filmMoments = [0, 50, 100, 150, 300];
+
 void main() {
   final scenes = defineList(
     const String.fromEnvironment('OPENCORD_REVIEW_SCENES'),
@@ -150,6 +155,37 @@ void main() {
     Directory(_out).createSync(recursive: true);
     await loadEmojiFont(const String.fromEnvironment('OPENCORD_EMOJI'));
   });
+
+  testWidgets(
+    'film',
+    skip: _out.isEmpty || (scenes != null && !scenes.contains('film')),
+    (tester) => withRealShadows(() async {
+      final app = await MockApp.pump(
+        tester,
+        size: const Size(1040, 620),
+        platform: TargetPlatform.windows,
+        windowInfo: _chromes.first.info,
+        settings: (s) => s.copyWith(theme: ThemePreference.dark),
+      );
+      final driver = SceneDriver(tester);
+      await driver.settle(600);
+      await playText(driver);
+      await driver.settle(600);
+      await decodeImages(tester);
+      await tester.tap(find.byKey(ShellKeys.newTab));
+      var at = 0;
+      for (final ms in _filmMoments) {
+        await tester.pump(Duration(milliseconds: ms - at));
+        at = ms;
+        await writeShot(
+          tester,
+          '$_out/film_app_${ms}ms.png',
+          clip: const Rect.fromLTWH(0, 0, 1040, 40),
+        );
+      }
+      await app.dispose(tester);
+    }),
+  );
 
   for (final (name, play) in _scenes) {
     if (scenes != null && !scenes.contains(name)) continue;
