@@ -44,7 +44,7 @@ use crate::connection::{
 use crate::convert;
 use crate::http::{HttpResponse, MediaHttp};
 use crate::identity::Identity;
-use crate::media::{self, Media, MediaOptions, MediaTarget};
+use crate::media::{self, Media, MediaCall, MediaFocus, MediaNotice, MediaOptions};
 use crate::music_listening::MusicListening;
 use crate::now_playing::{NowPlaying, Player};
 use crate::private::actions;
@@ -257,14 +257,22 @@ impl Voice {
         (self.mute, self.deaf, self.video)
     }
 
-    /// What voice media needs to know.
-    fn media_target(&self) -> Option<MediaTarget> {
-        self.target.as_ref().map(|(key, channel_id)| MediaTarget {
-            server_key: key.clone(),
-            channel_id: *channel_id,
+    /// What voice media needs to know: the one call has the microphone
+    /// and is heard.
+    fn media_focus(&self) -> MediaFocus {
+        let Some((key, channel_id)) = self.target.clone() else {
+            return MediaFocus::default();
+        };
+        MediaFocus {
+            calls: vec![MediaCall {
+                server_key: key.clone(),
+                channel_id,
+                audible: true,
+            }],
+            mic: Some(key),
             muted: self.mute || self.server_mute || self.suppress,
             deafened: self.deaf || self.server_deaf,
-        })
+        }
     }
 }
 
@@ -1814,7 +1822,8 @@ impl Client {
         options: MediaOptions,
     ) -> Option<mpsc::UnboundedReceiver<MediaEvent>> {
         let (events, receiver) = mpsc::unbounded_channel();
-        let media = Media::new(self.inner.runtime.clone(), options, events);
+        let (notices, mut notices_received) = mpsc::unbounded_channel();
+        let media = Media::new(self.inner.runtime.clone(), options, events, notices);
         media.set_music_listening(
             *self
                 .inner
@@ -1842,9 +1851,33 @@ impl Client {
                 }
             }
         });
+        let watcher = Arc::downgrade(&self.inner);
+        self.inner.runtime.spawn(async move {
+            while let Some(notice) = notices_received.recv().await {
+                let Some(inner) = watcher.upgrade() else {
+                    return;
+                };
+                Self { inner }.on_media_notice(notice);
+            }
+        });
         self.sync_media();
         self.spawn_idle_reports();
         Some(receiver)
+    }
+
+    /// What voice media says the servers should hear.
+    fn on_media_notice(&self, notice: MediaNotice) {
+        match notice {
+            MediaNotice::PauseChanged { .. } => {
+                if self.lock_voice().target.is_some() {
+                    self.send_self_flags();
+                }
+            }
+            MediaNotice::CameraOff { .. } => self.set_voice_video(false),
+            MediaNotice::TalkKeyNeedsRelease { channel_id, .. } => {
+                tracing::info!(target: "opencord_core::voice", channel = %crate::log::alias::channel(channel_id), "the talk key needs a fresh press");
+            }
+        }
     }
 
     /// Notices the computer waking up: the wall clock runs on while it
@@ -2014,8 +2047,8 @@ impl Client {
         let Some(media) = self.inner.media.get() else {
             return;
         };
-        let target = self.lock_voice().media_target();
-        media.on_target(self, target);
+        let focus = self.lock_voice().media_focus();
+        media.on_focus(self, focus);
     }
 
     /// Joins a voice channel, leaving any other one first, on any server.
@@ -2338,7 +2371,7 @@ impl Client {
             .next()
             .and_then(|user| user.parse::<i64>().ok());
         if let (false, Some(user_id), Some(media)) = (watching, streamer, self.inner.media.get()) {
-            media.stop_stream_audio(user_id);
+            media.stop_stream_audio(&server_key, user_id);
         }
         Ok(())
     }

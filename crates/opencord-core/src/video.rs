@@ -3,13 +3,18 @@
 //! tiles. Cameras, encoders and decoders exist on Linux only for now.
 
 use std::collections::HashMap;
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use futures_util::future::BoxFuture;
 use opencord_media::transport::{RemoteTrack, SinkWant, TrackKind, VoiceConnection, VoiceEvent};
+use opencord_media::video::camera::RawFrame;
+use opencord_media::video::camera::mode::Mode;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
 use crate::api::types::{CameraProblem, CoreError, MediaEvent, VideoTrackKind, VideoWant};
+use crate::media::MediaNotice;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub mod flutter;
@@ -115,17 +120,61 @@ pub trait Textures: Send + Sync {
     fn create(&self) -> Option<Arc<dyn FrameSink>>;
 }
 
-/// The voice connection video goes out on, while there is one.
+/// A call's voice connection, while it has one: video goes out on it.
 pub(super) type Outlet = Arc<Mutex<Option<Arc<VoiceConnection>>>>;
+
+/// A camera opened: what keeps it capturing (dropped, it stops), and what
+/// it delivers.
+pub(crate) struct OpenCamera {
+    pub capture: Box<dyn Send>,
+    pub mode: Mode,
+}
+
+/// Opens cameras: the system's, or a test's stand-in.
+pub(crate) trait Cameras: Send + Sync {
+    /// Starts the camera with this id, or the first one, sending its
+    /// frames to `frames`. `switching`: another camera is still closing.
+    fn open(
+        &self,
+        device_id: Option<String>,
+        frames: SyncSender<RawFrame>,
+        switching: bool,
+    ) -> BoxFuture<'static, Result<OpenCamera, CoreError>>;
+}
+
+/// The computer's cameras.
+struct SystemCameras;
+
+impl Cameras for SystemCameras {
+    fn open(
+        &self,
+        device_id: Option<String>,
+        frames: SyncSender<RawFrame>,
+        switching: bool,
+    ) -> BoxFuture<'static, Result<OpenCamera, CoreError>> {
+        Box::pin(async move {
+            let capture = camera::open(device_id, frames, switching).await?;
+            let mode = capture.mode();
+            Ok(OpenCamera {
+                capture: Box::new(capture),
+                mode,
+            })
+        })
+    }
+}
 
 pub struct Video {
     runtime: Handle,
     events: mpsc::UnboundedSender<MediaEvent>,
-    outlet: Outlet,
-    /// The call's audio engine: the shared screen sound goes to its echo
+    notices: mpsc::UnboundedSender<MediaNotice>,
+    /// Each call's voice connection, while it has one, by server. Taken
+    /// while `hub` is held, never the other way round.
+    outlets: Mutex<HashMap<String, Outlet>>,
+    /// The calls' audio engine: the shared screen sound goes to its echo
     /// canceller (plan §10.6).
     engine: Engine,
     hub: Mutex<Hub>,
+    cameras: Arc<dyn Cameras>,
 }
 
 pub(super) type Engine = Arc<Mutex<Option<Arc<opencord_media::audio::engine::AudioEngine>>>>;
@@ -133,15 +182,22 @@ pub(super) type Engine = Arc<Mutex<Option<Arc<opencord_media::audio::engine::Aud
 #[derive(Default)]
 struct Hub {
     textures: Option<Arc<dyn Textures>>,
-    /// How long each watched stream's sound waits to play, by streamer.
-    stream_delays: HashMap<i64, std::time::Duration>,
-    /// The server and channel of the live connection.
-    place: Option<(String, i64)>,
+    /// How long each watched stream's sound waits to play, by server and
+    /// streamer.
+    stream_delays: HashMap<(String, i64), std::time::Duration>,
+    /// Each live connection's channel, by server.
+    places: HashMap<String, i64>,
     tracks: HashMap<String, Remote>,
     /// Tile sizes the app asked for, by track.
     wants: HashMap<String, (u32, u32)>,
+    /// The call the microphone is with: this device's camera and screen
+    /// share send only there, and pause in any other (spec §3.9).
+    mic: Option<String>,
     camera: Option<camera::Camera>,
     screen: Option<screen::Share>,
+    /// Counts camera pauses and starts, so a resume that ends late knows
+    /// whether it is still wanted.
+    camera_runs: u64,
 }
 
 impl Hub {
@@ -159,9 +215,24 @@ impl Hub {
             .map(|share| &share.sender);
         camera.or(screen)
     }
+
+    /// What of this device's video is paused in `server_key`'s call.
+    fn paused(&self, server_key: &str) -> (bool, bool) {
+        let camera = self
+            .camera
+            .as_ref()
+            .is_some_and(|camera| camera.server_key == server_key && camera.paused);
+        let screen = self
+            .screen
+            .as_ref()
+            .is_some_and(|share| share.server_key == server_key && share.paused);
+        (camera, screen)
+    }
 }
 
 struct Remote {
+    /// The call it is in.
+    server_key: String,
     user_id: i64,
     /// A screen share: its pictures wait for its sound.
     screen: bool,
@@ -180,25 +251,58 @@ fn video_kind(kind: TrackKind) -> VideoTrackKind {
     }
 }
 
+/// Sends news the client or the app may no longer listen for.
+fn tell<T>(to: &mpsc::UnboundedSender<T>, value: T) {
+    if to.send(value).is_err() {
+        tracing::debug!("video news with nobody to hear it");
+    }
+}
+
 impl Video {
-    pub fn new(runtime: Handle, events: mpsc::UnboundedSender<MediaEvent>) -> Self {
+    pub(crate) fn new(
+        runtime: Handle,
+        events: mpsc::UnboundedSender<MediaEvent>,
+        notices: mpsc::UnboundedSender<MediaNotice>,
+    ) -> Self {
+        Self::with_cameras(runtime, events, notices, Arc::new(SystemCameras))
+    }
+
+    pub(crate) fn with_cameras(
+        runtime: Handle,
+        events: mpsc::UnboundedSender<MediaEvent>,
+        notices: mpsc::UnboundedSender<MediaNotice>,
+        cameras: Arc<dyn Cameras>,
+    ) -> Self {
         Self {
             runtime,
             events,
-            outlet: Arc::new(Mutex::new(None)),
+            notices,
+            outlets: Mutex::new(HashMap::new()),
             engine: Arc::new(Mutex::new(None)),
             hub: Mutex::new(Hub::default()),
+            cameras,
         }
     }
 
-    /// `user_id`'s screen share sound plays `delay` after arriving: its
-    /// pictures wait as long (plan §10.5).
-    pub fn set_stream_delay(&self, user_id: i64, delay: std::time::Duration) {
+    /// `server_key`'s call's outlet, made the first time it is asked for.
+    fn outlet(&self, server_key: &str) -> Outlet {
+        Arc::clone(
+            lock(&self.outlets)
+                .entry(server_key.to_owned())
+                .or_insert_with(|| Arc::new(Mutex::new(None))),
+        )
+    }
+
+    /// `user_id`'s screen share sound in `server_key`'s call plays `delay`
+    /// after arriving: its pictures wait as long (plan §10.5).
+    pub fn set_stream_delay(&self, server_key: &str, user_id: i64, delay: std::time::Duration) {
         let mut hub = lock(&self.hub);
-        hub.stream_delays.insert(user_id, delay);
+        hub.stream_delays
+            .insert((server_key.to_owned(), user_id), delay);
         for remote in hub.tracks.values() {
             if remote.screen
                 && remote.user_id == user_id
+                && remote.server_key == server_key
                 && let Some(receiver) = &remote.receiver
             {
                 receiver.set_hold(delay);
@@ -206,7 +310,7 @@ impl Video {
         }
     }
 
-    /// The call's audio engine, while there is a call.
+    /// The calls' audio engine, while there is a call.
     pub fn set_audio_engine(
         &self,
         engine: Option<Arc<opencord_media::audio::engine::AudioEngine>>,
@@ -214,7 +318,7 @@ impl Video {
         *lock(&self.engine) = engine;
     }
 
-    /// The call that had `engine` ended (a newer one may have its own).
+    /// The calls that had `engine` ended (newer ones may have their own).
     pub fn release_audio_engine(&self, engine: &Arc<opencord_media::audio::engine::AudioEngine>) {
         let mut current = lock(&self.engine);
         if current
@@ -253,17 +357,24 @@ impl Video {
         })
     }
 
-    /// A voice connection is live, in this server's channel. The camera, if
-    /// on, is published on it.
+    /// `server_key`'s call has a live voice connection, in `channel_id`.
+    /// This device's camera and screen share in that call are published on
+    /// it, paused or not.
     pub fn connected(&self, server_key: &str, channel_id: i64, connection: Arc<VoiceConnection>) {
-        *lock(&self.outlet) = Some(Arc::clone(&connection));
+        *lock(&self.outlet(server_key)) = Some(Arc::clone(&connection));
         let mut hub = lock(&self.hub);
-        hub.place = Some((server_key.to_owned(), channel_id));
+        hub.places.insert(server_key.to_owned(), channel_id);
         let requests = hub
             .camera
             .iter()
+            .filter(|camera| camera.server_key == server_key)
             .map(|camera| camera.request.clone())
-            .chain(hub.screen.iter().map(|share| share.request.clone()));
+            .chain(
+                hub.screen
+                    .iter()
+                    .filter(|share| share.server_key == server_key)
+                    .map(|share| share.request.clone()),
+            );
         for request in requests {
             let connection = Arc::clone(&connection);
             self.runtime.spawn(async move {
@@ -274,32 +385,54 @@ impl Video {
         }
     }
 
-    /// The connection is gone; others' tracks with it (a new one announces
-    /// them again). The camera keeps capturing.
-    pub fn disconnected(&self) {
-        *lock(&self.outlet) = None;
+    /// `server_key`'s connection is gone; others' tracks in that call with
+    /// it (a new one announces them again). The camera keeps capturing.
+    pub fn disconnected(&self, server_key: &str) {
+        *lock(&self.outlet(server_key)) = None;
         let mut hub = lock(&self.hub);
-        let removed: Vec<(String, Remote)> = hub.tracks.drain().collect();
-        let place = hub.place.take();
+        let ids: Vec<String> = hub
+            .tracks
+            .iter()
+            .filter(|(_, remote)| remote.server_key == server_key)
+            .map(|(track_id, _)| track_id.clone())
+            .collect();
+        let removed: Vec<(String, Remote)> = ids
+            .into_iter()
+            .filter_map(|track_id| hub.tracks.remove_entry(&track_id))
+            .collect();
+        let place = hub.places.remove(server_key);
         drop(hub);
-        if let Some((server_key, channel_id)) = place {
+        if let Some(channel_id) = place {
             for (track_id, remote) in removed {
-                let _ = self.events.send(MediaEvent::VideoTrackRemoved {
-                    server_key: server_key.clone(),
-                    channel_id,
-                    user_id: remote.user_id,
-                    track_id,
-                });
+                tell(
+                    &self.events,
+                    MediaEvent::VideoTrackRemoved {
+                        server_key: server_key.to_owned(),
+                        channel_id,
+                        user_id: remote.user_id,
+                        track_id,
+                    },
+                );
             }
         }
     }
 
-    /// Handles the transport's video news; `false` for everything else.
-    pub fn on_event(&self, event: &VoiceEvent) -> bool {
+    /// `server_key`'s call ended: its connection, tracks and delays go.
+    pub fn call_ended(&self, server_key: &str) {
+        self.disconnected(server_key);
+        lock(&self.outlets).remove(server_key);
+        lock(&self.hub)
+            .stream_delays
+            .retain(|(key, _), _| key != server_key);
+    }
+
+    /// Handles the transport's video news from `server_key`'s call;
+    /// `false` for everything else.
+    pub fn on_event(&self, server_key: &str, event: &VoiceEvent) -> bool {
         match event {
-            VoiceEvent::Track { user_id, track } => self.track(*user_id, track),
+            VoiceEvent::Track { user_id, track } => self.track(server_key, *user_id, track),
             VoiceEvent::TrackRemoved { user_id, track_id } => {
-                self.track_removed(*user_id, track_id)
+                self.track_removed(server_key, *user_id, track_id)
             }
             VoiceEvent::Video(video) => {
                 if let Some(receiver) = lock(&self.hub)
@@ -342,11 +475,24 @@ impl Video {
                     share.stopped = true;
                     return true;
                 }
-                let _ = track_id;
-                if self.stop_camera() {
-                    let _ = self.events.send(MediaEvent::CameraStopped {
-                        message: message.clone(),
-                    });
+                let camera = {
+                    let mut hub = lock(&self.hub);
+                    let ours = hub
+                        .camera
+                        .as_ref()
+                        .is_some_and(|camera| camera.request.track_id == *track_id);
+                    if ours { hub.camera.take() } else { None }
+                };
+                if let Some(camera) = camera {
+                    let server_key = camera.server_key.clone();
+                    camera.close();
+                    tell(
+                        &self.events,
+                        MediaEvent::CameraStopped {
+                            message: message.clone(),
+                        },
+                    );
+                    self.tell_paused(&server_key);
                 }
             }
             _ => return false,
@@ -354,7 +500,7 @@ impl Video {
         true
     }
 
-    fn track(&self, user_id: i64, track: &RemoteTrack) {
+    fn track(&self, server_key: &str, user_id: i64, track: &RemoteTrack) {
         let mut hub = lock(&self.hub);
         if hub.tracks.contains_key(&track.track_id) {
             return;
@@ -368,44 +514,51 @@ impl Video {
         hub.tracks.insert(
             track.track_id.clone(),
             Remote {
+                server_key: server_key.to_owned(),
                 user_id,
                 screen: track.kind == TrackKind::Screen,
                 texture,
                 receiver: None,
             },
         );
-        if let Some((server_key, channel_id)) = hub.place.clone() {
+        if let Some(channel_id) = hub.places.get(server_key).copied() {
             let (width, height) = track
                 .layers
                 .iter()
                 .max_by_key(|layer| layer.height)
                 .map_or((16, 9), |layer| (layer.width, layer.height));
-            let _ = self.events.send(MediaEvent::VideoTrackAdded {
-                server_key,
-                channel_id,
-                user_id,
-                track_id: track.track_id.clone(),
-                kind: video_kind(track.kind),
-                texture_id,
-                width,
-                height,
-            });
+            tell(
+                &self.events,
+                MediaEvent::VideoTrackAdded {
+                    server_key: server_key.to_owned(),
+                    channel_id,
+                    user_id,
+                    track_id: track.track_id.clone(),
+                    kind: video_kind(track.kind),
+                    texture_id,
+                    width,
+                    height,
+                },
+            );
         }
         self.apply_wants(&mut hub);
     }
 
-    fn track_removed(&self, user_id: i64, track_id: &str) {
+    fn track_removed(&self, server_key: &str, user_id: i64, track_id: &str) {
         let mut hub = lock(&self.hub);
         if hub.tracks.remove(track_id).is_none() {
             return;
         }
-        if let Some((server_key, channel_id)) = hub.place.clone() {
-            let _ = self.events.send(MediaEvent::VideoTrackRemoved {
-                server_key,
-                channel_id,
-                user_id,
-                track_id: track_id.to_owned(),
-            });
+        if let Some(channel_id) = hub.places.get(server_key).copied() {
+            tell(
+                &self.events,
+                MediaEvent::VideoTrackRemoved {
+                    server_key: server_key.to_owned(),
+                    channel_id,
+                    user_id,
+                    track_id: track_id.to_owned(),
+                },
+            );
         }
         self.apply_wants(&mut hub);
     }
@@ -428,7 +581,8 @@ impl Video {
         self.apply_wants(&mut hub);
     }
 
-    /// Decodes what is shown, at its size; tells the node what to send.
+    /// Decodes what is shown, at its size; tells each call's node what to
+    /// send.
     fn apply_wants(&self, hub: &mut Hub) {
         let Hub {
             tracks,
@@ -436,22 +590,30 @@ impl Video {
             stream_delays,
             ..
         } = hub;
-        let mut sink_wants = Vec::new();
+        // Every call with a connection hears what it should send, nothing
+        // included.
+        let mut sink_wants: HashMap<String, Vec<SinkWant>> = lock(&self.outlets)
+            .keys()
+            .map(|server_key| (server_key.clone(), Vec::new()))
+            .collect();
         for (track_id, remote) in tracks.iter_mut() {
             let size = wants
                 .get(track_id)
                 .copied()
                 .filter(|&(w, h)| w > 0 && h > 0);
             if let Some((_, height)) = size {
-                sink_wants.push(SinkWant {
-                    track_id: track_id.clone(),
-                    max_height: height,
-                });
+                sink_wants
+                    .entry(remote.server_key.clone())
+                    .or_default()
+                    .push(SinkWant {
+                        track_id: track_id.clone(),
+                        max_height: height,
+                    });
             }
             match (size, remote.texture.clone()) {
                 (Some((width, height)), Some(texture)) => {
                     let receiver = remote.receiver.get_or_insert_with(|| {
-                        let outlet = Arc::clone(&self.outlet);
+                        let outlet = self.outlet(&remote.server_key);
                         let track_id = track_id.clone();
                         let lost = move || {
                             if let Some(connection) = lock(&outlet).as_ref() {
@@ -476,7 +638,8 @@ impl Video {
                     });
                     receiver.set_size(width, height);
                     if remote.screen
-                        && let Some(delay) = stream_delays.get(&remote.user_id)
+                        && let Some(delay) =
+                            stream_delays.get(&(remote.server_key.clone(), remote.user_id))
                     {
                         receiver.set_hold(*delay);
                     }
@@ -484,34 +647,56 @@ impl Video {
                 _ => remote.receiver = None,
             }
         }
-        if let Some(connection) = lock(&self.outlet).as_ref() {
-            connection.set_sink_wants(sink_wants);
+        for (server_key, wants) in sink_wants {
+            if let Some(connection) = lock(&self.outlet(&server_key)).as_ref() {
+                connection.set_sink_wants(wants);
+            }
         }
     }
 
-    /// Turns the camera off; whether it was on.
+    /// Turns the camera off, in whichever call; whether it was on.
     pub fn stop_camera(&self) -> bool {
         let camera = lock(&self.hub).camera.take();
         let Some(camera) = camera else {
             return false;
         };
-        if let Some(connection) = lock(&self.outlet).as_ref() {
-            connection.unpublish_track(&camera.request.track_id);
-        }
-        // Joins its threads: off the async runtime.
-        std::thread::spawn(move || drop(camera));
+        let server_key = camera.server_key.clone();
+        camera.close();
+        self.tell_paused(&server_key);
         true
     }
 
-    /// Publishes a picked screen and sends it, replacing any other share.
+    /// Turns the camera off if it is in `server_key`'s call; whether it
+    /// was.
+    pub fn stop_camera_in(&self, server_key: &str) -> bool {
+        let camera = {
+            let mut hub = lock(&self.hub);
+            let here = hub
+                .camera
+                .as_ref()
+                .is_some_and(|camera| camera.server_key == server_key);
+            if here { hub.camera.take() } else { None }
+        };
+        let Some(camera) = camera else {
+            return false;
+        };
+        camera.close();
+        self.tell_paused(server_key);
+        true
+    }
+
+    /// Publishes a picked screen in `server_key`'s call and sends it,
+    /// replacing any other share.
     pub(crate) async fn publish_screen(
-        &self,
+        self: &Arc<Self>,
         pending: screen::Pending,
         server_key: String,
         stream_key: String,
         request: crate::api::types::ScreenShareRequest,
     ) -> Result<crate::api::types::ScreenShareStarted, CoreError> {
-        screen::publish(self, pending, server_key, stream_key, request).await
+        let started = screen::publish(self, pending, server_key, stream_key, request).await;
+        self.apply_mic();
+        started
     }
 
     /// A new quality for the screen share.
@@ -535,12 +720,22 @@ impl Video {
     /// Ends the screen share here; its server and stream key, if it was on.
     pub fn stop_screen(&self) -> Option<(String, String)> {
         let share = lock(&self.hub).screen.take()?;
-        if let Some(connection) = lock(&self.outlet).as_ref() {
+        if let Some(connection) = lock(&share.outlet).as_ref() {
             connection.unpublish_track(&share.request.track_id);
         }
         let keys = (share.server_key.clone(), share.stream_key.clone());
         screen::drop_later(share);
+        self.tell_paused(&keys.0);
         Some(keys)
+    }
+
+    /// Ends the screen share if it is in `server_key`'s call.
+    pub fn stop_screen_in(&self, server_key: &str) -> Option<(String, String)> {
+        let here = lock(&self.hub)
+            .screen
+            .as_ref()
+            .is_some_and(|share| share.server_key == server_key);
+        if here { self.stop_screen() } else { None }
     }
 
     /// The live screen share's server and stream key.
@@ -551,15 +746,22 @@ impl Video {
             .map(|share| (share.server_key.clone(), share.stream_key.clone()))
     }
 
-    /// A screen share that ended by itself (its window closed, its screen
-    /// went, the node stopped it) is stopped here and reported; returns its
-    /// server and stream key, for the server.
-    pub fn screen_ended(&self) -> Option<(String, String)> {
-        let message = lock(&self.hub).screen.as_ref().and_then(screen::ended)?;
+    /// A screen share in `server_key`'s call that ended by itself (its
+    /// window closed, its screen went, the node stopped it) is stopped here
+    /// and reported; returns its server and stream key, for the server.
+    pub fn screen_ended_in(&self, server_key: &str) -> Option<(String, String)> {
+        let message = lock(&self.hub)
+            .screen
+            .as_ref()
+            .filter(|share| share.server_key == server_key)
+            .and_then(screen::ended)?;
         let keys = self.stop_screen()?;
-        let _ = self.events.send(MediaEvent::ScreenShareStopped {
-            message: message.to_owned(),
-        });
+        tell(
+            &self.events,
+            MediaEvent::ScreenShareStopped {
+                message: message.to_owned(),
+            },
+        );
         Some(keys)
     }
 
@@ -570,14 +772,25 @@ impl Video {
             .screen_share()
             .is_some_and(|(_, key)| key == stream_key);
         if ours && self.stop_screen().is_some() {
-            let _ = self.events.send(MediaEvent::ScreenShareStopped {
-                message: "The server ended the screen share".to_owned(),
-            });
+            tell(
+                &self.events,
+                MediaEvent::ScreenShareStopped {
+                    message: "The server ended the screen share".to_owned(),
+                },
+            );
         }
     }
 
     pub fn camera_on(&self) -> bool {
         lock(&self.hub).camera.is_some()
+    }
+
+    /// Whether the camera is on in `server_key`'s call, paused or not.
+    pub fn camera_on_in(&self, server_key: &str) -> bool {
+        lock(&self.hub)
+            .camera
+            .as_ref()
+            .is_some_and(|camera| camera.server_key == server_key)
     }
 
     /// The encoders of this device's camera and screen share, while on.
@@ -591,20 +804,137 @@ impl Video {
         )
     }
 
-    /// Whether the camera is on but has stopped by itself (unplugged).
-    pub fn camera_ended(&self) -> bool {
-        lock(&self.hub)
-            .camera
-            .as_ref()
-            .is_some_and(|camera| camera.sender.finished())
+    /// Whether the camera in `server_key`'s call is on but has stopped by
+    /// itself (unplugged). One paused, or starting again, is not.
+    pub fn camera_ended_in(&self, server_key: &str) -> bool {
+        lock(&self.hub).camera.as_ref().is_some_and(|camera| {
+            camera.server_key == server_key && camera.capturing() && camera.sender.finished()
+        })
     }
 
-    /// Turns the camera on and publishes it.
+    /// Turns the camera on in the microphone's call and publishes it.
     pub async fn start_camera(
-        &self,
+        self: &Arc<Self>,
         device_id: Option<String>,
     ) -> Result<crate::api::types::CameraStarted, CoreError> {
-        camera::start(self, device_id).await
+        let started = camera::start(self, device_id).await;
+        // The microphone may have moved while it started.
+        self.apply_mic();
+        started
+    }
+
+    /// What of this device's camera and screen share is paused in
+    /// `server_key`'s call: (camera, screen).
+    pub fn paused(&self, server_key: &str) -> (bool, bool) {
+        lock(&self.hub).paused(server_key)
+    }
+
+    /// The microphone is with `mic`'s call now: this device's camera and
+    /// screen share pause in any other call and go on in it (spec §3.9).
+    pub fn follow_mic(self: &Arc<Self>, mic: Option<&str>) {
+        lock(&self.hub).mic = mic.map(str::to_owned);
+        self.apply_mic();
+    }
+
+    /// Pauses or resumes the camera and screen share as the microphone's
+    /// call says, and tells the client what changed.
+    fn apply_mic(self: &Arc<Self>) {
+        let mut changed: Vec<String> = Vec::new();
+        let mut resume = None;
+        {
+            let mut hub = lock(&self.hub);
+            let mic = hub.mic.clone();
+            let runs = hub.camera_runs + 1;
+            if let Some(camera) = hub.camera.as_mut() {
+                let away = mic.as_deref() != Some(camera.server_key.as_str());
+                if away && !camera.paused {
+                    camera.pause(runs);
+                    changed.push(camera.server_key.clone());
+                } else if !away && camera.paused {
+                    camera.paused = false;
+                    camera.run = runs;
+                    resume = Some((camera.device_id.clone(), runs));
+                    changed.push(camera.server_key.clone());
+                }
+            }
+            hub.camera_runs = runs;
+            if let Some(share) = hub.screen.as_mut() {
+                let away = mic.as_deref() != Some(share.server_key.as_str());
+                if away != share.paused {
+                    share.pause(away);
+                    changed.push(share.server_key.clone());
+                }
+            }
+        }
+        if let Some((device_id, run)) = resume {
+            let video = Arc::clone(self);
+            self.runtime.spawn(async move {
+                video.resume_camera(device_id, run).await;
+            });
+        }
+        changed.dedup();
+        for server_key in changed {
+            self.tell_paused(&server_key);
+        }
+    }
+
+    /// Starts the paused camera again; if it cannot start (unplugged,
+    /// taken), it goes off as when it stops by itself.
+    async fn resume_camera(&self, device_id: Option<String>, run: u64) {
+        let (frames, captured) = std::sync::mpsc::sync_channel(4);
+        let opened = self.cameras.open(device_id, frames, true).await;
+        let mut hub = lock(&self.hub);
+        let wanted = hub
+            .camera
+            .as_ref()
+            .is_some_and(|camera| camera.run == run && !camera.paused);
+        match opened {
+            Ok(opened) if wanted => {
+                if let Some(camera) = hub.camera.as_mut() {
+                    camera.resumed(opened.capture, captured);
+                }
+            }
+            // Paused again, or off, meanwhile.
+            Ok(opened) => screen::drop_later(opened.capture),
+            Err(error) if wanted => {
+                tracing::warn!(%error, "the camera could not start again after a pause");
+                let camera = hub.camera.take();
+                drop(hub);
+                if let Some(camera) = camera {
+                    let server_key = camera.server_key.clone();
+                    camera.close();
+                    tell(
+                        &self.events,
+                        MediaEvent::CameraStopped {
+                            message: error.to_string(),
+                        },
+                    );
+                    tell(
+                        &self.notices,
+                        MediaNotice::CameraOff {
+                            server_key: server_key.clone(),
+                        },
+                    );
+                    self.tell_paused(&server_key);
+                }
+            }
+            Err(error) => {
+                tracing::debug!(%error, "a camera no longer wanted could not start again");
+            }
+        }
+    }
+
+    /// Tells the client what is paused in `server_key`'s call now.
+    fn tell_paused(&self, server_key: &str) {
+        let (camera, screen) = self.paused(server_key);
+        tell(
+            &self.notices,
+            MediaNotice::PauseChanged {
+                server_key: server_key.to_owned(),
+                camera,
+                screen,
+            },
+        );
     }
 }
 
@@ -632,29 +962,89 @@ pub async fn cameras() -> Result<Vec<crate::api::types::CameraDevice>, CoreError
 }
 
 mod camera {
+    use std::sync::mpsc::{Receiver, SyncSender};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use opencord_media::transport::{TrackError, TrackKind, TrackRequest};
+    use opencord_media::transport::{Layer, TrackError, TrackKind, TrackRequest};
     use opencord_media::video::camera::{CameraError, Capture, RawFrame};
     use opencord_media::video::codec::scale::Scaler;
     use opencord_media::video::layers::camera_layers;
     use opencord_media::video::sender::VideoSender;
 
-    use super::{FrameSink, Video, camera_error, lock};
+    use super::{FrameSink, OpenCamera, Outlet, Video, camera_error, lock};
     use crate::api::types::{CameraProblem, CameraStarted, CoreError};
 
     /// How large the preview is drawn until the app says.
     const PREVIEW: (u32, u32) = (640, 360);
 
-    pub(super) struct Camera {
+    pub(in crate::video) struct Camera {
+        /// The call it is in.
+        pub server_key: String,
+        /// That call's connection, while it has one.
+        pub outlet: Outlet,
         pub request: TrackRequest,
         pub sender: VideoSender,
         pub preview_size: Arc<Mutex<(u32, u32)>>,
-        _capture: Capture,
+        preview: Option<Arc<dyn FrameSink>>,
+        pub device_id: Option<String>,
+        /// What keeps the camera capturing; none while paused or starting
+        /// again.
+        capture: Option<Box<dyn Send>>,
+        /// Not capturing: its call does not have the microphone.
+        pub paused: bool,
+        /// Which pause or resume it is on (`Hub::camera_runs`).
+        pub run: u64,
     }
 
-    pub(super) fn problem(error: CameraError) -> CoreError {
+    impl Camera {
+        /// Stops capturing, so the camera's light goes off; the track
+        /// stays published and viewers keep its last picture. The sender
+        /// ends once the capture's frames stop.
+        pub fn pause(&mut self, run: u64) {
+            self.paused = true;
+            self.run = run;
+            if let Some(capture) = self.capture.take() {
+                // A capture joins its threads when dropped.
+                std::thread::spawn(move || drop(capture));
+            }
+        }
+
+        /// Whether it is capturing.
+        pub fn capturing(&self) -> bool {
+            self.capture.is_some()
+        }
+
+        /// Captures again into a new sender for the same track, starting
+        /// with a keyframe on every layer.
+        pub fn resumed(&mut self, capture: Box<dyn Send>, frames: Receiver<RawFrame>) {
+            let sender = sender(
+                self.request.track_id.clone(),
+                self.request.layers.clone(),
+                frames,
+                Arc::clone(&self.outlet),
+                self.preview.clone(),
+                Arc::clone(&self.preview_size),
+            );
+            let old = std::mem::replace(&mut self.sender, sender);
+            std::thread::spawn(move || drop(old));
+            for layer in 0..self.request.layers.len() {
+                self.sender.keyframe(u8::try_from(layer).unwrap_or(u8::MAX));
+            }
+            self.capture = Some(capture);
+        }
+
+        /// Unpublishes it and lets it go, off the async runtime.
+        pub fn close(self) {
+            if let Some(connection) = lock(&self.outlet).as_ref() {
+                connection.unpublish_track(&self.request.track_id);
+            }
+            // Joins its threads.
+            std::thread::spawn(move || drop(self));
+        }
+    }
+
+    pub(in crate::video) fn problem(error: CameraError) -> CoreError {
         let problem = match error {
             CameraError::NotSupported => CameraProblem::NotSupported,
             CameraError::NoCamera => CameraProblem::NoCamera,
@@ -671,9 +1061,9 @@ mod camera {
     const SWITCH_WAIT: Duration = Duration::from_secs(1);
     const SWITCH_RETRY: Duration = Duration::from_millis(100);
 
-    async fn open(
+    pub(in crate::video) async fn open(
         device_id: Option<String>,
-        frames: std::sync::mpsc::SyncSender<RawFrame>,
+        frames: SyncSender<RawFrame>,
         switching: bool,
     ) -> Result<Capture, CoreError> {
         let wait = if switching {
@@ -693,20 +1083,42 @@ mod camera {
         }
     }
 
-    pub(super) async fn start(
+    /// The sender of a camera's track: each picture to its call's
+    /// connection, and drawn into the preview first.
+    fn sender(
+        track_id: String,
+        layers: Vec<Layer>,
+        frames: Receiver<RawFrame>,
+        outlet: Outlet,
+        preview: Option<Arc<dyn FrameSink>>,
+        preview_size: Arc<Mutex<(u32, u32)>>,
+    ) -> VideoSender {
+        VideoSender::camera(
+            track_id,
+            layers,
+            frames,
+            move |frame| {
+                if let Some(connection) = lock(&outlet).as_ref() {
+                    connection.send_video(frame);
+                }
+            },
+            preview_drawer(preview, preview_size),
+        )
+    }
+
+    /// Opens the camera for `server_key`'s call and starts its sender; not
+    /// published yet. `switching`: another camera is still closing.
+    pub(in crate::video) async fn begin(
         video: &Video,
+        server_key: String,
         device_id: Option<String>,
-    ) -> Result<CameraStarted, CoreError> {
-        let Some(connection) = lock(&video.outlet).clone() else {
-            return Err(camera_error(
-                CameraProblem::NotInVoice,
-                "not in a voice channel",
-            ));
-        };
-        let switching = video.stop_camera();
+        switching: bool,
+    ) -> Result<(Camera, CameraStarted), CoreError> {
         let (frames, captured) = std::sync::mpsc::sync_channel(4);
-        let capture = open(device_id, frames, switching).await?;
-        let mode = capture.mode();
+        let OpenCamera { capture, mode } = video
+            .cameras
+            .open(device_id.clone(), frames, switching)
+            .await?;
         let layers = camera_layers(mode.width, mode.height);
         let track_id = format!("camera-{:016x}", rand_id());
         let request = TrackRequest {
@@ -721,25 +1133,52 @@ mod camera {
             .map(|sink| video.measured(&track_id, sink));
         let texture_id = preview.as_ref().map(|preview| preview.id());
         let preview_size = Arc::new(Mutex::new(PREVIEW));
-        let outlet = Arc::clone(&video.outlet);
-        let sender = VideoSender::camera(
+        let outlet = video.outlet(&server_key);
+        let sender = sender(
             track_id.clone(),
             layers,
             captured,
-            move |frame| {
-                if let Some(connection) = lock(&outlet).as_ref() {
-                    connection.send_video(frame);
-                }
-            },
-            preview_drawer(preview, Arc::clone(&preview_size)),
+            Arc::clone(&outlet),
+            preview.clone(),
+            Arc::clone(&preview_size),
         );
         let camera = Camera {
-            request: request.clone(),
+            server_key,
+            outlet,
+            request,
             sender,
             preview_size,
-            _capture: capture,
+            preview,
+            device_id,
+            capture: Some(capture),
+            paused: false,
+            run: 0,
         };
-        if let Err(error) = connection.publish_track(request).await {
+        Ok((
+            camera,
+            CameraStarted {
+                track_id,
+                texture_id,
+                width: mode.width,
+                height: mode.height,
+            },
+        ))
+    }
+
+    /// Turns the camera on in the microphone's call and publishes it,
+    /// replacing any other.
+    pub(in crate::video) async fn start(
+        video: &Video,
+        device_id: Option<String>,
+    ) -> Result<CameraStarted, CoreError> {
+        let not_in_voice = || camera_error(CameraProblem::NotInVoice, "not in a voice channel");
+        let server_key = lock(&video.hub).mic.clone().ok_or_else(not_in_voice)?;
+        let Some(connection) = lock(&video.outlet(&server_key)).clone() else {
+            return Err(not_in_voice());
+        };
+        let switching = video.stop_camera();
+        let (camera, started) = begin(video, server_key, device_id, switching).await?;
+        if let Err(error) = connection.publish_track(camera.request.clone()).await {
             std::thread::spawn(move || drop(camera));
             return Err(match error {
                 TrackError::Refused { reason, message } => CoreError::Server {
@@ -750,18 +1189,16 @@ mod camera {
                 other => camera_error(CameraProblem::Failed, other.to_string()),
             });
         }
-        lock(&video.hub).camera = Some(camera);
-        Ok(CameraStarted {
-            track_id,
-            texture_id,
-            width: mode.width,
-            height: mode.height,
-        })
+        let previous = lock(&video.hub).camera.replace(camera);
+        if let Some(previous) = previous {
+            previous.close();
+        }
+        Ok(started)
     }
 
     /// Draws each camera picture into the preview at the size its tile
     /// asked for.
-    pub(super) fn preview_drawer(
+    pub(in crate::video) fn preview_drawer(
         preview: Option<Arc<dyn FrameSink>>,
         size: Arc<Mutex<(u32, u32)>>,
     ) -> impl FnMut(&opencord_media::video::picture::Picture) + Send + 'static {
@@ -834,5 +1271,232 @@ mod tests {
             "only the changes, and the first size among them"
         );
         assert_eq!(lock(&inner.0).len(), 5, "every picture reaches the texture");
+    }
+
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use opencord_media::video::camera::RawFormat;
+
+    /// A camera that sends the moving scene at 30 fps while open, and
+    /// fails every open from `fail_from` on.
+    struct FakeCameras {
+        opened: AtomicUsize,
+        open_now: Arc<AtomicUsize>,
+        fail_from: usize,
+    }
+
+    struct FakeCapture {
+        stop: Arc<AtomicBool>,
+        open_now: Arc<AtomicUsize>,
+    }
+
+    impl Drop for FakeCapture {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            self.open_now.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    const SIZE: (u32, u32) = (320, 180);
+
+    impl Cameras for FakeCameras {
+        fn open(
+            &self,
+            _device_id: Option<String>,
+            frames: SyncSender<RawFrame>,
+            _switching: bool,
+        ) -> BoxFuture<'static, Result<OpenCamera, CoreError>> {
+            let index = self.opened.fetch_add(1, Ordering::SeqCst);
+            let fails = index >= self.fail_from;
+            let open_now = Arc::clone(&self.open_now);
+            Box::pin(async move {
+                if fails {
+                    return Err(camera_error(CameraProblem::Failed, "the camera is taken"));
+                }
+                open_now.fetch_add(1, Ordering::SeqCst);
+                let stop = Arc::new(AtomicBool::new(false));
+                let running = Arc::clone(&stop);
+                std::thread::spawn(move || {
+                    for number in 0.. {
+                        if running.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let picture = opencord_media::video::pattern::scene(
+                            SIZE.0,
+                            SIZE.1,
+                            number,
+                            Instant::now(),
+                        );
+                        let frame = RawFrame {
+                            format: RawFormat::Nv12,
+                            width: SIZE.0,
+                            height: SIZE.1,
+                            data: picture.data,
+                            captured: picture.captured,
+                        };
+                        if frames.send(frame).is_err() {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(33));
+                    }
+                });
+                Ok(OpenCamera {
+                    capture: Box::new(FakeCapture { stop, open_now }),
+                    mode: Mode {
+                        format: RawFormat::Nv12,
+                        width: SIZE.0,
+                        height: SIZE.1,
+                        fps: 30,
+                    },
+                })
+            })
+        }
+    }
+
+    /// Textures that count the pictures drawn.
+    struct Counted(Arc<AtomicUsize>);
+
+    impl FrameSink for Counted {
+        fn id(&self) -> i64 {
+            1
+        }
+
+        fn present(&self, _width: u32, _height: u32, _rgba: Vec<u8>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    impl Textures for Counted {
+        fn create(&self) -> Option<Arc<dyn FrameSink>> {
+            Some(Arc::new(Counted(Arc::clone(&self.0))))
+        }
+    }
+
+    struct Watched {
+        video: Arc<Video>,
+        cameras: Arc<FakeCameras>,
+        drawn: Arc<AtomicUsize>,
+        events: mpsc::UnboundedReceiver<MediaEvent>,
+        notices: mpsc::UnboundedReceiver<MediaNotice>,
+    }
+
+    impl Watched {
+        fn new(fail_from: usize) -> Self {
+            let (events, events_received) = mpsc::unbounded_channel();
+            let (notices, notices_received) = mpsc::unbounded_channel();
+            let cameras = Arc::new(FakeCameras {
+                opened: AtomicUsize::new(0),
+                open_now: Arc::new(AtomicUsize::new(0)),
+                fail_from,
+            });
+            let video = Arc::new(Video::with_cameras(
+                Handle::current(),
+                events,
+                notices,
+                Arc::clone(&cameras) as Arc<dyn Cameras>,
+            ));
+            let drawn = Arc::new(AtomicUsize::new(0));
+            video.set_textures(Arc::new(Counted(Arc::clone(&drawn))));
+            Self {
+                video,
+                cameras,
+                drawn,
+                events: events_received,
+                notices: notices_received,
+            }
+        }
+
+        /// The camera on in `server_key`'s call, the microphone's: as
+        /// `start_camera` leaves it, without a voice node to publish to.
+        async fn camera_on(&self, server_key: &str) {
+            self.video.follow_mic(Some(server_key));
+            let (camera, _) = camera::begin(&self.video, server_key.to_owned(), None, false)
+                .await
+                .unwrap();
+            lock(&self.video.hub).camera = Some(camera);
+        }
+
+        fn drawn(&self) -> usize {
+            self.drawn.load(Ordering::SeqCst)
+        }
+
+        fn open_now(&self) -> usize {
+            self.cameras.open_now.load(Ordering::SeqCst)
+        }
+
+        fn notices(&mut self) -> Vec<MediaNotice> {
+            std::iter::from_fn(|| self.notices.try_recv().ok()).collect()
+        }
+    }
+
+    /// Waits up to 5 s for `done`.
+    async fn wait_for(what: &str, done: impl Fn() -> bool) {
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < give_up, "timed out waiting for {what}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    fn paused(server_key: &str, camera: bool) -> MediaNotice {
+        MediaNotice::PauseChanged {
+            server_key: server_key.to_owned(),
+            camera,
+            screen: false,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_camera_pauses_with_its_call_and_resumes_after() {
+        let mut watched = Watched::new(usize::MAX);
+        watched.camera_on("a").await;
+        wait_for("pictures", || watched.drawn() >= 3).await;
+        watched.notices();
+
+        watched.video.follow_mic(Some("b"));
+        wait_for("the capture to close", || watched.open_now() == 0).await;
+        let paused_at = watched.drawn();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let drawn_while_paused = watched.drawn() - paused_at;
+        let pausing = watched.notices();
+        watched.video.follow_mic(Some("a"));
+        wait_for("pictures again", || {
+            watched.open_now() == 1 && watched.drawn() >= paused_at + 3
+        })
+        .await;
+
+        assert!(
+            drawn_while_paused <= 1,
+            "{drawn_while_paused} drawn while paused"
+        );
+        assert_eq!(pausing, [paused("a", true)]);
+        assert_eq!(watched.notices(), [paused("a", false)]);
+        assert!(watched.video.camera_on_in("a"));
+        assert_eq!(watched.video.paused("a"), (false, false));
+    }
+
+    /// Review focus 3: a camera unplugged or taken while paused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_that_cannot_resume_goes_off() {
+        let mut watched = Watched::new(1);
+        watched.camera_on("a").await;
+        watched.video.follow_mic(Some("b"));
+
+        watched.video.follow_mic(Some("a"));
+        wait_for("the camera to go off", || !watched.video.camera_on()).await;
+
+        let notices = watched.notices();
+        assert!(
+            notices.contains(&MediaNotice::CameraOff {
+                server_key: "a".to_owned()
+            }),
+            "{notices:?}"
+        );
+        assert_eq!(notices.last(), Some(&paused("a", false)), "{notices:?}");
+        let stopped = std::iter::from_fn(|| watched.events.try_recv().ok())
+            .any(|event| matches!(event, MediaEvent::CameraStopped { .. }));
+        assert!(stopped, "the app hears the camera stopped");
+        assert_eq!(watched.video.paused("a"), (false, false));
     }
 }

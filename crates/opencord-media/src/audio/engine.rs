@@ -123,6 +123,7 @@ enum Command {
     Deafened(bool),
     Mode(InputMode),
     PushToTalk(bool),
+    EndTalk,
     InputVolume(f32),
     OutputVolume(f32),
     UserVolume(CallSlot, i64, f32),
@@ -342,6 +343,13 @@ impl AudioEngine {
 
     pub fn set_push_to_talk(&self, held: bool) {
         self.command(Command::PushToTalk(held));
+    }
+
+    /// Ends the talk spurt going on, without its last frame: what is sent
+    /// next starts a new one. For when the frames start going to another
+    /// call, so no spurt is split between two.
+    pub fn end_talk(&self) {
+        self.command(Command::EndTalk);
     }
 
     pub fn set_input_volume(&self, volume: f32) {
@@ -593,6 +601,7 @@ impl Engine {
             Command::Deafened(deafened) => processor.set_deafened(deafened),
             Command::Mode(mode) => processor.set_mode(mode),
             Command::PushToTalk(held) => processor.set_push_to_talk(held),
+            Command::EndTalk => processor.end_talk(),
             Command::InputVolume(volume) => processor.set_input_volume(volume),
             Command::OutputVolume(volume) => processor.set_output_volume(volume),
             Command::UserVolume(call, user_id, volume) => {

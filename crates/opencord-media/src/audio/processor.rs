@@ -369,6 +369,11 @@ impl Processor {
         self.capture.set_push_to_talk(held || self.test_only());
     }
 
+    /// Ends the talk spurt going on: see [`Capture::interrupt`].
+    pub fn end_talk(&mut self) {
+        self.capture.interrupt();
+    }
+
     pub fn set_input_volume(&mut self, volume: f32) {
         self.input_volume = volume.clamp(0.0, MAX_VOLUME);
     }

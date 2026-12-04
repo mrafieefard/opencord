@@ -5,6 +5,7 @@
 //! slow preview (plan §9.4). Going live on the main server is the
 //! client's part; this is the media.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,7 +20,7 @@ use opencord_media::video::screen::{
 };
 use opencord_media::video::sender::VideoSender;
 
-use super::{Video, lock};
+use super::{Outlet, Video, lock};
 use crate::api::types::{
     CoreError, ScreenProblem, ScreenShareRequest, ScreenShareResolution, ScreenShareStarted,
     StreamSourceKind,
@@ -31,7 +32,10 @@ const PREVIEW_EVERY: Duration = Duration::from_millis(200);
 const PREVIEW: (u32, u32) = (480, 270);
 
 pub(super) struct Share {
+    /// The call it is in.
     pub server_key: String,
+    /// That call's connection, while it has one.
+    pub outlet: Outlet,
     pub stream_key: String,
     pub request: TrackRequest,
     pub sender: VideoSender,
@@ -40,6 +44,11 @@ pub(super) struct Share {
     pub preview_size: Arc<Mutex<(u32, u32)>>,
     /// The voice node stopped its track.
     pub stopped: bool,
+    /// Its call does not have the microphone: the capture goes on, but
+    /// nothing is encoded or sent (spec §3.9).
+    pub paused: bool,
+    /// The same for its sound, which its own thread sends.
+    sound_paused: Arc<AtomicBool>,
     /// The capture, and with it the system's sharing session.
     capture: screens::Capture,
     /// What sound is shared (plan §10.1): a screen's everything but
@@ -134,7 +143,8 @@ pub(super) async fn publish(
     stream_key: String,
     request: ScreenShareRequest,
 ) -> Result<ScreenShareStarted, CoreError> {
-    let Some(connection) = lock(&video.outlet).clone() else {
+    let outlet = video.outlet(&server_key);
+    let Some(connection) = lock(&outlet).clone() else {
         drop_later(pending);
         return Err(screen_error(
             ScreenProblem::NotInVoice,
@@ -157,14 +167,14 @@ pub(super) async fn publish(
         .map(|sink| video.measured(&track_id, sink));
     let texture_id = preview.as_ref().map(|preview| preview.id());
     let preview_size = Arc::new(Mutex::new(PREVIEW));
-    let outlet = Arc::clone(&video.outlet);
+    let sending_to = Arc::clone(&outlet);
     let sender = VideoSender::screen(
         track_id.clone(),
         layers,
         shape,
         pending.frames,
         move |frame| {
-            if let Some(connection) = lock(&outlet).as_ref() {
+            if let Some(connection) = lock(&sending_to).as_ref() {
                 connection.send_video(frame);
             }
         },
@@ -182,13 +192,15 @@ pub(super) async fn publish(
         (StreamSourceKind::Window, Some(sound)) => sound.source,
         (StreamSourceKind::Window, None) => Source::Nothing,
     };
+    let sound_paused = Arc::new(AtomicBool::new(false));
     let audio = request
         .has_audio
-        .then(|| start_audio(audio_source.clone(), &video.outlet, &video.engine))
+        .then(|| start_audio(audio_source.clone(), &outlet, &video.engine, &sound_paused))
         .flatten();
 
     let share = Share {
         server_key,
+        outlet,
         stream_key: stream_key.clone(),
         request: track.clone(),
         sender,
@@ -196,6 +208,8 @@ pub(super) async fn publish(
         size,
         preview_size,
         stopped: false,
+        paused: false,
+        sound_paused,
         capture: pending.capture,
         audio_source,
         audio,
@@ -211,8 +225,12 @@ pub(super) async fn publish(
             other => screen_error(ScreenProblem::Failed, other.to_string()),
         });
     }
-    if let Some(previous) = lock(&video.hub).screen.replace(share) {
-        connection.unpublish_track(&previous.request.track_id);
+    let previous = lock(&video.hub).screen.replace(share);
+    if let Some(previous) = previous {
+        // It may be in another call.
+        if let Some(connection) = lock(&previous.outlet).as_ref() {
+            connection.unpublish_track(&previous.request.track_id);
+        }
         drop_later(previous);
     }
     Ok(ScreenShareStarted {
@@ -232,8 +250,9 @@ pub(super) async fn publish(
 /// without its sound when this fails.
 fn start_audio(
     source: Source,
-    outlet: &super::Outlet,
+    outlet: &Outlet,
     engine: &super::Engine,
+    paused: &Arc<AtomicBool>,
 ) -> Option<ScreenAudio> {
     let (captured, frames) = sync_channel(8);
     let capture = match Capture::start(source, captured) {
@@ -245,6 +264,7 @@ fn start_audio(
     };
     let outlet = Arc::clone(outlet);
     let engine = Arc::clone(engine);
+    let paused = Arc::clone(paused);
     let sender = share_audio::sender::Sender::start(
         frames,
         move |stereo: &[f32]| {
@@ -253,6 +273,9 @@ fn start_audio(
             }
         },
         move |encoded: Encoded| {
+            if paused.load(Ordering::Relaxed) {
+                return;
+            }
             if let Some(connection) = lock(&outlet).as_ref() {
                 connection.send_screen_audio(EncodedScreenAudio {
                     payload: encoded.payload,
@@ -285,7 +308,12 @@ fn follow_audio(video: &Video, has_audio: bool) {
     };
     match (has_audio, share.audio.is_some()) {
         (true, false) => {
-            share.audio = start_audio(share.audio_source.clone(), &video.outlet, &video.engine);
+            share.audio = start_audio(
+                share.audio_source.clone(),
+                &share.outlet,
+                &video.engine,
+                &share.sound_paused,
+            );
         }
         (false, true) => {
             if let Some(audio) = share.audio.take() {
@@ -301,12 +329,12 @@ fn follow_audio(video: &Video, has_audio: bool) {
 pub(super) async fn reshape(video: &Video, request: ScreenShareRequest) -> Result<(), CoreError> {
     follow_audio(video, request.has_audio);
     let not_live = || screen_error(ScreenProblem::Failed, "not sharing a screen");
-    let connection = lock(&video.outlet).clone().ok_or_else(not_live)?;
-    let size = lock(&video.hub)
+    let (outlet, size) = lock(&video.hub)
         .screen
         .as_ref()
-        .map(|share| share.size)
+        .map(|share| (Arc::clone(&share.outlet), share.size))
         .ok_or_else(not_live)?;
+    let connection = lock(&outlet).clone().ok_or_else(not_live)?;
     let shape = shape(&request);
     let layers = screen_layers(size.0, size.1, shape);
     let unchanged = lock(&video.hub)
@@ -335,6 +363,16 @@ pub(super) async fn reshape(video: &Video, request: ScreenShareRequest) -> Resul
     let old = std::mem::replace(&mut share.request, track);
     connection.unpublish_track(&old.track_id);
     Ok(())
+}
+
+impl Share {
+    /// Pauses or goes on (spec §3.9): the capture stays open, so going on
+    /// needs no picker; going on starts with a keyframe.
+    pub fn pause(&mut self, paused: bool) {
+        self.paused = paused;
+        self.sender.pause(paused);
+        self.sound_paused.store(paused, Ordering::Relaxed);
+    }
 }
 
 /// Draws only every [`PREVIEW_EVERY`]: the streamer's own preview is
