@@ -104,6 +104,9 @@ struct Args {
     /// deafen as they change, in Unix milliseconds.
     #[arg(long)]
     timeline: bool,
+    /// Stop (and report) as soon as this file exists, before --seconds.
+    #[arg(long, value_name = "FILE")]
+    until: Option<std::path::PathBuf>,
     #[arg(long, default_value_t = 10)]
     seconds: u64,
 }
@@ -254,6 +257,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let deadline = started + duration;
     // Without --sound-every, the sound plays once.
     let mut next_sound = sound.as_ref().map(|_| started);
+    let mut until_check = tokio::time::interval(Duration::from_millis(250));
     loop {
         let sound_due = async {
             match next_sound {
@@ -263,6 +267,11 @@ async fn run(args: Args) -> anyhow::Result<()> {
         };
         tokio::select! {
             () = tokio::time::sleep_until(deadline) => break,
+            _ = until_check.tick(), if args.until.is_some() => {
+                if args.until.as_ref().is_some_and(|file| file.exists()) {
+                    break;
+                }
+            }
             () = sound_due => {
                 if let Some(sound) = &sound {
                     match bot.play_sound(channel, sound).await {
