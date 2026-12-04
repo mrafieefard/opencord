@@ -73,12 +73,15 @@ PY
   status=0
   xvfb-run -a -s "-screen 0 1600x1000x24" \
     unshare -rnm --propagation private "$0" || status=$?
-  # Nothing of the app's outside the work folder.
-  if find "${XDG_DATA_HOME:-$HOME/.local/share}" "${XDG_CONFIG_HOME:-$HOME/.config}" \
-    -maxdepth 2 -iname '*opencord*' -newer "$work/started" 2>/dev/null | grep -q .; then
-    echo "!!! something of opencord's changed outside the work folder:" >&2
-    find "${XDG_DATA_HOME:-$HOME/.local/share}" "${XDG_CONFIG_HOME:-$HOME/.config}" \
-      -maxdepth 2 -iname '*opencord*' -newer "$work/started" >&2
+  # The test's profile lives only in the work folder.
+  found="$(find "${XDG_DATA_HOME:-$HOME/.local/share}" "${XDG_CONFIG_HOME:-$HOME/.config}" \
+    "${XDG_CACHE_HOME:-$HOME/.cache}" -path '*opencord*' -name 'e2e_voice_tabs*' 2>/dev/null || true)"
+  if [[ -n $found ]]; then
+    echo "!!! the test's profile is outside the work folder:" >&2
+    echo "$found" >&2
+    status=1
+  else
+    echo "the test's profile: only in $(find "$work/xdg" -name 'e2e_voice_tabs' -type d)"
   fi
   python3 -I "$app/tool/voice_tabs_report.py" "$work" || status=$?
   exit "$status"

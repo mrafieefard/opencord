@@ -232,6 +232,10 @@ class VoiceCallsNotifier extends Notifier<VoiceCallsState> {
   /// for a call made elsewhere.
   final _joining = <String>{};
 
+  /// How often each tab was closed, so a join that ends after its tab
+  /// closed knows it (a reopened tab keeps its id).
+  final _closes = <int, int>{};
+
   @override
   VoiceCallsState build() => const VoiceCallsState();
 
@@ -297,6 +301,7 @@ class VoiceCallsNotifier extends Notifier<VoiceCallsState> {
     final existing = state.onServer(serverKey);
     final muted = existing?.muted ?? like?.muted ?? state.muted;
     final deafened = existing?.deafened ?? like?.deafened ?? state.deafened;
+    final closes = _closes[tabId] ?? 0;
     _joining.add(serverKey);
     try {
       await _repository.joinCall(
@@ -307,6 +312,15 @@ class VoiceCallsNotifier extends Notifier<VoiceCallsState> {
       );
     } finally {
       _joining.remove(serverKey);
+    }
+    if ((_closes[tabId] ?? 0) != closes) {
+      // Its tab closed while it joined: the call goes with the tab.
+      unawaited(
+        _repository.leaveCall(serverKey).catchError((Object error) {
+          if (error is! RepoException) throw error;
+        }),
+      );
+      return false;
     }
     // Read again: the state may have moved on while joining.
     final from = state.onServer(serverKey);
@@ -369,8 +383,11 @@ class VoiceCallsNotifier extends Notifier<VoiceCallsState> {
     _set(state.copyWith(frontTab: tabId));
   }
 
-  /// The tab is closed: its call is left.
+  /// The tab is closed: its call is left, and a join still on its way
+  /// for it is left when it ends.
   void removeTab(int tabId) {
+    _closes[tabId] = (_closes[tabId] ?? 0) + 1;
+    if (state.heldLive == tabId) releaseLive();
     final call = state.byTab[tabId];
     if (call == null) return;
     unawaited(_repository.leaveCall(call.serverKey));

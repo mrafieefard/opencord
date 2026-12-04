@@ -220,6 +220,21 @@ void main() {
     });
   });
 
+  test('closing the held tab lets the hold go at once', () {
+    // Fails if the hold outlives its tab: with a text tab in front, no call
+    // would be live until the closed tab's rejoin gave up (up to 30 s).
+    _withCalls((async, calls, state, repo, places) {
+      calls.setFront(3);
+      calls.holdLive(1);
+      _join(async, calls, 2, places.home);
+
+      calls.removeTab(1);
+
+      expect(state().heldLive, isNull);
+      expect(state().live?.serverKey, places.home.server);
+    });
+  });
+
   test('deafening the live call silences heard calls', () {
     _withCalls((async, calls, state, repo, places) {
       _join(async, calls, 1, places.dev);

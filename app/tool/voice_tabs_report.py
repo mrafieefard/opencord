@@ -200,6 +200,29 @@ for server in servers:
             + (f"; outside: {', '.join(stray)}" if stray else ""),
         )
 
+# Each change goes to the call it meant: the first focus line naming a
+# microphone after it names that event's server (a closed tab's call
+# hands the microphone to the other).
+other = {a: b, b: a}
+for ms, name, detail in events:
+    expected = {
+        "join-a": a,
+        "join-b": b,
+        "switch": detail,
+        "switch-held": detail,
+        "reopen": detail,
+        "update-restore": detail,
+        "close": other.get(detail),
+    }.get(name)
+    if expected is None:
+        continue
+    named = next((mic for f, mic in mics if f >= ms - 5 and mic is not None), None)
+    check(
+        named == expected,
+        f"{name} {names.get(detail, detail)} at {at(ms)}: the next microphone is "
+        f"{names.get(named, named)}, meant {names.get(expected, expected)}",
+    )
+
 # Each key's focus reaches the core at once. The time is from the test's
 # mark, before the test binding delivers the key (a debug build), so allow
 # a few frames.
@@ -292,6 +315,21 @@ for bot, runs in spans[b].items():
     heard = [r for r in runs if r[1] >= restore and r[0] <= done]
     check(not heard, f"B {bot} heard nothing of the app while the calls came back and after")
 
+# The app's microphone was this run's 1 kHz tone, not a real one: each
+# bot's level of 1000 Hz in the app's voice.
+print("\nThe app's voice as the bots measured it (1000 Hz is this run's tone):")
+for server in servers:
+    user = selves[server]
+    for log in bot_logs(labs[server]):
+        for line in log.read_text(errors="replace").splitlines():
+            if line.startswith(f"user {user}:"):
+                print(f"  {names[server]} {log.stem}: {line.split(': ', 1)[1]}")
+                found = re.search(r"1000 Hz (-?[0-9.]+) dBFS", line)
+                check(
+                    found is not None and float(found[1]) > -30,
+                    f"{names[server]} {log.stem} heard the 1 kHz tone in the app's voice",
+                )
+
 print("\nThe test's measurements:")
 for line in said:
     print(f"  {line}")
@@ -341,7 +379,10 @@ if fade_file.exists() and fade_at is not None:
         if switch * 1000 // rate - 50 <= t <= switch * 1000 // rate + 450:
             print(f"    {t - switch * 1000 // rate:+5d} ms: A {la:6.1f} dBFS, B {lb:6.1f} dBFS")
     print(f"  largest sample step: A steady {steady_a:.4f}, B steady {steady_b:.4f}, around the switch {around:.4f}")
-    check(around <= steady_a + steady_b, "no click: no step at the switch beyond both calls' steady steps added")
+    check(
+        around <= 1.1 * max(steady_a, steady_b),
+        "no click: no step at the switch beyond 1.1 times the larger call's steady step",
+    )
 
 print(f"\n{len(failures)} check(s) failed" if failures else "\nAll checks passed")
 sys.exit(1 if failures else 0)

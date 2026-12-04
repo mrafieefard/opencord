@@ -114,8 +114,13 @@ class VoiceRejoin {
       );
       return;
     }
-    // After the wait: by now the user may have joined a call of their own,
-    // in this tab or on this server, whose mute and channel are theirs.
+    // After the wait: the tab may be closed by now.
+    if (_ref.read(voiceTabsProvider).byId(tabId) == null) {
+      appLog('not rejoining voice: its tab was closed', name: 'updates');
+      return;
+    }
+    // Or the user may have joined a call of their own, in this tab or on
+    // this server, whose mute and channel are theirs.
     final calls = _ref.read(voiceCallsProvider);
     if (calls.byTab[tabId] != null || calls.onServer(voice.serverKey) != null) {
       appLog(
