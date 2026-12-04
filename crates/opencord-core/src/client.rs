@@ -2357,6 +2357,11 @@ impl Client {
                     "not in a voice channel",
                 )
             })?;
+            // A share already live ends first, on the server too: the
+            // phone runs one projection and one stream at a time.
+            if let Some((old_server, old_stream)) = media.video().stop_screen() {
+                self.delete_stream(&old_server, &old_stream).await;
+            }
             let stream_key = self
                 .create_stream(&server_key, channel_id, StreamSourceKind::Screen, request)
                 .await?

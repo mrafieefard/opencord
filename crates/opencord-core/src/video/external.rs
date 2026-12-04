@@ -440,9 +440,31 @@ impl super::Video {
 
     /// The native sender `sender_id` ended by itself; the periodic check
     /// ends its camera or screen share, with `message` when there is one.
+    ///
+    /// A sender still being published, or not yet known (the native side
+    /// reported from inside start_sender), keeps the stop: its start then
+    /// fails instead of leaving a live track with no pictures.
     pub fn native_sender_stopped(&self, sender_id: i64, message: String) {
-        if let Some(sender) = self.native_sender(|outgoing| outgoing.sender.id() == sender_id) {
-            sender.stopped_by_itself(message);
+        let mut hub = lock(&self.hub);
+        let known = hub
+            .native_camera
+            .iter()
+            .chain(hub.native_screen.iter())
+            .map(|outgoing| &outgoing.sender)
+            .chain(hub.native_pending.values())
+            .find(|sender| sender.id() == sender_id)
+            .cloned();
+        match known {
+            Some(sender) => {
+                drop(hub);
+                sender.stopped_by_itself(message);
+            }
+            None => {
+                if hub.native_stopped_early.len() >= STOPPED_EARLY_MAX {
+                    hub.native_stopped_early.clear();
+                }
+                hub.native_stopped_early.insert(sender_id, message);
+            }
         }
     }
 
@@ -478,7 +500,7 @@ impl super::Video {
         static NEXT: AtomicI64 = AtomicI64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let outlet = Arc::clone(&self.outlet);
-        ExternalSender::start(
+        let sender = ExternalSender::start(
             native,
             id,
             kind,
@@ -489,7 +511,53 @@ impl super::Video {
                     connection.send_video(frame);
                 }
             },
-        )
+        )?;
+        // Pending until its track is published: a stop the native side
+        // reports meanwhile, or reported already, is kept on the sender.
+        let mut hub = lock(&self.hub);
+        if let Some(message) = hub.native_stopped_early.remove(&id) {
+            sender.stopped_by_itself(message);
+        }
+        hub.native_pending.insert(id, sender.clone());
+        Ok(sender)
+    }
+
+    /// The sender's start was given up: no longer pending, so dropping it
+    /// stops the native side.
+    fn abandon_native_sender(&self, sender: &ExternalSender) {
+        lock(&self.hub).native_pending.remove(&sender.id());
+    }
+
+    /// The published camera (`screen` false) or screen share takes its
+    /// place. The one it replaces is unpublished through `unpublish` and
+    /// dropped (its native sender stops). When the native side said the
+    /// sender stopped while it was published, nothing takes the place: the
+    /// track is unpublished and the stop's message comes back.
+    fn adopt_native(
+        &self,
+        screen: bool,
+        outgoing: Outgoing,
+        unpublish: impl Fn(&str),
+    ) -> Result<(), String> {
+        let mut hub = lock(&self.hub);
+        hub.native_pending.remove(&outgoing.sender.id());
+        if let Some(message) = outgoing.sender.stopped() {
+            drop(hub);
+            unpublish(&outgoing.request.track_id);
+            drop(outgoing);
+            return Err(message);
+        }
+        let previous = if screen {
+            hub.native_screen.replace(outgoing)
+        } else {
+            hub.native_camera.replace(outgoing)
+        };
+        drop(hub);
+        if let Some(previous) = previous {
+            unpublish(&previous.request.track_id);
+            drop(previous);
+        }
+        Ok(())
     }
 
     /// Turns the phone's camera on, in [`phone_camera_layers`], and
@@ -499,6 +567,7 @@ impl super::Video {
         &self,
         native: Arc<dyn NativeVideo>,
     ) -> Result<CameraStarted, CoreError> {
+        let _one_at_a_time = self.native_starts.lock().await;
         let Some(connection) = lock(&self.outlet).clone() else {
             return Err(super::camera_error(
                 CameraProblem::NotInVoice,
@@ -516,18 +585,20 @@ impl super::Video {
         };
         let sender = self.start_native_sender(native, SenderKind::Camera, &track_id, &layers)?;
         if let Err(error) = connection.publish_track(request.clone()).await {
+            self.abandon_native_sender(&sender);
             drop(sender);
             return Err(refused(error, |message| {
                 super::camera_error(CameraProblem::Failed, message)
             }));
         }
-        let previous = lock(&self.hub).native_camera.replace(Outgoing {
+        let outgoing = Outgoing {
             request,
             sender,
             stream: None,
             sound: None,
-        });
-        drop(previous);
+        };
+        self.adopt_native(false, outgoing, |track| connection.unpublish_track(track))
+            .map_err(|message| super::camera_error(CameraProblem::Failed, message))?;
         Ok(CameraStarted {
             track_id,
             texture_id: None,
@@ -554,12 +625,19 @@ impl super::Video {
                 "Screen sharing is not available on this system yet",
             ));
         };
+        let _one_at_a_time = self.native_starts.lock().await;
         let Some(connection) = lock(&self.outlet).clone() else {
             return Err(super::screen::screen_error(
                 ScreenProblem::NotInVoice,
                 "not in a voice channel",
             ));
         };
+        // One projection at a time: the share it replaces stops first, so
+        // the native side never runs two (phone P7 review M3).
+        if let Some(previous) = self.take_native_screen() {
+            connection.unpublish_track(&previous.request.track_id);
+            drop(previous);
+        }
         let shape = phone_screen_shape(super::screen::shape(request));
         let layers = screen_layers(size.0, size.1, shape);
         if layers.is_empty() {
@@ -579,22 +657,21 @@ impl super::Video {
         let sound = (kind == SenderKind::ScreenWithSound).then(|| self.native_sound());
         let sender = self.start_native_sender(native, kind, &track_id, &layers)?;
         if let Err(error) = connection.publish_track(track.clone()).await {
+            self.abandon_native_sender(&sender);
             drop(sender);
             drop(sound);
             return Err(refused(error, |message| {
                 super::screen::screen_error(ScreenProblem::Failed, message)
             }));
         }
-        let previous = lock(&self.hub).native_screen.replace(Outgoing {
+        let outgoing = Outgoing {
             request: track,
             sender,
             stream: Some((server_key, stream_key.clone())),
             sound,
-        });
-        if let Some(previous) = previous {
-            connection.unpublish_track(&previous.request.track_id);
-            drop(previous);
-        }
+        };
+        self.adopt_native(true, outgoing, |track| connection.unpublish_track(track))
+            .map_err(|message| super::screen::screen_error(ScreenProblem::Failed, message))?;
         Ok(ScreenShareStarted {
             stream_key,
             track_id,
@@ -652,6 +729,10 @@ impl super::Video {
         lock(&self.hub).native_screen.take()
     }
 }
+
+/// Early stops kept for senders the core doesn't know yet, at most.
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+const STOPPED_EARLY_MAX: usize = 16;
 
 /// A refused track as the core's error; `other` for anything but a refusal.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
@@ -1365,5 +1446,237 @@ mod tests {
         // Nothing to send it to: no panic, nothing queued.
         call.video.push_screen_audio(32, &[0.0; 960]);
         assert!(lock(&call.video.hub).native_screen.is_none());
+    }
+
+    /// A native side whose sender stops while it starts: it reports the
+    /// stop from inside start_sender, as a phone whose camera fails at
+    /// once may, before the core has the sender.
+    struct StopsAtOnce {
+        fake: FakeNative,
+        video: std::sync::OnceLock<std::sync::Weak<super::super::Video>>,
+    }
+
+    impl NativeVideo for StopsAtOnce {
+        fn support(&self) -> NativeSupport {
+            self.fake.support()
+        }
+        fn create_view(&self) -> Option<i64> {
+            self.fake.create_view()
+        }
+        fn release_view(&self, id: i64) {
+            self.fake.release_view(id);
+        }
+        fn decode(&self, view_id: i64, video: &ReceivedVideo) {
+            self.fake.decode(view_id, video);
+        }
+        fn start_sender(
+            &self,
+            id: i64,
+            kind: SenderKind,
+            layers: &[Layer],
+        ) -> Result<(), CoreError> {
+            self.fake.start_sender(id, kind, layers)?;
+            if let Some(video) = self.video.get().and_then(std::sync::Weak::upgrade) {
+                video.native_sender_stopped(id, "The camera stopped working.".to_owned());
+            }
+            Ok(())
+        }
+        fn encode(
+            &self,
+            id: i64,
+            rids: &[String],
+            bitrates: &[u32],
+            fps_scale: f32,
+            size_scale: f32,
+        ) {
+            self.fake.encode(id, rids, bitrates, fps_scale, size_scale);
+        }
+        fn keyframe(&self, id: i64, layer: u8) {
+            self.fake.keyframe(id, layer);
+        }
+        fn stop_sender(&self, id: i64) {
+            self.fake.stop_sender(id);
+        }
+    }
+
+    /// Puts `sender` in the call as its camera, as a finished start does.
+    fn adopt_camera(call: &Call, sender: ExternalSender) {
+        lock(&call.video.hub).native_camera = Some(Outgoing {
+            request: opencord_media::transport::TrackRequest {
+                track_id: sender.track_id().to_owned(),
+                kind: opencord_media::transport::TrackKind::Camera,
+                layers: camera_layers(),
+            },
+            sender,
+            stream: None,
+            sound: None,
+        });
+    }
+
+    // Fails if a stop the native side reports before the core holds the
+    // sender is lost: the camera would stay "on" with no pictures.
+    #[test]
+    fn a_sender_that_stops_as_it_starts_is_not_lost() {
+        let call = call();
+        let native = Arc::new(StopsAtOnce {
+            fake: FakeNative::default(),
+            video: std::sync::OnceLock::new(),
+        });
+        let _ = native.video.set(Arc::downgrade(&call.video));
+        let sender = call
+            .video
+            .start_native_sender(native, SenderKind::Camera, "camera-own", &camera_layers())
+            .unwrap();
+
+        adopt_camera(&call, sender);
+
+        assert!(
+            call.video.camera_ended(),
+            "the stop reported during the start is kept"
+        );
+    }
+
+    // Fails if a stop the native side reports while the track is being
+    // published (the round trip to the voice node) is lost.
+    #[test]
+    fn a_sender_that_stops_while_its_track_is_published_is_not_lost() {
+        let call = call();
+        let native: Arc<dyn NativeVideo> = call.native.clone();
+        let sender = call
+            .video
+            .start_native_sender(native, SenderKind::Camera, "camera-own", &camera_layers())
+            .unwrap();
+
+        call.video
+            .native_sender_stopped(sender.id(), "Another app is using the camera.".to_owned());
+        adopt_camera(&call, sender);
+
+        assert!(
+            call.video.camera_ended(),
+            "the stop reported during the publish is kept"
+        );
+    }
+
+    fn camera_outgoing(sender: ExternalSender) -> Outgoing {
+        Outgoing {
+            request: opencord_media::transport::TrackRequest {
+                track_id: sender.track_id().to_owned(),
+                kind: opencord_media::transport::TrackKind::Camera,
+                layers: camera_layers(),
+            },
+            sender,
+            stream: None,
+            sound: None,
+        }
+    }
+
+    // Fails if a sender that stopped while its track was published still
+    // takes the camera's place (live, with no pictures) instead of the
+    // start failing with the native side's words and the track going.
+    #[test]
+    fn a_sender_stopped_before_it_is_adopted_fails_the_start_and_unpublishes() {
+        let call = call();
+        let native: Arc<dyn NativeVideo> = call.native.clone();
+        let sender = call
+            .video
+            .start_native_sender(native, SenderKind::Camera, "camera-own", &camera_layers())
+            .unwrap();
+        let id = sender.id();
+        call.video
+            .native_sender_stopped(id, "Another app is using the camera.".to_owned());
+        let unpublished = Mutex::new(Vec::new());
+
+        let adopted = call
+            .video
+            .adopt_native(false, camera_outgoing(sender), |track| {
+                lock(&unpublished).push(track.to_owned());
+            });
+
+        assert_eq!(adopted, Err("Another app is using the camera.".to_owned()));
+        assert_eq!(*lock(&unpublished), vec!["camera-own".to_owned()]);
+        assert!(!call.video.camera_on());
+        assert!(
+            call.native
+                .fake
+                .calls()
+                .contains(&format!("stop_sender {id}"))
+        );
+        assert!(lock(&call.video.hub).native_pending.is_empty());
+    }
+
+    // Fails if a camera that replaces another leaves the other's track
+    // published (a ghost track others still see) or its sender running.
+    #[test]
+    fn a_replaced_camera_is_unpublished_and_stopped() {
+        let call = call();
+        let native: Arc<dyn NativeVideo> = call.native.clone();
+        let first = call
+            .video
+            .start_native_sender(
+                native.clone(),
+                SenderKind::Camera,
+                "camera-first",
+                &camera_layers(),
+            )
+            .unwrap();
+        let first_id = first.id();
+        let second = call
+            .video
+            .start_native_sender(
+                native,
+                SenderKind::Camera,
+                "camera-second",
+                &camera_layers(),
+            )
+            .unwrap();
+        let unpublished = Mutex::new(Vec::new());
+        let record = |track: &str| lock(&unpublished).push(track.to_owned());
+
+        call.video
+            .adopt_native(false, camera_outgoing(first), record)
+            .unwrap();
+        call.video
+            .adopt_native(false, camera_outgoing(second), record)
+            .unwrap();
+
+        assert_eq!(*lock(&unpublished), vec!["camera-first".to_owned()]);
+        assert!(
+            call.native
+                .fake
+                .calls()
+                .contains(&format!("stop_sender {first_id}"))
+        );
+        assert!(call.video.camera_on());
+    }
+
+    // Fails if two phone camera starts can run at once (both would publish).
+    #[test]
+    fn phone_starts_wait_for_each_other() {
+        let call = call();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let native: Arc<dyn NativeVideo> = call.native.clone();
+        let held = call.video.native_starts.try_lock().unwrap();
+
+        let waited = runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_millis(100),
+                call.video.start_native_camera(native.clone()),
+            )
+            .await
+        });
+        assert!(waited.is_err(), "a second start waits while one runs");
+        drop(held);
+        let done = runtime.block_on(call.video.start_native_camera(native));
+        // No voice connection here: it gets through the wait and refuses.
+        assert!(matches!(
+            done,
+            Err(CoreError::Camera {
+                problem: CameraProblem::NotInVoice,
+                ..
+            })
+        ));
     }
 }

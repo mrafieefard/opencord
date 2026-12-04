@@ -127,6 +127,10 @@ pub struct Video {
     /// canceller (plan §10.6).
     engine: Engine,
     hub: Mutex<Hub>,
+    /// One phone camera or screen start at a time: two would both publish
+    /// and one track would be left behind (phone P7 review I3).
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    native_starts: tokio::sync::Mutex<()>,
 }
 
 pub(super) type Engine = Arc<Mutex<Option<Arc<opencord_media::audio::engine::AudioEngine>>>>;
@@ -150,6 +154,14 @@ struct Hub {
     native_camera: Option<external::Outgoing>,
     #[cfg(any(target_os = "android", target_os = "ios", test))]
     native_screen: Option<external::Outgoing>,
+    /// Native senders started and not yet in `native_camera` or
+    /// `native_screen` (their track is being published), by id.
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    native_pending: HashMap<i64, external::ExternalSender>,
+    /// Stops the native side reported for senders the core didn't hold yet
+    /// (reported from inside start_sender), by id; a few at most.
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    native_stopped_early: HashMap<i64, String>,
 }
 
 impl Hub {
@@ -199,6 +211,8 @@ impl Video {
             outlet: Arc::new(Mutex::new(None)),
             engine: Arc::new(Mutex::new(None)),
             hub: Mutex::new(Hub::default()),
+            #[cfg(any(target_os = "android", target_os = "ios", test))]
+            native_starts: tokio::sync::Mutex::new(()),
         }
     }
 
