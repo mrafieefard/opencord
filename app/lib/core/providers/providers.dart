@@ -404,7 +404,10 @@ void _route(Ref ref, RepoEvent event) {
       ref.read(audioNoticeProvider.notifier).show('Your camera stopped.');
       return;
     case OwnScreenShareChanged(:final serverKey, :final share):
-      ref.read(ownScreenShareProvider.notifier).set(share);
+      if (share == null) {
+        ref.read(ownStreamViewersProvider.notifier).ended(serverKey);
+      }
+      ref.read(ownScreenShareProvider.notifier).set(serverKey, share);
       ref
           .read(voiceCallsProvider.notifier)
           .screenShareChanged(serverKey, on: share != null);

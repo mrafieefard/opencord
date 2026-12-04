@@ -2195,21 +2195,10 @@ impl Client {
         }
     }
 
-    /// Tells the server whether this device's camera is on: on, in the
-    /// microphone's call (where it starts); off, wherever it was.
+    /// Tells the microphone's call's server whether this device's camera
+    /// is on there. Other calls keep their own.
     pub fn set_voice_video(&self, on: bool) {
-        let key = {
-            let voice = self.lock_voice();
-            if on {
-                voice.mic().map(str::to_owned)
-            } else {
-                voice
-                    .calls
-                    .iter()
-                    .find(|(_, call)| call.video)
-                    .map(|(key, _)| key.clone())
-            }
-        };
+        let key = self.lock_voice().mic().map(str::to_owned);
         if let Some(key) = key {
             self.set_voice_video_in(&key, on);
         }
@@ -2332,7 +2321,10 @@ impl Client {
     ) -> Result<CameraStarted, CoreError> {
         let media = self.inner.media.get().ok_or(CoreError::NotInitialized)?;
         let started = media.video().start_camera(device_id).await?;
-        self.set_voice_video(true);
+        // The call it started in: the microphone may have moved since.
+        if let Some(key) = media.video().camera_call(&started.track_id) {
+            self.set_voice_video_in(&key, true);
+        }
         Ok(started)
     }
 
@@ -2369,7 +2361,13 @@ impl Client {
             .mic_call()
             .map(|(key, call)| (key, call.channel_id))
             .ok_or_else(not_in_voice)?;
-        let token = self.lock_voice().screen_restore_token.clone();
+        // Beside another call's share, the system asks again: the token
+        // would quietly share the same source here too.
+        let token = if media.video().sharing_elsewhere(&server_key) {
+            None
+        } else {
+            self.lock_voice().screen_restore_token.clone()
+        };
         let pending = screen::pick(screen::shape(&request), token, source_id).await?;
         if pending.restore_token.is_some() {
             self.lock_voice().screen_restore_token = pending.restore_token.clone();
@@ -2390,8 +2388,7 @@ impl Client {
             .await;
         match live {
             Ok(live) => {
-                // One screen share per device: the one it replaced in
-                // another call is over there too.
+                // The stream this call's share replaced is over.
                 if let Some((server_key, stream_key)) = live.replaced {
                     self.delete_stream(&server_key, &stream_key).await;
                 }
@@ -2422,7 +2419,7 @@ impl Client {
             Response::Stream(_) => {}
             other => return Err(unexpected(&other)),
         }
-        media.video().reshape_screen(request).await
+        media.video().reshape_screen(&server_key, request).await
     }
 
     pub async fn screen_share_stop(&self) -> Result<(), CoreError> {
@@ -2771,7 +2768,7 @@ impl Client {
             | CoreEventPayload::PluginActivitiesUpdate(_) => self.inner.views.forget_assets(key),
             CoreEventPayload::StreamDelete { stream_key, .. } => {
                 if let Some(media) = self.inner.media.get() {
-                    media.video().screen_ended_by_server(stream_key);
+                    media.video().screen_ended_by_server(key, stream_key);
                 }
             }
             _ => {}

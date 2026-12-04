@@ -96,8 +96,8 @@ pub(crate) struct Pending {
 /// A screen share gone live.
 pub(crate) struct Live {
     pub started: ScreenShareStarted,
-    /// The share it replaced, by server and stream key, when that was
-    /// another stream: its server still has it.
+    /// The call's share it replaced, by server and stream key, when that
+    /// was another stream: the server still has it.
     pub replaced: Option<(String, String)>,
 }
 
@@ -191,7 +191,7 @@ pub(crate) async fn pick(
 }
 
 /// Publishes a screen track for `pending` and sends it; the share replaces
-/// any other.
+/// the call's own, if it has one.
 pub(super) async fn publish(
     video: &Video,
     pending: Pending,
@@ -281,24 +281,19 @@ pub(super) async fn publish(
             other => screen_error(ScreenProblem::Failed, other.to_string()),
         });
     }
-    let previous = lock(&video.hub).screen.replace(share);
+    let previous = lock(&video.hub).screens.insert(server_key.clone(), share);
     let mut replaced = None;
     if let Some(previous) = previous {
-        // It may be in another call: one screen share per device.
+        // This call's share until now: a new source replaces it.
         if let Some(connection) = lock(&previous.outlet).as_ref() {
             connection.unpublish_track(&previous.request.track_id);
         }
-        let keys = (previous.server_key.clone(), previous.stream_key.clone());
+        // In the same stream it keeps the stream and its viewers; another
+        // stream is over, and its server must hear so.
+        if previous.stream_key != stream_key {
+            replaced = Some((server_key.clone(), previous.stream_key.clone()));
+        }
         drop_later(previous);
-        if keys.0 != server_key {
-            // Its call stops holding a paused stream.
-            video.tell_paused(&keys.0);
-        }
-        // A new source in the same stream keeps the stream; any other is
-        // over, and its server must hear so.
-        if (keys.0.as_str(), keys.1.as_str()) != (server_key.as_str(), stream_key.as_str()) {
-            replaced = Some(keys);
-        }
     }
     let started = ScreenShareStarted {
         stream_key,
@@ -310,6 +305,15 @@ pub(super) async fn publish(
         audio_app,
     };
     Ok(Live { started, replaced })
+}
+
+/// Hands the shared sound to the echo canceller while its share is live.
+/// With a share in each call, the paused ones capture the same desktop
+/// sound, which would be in the reference twice.
+pub(super) fn to_echo_canceller(paused: &AtomicBool, stereo: &[f32], hear: impl FnOnce(Vec<f32>)) {
+    if !paused.load(Ordering::Relaxed) {
+        hear(stereo.to_vec());
+    }
 }
 
 /// Captures the shared sound (on Linux from the session's PipeWire: the
@@ -333,12 +337,15 @@ fn start_audio(
     let outlet = Arc::clone(outlet);
     let engine = Arc::clone(engine);
     let paused = Arc::clone(paused);
+    let heard = Arc::clone(&paused);
     let sender = share_audio::sender::Sender::start(
         frames,
         move |stereo: &[f32]| {
-            if let Some(engine) = lock(&engine).as_ref() {
-                engine.shared_sound(stereo.to_vec());
-            }
+            to_echo_canceller(&heard, stereo, |sound| {
+                if let Some(engine) = lock(&engine).as_ref() {
+                    engine.shared_sound(sound);
+                }
+            });
         },
         move |encoded: Encoded| {
             if paused.load(Ordering::Relaxed) {
@@ -368,10 +375,11 @@ pub(super) fn share_audio_from(share: &mut Share, app: Option<String>) {
     share.audio_source = source;
 }
 
-/// Starts or stops a share's sound, as `has_audio` now says.
-fn follow_audio(video: &Video, has_audio: bool) {
+/// Starts or stops the sound of `server_key`'s share, as `has_audio` now
+/// says.
+fn follow_audio(video: &Video, server_key: &str, has_audio: bool) {
     let mut hub = lock(&video.hub);
-    let Some(share) = hub.screen.as_mut() else {
+    let Some(share) = hub.screens.get_mut(server_key) else {
         return;
     };
     match (has_audio, share.audio.is_some()) {
@@ -392,22 +400,26 @@ fn follow_audio(video: &Video, has_audio: bool) {
     }
 }
 
-/// A new quality: a new track in the new layers, then the old one goes.
-/// The sound follows `has_audio`.
-pub(super) async fn reshape(video: &Video, request: ScreenShareRequest) -> Result<(), CoreError> {
-    follow_audio(video, request.has_audio);
+/// A new quality for `server_key`'s share: a new track in the new layers,
+/// then the old one goes. The sound follows `has_audio`.
+pub(super) async fn reshape(
+    video: &Video,
+    server_key: &str,
+    request: ScreenShareRequest,
+) -> Result<(), CoreError> {
+    follow_audio(video, server_key, request.has_audio);
     let not_live = || screen_error(ScreenProblem::Failed, "not sharing a screen");
     let (outlet, size) = lock(&video.hub)
-        .screen
-        .as_ref()
+        .screens
+        .get(server_key)
         .map(|share| (Arc::clone(&share.outlet), share.size))
         .ok_or_else(not_live)?;
     let connection = lock(&outlet).clone().ok_or_else(not_live)?;
     let shape = shape(&request);
     let layers = screen_layers(size.0, size.1, shape);
     let unchanged = lock(&video.hub)
-        .screen
-        .as_ref()
+        .screens
+        .get(server_key)
         .is_some_and(|share| share.request.layers == layers);
     if unchanged {
         // Only the sound changed.
@@ -423,7 +435,7 @@ pub(super) async fn reshape(video: &Video, request: ScreenShareRequest) -> Resul
         .await
         .map_err(|error| screen_error(ScreenProblem::Failed, error.to_string()))?;
     let mut hub = lock(&video.hub);
-    let Some(share) = hub.screen.as_mut() else {
+    let Some(share) = hub.screens.get_mut(server_key) else {
         connection.unpublish_track(&track.track_id);
         return Err(not_live());
     };

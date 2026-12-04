@@ -246,7 +246,7 @@ void main() {
     });
   });
 
-  // One camera and one screen share per device, as in the core.
+  // Each call keeps its own camera and screen share, as in the core.
   List<(String, bool)> ownCamera(List<RepoEvent> events) => [
     for (final event in events.whereType<OwnCameraChanged>())
       (event.serverKey, event.feed != null),
@@ -257,64 +257,112 @@ void main() {
       (event.serverKey, event.share != null),
   ];
 
-  test('the camera turned on in another call goes off in the first', () {
+  test('each call keeps its own camera', () {
     withCalls((async, repo, events, places) {
       join(async, repo, places.dev);
       join(async, repo, places.home);
       final (dev, home) = (places.dev.server, places.home.server);
-      setFocus(
-        async,
-        repo,
-        focus(dev, {dev: (false, false), home: (true, true)}),
-      );
+      final inDev = focus(dev, {dev: (false, false), home: (true, true)});
+      final inHome = focus(home, {dev: (true, true), home: (false, false)});
+      setFocus(async, repo, inDev);
       repo.setVoiceSelf(camera: true);
       async.flushMicrotasks();
-      setFocus(
-        async,
-        repo,
-        focus(home, {dev: (true, true), home: (false, false)}),
-      );
+      setFocus(async, repo, inHome);
 
       repo.setVoiceSelf(camera: true);
       async.flushMicrotasks();
 
-      final first = selfIn(events, places.dev);
-      expect((first?.camera, first?.cameraPaused), (false, false));
-      expect(selfIn(events, places.home)?.camera, isTrue);
-      expect(ownCamera(events), [(dev, false)]);
+      var first = selfIn(events, places.dev);
+      var second = selfIn(events, places.home);
+      expect((first?.camera, first?.cameraPaused), (true, true));
+      expect((second?.camera, second?.cameraPaused), (true, false));
+      expect(ownCamera(events), isEmpty, reason: 'nothing went off');
+
+      setFocus(async, repo, inDev);
+      repo.setVoiceSelf(camera: false);
+      async.flushMicrotasks();
+
+      first = selfIn(events, places.dev);
+      second = selfIn(events, places.home);
+      expect(first?.camera, isFalse);
+      expect((second?.camera, second?.cameraPaused), (true, true));
     });
   });
 
-  test('a screen share started in another call ends the one in the first', () {
+  test('each call keeps its own screen share', () {
     withCalls((async, repo, events, places) {
       join(async, repo, places.dev);
       join(async, repo, places.home);
       final (dev, home) = (places.dev.server, places.home.server);
-      setFocus(
-        async,
-        repo,
-        focus(dev, {dev: (false, false), home: (true, true)}),
-      );
+      final inDev = focus(dev, {dev: (false, false), home: (true, true)});
+      final inHome = focus(home, {dev: (true, true), home: (false, false)});
+      setFocus(async, repo, inDev);
       repo.startScreenShare(p720);
       async.flushMicrotasks();
-      setFocus(
-        async,
-        repo,
-        focus(home, {dev: (true, true), home: (false, false)}),
-      );
+      setFocus(async, repo, inHome);
 
       repo.startScreenShare(p720);
       async.flushMicrotasks();
 
-      final first = selfIn(events, places.dev);
-      expect((first?.screensharing, first?.screenPaused), (false, false));
+      var first = selfIn(events, places.dev);
+      expect((first?.screensharing, first?.screenPaused), (true, true));
       expect(selfIn(events, places.home)?.screensharing, isTrue);
-      expect(ownShare(events), [(dev, true), (dev, false), (home, true)]);
-      expect(events.whereType<StreamEnded>().map((e) => e.serverKey), [dev]);
+      expect(ownShare(events), [(dev, true), (home, true)]);
+      expect(events.whereType<StreamEnded>(), isEmpty);
       expect(events.whereType<StreamStarted>().map((e) => e.serverKey), [
         dev,
         home,
       ]);
+
+      setFocus(async, repo, inDev);
+      repo.updateScreenShare(
+        const ScreenShareQuality(ScreenShareResolution.p1080, 30),
+      );
+      async.flushMicrotasks();
+
+      final updated = events.whereType<OwnScreenShareChanged>().last;
+      expect(
+        (updated.serverKey, updated.share?.quality.resolution),
+        (dev, ScreenShareResolution.p1080),
+      );
+
+      repo.stopScreenShare();
+      async.flushMicrotasks();
+
+      first = selfIn(events, places.dev);
+      expect(first?.screensharing, isFalse);
+      expect(selfIn(events, places.home)?.screensharing, isTrue);
+      expect(ownShare(events).last, (dev, false));
+      expect(events.whereType<StreamEnded>().map((e) => e.serverKey), [dev]);
+    });
+  });
+
+  test('leaving a call ends only its screen share', () {
+    withCalls((async, repo, events, places) {
+      join(async, repo, places.dev);
+      join(async, repo, places.home);
+      final (dev, home) = (places.dev.server, places.home.server);
+      setFocus(
+        async,
+        repo,
+        focus(dev, {dev: (false, false), home: (true, true)}),
+      );
+      repo.startScreenShare(p720);
+      async.flushMicrotasks();
+      setFocus(
+        async,
+        repo,
+        focus(home, {dev: (true, true), home: (false, false)}),
+      );
+      repo.startScreenShare(p720);
+      async.flushMicrotasks();
+
+      repo.leaveCall(dev);
+      async.flushMicrotasks();
+
+      expect(ownShare(events).last, (dev, false));
+      expect(selfIn(events, places.home)?.screensharing, isTrue);
+      expect(events.whereType<StreamEnded>().map((e) => e.serverKey), [dev]);
     });
   });
 

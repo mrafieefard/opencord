@@ -258,6 +258,10 @@ My calls, for the owner to check:
 
 When a call with your camera or screen share on stops being live, they pause.
 When it is live again, they resume and carry on, with nothing to press.
+**Each call keeps its own** (the owner, 2026-12-04): turning the camera on or
+sharing a screen in one tab leaves the others' as they are. Only the live call's
+camera captures and only its share sends; there is one choice of camera for
+the device, the last one picked.
 
 - **Camera paused:** capture stops, so the camera light goes off. The voice
   state keeps `self_video` and sets a new `self_video_paused`. Resuming starts the

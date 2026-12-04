@@ -2,7 +2,7 @@
 //! and others' tracks drawn into the app's textures at the size of their
 //! tiles. Cameras, encoders and decoders exist on Linux only for now.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -175,6 +175,9 @@ pub struct Video {
     engine: Engine,
     hub: Mutex<Hub>,
     cameras: Arc<dyn Cameras>,
+    /// Held while a camera opens: tabs switched faster than that would
+    /// open the device twice, and the second open finds it taken.
+    opening: tokio::sync::Mutex<()>,
 }
 
 pub(super) type Engine = Arc<Mutex<Option<Arc<opencord_media::audio::engine::AudioEngine>>>>;
@@ -193,11 +196,15 @@ struct Hub {
     /// The call the microphone is with: this device's camera and screen
     /// share send only there, and pause in any other (spec §3.9).
     mic: Option<String>,
-    camera: Option<camera::Camera>,
+    /// This device's camera in each call that has it on, by server. Only
+    /// the microphone's call captures.
+    cameras: BTreeMap<String, camera::Camera>,
     /// The camera the user picked last (`None`: the system's first). A
     /// start or a resume, in any call, opens it.
     chosen_camera: Option<String>,
-    screen: Option<screen::Share>,
+    /// This device's screen share in each call that has one, by server.
+    /// Only the microphone's call sends; the others keep their capture.
+    screens: BTreeMap<String, screen::Share>,
     /// Counts camera pauses and starts, so a resume that ends late knows
     /// whether it is still wanted.
     camera_runs: u64,
@@ -207,14 +214,14 @@ impl Hub {
     /// The sender of this device's camera or screen share with `track_id`.
     fn sender_of(&self, track_id: &str) -> Option<&opencord_media::video::sender::VideoSender> {
         let camera = self
-            .camera
-            .as_ref()
-            .filter(|camera| camera.request.track_id == track_id)
+            .cameras
+            .values()
+            .find(|camera| camera.request.track_id == track_id)
             .map(|camera| &camera.sender);
         let screen = self
-            .screen
-            .as_ref()
-            .filter(|share| share.request.track_id == track_id)
+            .screens
+            .values()
+            .find(|share| share.request.track_id == track_id)
             .map(|share| &share.sender);
         camera.or(screen)
     }
@@ -222,13 +229,13 @@ impl Hub {
     /// What of this device's video is paused in `server_key`'s call.
     fn paused(&self, server_key: &str) -> (bool, bool) {
         let camera = self
-            .camera
-            .as_ref()
-            .is_some_and(|camera| camera.server_key == server_key && camera.paused);
+            .cameras
+            .get(server_key)
+            .is_some_and(|camera| camera.paused);
         let screen = self
-            .screen
-            .as_ref()
-            .is_some_and(|share| share.server_key == server_key && share.paused);
+            .screens
+            .get(server_key)
+            .is_some_and(|share| share.paused);
         (camera, screen)
     }
 }
@@ -284,6 +291,7 @@ impl Video {
             engine: Arc::new(Mutex::new(None)),
             hub: Mutex::new(Hub::default()),
             cameras,
+            opening: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -368,14 +376,13 @@ impl Video {
         let mut hub = lock(&self.hub);
         hub.places.insert(server_key.to_owned(), channel_id);
         let requests = hub
-            .camera
-            .iter()
-            .filter(|camera| camera.server_key == server_key)
+            .cameras
+            .get(server_key)
             .map(|camera| camera.request.clone())
+            .into_iter()
             .chain(
-                hub.screen
-                    .iter()
-                    .filter(|share| share.server_key == server_key)
+                hub.screens
+                    .get(server_key)
                     .map(|share| share.request.clone()),
             );
         for request in requests {
@@ -470,9 +477,9 @@ impl Video {
                 track_id, message, ..
             } => {
                 if let Some(share) = lock(&self.hub)
-                    .screen
-                    .as_mut()
-                    .filter(|share| share.request.track_id == *track_id)
+                    .screens
+                    .values_mut()
+                    .find(|share| share.request.track_id == *track_id)
                 {
                     // The periodic check ends it, on the server too.
                     share.stopped = true;
@@ -481,10 +488,11 @@ impl Video {
                 let camera = {
                     let mut hub = lock(&self.hub);
                     let ours = hub
-                        .camera
-                        .as_ref()
-                        .is_some_and(|camera| camera.request.track_id == *track_id);
-                    if ours { hub.camera.take() } else { None }
+                        .cameras
+                        .iter()
+                        .find(|(_, camera)| camera.request.track_id == *track_id)
+                        .map(|(server_key, _)| server_key.clone());
+                    ours.and_then(|server_key| hub.cameras.remove(&server_key))
                 };
                 if let Some(camera) = camera {
                     let server_key = camera.server_key.clone();
@@ -574,11 +582,11 @@ impl Video {
             .into_iter()
             .map(|want| (want.track_id, (want.width, want.height)))
             .collect();
-        if let Some(camera) = &hub.camera {
-            let size = hub.wants.get(&camera.request.track_id).copied();
+        for camera in hub.cameras.values() {
+            let size = hub.wants.get(&camera.told).copied();
             *lock(&camera.preview_size) = size.unwrap_or_default();
         }
-        if let Some(share) = &hub.screen {
+        for share in hub.screens.values() {
             let size = hub.wants.get(&share.request.track_id).copied();
             *lock(&share.preview_size) = size.unwrap_or_default();
         }
@@ -658,29 +666,16 @@ impl Video {
         }
     }
 
-    /// Turns the camera off, in whichever call; whether it was on.
+    /// Turns off the camera in the microphone's call; whether it was on.
+    /// Other calls keep theirs.
     pub fn stop_camera(&self) -> bool {
-        let camera = lock(&self.hub).camera.take();
-        let Some(camera) = camera else {
-            return false;
-        };
-        let server_key = camera.server_key.clone();
-        camera.close();
-        self.tell_paused(&server_key);
-        true
+        let mic = lock(&self.hub).mic.clone();
+        mic.is_some_and(|server_key| self.stop_camera_in(&server_key))
     }
 
-    /// Turns the camera off if it is in `server_key`'s call; whether it
-    /// was.
+    /// Turns off the camera in `server_key`'s call; whether it was on.
     pub fn stop_camera_in(&self, server_key: &str) -> bool {
-        let camera = {
-            let mut hub = lock(&self.hub);
-            let here = hub
-                .camera
-                .as_ref()
-                .is_some_and(|camera| camera.server_key == server_key);
-            if here { hub.camera.take() } else { None }
-        };
+        let camera = lock(&self.hub).cameras.remove(server_key);
         let Some(camera) = camera else {
             return false;
         };
@@ -690,7 +685,7 @@ impl Video {
     }
 
     /// Publishes a picked screen in `server_key`'s call and sends it,
-    /// replacing any other share.
+    /// replacing that call's share if it has one.
     pub(crate) async fn publish_screen(
         self: &Arc<Self>,
         pending: screen::Pending,
@@ -703,51 +698,60 @@ impl Video {
         started
     }
 
-    /// A new quality for the screen share.
+    /// A new quality for `server_key`'s screen share.
     pub(crate) async fn reshape_screen(
         &self,
+        server_key: &str,
         request: crate::api::types::ScreenShareRequest,
     ) -> Result<(), CoreError> {
-        screen::reshape(self, request).await
+        screen::reshape(self, server_key, request).await
     }
 
-    /// Whose sound a window share sends: an app by name, or none.
+    /// Whose sound the live window share sends: an app by name, or none.
     pub fn share_audio_from(&self, app: Option<String>) -> Result<(), CoreError> {
         let mut hub = lock(&self.hub);
-        let share = hub.screen.as_mut().ok_or_else(|| CoreError::InvalidInput {
-            message: "not sharing a screen".to_owned(),
-        })?;
+        let mic = hub.mic.clone();
+        let share = mic
+            .and_then(|server_key| hub.screens.get_mut(&server_key))
+            .ok_or_else(|| CoreError::InvalidInput {
+                message: "not sharing a screen".to_owned(),
+            })?;
         screen::share_audio_from(share, app);
         Ok(())
     }
 
-    /// Ends the screen share here; its server and stream key, if it was on.
+    /// Ends the screen share in the microphone's call; its server and
+    /// stream key, if it was on.
     pub fn stop_screen(&self) -> Option<(String, String)> {
-        let share = lock(&self.hub).screen.take()?;
+        let mic = lock(&self.hub).mic.clone()?;
+        self.stop_screen_in(&mic)
+    }
+
+    /// Ends the screen share in `server_key`'s call; its server and stream
+    /// key, if it was on.
+    pub fn stop_screen_in(&self, server_key: &str) -> Option<(String, String)> {
+        let share = lock(&self.hub).screens.remove(server_key)?;
         if let Some(connection) = lock(&share.outlet).as_ref() {
             connection.unpublish_track(&share.request.track_id);
         }
         let keys = (share.server_key.clone(), share.stream_key.clone());
         screen::drop_later(share);
-        self.tell_paused(&keys.0);
+        self.tell_paused(server_key);
         Some(keys)
     }
 
-    /// Ends the screen share if it is in `server_key`'s call.
-    pub fn stop_screen_in(&self, server_key: &str) -> Option<(String, String)> {
-        let here = lock(&self.hub)
-            .screen
+    /// The server and stream key of the share in the microphone's call.
+    pub fn screen_share(&self) -> Option<(String, String)> {
+        let hub = lock(&self.hub);
+        hub.mic
             .as_ref()
-            .is_some_and(|share| share.server_key == server_key);
-        if here { self.stop_screen() } else { None }
+            .and_then(|server_key| hub.screens.get(server_key))
+            .map(|share| (share.server_key.clone(), share.stream_key.clone()))
     }
 
-    /// The live screen share's server and stream key.
-    pub fn screen_share(&self) -> Option<(String, String)> {
-        lock(&self.hub)
-            .screen
-            .as_ref()
-            .map(|share| (share.server_key.clone(), share.stream_key.clone()))
+    /// Whether a call other than `server_key`'s has a screen share.
+    pub fn sharing_elsewhere(&self, server_key: &str) -> bool {
+        lock(&self.hub).screens.keys().any(|key| key != server_key)
     }
 
     /// A screen share in `server_key`'s call that ended by itself (its
@@ -755,11 +759,10 @@ impl Video {
     /// and reported; returns its server and stream key, for the server.
     pub fn screen_ended_in(&self, server_key: &str) -> Option<(String, String)> {
         let message = lock(&self.hub)
-            .screen
-            .as_ref()
-            .filter(|share| share.server_key == server_key)
+            .screens
+            .get(server_key)
             .and_then(screen::ended)?;
-        let keys = self.stop_screen()?;
+        let keys = self.stop_screen_in(server_key)?;
         tell(
             &self.events,
             MediaEvent::ScreenShareStopped {
@@ -770,20 +773,19 @@ impl Video {
         Some(keys)
     }
 
-    /// The server ended this device's stream (a permission or the server's
-    /// maximum changed): stop sharing here too, and say so.
-    pub fn screen_ended_by_server(&self, stream_key: &str) {
-        let ours = self
-            .screen_share()
-            .is_some_and(|(_, key)| key == stream_key);
-        if !ours {
-            return;
-        }
-        if let Some((server_key, _)) = self.stop_screen() {
+    /// `server_key`'s server ended this device's stream there (a permission
+    /// or the server's maximum changed): stop sharing it here too, and say
+    /// so.
+    pub fn screen_ended_by_server(&self, server_key: &str, stream_key: &str) {
+        let ours = lock(&self.hub)
+            .screens
+            .get(server_key)
+            .is_some_and(|share| share.stream_key == stream_key);
+        if ours && self.stop_screen_in(server_key).is_some() {
             tell(
                 &self.events,
                 MediaEvent::ScreenShareStopped {
-                    server_key,
+                    server_key: server_key.to_owned(),
                     message: "The server ended the screen share".to_owned(),
                 },
             );
@@ -791,34 +793,48 @@ impl Video {
     }
 
     pub fn camera_on(&self) -> bool {
-        lock(&self.hub).camera.is_some()
+        !lock(&self.hub).cameras.is_empty()
     }
 
     /// Whether the camera is on in `server_key`'s call, paused or not.
     pub fn camera_on_in(&self, server_key: &str) -> bool {
-        lock(&self.hub)
-            .camera
-            .as_ref()
-            .is_some_and(|camera| camera.server_key == server_key)
+        lock(&self.hub).cameras.contains_key(server_key)
     }
 
-    /// The encoders of this device's camera and screen share, while on.
+    /// The call the camera track `track_id` is in: the one it started in,
+    /// wherever the microphone is by now.
+    pub fn camera_call(&self, track_id: &str) -> Option<String> {
+        lock(&self.hub)
+            .cameras
+            .iter()
+            .find(|(_, camera)| camera.told == track_id)
+            .map(|(server_key, _)| server_key.clone())
+    }
+
+    /// The encoders of the camera and screen share in the microphone's
+    /// call, while on.
     pub fn encoders(&self) -> (Option<String>, Option<String>) {
         let hub = lock(&self.hub);
+        let Some(mic) = &hub.mic else {
+            return (None, None);
+        };
         (
-            hub.camera
-                .as_ref()
+            hub.cameras
+                .get(mic)
                 .and_then(|camera| camera.sender.encoder()),
-            hub.screen.as_ref().and_then(|share| share.sender.encoder()),
+            hub.screens
+                .get(mic)
+                .and_then(|share| share.sender.encoder()),
         )
     }
 
     /// Whether the camera in `server_key`'s call is on but has stopped by
     /// itself (unplugged). One paused, or starting again, is not.
     pub fn camera_ended_in(&self, server_key: &str) -> bool {
-        lock(&self.hub).camera.as_ref().is_some_and(|camera| {
-            camera.server_key == server_key && camera.capturing() && camera.sender.finished()
-        })
+        lock(&self.hub)
+            .cameras
+            .get(server_key)
+            .is_some_and(|camera| camera.capturing() && camera.sender.finished())
     }
 
     /// Turns the camera on in the microphone's call and publishes it.
@@ -826,6 +842,7 @@ impl Video {
         self: &Arc<Self>,
         device_id: Option<String>,
     ) -> Result<crate::api::types::CameraStarted, CoreError> {
+        let _turn = self.opening.lock().await;
         let started = camera::start(self, device_id).await;
         // The microphone may have moved while it started.
         self.apply_mic();
@@ -851,68 +868,78 @@ impl Video {
         self.apply_mic();
     }
 
-    /// Pauses or resumes the camera and screen share as the microphone's
-    /// call says, and tells the client what changed.
+    /// Pauses or resumes each call's camera and screen share as the
+    /// microphone's call says, and tells the client what changed.
     fn apply_mic(self: &Arc<Self>) {
         let mut changed: Vec<String> = Vec::new();
         let mut resume = None;
         {
             let mut hub = lock(&self.hub);
             let mic = hub.mic.clone();
-            let chosen = hub.chosen_camera.clone();
-            let runs = hub.camera_runs + 1;
-            if let Some(camera) = hub.camera.as_mut() {
-                let away = mic.as_deref() != Some(camera.server_key.as_str());
+            hub.camera_runs += 1;
+            let run = hub.camera_runs;
+            for (server_key, camera) in &mut hub.cameras {
+                let away = mic.as_ref() != Some(server_key);
                 if away && !camera.paused {
-                    camera.pause(runs);
-                    changed.push(camera.server_key.clone());
+                    camera.pause(run);
+                    changed.push(server_key.clone());
                 } else if !away && camera.paused {
                     camera.paused = false;
-                    camera.run = runs;
-                    // On the camera picked last, which may have changed
-                    // while it was paused.
-                    resume = Some((chosen, runs));
-                    changed.push(camera.server_key.clone());
+                    camera.run = run;
+                    resume = Some((server_key.clone(), run));
+                    changed.push(server_key.clone());
                 }
             }
-            hub.camera_runs = runs;
-            if let Some(share) = hub.screen.as_mut() {
-                let away = mic.as_deref() != Some(share.server_key.as_str());
+            for (server_key, share) in &mut hub.screens {
+                let away = mic.as_ref() != Some(server_key);
                 if away != share.paused {
                     share.pause(away);
-                    changed.push(share.server_key.clone());
+                    changed.push(server_key.clone());
                 }
             }
         }
-        if let Some((device_id, run)) = resume {
+        if let Some((server_key, run)) = resume {
             let video = Arc::clone(self);
             self.runtime.spawn(async move {
-                video.resume_camera(device_id, run).await;
+                video.resume_camera(server_key, run).await;
             });
         }
+        changed.sort();
         changed.dedup();
         for server_key in changed {
             self.tell_paused(&server_key);
         }
     }
 
-    /// Starts the paused camera again; if it cannot start (unplugged,
-    /// taken), it goes off as when it stops by itself.
-    async fn resume_camera(&self, device_id: Option<String>, run: u64) {
+    /// Starts `server_key`'s paused camera again, on the camera picked
+    /// last; if it cannot start (unplugged, taken), it goes off as when it
+    /// stops by itself.
+    async fn resume_camera(&self, server_key: String, run: u64) {
+        let _turn = self.opening.lock().await;
+        let wanted = |hub: &Hub| {
+            hub.cameras
+                .get(&server_key)
+                .is_some_and(|camera| camera.run == run && !camera.paused)
+        };
+        // Switched away again while waiting for its turn.
+        let device_id = {
+            let hub = lock(&self.hub);
+            if !wanted(&hub) {
+                return;
+            }
+            hub.chosen_camera.clone()
+        };
         let (frames, captured) = std::sync::mpsc::sync_channel(4);
         let opened = match self.cameras.open(device_id, frames, true).await {
             // The camera picked last may give pictures of another shape.
-            Ok(opened) => camera::fit(self, opened).await,
+            Ok(opened) => camera::fit(self, &server_key, opened).await,
             Err(error) => Err(error),
         };
         let mut hub = lock(&self.hub);
-        let wanted = hub
-            .camera
-            .as_ref()
-            .is_some_and(|camera| camera.run == run && !camera.paused);
+        let wanted = wanted(&hub);
         match opened {
             Ok((opened, reshaped)) if wanted => {
-                if let Some(camera) = hub.camera.as_mut() {
+                if let Some(camera) = hub.cameras.get_mut(&server_key) {
                     if let Some(reshaped) = reshaped {
                         camera.reshaped(reshaped);
                     }
@@ -928,10 +955,9 @@ impl Video {
             }
             Err(error) if wanted => {
                 tracing::warn!(%error, "the camera could not start again after a pause");
-                let camera = hub.camera.take();
+                let camera = hub.cameras.remove(&server_key);
                 drop(hub);
                 if let Some(camera) = camera {
-                    let server_key = camera.server_key.clone();
                     camera.close();
                     tell(
                         &self.events,
@@ -1003,7 +1029,7 @@ mod camera {
     use opencord_media::video::layers::camera_layers;
     use opencord_media::video::sender::VideoSender;
 
-    use super::{FrameSink, MediaNotice, OpenCamera, Outlet, Video, camera_error, lock, tell};
+    use super::{FrameSink, OpenCamera, Outlet, Video, camera_error, lock};
     use crate::api::types::{CameraProblem, CameraStarted, CoreError};
 
     /// How large the preview is drawn until the app says.
@@ -1015,6 +1041,9 @@ mod camera {
         /// That call's connection, while it has one.
         pub outlet: Outlet,
         pub request: TrackRequest,
+        /// The track the app was told of, and shows its preview under,
+        /// though `request` changes when the pictures change shape.
+        pub told: String,
         pub sender: VideoSender,
         pub preview_size: Arc<Mutex<(u32, u32)>>,
         preview: Option<Arc<dyn FrameSink>>,
@@ -1053,12 +1082,13 @@ mod camera {
     /// the paused camera's own track goes once it is swapped in.
     pub(in crate::video) async fn fit(
         video: &Video,
+        server_key: &str,
         opened: OpenCamera,
     ) -> Result<(OpenCamera, Option<Reshaped>), CoreError> {
         let size = (opened.mode.width, opened.mode.height);
         let outlet = {
             let hub = lock(&video.hub);
-            match hub.camera.as_ref() {
+            match hub.cameras.get(server_key) {
                 Some(camera) if camera.size != size => Arc::clone(&camera.outlet),
                 _ => return Ok((opened, None)),
             }
@@ -1249,6 +1279,7 @@ mod camera {
             server_key,
             outlet,
             request,
+            told: track_id.clone(),
             sender,
             preview_size,
             preview,
@@ -1268,11 +1299,9 @@ mod camera {
         ))
     }
 
-    /// Turns the camera on in the microphone's call and publishes it,
-    /// replacing any other: one camera per device. A camera that is
-    /// capturing holds the device, so it closes first. One paused in
-    /// another call holds nothing and stays until the new one is live, so
-    /// a start that fails leaves it as it was.
+    /// Turns the camera on in the microphone's call and publishes it; other
+    /// calls keep theirs, paused. One already capturing there (another
+    /// camera picked) holds the device, so it closes first.
     pub(in crate::video) async fn start(
         video: &Video,
         device_id: Option<String>,
@@ -1289,16 +1318,17 @@ mod camera {
         };
         let (switching, capturing) = {
             let hub = lock(&video.hub);
-            let camera = hub.camera.as_ref();
-            // A pause lets its capture go on another thread: the device
-            // may still be closing.
             (
-                camera.is_some(),
-                camera.is_some_and(|camera| !camera.paused),
+                // A pause lets its capture go on another thread: the device
+                // may still be closing.
+                !hub.cameras.is_empty(),
+                hub.cameras
+                    .get(&server_key)
+                    .is_some_and(|camera| !camera.paused),
             )
         };
         if capturing {
-            video.stop_camera();
+            video.stop_camera_in(&server_key);
         }
         let (camera, started) = begin(video, server_key.clone(), device_id, switching).await?;
         if let Err(error) = connection.publish_track(camera.request.clone()).await {
@@ -1312,21 +1342,9 @@ mod camera {
                 other => camera_error(CameraProblem::Failed, other.to_string()),
             });
         }
-        let previous = lock(&video.hub).camera.replace(camera);
+        let previous = lock(&video.hub).cameras.insert(server_key, camera);
         if let Some(previous) = previous {
-            let left = previous.server_key.clone();
             previous.close();
-            if left != server_key {
-                // Off before unpaused: its server never holds a camera on
-                // and unpaused that sends nothing.
-                tell(
-                    &video.notices,
-                    MediaNotice::CameraOff {
-                        server_key: left.clone(),
-                    },
-                );
-                video.tell_paused(&left);
-            }
         }
         Ok(started)
     }
@@ -1422,6 +1440,12 @@ mod tests {
         fail_from: usize,
         /// The device each open asked for, in order.
         devices: Mutex<Vec<Option<String>>>,
+        /// How long each open takes, in milliseconds.
+        slow: AtomicUsize,
+        /// Opens under way now, and the most there were at once: a real
+        /// camera can only be opened once at a time.
+        opening: Arc<AtomicUsize>,
+        most_opening: Arc<AtomicUsize>,
     }
 
     struct FakeCapture {
@@ -1458,7 +1482,14 @@ mod tests {
             let index = self.opened.fetch_add(1, Ordering::SeqCst);
             let fails = index >= self.fail_from;
             let open_now = Arc::clone(&self.open_now);
+            let slow = Duration::from_millis(self.slow.load(Ordering::SeqCst) as u64);
+            let opening = Arc::clone(&self.opening);
+            let most_opening = Arc::clone(&self.most_opening);
             Box::pin(async move {
+                most_opening
+                    .fetch_max(opening.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                tokio::time::sleep(slow).await;
+                opening.fetch_sub(1, Ordering::SeqCst);
                 if fails {
                     return Err(camera_error(CameraProblem::Failed, "the camera is taken"));
                 }
@@ -1538,6 +1569,9 @@ mod tests {
                 open_now: Arc::new(AtomicUsize::new(0)),
                 fail_from,
                 devices: Mutex::new(Vec::new()),
+                slow: AtomicUsize::new(0),
+                opening: Arc::default(),
+                most_opening: Arc::default(),
             });
             let video = Arc::new(Video::with_cameras(
                 Handle::current(),
@@ -1563,7 +1597,9 @@ mod tests {
             let (camera, _) = camera::begin(&self.video, server_key.to_owned(), None, false)
                 .await
                 .unwrap();
-            lock(&self.video.hub).camera = Some(camera);
+            lock(&self.video.hub)
+                .cameras
+                .insert(server_key.to_owned(), camera);
         }
 
         fn drawn(&self) -> usize {
@@ -1674,44 +1710,153 @@ mod tests {
         assert_eq!(watched.video.paused("a"), (false, false));
     }
 
-    /// One camera per device: turned on in b while it is on (paused) in
-    /// a, it goes off in a, and a's server hears so.
+    /// Each call keeps its own camera (the owner, 2026-12-04): turned on
+    /// in b it stays on, paused, in a; back in a it resumes, and b's
+    /// pauses.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_camera_started_in_another_call_goes_off_in_the_first() {
+    async fn each_call_keeps_its_own_camera() {
         let mut watched = Watched::new(usize::MAX);
         let mut a = watched.connect("a", Ok(()));
         let mut b = watched.connect("b", Ok(()));
         watched.video.follow_mic(Some("a"));
         let first = watched.video.start_camera(None).await.unwrap();
         watched.video.follow_mic(Some("b"));
+        wait_for("a's capture to close", || watched.open_now() == 0).await;
         watched.notices();
 
         let second = watched.video.start_camera(None).await.unwrap();
 
-        assert_eq!(
-            watched.notices(),
-            [
-                MediaNotice::CameraOff {
-                    server_key: "a".to_owned()
-                },
-                paused("a", false),
-            ],
-            "off first: a's server never holds an unpaused camera with no picture"
+        let starting = watched.notices();
+        assert!(
+            starting.is_empty(),
+            "a's server hears nothing: {starting:?}"
+        );
+        assert!(watched.video.camera_on_in("a"));
+        assert!(watched.video.camera_on_in("b"));
+        assert_eq!(watched.video.paused("a"), (true, false));
+        assert_eq!(watched.video.paused("b"), (false, false));
+
+        watched.video.follow_mic(Some("a"));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        assert_eq!(watched.video.paused("a"), (false, false));
+        assert_eq!(watched.video.paused("b"), (true, false));
+        assert_eq!(watched.open_now(), 1, "one capture: the live call's");
+        let switching = watched.notices();
+        assert!(
+            switching.len() == 2
+                && switching.contains(&paused("a", false))
+                && switching.contains(&paused("b", true)),
+            "{switching:?}"
         );
         assert_eq!(
             asked(&mut a).await,
-            [
-                StandInCall::Published(first.track_id.clone()),
-                StandInCall::Unpublished(first.track_id),
-            ]
+            [StandInCall::Published(first.track_id)]
         );
         assert_eq!(
             asked(&mut b).await,
             [StandInCall::Published(second.track_id)]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn turning_the_camera_off_in_one_call_leaves_it_on_in_the_other() {
+        let watched = Watched::new(usize::MAX);
+        let mut a = watched.connect("a", Ok(()));
+        let mut b = watched.connect("b", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        let first = watched.video.start_camera(None).await.unwrap();
+        watched.video.follow_mic(Some("b"));
+        let second = watched.video.start_camera(None).await.unwrap();
+
+        assert!(watched.video.stop_camera());
+
+        assert!(!watched.video.camera_on_in("b"));
+        assert!(watched.video.camera_on_in("a"));
+        assert_eq!(
+            asked(&mut b).await,
+            [
+                StandInCall::Published(second.track_id.clone()),
+                StandInCall::Unpublished(second.track_id),
+            ]
+        );
+        watched.video.follow_mic(Some("a"));
+        wait_for("a's camera again", || watched.open_now() == 1).await;
+        assert_eq!(
+            asked(&mut a).await,
+            [StandInCall::Published(first.track_id)]
+        );
+    }
+
+    /// The tab is switched while the camera is still opening: it stays that
+    /// call's, paused, and `camera_call` says which, so the client flags
+    /// the right server.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_started_as_the_tab_switches_stays_with_its_call() {
+        let watched = Watched::new(usize::MAX);
+        let _a = watched.connect("a", Ok(()));
+        let _b = watched.connect("b", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        watched.cameras.slow.store(100, Ordering::SeqCst);
+        let video = Arc::clone(&watched.video);
+        let starting = tokio::spawn(async move { video.start_camera(None).await });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        watched.video.follow_mic(Some("b"));
+        let started = starting.await.unwrap().unwrap();
+
+        assert_eq!(
+            watched.video.camera_call(&started.track_id).as_deref(),
+            Some("a")
+        );
+        assert_eq!(watched.video.paused("a"), (true, false));
+        assert!(!watched.video.camera_on_in("b"));
+        wait_for("its capture to close", || watched.open_now() == 0).await;
+    }
+
+    /// With a share in each call both capture the same desktop sound: only
+    /// the live one goes to the echo canceller's reference.
+    #[test]
+    fn only_a_live_share_s_sound_reaches_the_echo_canceller() {
+        let paused = AtomicBool::new(false);
+        let mut heard = Vec::new();
+
+        screen::to_echo_canceller(&paused, &[0.5, 0.5], |sound| heard.push(sound));
+        paused.store(true, Ordering::SeqCst);
+        screen::to_echo_canceller(&paused, &[0.25, 0.25], |sound| heard.push(sound));
+
+        assert_eq!(heard, [vec![0.5, 0.5]]);
+    }
+
+    /// Tabs switched faster than a camera opens: the opens take turns, and
+    /// both cameras stay on.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn switching_fast_between_two_cameras_leaves_both_on() {
+        let watched = Watched::new(usize::MAX);
+        let _a = watched.connect("a", Ok(()));
+        let _b = watched.connect("b", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        watched.video.start_camera(None).await.unwrap();
+        watched.video.follow_mic(Some("b"));
+        watched.video.start_camera(None).await.unwrap();
+        watched.cameras.slow.store(100, Ordering::SeqCst);
+
+        for key in ["a", "b", "a"] {
+            watched.video.follow_mic(Some(key));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+
+        assert!(watched.video.camera_on_in("a"));
         assert!(watched.video.camera_on_in("b"));
-        assert!(!watched.video.camera_on_in("a"));
-        wait_for("one camera open", || watched.open_now() == 1).await;
+        assert_eq!(watched.video.paused("a"), (false, false));
+        assert_eq!(watched.video.paused("b"), (true, false));
+        assert_eq!(watched.open_now(), 1);
+        assert_eq!(
+            watched.cameras.most_opening.load(Ordering::SeqCst),
+            1,
+            "one open at a time"
+        );
     }
 
     /// The camera on (paused) in a, it is turned on in b and fails there
@@ -1781,11 +1926,11 @@ mod tests {
         Some((server_key.to_owned(), stream_key.to_owned()))
     }
 
-    /// One screen share per device: started in b while it is live (paused)
-    /// in a, it ends in a. a's server still has its stream, so the client
-    /// is told to end it there.
+    /// Each call keeps its own screen share (the owner, 2026-12-04):
+    /// shared in b, a's stays live on its server, paused, and goes on when
+    /// a has the microphone again.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_share_started_in_another_call_ends_the_one_in_the_first() {
+    async fn each_call_keeps_its_own_share() {
         let mut watched = Watched::new(usize::MAX);
         let mut a = watched.connect("a", Ok(()));
         let mut b = watched.connect("b", Ok(()));
@@ -1798,28 +1943,70 @@ mod tests {
         let (second, _b_frames) = share_in(&watched, "b", "stream:2:7").await;
         let second = second.unwrap();
 
-        assert_eq!(second.replaced, keys("a", "stream:1:7"));
-        assert_eq!(
-            watched.notices(),
-            [MediaNotice::PauseChanged {
-                server_key: "a".to_owned(),
-                camera: false,
-                screen: false,
-            }],
-            "a's server stops holding a paused stream"
-        );
+        assert_eq!(second.replaced, None, "a's stream is not ended");
+        let starting = watched.notices();
+        assert!(starting.is_empty(), "{starting:?}");
+        assert_eq!(watched.video.paused("a"), (false, true));
+        assert_eq!(watched.video.paused("b"), (false, false));
+
+        watched.video.follow_mic(Some("a"));
+
+        assert_eq!(watched.video.paused("a"), (false, false));
+        assert_eq!(watched.video.paused("b"), (false, true));
+        assert_eq!(watched.video.screen_share(), keys("a", "stream:1:7"));
         assert_eq!(
             asked(&mut a).await,
-            [
-                StandInCall::Published(first.started.track_id.clone()),
-                StandInCall::Unpublished(first.started.track_id),
-            ]
+            [StandInCall::Published(first.started.track_id)]
         );
         assert_eq!(
             asked(&mut b).await,
             [StandInCall::Published(second.started.track_id)]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stopping_the_share_in_one_call_leaves_the_other() {
+        let watched = Watched::new(usize::MAX);
+        let _a = watched.connect("a", Ok(()));
+        let _b = watched.connect("b", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        let (first, _a_frames) = share_in(&watched, "a", "stream:1:7").await;
+        first.unwrap();
+        watched.video.follow_mic(Some("b"));
+        let (second, _b_frames) = share_in(&watched, "b", "stream:2:7").await;
+        second.unwrap();
+
+        assert_eq!(watched.video.stop_screen(), keys("b", "stream:2:7"));
+
+        watched.video.follow_mic(Some("a"));
+        assert_eq!(watched.video.screen_share(), keys("a", "stream:1:7"));
+        assert_eq!(watched.video.paused("a"), (false, false));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_server_ending_a_paused_share_leaves_the_live_one() {
+        let mut watched = Watched::new(usize::MAX);
+        let _a = watched.connect("a", Ok(()));
+        let _b = watched.connect("b", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        let (first, _a_frames) = share_in(&watched, "a", "stream:1:7").await;
+        first.unwrap();
+        watched.video.follow_mic(Some("b"));
+        let (second, _b_frames) = share_in(&watched, "b", "stream:2:7").await;
+        second.unwrap();
+        while watched.events.try_recv().is_ok() {}
+
+        watched.video.screen_ended_by_server("a", "stream:1:7");
+
         assert_eq!(watched.video.screen_share(), keys("b", "stream:2:7"));
+        assert_eq!(watched.video.paused("a"), (false, false));
+        let ended: Vec<String> = std::iter::from_fn(|| watched.events.try_recv().ok())
+            .filter_map(|event| match event {
+                MediaEvent::ScreenShareStopped { server_key, .. } => Some(server_key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ended, ["a"]);
     }
 
     /// Guard: a new source in the same call keeps the stream and its
@@ -1857,10 +2044,11 @@ mod tests {
         let (second, _b_frames) = share_in(&watched, "b", "stream:2:7").await;
 
         assert!(second.is_err());
-        assert_eq!(watched.video.screen_share(), keys("a", "stream:1:7"));
         assert_eq!(watched.video.paused("a"), (false, true));
         let notices = watched.notices();
         assert!(notices.is_empty(), "{notices:?}");
+        watched.video.follow_mic(Some("a"));
+        assert_eq!(watched.video.screen_share(), keys("a", "stream:1:7"));
         assert_eq!(
             asked(&mut a).await,
             [StandInCall::Published(first.started.track_id)]
@@ -1923,8 +2111,8 @@ mod tests {
 
         let asked = asked(&mut a).await;
         let request = lock(&watched.video.hub)
-            .camera
-            .as_ref()
+            .cameras
+            .get("a")
             .map(|camera| camera.request.clone())
             .unwrap();
         assert_ne!(request.track_id, first.track_id, "a new track");
@@ -1933,7 +2121,7 @@ mod tests {
             [
                 StandInCall::Published(first.track_id.clone()),
                 StandInCall::Published(request.track_id.clone()),
-                StandInCall::Unpublished(first.track_id),
+                StandInCall::Unpublished(first.track_id.clone()),
             ],
             "the new one published before the old one goes"
         );
@@ -1944,6 +2132,14 @@ mod tests {
             "{top:?} is 4:3"
         );
         assert!(watched.video.camera_on_in("a"));
+        // The app still shows it under the track it was told of.
+        watched.video.set_wants(vec![VideoWant {
+            track_id: first.track_id.clone(),
+            width: 240,
+            height: 180,
+        }]);
+        let before = watched.drawn();
+        wait_for("its preview", || watched.drawn() >= before + 3).await;
     }
 
     /// A camera picked while paused that can't open on resume goes off

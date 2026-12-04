@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/core/model/stream.dart';
 import 'package:opencord/core/model/video.dart';
+import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/shell/navigation.dart';
@@ -172,6 +174,79 @@ void main() {
     await _show(tester, app, calls.first);
 
     expect(app.read(watchingProvider), contains(key));
+    await app.dispose(tester);
+  });
+
+  testWidgets('each tab keeps its camera and screen share', (tester) async {
+    final app = await MockApp.pump(tester);
+    const quality = ScreenShareQuality(ScreenShareResolution.p720, 30);
+    Future<void> goLive(String server) async {
+      await app.read(voiceSessionProvider.notifier).toggleCamera();
+      await app.read(ownScreenShareProvider.notifier).start(server, quality);
+      await _pumpFor(tester);
+    }
+
+    final calls = await _twoCalls(tester, app, inFirst: (_) => goLive(_dev));
+    expect(app.read(voiceSessionProvider).camera, isFalse);
+    expect(app.read(ownScreenShareProvider), isNull);
+    await goLive(_home);
+    final homeShare = app.read(ownScreenShareProvider)!.key;
+
+    await _show(tester, app, calls.first);
+
+    expect(app.read(voiceSessionProvider).camera, isTrue);
+    expect(app.read(voiceSessionProvider).screensharing, isTrue);
+    expect(
+      app.read(ownScreenShareProvider)?.key,
+      startsWith('stream:${calls.general}:'),
+    );
+
+    await app.read(ownScreenShareProvider.notifier).stop();
+    await _pumpFor(tester);
+    expect(app.read(ownScreenShareProvider), isNull);
+
+    await _show(tester, app, calls.second);
+
+    expect(app.read(voiceSessionProvider).camera, isTrue);
+    expect(app.read(ownScreenShareProvider)?.key, homeShare);
+    await app.dispose(tester);
+  });
+
+  testWidgets('who watches a share is still known after a trip to another '
+      'tab', (tester) async {
+    final app = await MockApp.pump(tester);
+    late String key;
+    final calls = await _twoCalls(
+      tester,
+      app,
+      inFirst: (_) async {
+        await app
+            .read(ownScreenShareProvider.notifier)
+            .start(
+              _dev,
+              const ScreenShareQuality(ScreenShareResolution.p720, 30),
+            );
+        await _pumpFor(tester, 100);
+        key = app.read(ownScreenShareProvider)!.key;
+      },
+    );
+    // Someone starts watching while that call is in the background.
+    app.repository.emit(StreamViewersChanged(_dev, key, const [_mira]));
+    await _pumpFor(tester, 100);
+    expect(app.read(ownStreamViewersProvider), isEmpty);
+
+    await _show(tester, app, calls.first);
+
+    expect(app.read(ownStreamViewersProvider), [_mira]);
+
+    // Ended and shared again in the same stream: nobody yet.
+    await app.read(ownScreenShareProvider.notifier).stop();
+    await _pumpFor(tester, 100);
+    await app
+        .read(ownScreenShareProvider.notifier)
+        .start(_dev, const ScreenShareQuality(ScreenShareResolution.p720, 30));
+    await _pumpFor(tester, 100);
+    expect(app.read(ownStreamViewersProvider), isEmpty);
     await app.dispose(tester);
   });
 

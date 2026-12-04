@@ -108,8 +108,15 @@ final watchingProvider = NotifierProvider<WatchingNotifier, Set<String>>(
 
 /// This device's own screen share while live, and going live.
 class OwnScreenShareNotifier extends Notifier<OwnScreenShare?> {
+  /// This device's share in each call that has one, by server.
+  final _shares = <String, OwnScreenShare>{};
+  String? _live;
+
   @override
-  OwnScreenShare? build() => null;
+  OwnScreenShare? build() {
+    _live = ref.watch(voiceSessionProvider.select((voice) => voice.serverKey));
+    return _shares[_live];
+  }
 
   OpencordRepository get _repository => ref.read(repositoryProvider);
 
@@ -140,8 +147,16 @@ class OwnScreenShareNotifier extends Notifier<OwnScreenShare?> {
 
   Future<void> stop() => _repository.stopScreenShare();
 
-  /// The repository's news: live, changed, or over.
-  void set(OwnScreenShare? share) => state = share;
+  /// The repository's news of the share in [serverKey]'s call: live,
+  /// changed, or over.
+  void set(String serverKey, OwnScreenShare? share) {
+    if (share == null) {
+      _shares.remove(serverKey);
+    } else {
+      _shares[serverKey] = share;
+    }
+    state = _shares[_live];
+  }
 }
 
 final ownScreenShareProvider =
@@ -151,18 +166,33 @@ final ownScreenShareProvider =
 
 /// Who watches this device's own stream; only the streamer hears it.
 class OwnStreamViewersNotifier extends Notifier<List<int>> {
+  /// Who watches this device's share in each call, by server: told only on
+  /// a change, so kept through a tab switch.
+  final _viewers = <String, ({String key, List<int> ids})>{};
+  String? _key;
+
   @override
   List<int> build() {
-    ref.watch(ownScreenShareProvider.select((share) => share?.key));
-    return const [];
+    _key = ref.watch(ownScreenShareProvider.select((share) => share?.key));
+    return _view();
   }
 
+  List<int> _view() =>
+      _viewers.values.where((own) => own.key == _key).firstOrNull?.ids ??
+      const [];
+
   void apply(StreamViewersChanged event) {
-    if (event.key != ref.read(ownScreenShareProvider)?.key) return;
-    if (!listEquals(event.viewerIds, state)) {
-      state = List.unmodifiable(event.viewerIds);
-    }
+    _viewers[event.serverKey] = (
+      key: event.key,
+      ids: List.unmodifiable(event.viewerIds),
+    );
+    final next = _view();
+    if (!listEquals(next, state)) state = next;
   }
+
+  /// The share in [serverKey]'s call is over; one starting again in the
+  /// same stream has nobody watching yet.
+  void ended(String serverKey) => _viewers.remove(serverKey);
 }
 
 final ownStreamViewersProvider =
