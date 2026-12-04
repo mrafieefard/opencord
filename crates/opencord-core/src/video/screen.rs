@@ -50,7 +50,7 @@ pub(super) struct Share {
     /// The same for its sound, which its own thread sends.
     sound_paused: Arc<AtomicBool>,
     /// The capture, and with it the system's sharing session.
-    capture: screens::Capture,
+    capture: Box<dyn ScreenCapture>,
     /// What sound is shared (plan §10.1): a screen's everything but
     /// Opencord, a window's chosen app.
     audio_source: Source,
@@ -63,15 +63,71 @@ struct ScreenAudio {
     _sender: share_audio::sender::Sender,
 }
 
+/// What captures the shared screen or window: the system, or a test's
+/// stand-in. Dropped, it stops.
+pub(crate) trait ScreenCapture: Send {
+    /// The source's size when capture started.
+    fn size(&self) -> (u32, u32);
+    /// Whether capture has ended: the source went away.
+    fn finished(&self) -> bool;
+}
+
+impl ScreenCapture for screens::Capture {
+    fn size(&self) -> (u32, u32) {
+        screens::Capture::size(self)
+    }
+
+    fn finished(&self) -> bool {
+        screens::Capture::finished(self)
+    }
+}
+
 /// A source chosen and capturing, not live yet.
 pub(crate) struct Pending {
-    capture: screens::Capture,
+    capture: Box<dyn ScreenCapture>,
     frames: Receiver<RawFrame>,
     pub kind: StreamSourceKind,
     /// For sharing the same source again without the picker.
     pub restore_token: Option<String>,
     /// A window's app, when the system says which it is.
     sound: Option<WindowSound>,
+}
+
+/// A screen share gone live.
+pub(crate) struct Live {
+    pub started: ScreenShareStarted,
+    /// The share it replaced, by server and stream key, when that was
+    /// another stream: its server still has it.
+    pub replaced: Option<(String, String)>,
+}
+
+#[cfg(test)]
+impl Pending {
+    /// A screen of `size` captured by a stand-in that sends nothing until
+    /// the test does, on the sender returned.
+    pub(crate) fn stand_in(size: (u32, u32)) -> (Self, std::sync::mpsc::SyncSender<RawFrame>) {
+        struct StandIn((u32, u32));
+
+        impl ScreenCapture for StandIn {
+            fn size(&self) -> (u32, u32) {
+                self.0
+            }
+
+            fn finished(&self) -> bool {
+                false
+            }
+        }
+
+        let (frames, received) = sync_channel(4);
+        let pending = Self {
+            capture: Box::new(StandIn(size)),
+            frames: received,
+            kind: StreamSourceKind::Screen,
+            restore_token: None,
+            sound: None,
+        };
+        (pending, frames)
+    }
 }
 
 pub(crate) fn screen_error(problem: ScreenProblem, message: impl Into<String>) -> CoreError {
@@ -126,7 +182,7 @@ pub(crate) async fn pick(
         SourceKind::Screen => StreamSourceKind::Screen,
     };
     Ok(Pending {
-        capture,
+        capture: Box::new(capture),
         frames: received,
         kind,
         restore_token: picked.restore_token,
@@ -142,7 +198,7 @@ pub(super) async fn publish(
     server_key: String,
     stream_key: String,
     request: ScreenShareRequest,
-) -> Result<ScreenShareStarted, CoreError> {
+) -> Result<Live, CoreError> {
     let outlet = video.outlet(&server_key);
     let Some(connection) = lock(&outlet).clone() else {
         drop_later(pending);
@@ -199,7 +255,7 @@ pub(super) async fn publish(
         .flatten();
 
     let share = Share {
-        server_key,
+        server_key: server_key.clone(),
         outlet,
         stream_key: stream_key.clone(),
         request: track.clone(),
@@ -226,14 +282,25 @@ pub(super) async fn publish(
         });
     }
     let previous = lock(&video.hub).screen.replace(share);
+    let mut replaced = None;
     if let Some(previous) = previous {
-        // It may be in another call.
+        // It may be in another call: one screen share per device.
         if let Some(connection) = lock(&previous.outlet).as_ref() {
             connection.unpublish_track(&previous.request.track_id);
         }
+        let keys = (previous.server_key.clone(), previous.stream_key.clone());
         drop_later(previous);
+        if keys.0 != server_key {
+            // Its call stops holding a paused stream.
+            video.tell_paused(&keys.0);
+        }
+        // A new source in the same stream keeps the stream; any other is
+        // over, and its server must hear so.
+        if (keys.0.as_str(), keys.1.as_str()) != (server_key.as_str(), stream_key.as_str()) {
+            replaced = Some(keys);
+        }
     }
-    Ok(ScreenShareStarted {
+    let started = ScreenShareStarted {
         stream_key,
         track_id,
         texture_id,
@@ -241,7 +308,8 @@ pub(super) async fn publish(
         height: size.1,
         source_kind: pending.kind,
         audio_app,
-    })
+    };
+    Ok(Live { started, replaced })
 }
 
 /// Captures the shared sound (on Linux from the session's PipeWire: the

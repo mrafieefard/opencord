@@ -694,7 +694,7 @@ impl Video {
         server_key: String,
         stream_key: String,
         request: crate::api::types::ScreenShareRequest,
-    ) -> Result<crate::api::types::ScreenShareStarted, CoreError> {
+    ) -> Result<screen::Live, CoreError> {
         let started = screen::publish(self, pending, server_key, stream_key, request).await;
         self.apply_mic();
         started
@@ -979,7 +979,7 @@ mod camera {
     use opencord_media::video::layers::camera_layers;
     use opencord_media::video::sender::VideoSender;
 
-    use super::{FrameSink, OpenCamera, Outlet, Video, camera_error, lock};
+    use super::{FrameSink, MediaNotice, OpenCamera, Outlet, Video, camera_error, lock, tell};
     use crate::api::types::{CameraProblem, CameraStarted, CoreError};
 
     /// How large the preview is drawn until the app says.
@@ -1173,7 +1173,10 @@ mod camera {
     }
 
     /// Turns the camera on in the microphone's call and publishes it,
-    /// replacing any other.
+    /// replacing any other: one camera per device. A camera that is
+    /// capturing holds the device, so it closes first. One paused in
+    /// another call holds nothing and stays until the new one is live, so
+    /// a start that fails leaves it as it was.
     pub(in crate::video) async fn start(
         video: &Video,
         device_id: Option<String>,
@@ -1183,8 +1186,20 @@ mod camera {
         let Some(connection) = lock(&video.outlet(&server_key)).clone() else {
             return Err(not_in_voice());
         };
-        let switching = video.stop_camera();
-        let (camera, started) = begin(video, server_key, device_id, switching).await?;
+        let (switching, capturing) = {
+            let hub = lock(&video.hub);
+            let camera = hub.camera.as_ref();
+            // A pause lets its capture go on another thread: the device
+            // may still be closing.
+            (
+                camera.is_some(),
+                camera.is_some_and(|camera| !camera.paused),
+            )
+        };
+        if capturing {
+            video.stop_camera();
+        }
+        let (camera, started) = begin(video, server_key.clone(), device_id, switching).await?;
         if let Err(error) = connection.publish_track(camera.request.clone()).await {
             std::thread::spawn(move || drop(camera));
             return Err(match error {
@@ -1198,7 +1213,19 @@ mod camera {
         }
         let previous = lock(&video.hub).camera.replace(camera);
         if let Some(previous) = previous {
+            let left = previous.server_key.clone();
             previous.close();
+            if left != server_key {
+                // Off before unpaused: its server never holds a camera on
+                // and unpaused that sends nothing.
+                tell(
+                    &video.notices,
+                    MediaNotice::CameraOff {
+                        server_key: left.clone(),
+                    },
+                );
+                video.tell_paused(&left);
+            }
         }
         Ok(started)
     }
@@ -1283,6 +1310,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
+    use opencord_media::transport::{StandInCall, TrackError};
     use opencord_media::video::camera::RawFormat;
 
     /// A camera that sends the moving scene at 30 fps while open, and
@@ -1435,6 +1463,31 @@ mod tests {
         fn notices(&mut self) -> Vec<MediaNotice> {
             std::iter::from_fn(|| self.notices.try_recv().ok()).collect()
         }
+
+        /// `server_key`'s call gets a voice connection to no node, which
+        /// answers each publish with `answer`; it reports what it is asked.
+        fn connect(
+            &self,
+            server_key: &str,
+            answer: Result<(), TrackError>,
+        ) -> mpsc::UnboundedReceiver<StandInCall> {
+            let (connection, asked) = VoiceConnection::stand_in(answer);
+            self.video.connected(server_key, 1, Arc::new(connection));
+            asked
+        }
+    }
+
+    /// What a stand-in connection was asked, once it has caught up.
+    async fn asked(calls: &mut mpsc::UnboundedReceiver<StandInCall>) -> Vec<StandInCall> {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        std::iter::from_fn(|| calls.try_recv().ok()).collect()
+    }
+
+    fn refused() -> Result<(), TrackError> {
+        Err(TrackError::Refused {
+            reason: 0,
+            message: "no cameras here".to_owned(),
+        })
     }
 
     /// Waits up to 5 s for `done`.
@@ -1505,5 +1558,198 @@ mod tests {
             .any(|event| matches!(event, MediaEvent::CameraStopped { .. }));
         assert!(stopped, "the app hears the camera stopped");
         assert_eq!(watched.video.paused("a"), (false, false));
+    }
+
+    /// One camera per device: turned on in b while it is on (paused) in
+    /// a, it goes off in a, and a's server hears so.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_started_in_another_call_goes_off_in_the_first() {
+        let mut watched = Watched::new(usize::MAX);
+        let mut a = watched.connect("a", Ok(()));
+        let mut b = watched.connect("b", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        let first = watched.video.start_camera(None).await.unwrap();
+        watched.video.follow_mic(Some("b"));
+        watched.notices();
+
+        let second = watched.video.start_camera(None).await.unwrap();
+
+        assert_eq!(
+            watched.notices(),
+            [
+                MediaNotice::CameraOff {
+                    server_key: "a".to_owned()
+                },
+                paused("a", false),
+            ],
+            "off first: a's server never holds an unpaused camera with no picture"
+        );
+        assert_eq!(
+            asked(&mut a).await,
+            [
+                StandInCall::Published(first.track_id.clone()),
+                StandInCall::Unpublished(first.track_id),
+            ]
+        );
+        assert_eq!(
+            asked(&mut b).await,
+            [StandInCall::Published(second.track_id)]
+        );
+        assert!(watched.video.camera_on_in("b"));
+        assert!(!watched.video.camera_on_in("a"));
+        wait_for("one camera open", || watched.open_now() == 1).await;
+    }
+
+    /// The camera on (paused) in a, it is turned on in b and fails there
+    /// (`fail_from` opens, or b's node refuses it): a's stays as it was.
+    async fn a_failed_start_in_b_keeps_the_camera_in_a(
+        fail_from: usize,
+        b_answers: Result<(), TrackError>,
+    ) {
+        let mut watched = Watched::new(fail_from);
+        let mut a = watched.connect("a", Ok(()));
+        let _b = watched.connect("b", b_answers);
+        watched.video.follow_mic(Some("a"));
+        let first = watched.video.start_camera(None).await.unwrap();
+        watched.video.follow_mic(Some("b"));
+        watched.notices();
+
+        let started = watched.video.start_camera(None).await;
+
+        assert!(started.is_err(), "{started:?}");
+        assert!(watched.video.camera_on_in("a"));
+        assert_eq!(watched.video.paused("a"), (true, false));
+        let notices = watched.notices();
+        assert!(notices.is_empty(), "a's server hears nothing: {notices:?}");
+        assert_eq!(
+            asked(&mut a).await,
+            [StandInCall::Published(first.track_id)],
+            "still published in a"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_that_cannot_open_in_another_call_leaves_the_first_on() {
+        a_failed_start_in_b_keeps_the_camera_in_a(1, Ok(())).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_refused_in_another_call_leaves_the_first_on() {
+        a_failed_start_in_b_keeps_the_camera_in_a(usize::MAX, refused()).await;
+    }
+
+    /// A stand-in screen goes live in `server_key`'s call as `stream_key`.
+    /// Keep the frame sender: dropped, the share ends by itself.
+    async fn share_in(
+        watched: &Watched,
+        server_key: &str,
+        stream_key: &str,
+    ) -> (Result<screen::Live, CoreError>, SyncSender<RawFrame>) {
+        let (pending, frames) = screen::Pending::stand_in((1280, 720));
+        let request = crate::api::types::ScreenShareRequest {
+            resolution: crate::api::types::ScreenShareResolution::P720,
+            fps: 30,
+            has_audio: false,
+        };
+        let live = watched
+            .video
+            .publish_screen(
+                pending,
+                server_key.to_owned(),
+                stream_key.to_owned(),
+                request,
+            )
+            .await;
+        (live, frames)
+    }
+
+    fn keys(server_key: &str, stream_key: &str) -> Option<(String, String)> {
+        Some((server_key.to_owned(), stream_key.to_owned()))
+    }
+
+    /// One screen share per device: started in b while it is live (paused)
+    /// in a, it ends in a. a's server still has its stream, so the client
+    /// is told to end it there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_share_started_in_another_call_ends_the_one_in_the_first() {
+        let mut watched = Watched::new(usize::MAX);
+        let mut a = watched.connect("a", Ok(()));
+        let mut b = watched.connect("b", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        let (first, _a_frames) = share_in(&watched, "a", "stream:1:7").await;
+        let first = first.unwrap();
+        watched.video.follow_mic(Some("b"));
+        watched.notices();
+
+        let (second, _b_frames) = share_in(&watched, "b", "stream:2:7").await;
+        let second = second.unwrap();
+
+        assert_eq!(second.replaced, keys("a", "stream:1:7"));
+        assert_eq!(
+            watched.notices(),
+            [MediaNotice::PauseChanged {
+                server_key: "a".to_owned(),
+                camera: false,
+                screen: false,
+            }],
+            "a's server stops holding a paused stream"
+        );
+        assert_eq!(
+            asked(&mut a).await,
+            [
+                StandInCall::Published(first.started.track_id.clone()),
+                StandInCall::Unpublished(first.started.track_id),
+            ]
+        );
+        assert_eq!(
+            asked(&mut b).await,
+            [StandInCall::Published(second.started.track_id)]
+        );
+        assert_eq!(watched.video.screen_share(), keys("b", "stream:2:7"));
+    }
+
+    /// Guard: a new source in the same call keeps the stream and its
+    /// viewers, so there is nothing to end.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_source_in_the_same_call_keeps_its_stream() {
+        let mut watched = Watched::new(usize::MAX);
+        let _a = watched.connect("a", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        let (first, _first_frames) = share_in(&watched, "a", "stream:1:7").await;
+        first.unwrap();
+        watched.notices();
+
+        let (second, _second_frames) = share_in(&watched, "a", "stream:1:7").await;
+
+        assert_eq!(second.unwrap().replaced, None);
+        assert_eq!(watched.video.screen_share(), keys("a", "stream:1:7"));
+        let notices = watched.notices();
+        assert!(notices.is_empty(), "{notices:?}");
+    }
+
+    /// Guard: b's node refuses the share, so the one in a stays live and
+    /// paused, and a's server hears nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_share_refused_in_another_call_leaves_the_first_live() {
+        let mut watched = Watched::new(usize::MAX);
+        let mut a = watched.connect("a", Ok(()));
+        let _b = watched.connect("b", refused());
+        watched.video.follow_mic(Some("a"));
+        let (first, _a_frames) = share_in(&watched, "a", "stream:1:7").await;
+        let first = first.unwrap();
+        watched.video.follow_mic(Some("b"));
+        watched.notices();
+
+        let (second, _b_frames) = share_in(&watched, "b", "stream:2:7").await;
+
+        assert!(second.is_err());
+        assert_eq!(watched.video.screen_share(), keys("a", "stream:1:7"));
+        assert_eq!(watched.video.paused("a"), (false, true));
+        let notices = watched.notices();
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(
+            asked(&mut a).await,
+            [StandInCall::Published(first.started.track_id)]
+        );
     }
 }

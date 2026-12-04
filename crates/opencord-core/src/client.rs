@@ -2376,14 +2376,24 @@ impl Client {
                 return Err(error);
             }
         };
-        let started = media
+        let live = media
             .video()
             .publish_screen(pending, server_key.clone(), stream_key.clone(), request)
             .await;
-        if started.is_err() {
-            self.delete_stream(&server_key, &stream_key).await;
+        match live {
+            Ok(live) => {
+                // One screen share per device: the one it replaced in
+                // another call is over there too.
+                if let Some((server_key, stream_key)) = live.replaced {
+                    self.delete_stream(&server_key, &stream_key).await;
+                }
+                Ok(live.started)
+            }
+            Err(error) => {
+                self.delete_stream(&server_key, &stream_key).await;
+                Err(error)
+            }
         }
-        started
     }
 
     /// A new quality: the server checks it against its maximum first.
