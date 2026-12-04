@@ -1243,7 +1243,10 @@ void main() {
       await harness.repository.setVoiceSelf(camera: true);
 
       harness.core.media.add(
-        const core.MediaEvent.cameraStopped(message: 'the camera stopped'),
+        const core.MediaEvent.cameraStopped(
+          serverKey: _server,
+          message: 'the camera stopped',
+        ),
       );
       await harness.settle();
 
@@ -1407,6 +1410,7 @@ void main() {
 
       harness.core.media.add(
         const core.MediaEvent.screenShareStopped(
+          serverKey: _server,
           message: 'The shared window was closed',
         ),
       );

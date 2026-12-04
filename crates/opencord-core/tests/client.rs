@@ -7,7 +7,8 @@ use opencord_common::permissions::Permissions;
 use opencord_core::api::types::{
     AddServerOutcome, ChannelKind, ConnectionState, CoreError, CoreEvent, CoreEventPayload,
     FailureReason, HotkeyAction, HotkeyBinding, MediaEvent, Message, ReadySnapshot, RoleChanges,
-    SoundEffect, SoundSelection, SoundboardSound, VoiceConnectionState, VoiceState,
+    SoundEffect, SoundSelection, SoundboardSound, VoiceConnectionState, VoiceFocus, VoiceFocusCall,
+    VoiceState,
 };
 use opencord_core::client::Client;
 use opencord_core::identity::Identity;
@@ -904,6 +905,274 @@ async fn joining_voice_on_another_server_leaves_the_first() {
 
     assert_eq!(member.wait_for(voice_of(owner_id)).await.channel_id, None);
     assert_ne!(member_ready.self_user.id, owner_id);
+}
+
+/// The owner on two servers, and a member on the first who watches the
+/// owner's voice state there.
+struct TwoServers {
+    first: TestServer,
+    second: TestServer,
+    owner: TestClient,
+    member: TestClient,
+    /// The owner's user id on each server.
+    owner_on_first: i64,
+    owner_on_second: i64,
+    first_voice: i64,
+    second_voice: i64,
+}
+
+async fn two_servers() -> TwoServers {
+    let first = TestServer::start().await;
+    let second = TestServer::start().await;
+    let (mut owner, first_ready, member, _) = owner_and_member(&first).await;
+    owner
+        .client
+        .trust_fingerprint(&second.address(), &second.fingerprint())
+        .unwrap();
+    owner
+        .client
+        .add_server(&second.address(), second.handle.claim_token.clone())
+        .await
+        .unwrap();
+    let second_ready = owner.ready().await;
+    TwoServers {
+        owner_on_first: first_ready.self_user.id,
+        owner_on_second: second_ready.self_user.id,
+        first_voice: voice_channel(&first_ready),
+        second_voice: voice_channel(&second_ready),
+        first,
+        second,
+        owner,
+        member,
+    }
+}
+
+impl TwoServers {
+    async fn join_both(&mut self) {
+        self.owner
+            .client
+            .voice_join_call(&self.first.address(), self.first_voice, false, false)
+            .await
+            .unwrap();
+        self.owner
+            .client
+            .voice_join_call(&self.second.address(), self.second_voice, false, false)
+            .await
+            .unwrap();
+    }
+
+    /// The focus with `live`'s call live, the other one heard or not.
+    fn focus(&self, live: &str, other_heard: bool) -> VoiceFocus {
+        let call = |server_key: String| {
+            let is_live = server_key == live;
+            VoiceFocusCall {
+                self_mute: !is_live,
+                self_deaf: !is_live && !other_heard,
+                audible: is_live || other_heard,
+                server_key,
+            }
+        };
+        VoiceFocus {
+            calls: vec![call(self.first.address()), call(self.second.address())],
+            mic_server: Some(live.to_owned()),
+        }
+    }
+}
+
+/// The last voice state of `user_id` on `server_key` that `client` hears,
+/// once none has come for `quiet`.
+async fn settled_voice_on(
+    client: &mut TestClient,
+    server_key: &str,
+    user_id: i64,
+    quiet: Duration,
+) -> VoiceState {
+    let mut last = None;
+    loop {
+        match tokio::time::timeout(quiet, client.events.recv()).await {
+            Ok(Some(event)) => {
+                if let CoreEventPayload::VoiceStateUpdate(state) = event.payload
+                    && state.user_id == user_id
+                    && event.server_key == server_key
+                {
+                    last = Some(state);
+                }
+            }
+            Ok(None) => panic!("the event stream ended"),
+            Err(_) => return last.expect("no voice state came"),
+        }
+    }
+}
+
+/// Whether `client` hears, within `wait`, that `user_id` left voice.
+async fn hears_leave(client: &mut TestClient, user_id: i64, wait: Duration) -> bool {
+    client.drain(wait).await.iter().any(|payload| {
+        matches!(payload, CoreEventPayload::VoiceStateUpdate(state)
+            if state.user_id == user_id && state.channel_id.is_none())
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_a_call_keeps_calls_on_other_servers() {
+    let mut servers = two_servers().await;
+    let owner_id = servers.owner_on_first;
+    servers
+        .owner
+        .client
+        .voice_join_call(&servers.first.address(), servers.first_voice, false, false)
+        .await
+        .unwrap();
+    let joined = servers.member.wait_for(voice_of(owner_id)).await;
+
+    servers
+        .owner
+        .client
+        .voice_join_call(
+            &servers.second.address(),
+            servers.second_voice,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(joined.channel_id, Some(servers.first_voice));
+    assert!(
+        !hears_leave(&mut servers.member, owner_id, Duration::from_secs(2)).await,
+        "the first call was left"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn voice_join_still_leaves_every_other_call() {
+    let mut servers = two_servers().await;
+    let owner_id = servers.owner_on_first;
+    servers
+        .owner
+        .client
+        .voice_join_call(&servers.first.address(), servers.first_voice, false, false)
+        .await
+        .unwrap();
+    servers.member.wait_for(voice_of(owner_id)).await;
+
+    servers
+        .owner
+        .client
+        .voice_join(&servers.second.address(), servers.second_voice)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        servers.member.wait_for(voice_of(owner_id)).await.channel_id,
+        None
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_one_call_keeps_the_others() {
+    let mut servers = two_servers().await;
+    servers.join_both().await;
+    servers
+        .member
+        .wait_for(voice_of(servers.owner_on_first))
+        .await;
+
+    servers
+        .owner
+        .client
+        .voice_leave_call(&servers.second.address())
+        .await
+        .unwrap();
+
+    let second = settled_voice_on(
+        &mut servers.owner,
+        &servers.second.address(),
+        servers.owner_on_second,
+        Duration::from_secs(2),
+    )
+    .await;
+    assert_eq!(second.channel_id, None, "the second call is left");
+    assert!(
+        !hears_leave(
+            &mut servers.member,
+            servers.owner_on_first,
+            Duration::from_secs(1)
+        )
+        .await,
+        "the first call stays"
+    );
+}
+
+/// Spec §3.5's table: the live call gets its own flags, a heard one mute
+/// only, any other mute and deafen; each server hears only its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn focus_sends_each_server_its_own_flags() {
+    let mut servers = two_servers().await;
+    servers.join_both().await;
+    let (first, second) = (servers.first.address(), servers.second.address());
+
+    // First live, second heard.
+    let focus = servers.focus(&first, true);
+    servers.owner.client.voice_set_focus(focus).unwrap();
+    let quiet = Duration::from_secs(2);
+    let on_first =
+        settled_voice_on(&mut servers.member, &first, servers.owner_on_first, quiet).await;
+    let on_second =
+        settled_voice_on(&mut servers.owner, &second, servers.owner_on_second, quiet).await;
+    // Second live, first neither.
+    let focus = servers.focus(&second, false);
+    servers.owner.client.voice_set_focus(focus).unwrap();
+    let then_first =
+        settled_voice_on(&mut servers.member, &first, servers.owner_on_first, quiet).await;
+    let then_second =
+        settled_voice_on(&mut servers.owner, &second, servers.owner_on_second, quiet).await;
+
+    assert_eq!(
+        (on_first.self_mute, on_first.self_deaf),
+        (false, false),
+        "live"
+    );
+    assert_eq!(
+        (on_second.self_mute, on_second.self_deaf),
+        (true, false),
+        "heard"
+    );
+    assert_eq!(
+        (then_first.self_mute, then_first.self_deaf),
+        (true, true),
+        "neither"
+    );
+    assert_eq!(
+        (then_second.self_mute, then_second.self_deaf),
+        (false, false),
+        "live"
+    );
+}
+
+/// Review focus 1: ten switches between two calls, 20 ms apart. With the
+/// joins, that is more updates than a server takes at once (10, then one a
+/// second), so the last is refused at first; each server still ends with
+/// the last focus's flags.
+#[tokio::test(flavor = "multi_thread")]
+async fn focus_bursts_end_on_the_last_flags_per_server() {
+    let mut servers = two_servers().await;
+    servers.join_both().await;
+    let (first, second) = (servers.first.address(), servers.second.address());
+
+    for switch in 0..10 {
+        let live = if switch % 2 == 0 { &first } else { &second };
+        let focus = servers.focus(live, false);
+        servers.owner.client.voice_set_focus(focus).unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let quiet = Duration::from_secs(4);
+    let on_first =
+        settled_voice_on(&mut servers.member, &first, servers.owner_on_first, quiet).await;
+    let on_second =
+        settled_voice_on(&mut servers.owner, &second, servers.owner_on_second, quiet).await;
+    assert_eq!((on_first.self_mute, on_first.self_deaf), (true, true));
+    assert_eq!((on_second.self_mute, on_second.self_deaf), (false, false));
 }
 
 #[tokio::test]

@@ -712,4 +712,6 @@ core.VoiceState voiceState(
   suppress: suppress,
   selfVideo: false,
   selfStream: false,
+  selfVideoPaused: false,
+  selfStreamPaused: false,
 );

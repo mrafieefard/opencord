@@ -186,6 +186,8 @@ pub fn voice_state(state: proto::VoiceState, session_id: &str) -> VoiceState {
         suppress: state.suppress,
         self_video: state.self_video,
         self_stream: state.self_stream,
+        self_video_paused: state.self_video_paused,
+        self_stream_paused: state.self_stream_paused,
     }
 }
 
@@ -1025,9 +1027,22 @@ mod tests {
                 suppress: false,
                 self_video: false,
                 self_stream: false,
+                self_video_paused: false,
+                self_stream_paused: false,
             }
         );
         assert!(!elsewhere.this_device);
+        let paused = voice_state(
+            proto::VoiceState {
+                self_video: true,
+                self_video_paused: true,
+                self_stream: true,
+                self_stream_paused: true,
+                ..voice(ME, "mine", Some(5))
+            },
+            "mine",
+        );
+        assert!(paused.self_video_paused && paused.self_stream_paused);
     }
 
     #[test]
