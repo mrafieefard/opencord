@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use opencord_common::voice::{close, speaking};
 use opencord_media::audio::capture::{EncodedFrame, InputMode, Sensitivity};
-use opencord_media::audio::engine::{AudioEngine, DeviceChoice, EngineEvent, EngineSettings};
+use opencord_media::audio::engine::{
+    AudioEngine, CallSlot, DeviceChoice, EngineEvent, EngineSettings,
+};
 use opencord_media::audio::processing::{NoiseSuppression, ProcessingSettings};
 use opencord_media::audio::processor::ProcessorSettings;
 use opencord_media::audio::{deep_filter, device};
@@ -52,6 +54,8 @@ const DEVICE_POLL: Duration = Duration::from_secs(2);
 const MAX_RELEASE: Duration = Duration::from_secs(2);
 /// Manual sensitivity stays within this range of levels.
 const SENSITIVITY_DBFS: (f32, f32) = (-100.0, 0.0);
+/// The one call's slot in its engine, while there is one call at a time.
+const CALL: CallSlot = CallSlot(0);
 /// The bitrate until the node says the channel's.
 const DEFAULT_BITRATE: u32 = 64_000;
 /// How often a camera is checked for having stopped by itself.
@@ -501,7 +505,7 @@ impl Media {
             .as_ref()
             .filter(|s| s.server_key == server_key)
         {
-            session.engine.set_user_volume(user_id, volume);
+            session.engine.set_user_volume(CALL, user_id, volume);
         }
     }
 
@@ -519,7 +523,7 @@ impl Media {
             .as_ref()
             .filter(|s| s.server_key == server_key)
         {
-            session.engine.set_stream_volume(user_id, volume);
+            session.engine.set_stream_volume(CALL, user_id, volume);
         }
     }
 
@@ -535,14 +539,14 @@ impl Media {
             .as_ref()
             .filter(|s| s.server_key == server_key)
         {
-            session.engine.set_stream_mute(user_id, muted);
+            session.engine.set_stream_mute(CALL, user_id, muted);
         }
     }
 
     /// Someone's screen share is no longer watched here: its sound stops.
     pub fn stop_stream_audio(&self, user_id: i64) {
         if let Some(session) = self.lock().session.as_ref() {
-            session.engine.remove_stream(user_id);
+            session.engine.remove_stream(CALL, user_id);
         }
     }
 
@@ -558,7 +562,7 @@ impl Media {
             .as_ref()
             .filter(|s| s.server_key == server_key)
         {
-            session.engine.set_local_mute(user_id, muted);
+            session.engine.set_local_mute(CALL, user_id, muted);
         }
     }
 
@@ -631,14 +635,14 @@ impl Media {
         engine.set_mic_test(state.mic_test);
         for ((key, user_id), (volume, muted)) in &state.listening {
             if key == server_key {
-                engine.set_user_volume(*user_id, *volume);
-                engine.set_local_mute(*user_id, *muted);
+                engine.set_user_volume(CALL, *user_id, *volume);
+                engine.set_local_mute(CALL, *user_id, *muted);
             }
         }
         for ((key, user_id), (volume, muted)) in &state.stream_listening {
             if key == server_key {
-                engine.set_stream_volume(*user_id, *volume);
-                engine.set_stream_mute(*user_id, *muted);
+                engine.set_stream_volume(CALL, *user_id, *volume);
+                engine.set_stream_mute(CALL, *user_id, *muted);
             }
         }
         self.video.set_audio_engine(Some(Arc::clone(&engine)));
@@ -653,7 +657,7 @@ impl Media {
             video: Arc::clone(&self.video),
             music: state.music,
         };
-        engine.set_music_volume(state.music.volume, state.music.muted);
+        engine.set_music_volume(CALL, state.music.volume, state.music.muted);
         self.runtime
             .spawn(task.run(commands_received, frames_received, engine_events_received));
         Some(MediaSession {
@@ -832,7 +836,7 @@ impl SessionTask {
     fn duck_music(&self, duck: &mut MusicDuck) {
         let (gain, changed) = duck.update(self.music, Instant::now());
         if changed {
-            self.engine.set_music_volume(gain, self.music.muted);
+            self.engine.set_music_volume(CALL, gain, self.music.muted);
         }
     }
 
@@ -879,7 +883,7 @@ impl SessionTask {
                     Some(SessionCommand::Music(music)) => {
                         self.music = music;
                         let (gain, _) = music_duck.update(music, Instant::now());
-                        self.engine.set_music_volume(gain, music.muted);
+                        self.engine.set_music_volume(CALL, gain, music.muted);
                         if let Some(live) = &live {
                             live.connection.set_music_muted(music.muted);
                         }
@@ -950,6 +954,7 @@ impl SessionTask {
                             }
                         }
                         VoiceEvent::Audio(audio) => self.engine.receive(
+                            CALL,
                             audio.user_id,
                             audio.timestamp,
                             audio.marker,
@@ -957,6 +962,7 @@ impl SessionTask {
                             audio.arrived,
                         ),
                         VoiceEvent::StreamAudio(audio) => self.engine.receive_stream(
+                            CALL,
                             audio.user_id,
                             audio.timestamp,
                             audio.marker,
@@ -964,15 +970,16 @@ impl SessionTask {
                             audio.arrived,
                         ),
                         VoiceEvent::MusicAudio(audio) => self.engine.receive_music(
+                            CALL,
                             audio.timestamp,
                             audio.marker,
                             audio.payload,
                             audio.arrived,
                         ),
-                        VoiceEvent::Music { active: false } => self.engine.remove_music(),
+                        VoiceEvent::Music { active: false } => self.engine.remove_music(CALL),
                         VoiceEvent::ClientDisconnected { user_id } => {
                             tracing::info!(target: "opencord_core::voice", user = %crate::log::alias::user(user_id), "left the call");
-                            self.engine.remove_user(user_id);
+                            self.engine.remove_user(CALL, user_id);
                         }
                         VoiceEvent::Closed { code } => {
                             tracing::info!(target: "opencord_core::voice", ?code, "the voice connection closed");
@@ -998,7 +1005,7 @@ impl SessionTask {
                             }
                         }
                         VoiceEvent::Speaking { user_id, flags } => {
-                            self.engine.set_priority(user_id, flags & speaking::PRIORITY != 0);
+                            self.engine.set_priority(CALL, user_id, flags & speaking::PRIORITY != 0);
                         }
                         VoiceEvent::Stats(stats) => {
                             if let Some(live) = &live {
@@ -1038,7 +1045,7 @@ impl SessionTask {
                         }
                     }
                     EngineEvent::Speaking(changes) => {
-                        for &(user_id, speaking) in &changes {
+                        for &(_, user_id, speaking) in &changes {
                             ducking.others_speaking(user_id, speaking);
                             music_duck.speaking(user_id, speaking);
                         }
@@ -1047,7 +1054,7 @@ impl SessionTask {
                         if let Some(live) = &live {
                             let changes = changes
                                 .into_iter()
-                                .map(|(user_id, speaking)| SpeakingChange { user_id, speaking })
+                                .map(|(_, user_id, speaking)| SpeakingChange { user_id, speaking })
                                 .collect();
                             self.speaking(&live.server, changes);
                         }
@@ -1061,7 +1068,7 @@ impl SessionTask {
                     EngineEvent::NoiseSuppressionFellBack => {
                         let _ = self.events.send(MediaEvent::NoiseSuppressionFellBack);
                     }
-                    EngineEvent::StreamDelay { user_id, delay } => {
+                    EngineEvent::StreamDelay { user_id, delay, .. } => {
                         self.video.set_stream_delay(user_id, delay);
                     }
                     EngineEvent::DeviceFellBack { output, device } => {
