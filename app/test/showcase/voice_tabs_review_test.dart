@@ -11,13 +11,17 @@
 // <scene>_<width>_<chrome>_<theme>.png.
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/app.dart';
+import 'package:opencord/core/mock/mock_repository.dart';
+import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/app_settings.dart';
+import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/features/tabs/voice_tabs.dart';
@@ -29,6 +33,7 @@ import '../support/floating_scenes.dart';
 
 const _out = String.fromEnvironment('OPENCORD_REVIEW');
 const _dev = 'opencord.example:7710';
+const _home = 'homelab.local:7710';
 
 /// A window's title row as each platform draws it.
 typedef _Chrome = ({String tag, TargetPlatform platform, WindowInfo info});
@@ -130,8 +135,105 @@ Future<void> playPaused(SceneDriver scene) async {
   await scene.settle(200);
 }
 
+/// Joins [server]'s [channel] from the front tab.
+Future<void> _join(SceneDriver scene, String server, String channel) async {
+  final container = _container(scene);
+  await container
+      .read(voiceSessionProvider.notifier)
+      .join(server, _channel(container, server, channel));
+  await scene.settle(400);
+}
+
+/// One tab, with `+` beside the window buttons.
+Future<void> playOneTab(SceneDriver scene) async {
+  await _inGeneral(scene);
+  await scene.settle(400);
+}
+
+/// Two tabs: Garage's call live in tab 2, General's deafened in tab 1.
+Future<void> playTwoTabs(SceneDriver scene) async {
+  final container = await _inGeneral(scene);
+  container.read(voiceTabsProvider.notifier).add();
+  await scene.settle(400);
+  await _join(scene, _home, 'Garage');
+  await scene.settle(600);
+}
+
+/// As [playTwoTabs], with General heard in the background.
+Future<void> playHeard(SceneDriver scene) async {
+  await playTwoTabs(scene);
+  _container(scene).read(voiceCallsProvider.notifier).setHear(1, true);
+  await scene.settle(400);
+}
+
+Future<void> _pushToTalk(SceneDriver scene, {required bool talking}) async {
+  await playTwoTabs(scene);
+  final container = _container(scene);
+  container
+      .read(audioSettingsProvider.notifier)
+      .update((audio) => audio.copyWith(inputMode: InputMode.pushToTalk));
+  if (talking) {
+    final self = container.read(serverProvider(_home)).data!.self.id;
+    container.read(speakingProvider(_home).notifier).set({self});
+  }
+  await scene.settle(400);
+}
+
+Future<void> playPushToTalkIdle(SceneDriver scene) =>
+    _pushToTalk(scene, talking: false);
+
+Future<void> playPushToTalkTalking(SceneDriver scene) =>
+    _pushToTalk(scene, talking: true);
+
+/// The menu of tab 1 (General's call), opened from the keyboard, with Hear
+/// ticked.
+Future<void> playMenu(SceneDriver scene) async {
+  await playHeard(scene);
+  await scene.tester.tap(
+    find.byKey(const ValueKey('tab-1')),
+    buttons: kSecondaryButton,
+  );
+  await scene.settle(400);
+}
+
+/// Six tabs on different places, the last in front.
+Future<void> playSixTabs(SceneDriver scene) async {
+  final container = await _inGeneral(scene);
+  final tabs = container.read(voiceTabsProvider.notifier);
+  final nav = container.read(navigationProvider.notifier);
+  for (final name in ['dev-core', 'design-review', 'help', 'off-topic']) {
+    tabs.add();
+    nav.openChannel(_dev, _channel(container, _dev, name));
+    await scene.settle(200);
+  }
+  tabs.add();
+  await scene.settle(200);
+  await _join(scene, _home, 'Garage');
+  await scene.settle(600);
+}
+
+/// Two tabs, General's call (in the background) reconnecting.
+Future<void> playReconnecting(SceneDriver scene) async {
+  await playTwoTabs(scene);
+  final container = _container(scene);
+  final repository = container.read(repositoryProvider) as MockRepository;
+  repository.debugVoiceConnection(
+    const VoiceConnectionStatus(VoiceConnectionPhase.reconnecting),
+    serverKey: _dev,
+  );
+  await scene.settle(400);
+}
+
 final _scenes = <(String, Future<void> Function(SceneDriver))>[
+  ('one-tab', playOneTab),
+  ('two-tabs', playTwoTabs),
+  ('heard', playHeard),
+  ('ptt-idle', playPushToTalkIdle),
+  ('ptt-talking', playPushToTalkTalking),
+  ('menu', playMenu),
+  ('six-tabs', playSixTabs),
   ('card-elsewhere', playCardElsewhere),
+  ('reconnecting', playReconnecting),
   ('paused', playPaused),
 ];
 
