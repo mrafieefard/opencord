@@ -2153,6 +2153,7 @@ impl Client {
                 message: format!("a focus names at most {MAX_FOCUS_CALLS} calls"),
             });
         }
+        tracing::info!(target: "opencord_core::voice", "voice focus: {}", calls::describe_focus(&focus));
         let mut changed = self.lock_voice().set_focus(focus);
         self.sync_media();
         for key in self.pull_pauses() {

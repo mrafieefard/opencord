@@ -15,6 +15,32 @@ use crate::media::{MediaCall, MediaFocus};
 /// The most calls a focus may name.
 pub(super) const MAX_FOCUS_CALLS: usize = 32;
 
+/// A focus as the session log shows it: which call has the microphone,
+/// and whether each call is heard. Servers appear by their log names
+/// only.
+pub(super) fn describe_focus(focus: &VoiceFocus) -> String {
+    use crate::log::alias;
+
+    let mic = focus.mic_server.as_deref().map_or_else(
+        || "no microphone".to_owned(),
+        |key| format!("microphone in {}", alias::server(key)),
+    );
+    let calls: Vec<String> = focus
+        .calls
+        .iter()
+        .map(|call| {
+            let heard = if call.audible { "heard" } else { "not heard" };
+            format!("{} {heard}", alias::server(&call.server_key))
+        })
+        .collect();
+    let calls = if calls.is_empty() {
+        "no calls".to_owned()
+    } else {
+        calls.join(", ")
+    };
+    format!("{mic}; {calls}")
+}
+
 /// One server's call.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Call {
@@ -261,6 +287,7 @@ impl Voice {
 mod tests {
     use super::*;
     use crate::api::types::VoiceFocusCall;
+    use crate::log::alias;
 
     fn focus_call(key: &str, mute: bool, deaf: bool, audible: bool) -> VoiceFocusCall {
         VoiceFocusCall {
@@ -415,6 +442,32 @@ mod tests {
             moved.server_mute && moved.audible,
             "the server's and the focus's stay"
         );
+    }
+
+    #[test]
+    fn a_focus_is_logged_by_server_alias_with_the_microphone_and_who_is_heard() {
+        let (home, work) = ("home.example:7710", "work.example:7710");
+        let focus = VoiceFocus {
+            calls: vec![
+                focus_call(home, true, true, false),
+                focus_call(work, false, false, true),
+            ],
+            mic_server: Some(work.to_owned()),
+        };
+        let none = VoiceFocus {
+            calls: Vec::new(),
+            mic_server: None,
+        };
+        let (home, work) = (alias::server(home), alias::server(work));
+
+        let line = describe_focus(&focus);
+
+        assert_eq!(
+            line,
+            format!("microphone in {work}; {home} not heard, {work} heard")
+        );
+        assert!(!line.contains("example"), "no addresses: {line}");
+        assert_eq!(describe_focus(&none), "no microphone; no calls");
     }
 
     #[test]
