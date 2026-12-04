@@ -168,6 +168,12 @@ internal class ScreenSender(
   @Volatile var redraws = 0
     private set
 
+  /**
+   * Ended because a new share replaced it: the voice service's projection
+   * type is the new share's then, so this one's end must not drop it.
+   */
+  @Volatile var replaced = false
+
   /** Whether the sound is being captured (for the tests). */
   @Volatile var sounding = false
     private set
@@ -430,7 +436,10 @@ internal object ScreenSenders {
       Log.w("OpencordScreen", "no consent to share the screen: it can't start")
       return -2
     }
-    for (other in senders.values) other.stop()
+    for (other in senders.values) {
+      other.replaced = true
+      other.stop()
+    }
     senders.clear()
     val withSound =
       ScreenSound.captures(
@@ -450,7 +459,7 @@ internal object ScreenSenders {
         screenWidth = ScreenShare.screenSize?.first ?: metrics.widthPixels,
         onEnded = {
           senders.remove(it.id, it)
-          projections.ended(context)
+          if (!it.replaced) projections.ended(context)
         },
       )
     senders[senderId] = sender

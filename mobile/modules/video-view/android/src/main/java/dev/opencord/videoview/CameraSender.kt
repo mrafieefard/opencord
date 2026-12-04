@@ -68,6 +68,11 @@ internal class CameraSender(
   private var active = VideoLifecycle.active
   private var ended = false
 
+  // openCamera asked and its answer not come yet: the sender's thread must
+  // live until it does, to close a device that opens after the end.
+  private var opening = false
+  private var threadsQuit = false
+
   /** Camera pictures drawn (for the tests). */
   @Volatile var frames = 0
     private set
@@ -186,13 +191,16 @@ internal class CameraSender(
 
   /** Stops drawing into [surface]; returns once nothing draws into it. */
   fun detach(surface: Surface) {
-    runOn {
-      if (surface === previewSurface) {
-        preview?.release()
-        preview = null
-        previewSurface = null
+    val detached =
+      runOnOrGiveUp {
+        if (surface === previewSurface) {
+          preview?.release()
+          preview = null
+          previewSurface = null
+        }
       }
-    }
+    // Never GL off the sender's thread: its context is current there only.
+    if (!detached) Log.w(TAG, "the preview's surface went while the camera's thread was busy")
   }
 
   /** The layers' encoders now (for the tests). */
@@ -226,12 +234,15 @@ internal class CameraSender(
     reshape()
     Log.i(TAG, "camera $id (front $front, sensor $sensorOrientation) at ${captureSize.first}x${captureSize.second}, fps $range")
     try {
+      opening = true
       manager.openCamera(
         id,
         object : CameraDevice.StateCallback() {
           override fun onOpened(device: CameraDevice) {
+            opening = false
             if (ended || !active || cameraId != id || camera != null) {
               device.close()
+              if (ended) quitThreads()
               return
             }
             camera = device
@@ -239,7 +250,9 @@ internal class CameraSender(
           }
 
           override fun onDisconnected(device: CameraDevice) {
+            opening = false
             device.close()
+            if (ended) return quitThreads()
             if (camera !== device) return
             camera = null
             session = null
@@ -249,7 +262,9 @@ internal class CameraSender(
           }
 
           override fun onError(device: CameraDevice, error: Int) {
+            opening = false
             device.close()
+            if (ended) return quitThreads()
             if (camera !== device && camera != null) return
             camera = null
             session = null
@@ -260,6 +275,7 @@ internal class CameraSender(
         handler,
       )
     } catch (error: Exception) {
+      opening = false
       Log.w(TAG, "camera $id could not open: $error")
       fail("The camera could not start.")
     }
@@ -416,9 +432,48 @@ internal class CameraSender(
     gl?.release()
     gl = null
     onEnded(this)
+    if (opening) {
+      // A camera still opening is closed when it answers (onOpened); if it
+      // never does, the threads go anyway.
+      handler.postDelayed({ quitThreads() }, OPEN_WAIT_MS)
+    } else {
+      quitThreads()
+    }
+  }
+
+  private fun quitThreads() {
+    if (threadsQuit) return
+    threadsQuit = true
     outputs.quitSafely()
     thread.quitSafely()
   }
+
+  /**
+   * Runs [block] on the sender's thread and waits for it; false (without
+   * running it here) when the thread is gone or busy past the wait. A gone
+   * thread means the sender ended, and its end let every surface go.
+   */
+  private fun runOnOrGiveUp(block: () -> Unit): Boolean {
+    if (Looper.myLooper() == thread.looper) {
+      block()
+      return true
+    }
+    val done = CountDownLatch(1)
+    val posted =
+      handler.post {
+        block()
+        done.countDown()
+      }
+    return posted && done.await(DETACH_WAIT_MS, TimeUnit.MILLISECONDS)
+  }
+
+  /** Holds the sender's thread until [release] counts down (for the tests). */
+  internal fun holdThread(release: CountDownLatch) {
+    handler.post { release.await(10, TimeUnit.SECONDS) }
+  }
+
+  /** Whether a preview surface is drawn into now (for the tests). */
+  fun previewAttached(): Boolean = runOn { preview != null }
 
   private fun <T> runOn(block: () -> T): T {
     if (Looper.myLooper() == thread.looper) return block()
@@ -436,6 +491,8 @@ internal class CameraSender(
 
   private companion object {
     const val TAG = "OpencordCamera"
+    const val OPEN_WAIT_MS = 3_000L
+    const val DETACH_WAIT_MS = 2_000L
   }
 }
 

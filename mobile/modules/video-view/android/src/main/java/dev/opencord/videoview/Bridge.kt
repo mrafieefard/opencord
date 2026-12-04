@@ -81,7 +81,8 @@ internal object Bridge {
 
   @Volatile var sending: Sending = CoreSending
 
-  private var shimLoaded = false
+  // Read on the core's and the encoders' threads, set on the module's.
+  @Volatile private var shimLoaded = false
 
   /** Loads the shim alone, without the core: for the shim's tests. */
   @Synchronized

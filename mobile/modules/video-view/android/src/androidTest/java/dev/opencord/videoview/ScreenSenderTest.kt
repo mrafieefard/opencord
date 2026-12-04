@@ -290,4 +290,43 @@ class ScreenSenderTest : InstrumentationTestCase() {
       .setBufferSizeInBytes(ScreenSound.BLOCK_BYTES * 8)
       .build()
   }
+
+  // Fails if a share replaced by a new one tells the voice service the
+  // share is over: the service would drop the projection type the new
+  // share runs under (Android 14 then stops its projection).
+  fun test_a_replaced_share_keeps_the_service_type() {
+    val context = instrumentation.targetContext
+    val asked = Collections.synchronizedList(ArrayList<String>())
+    val screens = listOf(FakeScreen(), FakeScreen())
+    var next = 0
+    val previous = ScreenSenders.projections
+    val previousContext = ScreenSenders.context
+    val previousSending = Bridge.sending
+    ScreenSenders.context = context
+    Bridge.sending = recorder
+    ScreenSenders.projections =
+      object : ScreenSenders.Projections {
+        override fun take(context: Context): ScreenSource = screens[next++]
+
+        override fun ended(context: Context) {
+          asked += "ended"
+        }
+      }
+    try {
+      assertEquals(0, SenderRouter.startSender(50, 1, layers))
+      assertTrue(Streams.waitFor(5_000) { screens[0].surface != null })
+      assertEquals(0, SenderRouter.startSender(51, 1, layers))
+      assertTrue(Streams.waitFor(5_000) { screens[1].surface != null && screens[0].stops == 1 })
+      Thread.sleep(300)
+      assertEquals("the replaced share leaves the type alone", emptyList<String>(), asked.toList())
+
+      SenderRouter.stopSender(51)
+      assertTrue(Streams.waitFor(5_000) { asked.isNotEmpty() })
+      assertEquals(listOf("ended"), asked.toList())
+    } finally {
+      ScreenSenders.projections = previous
+      ScreenSenders.context = previousContext
+      Bridge.sending = previousSending
+    }
+  }
 }

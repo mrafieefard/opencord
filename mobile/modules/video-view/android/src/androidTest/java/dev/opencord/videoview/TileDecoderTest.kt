@@ -102,4 +102,37 @@ class TileDecoderTest : TestCase() {
       output.close()
     }
   }
+
+  // Fails if an access unit larger than the codec's input keeps the input
+  // it was given: each overflow loses one, and once they are all gone the
+  // tile never draws again, whatever keyframes come.
+  fun test_overflowing_access_units_give_their_inputs_back() {
+    val output = Streams.Output()
+    val decoder = TileDecoder(output.surface, "test-tile", { })
+    try {
+      val units = Streams.encode(320, 240, 2)
+      val keyframe = units[0]
+      // Trailing zero bytes are allowed after a NAL unit in Annex B: the
+      // same picture, too large for the codec's input (the emulator's decoder gives 6 MB inputs).
+      val padded = units[1].bytes + ByteArray(7_000_000)
+      Streams.feed(decoder, listOf(keyframe))
+      assertTrue(Streams.waitFor { decoder.rendered >= 1 })
+      // More overflows than the codec has inputs, each after a keyframe.
+      for (round in 1..16) {
+        Streams.feed(
+          decoder,
+          listOf(
+            AccessUnit(keyframe.bytes, true, round * 6_000),
+            AccessUnit(padded, false, round * 6_000 + 3_000),
+          ),
+        )
+      }
+      val before = decoder.rendered
+      Streams.feed(decoder, Streams.encode(320, 240, 10, firstTimestamp90k = 400_000))
+      assertTrue("still draws after the overflows: ${decoder.rendered} drawn, $before before", Streams.waitFor { decoder.rendered >= before + 5 })
+    } finally {
+      decoder.stop()
+      output.close()
+    }
+  }
 }

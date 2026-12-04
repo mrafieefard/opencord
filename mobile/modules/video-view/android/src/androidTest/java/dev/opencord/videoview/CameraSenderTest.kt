@@ -2,9 +2,16 @@ package dev.opencord.videoview
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraManager
+import android.os.Handler
+import android.os.Looper
 import android.test.InstrumentationTestCase
+import android.view.Surface
 import java.nio.ByteBuffer
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 
 // The camera sender on the emulator's own camera (Pixel_7 AVD: one back
 // camera, software encoders): function, not speed. Needs the CAMERA
@@ -223,5 +230,69 @@ class CameraSenderTest : InstrumentationTestCase() {
     Thread.sleep(500)
     assertEquals(count, recorder.pictures.size)
     assertTrue(recorder.stopped.isEmpty())
+  }
+
+  // Fails if a camera stopped before it opened stays open: the thread
+  // quit before onOpened, so the late device was never closed and the
+  // camera stayed taken (by this app) until it died.
+  fun test_stopping_before_the_camera_opens_closes_it() {
+    val manager = instrumentation.targetContext.getSystemService(CameraManager::class.java)
+    val available = ConcurrentHashMap<String, Boolean>()
+    val callback =
+      object : CameraManager.AvailabilityCallback() {
+        override fun onCameraAvailable(cameraId: String) {
+          available[cameraId] = true
+        }
+
+        override fun onCameraUnavailable(cameraId: String) {
+          available[cameraId] = false
+        }
+      }
+    manager.registerAvailabilityCallback(callback, Handler(Looper.getMainLooper()))
+    try {
+      val cameraId = manager.cameraIdList.first()
+      assertTrue("the camera is free first", Streams.waitFor(3_000) { available[cameraId] == true })
+      val sender = CameraSender(9, layers, instrumentation.targetContext, recorder)
+      sender.start()
+      sender.stop()
+      // The open happens anyway; then it must be closed again.
+      Thread.sleep(1_500)
+      assertTrue("the camera is free again (${available[cameraId]})", Streams.waitFor(5_000) { available[cameraId] == true })
+      assertTrue(recorder.stopped.isEmpty())
+    } finally {
+      manager.unregisterAvailabilityCallback(callback)
+    }
+  }
+
+  // Fails if a preview going away while the sender's thread is busy makes
+  // GL calls on the caller's thread (where the camera's context isn't
+  // current): it must give up, and leave the drawing to the sender.
+  fun test_a_detach_while_the_thread_is_busy_never_draws_off_its_thread() {
+    val sender = started()
+    val texture = SurfaceTexture(0).apply { setDefaultBufferSize(64, 64) }
+    val surface = Surface(texture)
+    try {
+      sender.attach(surface, 64, 64)
+      assertTrue(Streams.waitFor(5_000) { sender.previewAttached() })
+      val release = CountDownLatch(1)
+      sender.holdThread(release)
+      Thread.sleep(100)
+
+      val began = System.nanoTime()
+      sender.detach(surface)
+      val tookMs = (System.nanoTime() - began) / 1_000_000
+
+      // Still held: the preview was not let go on this thread (reading it
+      // here waits out the busy thread, then reads the field).
+      val attachedMeanwhile = sender.previewAttached()
+      release.countDown()
+      assertTrue("it gave up after its wait ($tookMs ms)", tookMs in 1_500..4_000)
+      assertTrue("still attached while the thread was busy: nothing ran off it", attachedMeanwhile)
+      // The detach it posted runs on the sender's thread once it is free.
+      assertTrue(Streams.waitFor(3_000) { !sender.previewAttached() })
+    } finally {
+      surface.release()
+      texture.release()
+    }
   }
 }

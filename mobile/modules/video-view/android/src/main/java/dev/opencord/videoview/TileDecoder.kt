@@ -198,6 +198,13 @@ internal class TileDecoder(
         failed(error)
       } catch (_: BufferOverflowException) {
         Log.w(TAG, "an access unit of ${entry.size} bytes is larger than the codec's input")
+        // The input was taken from the codec: give it back empty, or the
+        // codec runs out of inputs one overflow at a time.
+        try {
+          codec.queueInputBuffer(index, 0, 0, entry.presentationUs, 0)
+        } catch (error: IllegalStateException) {
+          failed(error)
+        }
         dropUntilKeyframe()
       } finally {
         recycle(entry)
