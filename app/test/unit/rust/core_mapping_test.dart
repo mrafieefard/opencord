@@ -125,6 +125,44 @@ void main() {
     expect(member.roleIds, [4, 5]);
   });
 
+  test('a core voice state maps its pause flags', () {
+    const state = core.VoiceState(
+      userId: 7,
+      channelId: 20,
+      thisDevice: false,
+      selfMute: false,
+      selfDeaf: false,
+      serverMute: false,
+      serverDeaf: false,
+      suppress: false,
+      selfVideo: true,
+      selfStream: true,
+      selfVideoPaused: true,
+      selfStreamPaused: false,
+    );
+
+    final camera = participantFrom(state);
+    final screen = participantFrom(
+      const core.VoiceState(
+        userId: 7,
+        channelId: 20,
+        thisDevice: false,
+        selfMute: false,
+        selfDeaf: false,
+        serverMute: false,
+        serverDeaf: false,
+        suppress: false,
+        selfVideo: true,
+        selfStream: true,
+        selfVideoPaused: false,
+        selfStreamPaused: true,
+      ),
+    );
+
+    expect((camera.cameraPaused, camera.screenPaused), (true, false));
+    expect((screen.cameraPaused, screen.screenPaused), (false, true));
+  });
+
   test('presence maps both ways', () {
     expect(presenceFrom(core.PresenceStatus.dnd), Presence.doNotDisturb);
     expect(presenceFrom(core.PresenceStatus.offline), Presence.offline);

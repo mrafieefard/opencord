@@ -954,6 +954,159 @@ void main() {
       expect(harness.repository.capabilities.screenShare, isFalse);
     });
 
+    // Voice tabs: several calls, one per server (Task 15).
+    const other = 'work.example:7710';
+
+    test('single calls and the focus go to the core', () async {
+      final harness = await ready();
+      harness.core.calls.clear();
+
+      await harness.repository.joinCall(
+        _server,
+        lounge,
+        muted: true,
+        deafened: false,
+      );
+      await harness.repository.joinCall(
+        other,
+        studio,
+        muted: false,
+        deafened: true,
+      );
+      harness.repository.setVoiceFocus(
+        const VoiceFocus(
+          calls: [
+            VoiceFocusCall(
+              serverKey: _server,
+              selfMute: true,
+              selfDeaf: true,
+              audible: false,
+            ),
+            VoiceFocusCall(
+              serverKey: other,
+              selfMute: false,
+              selfDeaf: false,
+              audible: true,
+            ),
+          ],
+          micServer: other,
+        ),
+      );
+      await harness.repository.leaveCall(_server);
+
+      expect(harness.core.calls, [
+        'voiceJoinCall:$_server:$lounge:true:false',
+        'voiceJoinCall:$other:$studio:false:true',
+        'voiceSetFocus:$other',
+        'voiceLeaveCall:$_server',
+      ]);
+      final sent = harness.core.focuses.single;
+      expect(
+        [
+          for (final call in sent.calls)
+            (call.serverKey, call.selfMute, call.selfDeaf, call.audible),
+        ],
+        [(_server, true, true, false), (other, false, false, true)],
+      );
+    });
+
+    test('a call ending on one server keeps the other one', () async {
+      final harness = await ready();
+      harness.core.emit(other, core.CoreEventPayload.ready(_ready()));
+      await harness.settle();
+      await harness.repository.joinCall(
+        _server,
+        lounge,
+        muted: false,
+        deafened: false,
+      );
+      await harness.repository.joinCall(
+        other,
+        studio,
+        muted: false,
+        deafened: false,
+      );
+
+      // A moderator disconnects this device on the first server.
+      update(harness, voiceState(_self, null));
+      harness.core.emit(
+        other,
+        core.CoreEventPayload.voiceStateUpdate(voiceState(_self, lounge)),
+      );
+      await harness.settle();
+
+      expect(
+        [
+          for (final own in harness.events.whereType<OwnVoiceChanged>())
+            (own.serverKey, own.channelId),
+        ],
+        [(_server, null), (other, lounge)],
+      );
+    });
+
+    test('TalkKeyNeedsRelease maps with its server key and channel', () async {
+      final harness = await ready();
+
+      harness.core.emit(
+        other,
+        const core.CoreEventPayload.talkKeyNeedsRelease(channelId: studio),
+      );
+      await harness.settle();
+
+      final release = harness.events.whereType<TalkKeyNeedsRelease>().single;
+      expect((release.serverKey, release.channelId), (other, studio));
+    });
+
+    test('own camera and screen events keep their server key', () async {
+      final harness = await ready();
+      for (final (server, channel) in [(_server, lounge), (other, studio)]) {
+        await harness.repository.joinCall(
+          server,
+          channel,
+          muted: false,
+          deafened: false,
+        );
+      }
+      // The camera and the screen share start in the microphone's call,
+      // the first one, though the second was joined last.
+      harness.repository.setVoiceFocus(const VoiceFocus(micServer: _server));
+      await harness.repository.setVoiceSelf(camera: true);
+      await harness.repository.startScreenShare(
+        const ScreenShareQuality(ScreenShareResolution.p720, 30),
+      );
+
+      harness.core.media
+        ..add(
+          const core.MediaEvent.cameraStopped(
+            serverKey: _server,
+            message: 'the camera stopped',
+          ),
+        )
+        ..add(
+          const core.MediaEvent.screenShareStopped(
+            serverKey: _server,
+            message: 'The shared window was closed',
+          ),
+        );
+      await harness.settle();
+
+      expect(
+        {
+          for (final event in harness.events)
+            if (event is OwnCameraChanged ||
+                event is CameraStopped ||
+                event is OwnScreenShareChanged)
+              event.serverKey,
+        },
+        {_server},
+      );
+      expect(harness.events.whereType<OwnCameraChanged>().last.feed, isNull);
+      expect(
+        harness.events.whereType<OwnScreenShareChanged>().last.share,
+        isNull,
+      );
+    });
+
     test('a full channel is its own kind of refusal', () async {
       final harness = await ready();
       harness.core.joinError = const core.CoreError.server(

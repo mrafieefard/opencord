@@ -149,8 +149,12 @@ class RustRepository implements OpencordRepository {
   /// Everyone in voice per server, by user id.
   final _voice = <String, Map<int, core.VoiceState>>{};
 
-  /// The voice channel this device is in, as far as the app knows.
-  ({String server, int channel})? _ownVoice;
+  /// The voice channel this device is in on each server, as far as the
+  /// app knows.
+  final _ownCalls = <String, int>{};
+
+  /// The server whose call has the microphone, from the last focus.
+  String? _micServer;
 
   late final RepoCapabilities _capabilities;
 
@@ -159,6 +163,12 @@ class RustRepository implements OpencordRepository {
 
   /// Whether this device's camera is on.
   var _cameraOn = false;
+
+  /// The server whose call the camera is in, while it is on.
+  var _cameraCall = '';
+
+  /// The server whose call the screen share is in, while it is live.
+  var _screenCall = '';
 
   /// The camera to turn on; `null` for the system's first.
   String? _cameraDevice;
@@ -676,8 +686,8 @@ class RustRepository implements OpencordRepository {
         :final message,
       ) =>
         VoiceRejoinFailed(server, channelId, message),
-      // Until the core holds several calls (voice tabs Task 15).
-      core.CoreEventPayload_TalkKeyNeedsRelease() => null,
+      core.CoreEventPayload_TalkKeyNeedsRelease(:final channelId) =>
+        TalkKeyNeedsRelease(server, channelId),
       core.CoreEventPayload_VoiceSettingsUpdate(:final field0) =>
         VoiceSettingsChanged(server, voiceSettingsFrom(field0)),
       core.CoreEventPayload_StreamCreate(:final field0) => StreamStarted(
@@ -931,16 +941,19 @@ class RustRepository implements OpencordRepository {
       );
     }
     if (state.userId != _snapshots[server]?.self.id) return null;
-    final own = _ownVoice;
+    final own = _ownCalls[server];
     if (state.thisDevice) {
       final channel = state.channelId;
-      if (channel == null && own?.server != server) return null;
-      if (own?.server == server && own?.channel == channel) return null;
-      _ownVoice = channel == null ? null : (server: server, channel: channel);
+      if (channel == own) return null;
+      if (channel == null) {
+        _ownCalls.remove(server);
+      } else {
+        _ownCalls[server] = channel;
+      }
       return OwnVoiceChanged(server, channel);
     }
-    if (own?.server != server) return null;
-    _ownVoice = null;
+    if (own == null) return null;
+    _ownCalls.remove(server);
     return OwnVoiceChanged(server, null, elsewhere: state.channelId != null);
   }
 
@@ -1925,17 +1938,25 @@ class RustRepository implements OpencordRepository {
   Future<void> joinVoice(String serverKey, int channelId) async {
     appLog('joining voice on $serverKey', name: 'voice');
     await _call(() => _core.voiceJoin(serverKey, channelId));
-    _ownVoice = (server: serverKey, channel: channelId);
+    // The core left every other call, with their camera and screen share,
+    // and went back to one call with no focus.
+    if (_cameraCall != serverKey) _cameraOff();
+    if (_screenCall != serverKey) _screenOff();
+    _ownCalls
+      ..clear()
+      ..[serverKey] = channelId;
+    _micServer = null;
   }
 
   @override
   Future<void> leaveVoice() async {
     appLog('leaving voice', name: 'voice');
-    // Leaving voice turns the camera off and ends the screen share, on the
-    // call's server.
+    // Leaving voice turns the camera off and ends the screen share, on
+    // their calls' servers.
     _cameraOff();
     _screenOff();
-    _ownVoice = null;
+    _ownCalls.clear();
+    _micServer = null;
     await _call(_core.voiceLeave);
     for (final server in _speaking.keys.toList()) {
       _speaking.remove(server);
@@ -1970,7 +1991,7 @@ class RustRepository implements OpencordRepository {
   void _onMediaEvent(core.MediaEvent event) {
     if (event is core.MediaEvent_CameraStopped) {
       _cameraOff();
-      _emit(CameraStopped(_callServer, event.message));
+      _emit(CameraStopped(event.serverKey, event.message));
       return;
     }
     if (event is core.MediaEvent_ScreenShareStopped) {
@@ -1994,7 +2015,7 @@ class RustRepository implements OpencordRepository {
               mirrored: preview.mirrored,
             ),
           );
-          _emit(OwnScreenShareChanged(_callServer, _screen));
+          _emit(OwnScreenShareChanged(_screenCall, _screen));
         }
         return;
       }
@@ -2005,7 +2026,8 @@ class RustRepository implements OpencordRepository {
   void _cameraOff() {
     if (!_cameraOn) return;
     _cameraOn = false;
-    _emit(OwnCameraChanged(_callServer, null));
+    _emit(OwnCameraChanged(_cameraCall, null));
+    _cameraCall = '';
   }
 
   /// This device's screen share, while live.
@@ -2014,7 +2036,8 @@ class RustRepository implements OpencordRepository {
   void _screenOff() {
     if (_screen == null) return;
     _screen = null;
-    _emit(OwnScreenShareChanged(_callServer, null));
+    _emit(OwnScreenShareChanged(_screenCall, null));
+    _screenCall = '';
   }
 
   core.ScreenShareRequest _screenRequest(
@@ -2041,6 +2064,8 @@ class RustRepository implements OpencordRepository {
       () => _core.screenShareStart(_screenRequest(quality, audio), sourceId),
     );
     appLog('screen share started: ${started.sourceKind.name}', name: 'share');
+    // The core shares in the microphone's call.
+    _screenCall = _micCall;
     _screen = OwnScreenShare(
       key: started.streamKey,
       source: streamSourceFrom(started.sourceKind),
@@ -2055,7 +2080,7 @@ class RustRepository implements OpencordRepository {
         height: started.height,
       ),
     );
-    _emit(OwnScreenShareChanged(_callServer, _screen));
+    _emit(OwnScreenShareChanged(_screenCall, _screen));
   }
 
   @override
@@ -2066,7 +2091,7 @@ class RustRepository implements OpencordRepository {
     await _call(() => _core.screenShareUpdate(_screenRequest(quality, audio)));
     if (_screen case final share?) {
       _screen = share.copyWith(quality: quality, audio: audio);
-      _emit(OwnScreenShareChanged(_callServer, _screen));
+      _emit(OwnScreenShareChanged(_screenCall, _screen));
     }
   }
 
@@ -2110,7 +2135,7 @@ class RustRepository implements OpencordRepository {
     _now(() => _core.screenShareAudioFrom(app));
     if (_screen case final share?) {
       _screen = share.copyWith(audioFrom: () => app);
-      _emit(OwnScreenShareChanged(_callServer, _screen));
+      _emit(OwnScreenShareChanged(_screenCall, _screen));
     }
   }
 
@@ -2447,33 +2472,56 @@ class RustRepository implements OpencordRepository {
     required bool muted,
     required bool deafened,
   }) async {
-    // Until the core holds several calls (voice tabs Task 15).
-    _now(() => _core.voiceSetSelfMute(muted));
-    _now(() => _core.voiceSetSelfDeaf(deafened));
-    await joinVoice(serverKey, channelId);
+    appLog('joining a call on $serverKey', name: 'voice');
+    await _call(
+      () => _core.voiceJoinCall(
+        serverKey,
+        channelId,
+        muted: muted,
+        deafened: deafened,
+      ),
+    );
+    _ownCalls[serverKey] = channelId;
   }
 
   @override
   Future<void> leaveCall(String serverKey) async {
-    // Until the core holds several calls (voice tabs Task 15).
-    if (_ownVoice?.server != serverKey) return;
-    await leaveVoice();
+    appLog('leaving the call on $serverKey', name: 'voice');
+    // Leaving a call turns its camera off and ends its screen share.
+    if (_cameraCall == serverKey) _cameraOff();
+    if (_screenCall == serverKey) _screenOff();
+    _ownCalls.remove(serverKey);
+    await _call(() => _core.voiceLeaveCall(serverKey));
+    if (_speaking.remove(serverKey) != null) {
+      _emit(SpeakingChanged(serverKey, const {}));
+    }
   }
 
   @override
   void setVoiceFocus(VoiceFocus focus) {
-    // Until the core holds several calls (voice tabs Task 15).
-    final mic = focus.calls
-        .where((call) => call.serverKey == focus.micServer)
-        .firstOrNull;
-    if (mic == null) return;
-    _now(() => _core.voiceSetSelfMute(mic.selfMute));
-    _now(() => _core.voiceSetSelfDeaf(mic.selfDeaf));
+    _micServer = focus.micServer;
+    _now(
+      () => _core.voiceSetFocus(
+        core.VoiceFocus(
+          calls: [
+            for (final call in focus.calls)
+              core.VoiceFocusCall(
+                serverKey: call.serverKey,
+                selfMute: call.selfMute,
+                selfDeaf: call.selfDeaf,
+                audible: call.audible,
+              ),
+          ],
+          micServer: focus.micServer,
+        ),
+      ),
+    );
   }
 
-  /// The server of this device's call, which its camera and screen share
-  /// belong to.
-  String get _callServer => _ownVoice?.server ?? '';
+  /// The server whose call has the microphone: the focus's, or with no
+  /// focus yet the one call. The core starts the camera and the screen
+  /// share there.
+  String get _micCall => _micServer ?? _ownCalls.keys.singleOrNull ?? '';
 
   @override
   Future<void> disconnectMember(String serverKey, int userId) =>
@@ -2501,12 +2549,13 @@ class RustRepository implements OpencordRepository {
     }
     final started = await _call(() => _core.cameraStart(_cameraDevice));
     _cameraOn = true;
+    _cameraCall = _micCall;
     _cameraStarted(started);
   }
 
   void _cameraStarted(core.CameraStarted started) => _emit(
     OwnCameraChanged(
-      _callServer,
+      _cameraCall,
       VideoFeed(
         trackId: started.trackId,
         textureId: started.textureId,
@@ -2526,7 +2575,12 @@ class RustRepository implements OpencordRepository {
     if (!_cameraOn) return;
     // Starting again replaces the camera that's on (a new track).
     try {
-      _cameraStarted(await _call(() => _core.cameraStart(deviceId)));
+      final started = await _call(() => _core.cameraStart(deviceId));
+      // The core starts it in the microphone's call; one left paused in
+      // another call is off now.
+      if (_cameraCall != _micCall) _emit(OwnCameraChanged(_cameraCall, null));
+      _cameraCall = _micCall;
+      _cameraStarted(started);
     } on RepoException {
       _now(_core.cameraStop);
       _cameraOff();
