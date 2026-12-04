@@ -1834,10 +1834,10 @@ impl Client {
                 channel_id,
             } => {
                 tracing::info!(target: "opencord_core::voice", server = %crate::log::alias::server(&server_key), channel = %crate::log::alias::channel(channel_id), "the talk key needs a fresh press");
-                let _ = self.inner.outward.send(CoreEvent {
-                    server_key,
-                    payload: CoreEventPayload::TalkKeyNeedsRelease { channel_id },
-                });
+                self.emit(
+                    &server_key,
+                    CoreEventPayload::TalkKeyNeedsRelease { channel_id },
+                );
             }
         }
     }
