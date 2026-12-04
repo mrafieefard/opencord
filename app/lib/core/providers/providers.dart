@@ -395,7 +395,7 @@ void _route(Ref ref, RepoEvent event) {
       ref.read(videoFeedsProvider.notifier).resized(trackId, width, height);
       return;
     case OwnCameraChanged(:final serverKey, :final feed):
-      ref.read(videoFeedsProvider.notifier).setOwn(feed);
+      ref.read(videoFeedsProvider.notifier).setOwn(serverKey, feed);
       ref
           .read(voiceCallsProvider.notifier)
           .cameraChanged(serverKey, on: feed != null);
@@ -983,8 +983,8 @@ final voiceSessionProvider =
       VoiceSessionNotifier.new,
     );
 
-/// Video in the voice channel this device is in (Phase 2 V5, V6): others'
-/// cameras and screens by user, and this device's own camera.
+/// Video in the live call's channel (Phase 2 V5, V6): others' cameras and
+/// screens by user, and this device's own camera.
 @immutable
 class VideoFeeds {
   const VideoFeeds({
@@ -1003,50 +1003,71 @@ class VideoFeeds {
 }
 
 class VideoFeedsNotifier extends Notifier<VideoFeeds> {
+  /// Others' video in every call, the live one or not: a track is announced
+  /// once, when it appears, so it is kept through a tab switch.
+  final _others =
+      <
+        (String, int),
+        ({Map<int, VideoFeed> cameras, Map<int, VideoFeed> screens})
+      >{};
+
+  /// This device's camera preview, by the server of the call it is in.
+  final _own = <String, VideoFeed>{};
+
+  var _calls = <(String, int)>{};
+  (String?, int?) _live = (null, null);
+
   @override
   VideoFeeds build() {
-    // A new channel brings its own cameras; this device's stays as it is.
-    ref.watch(
+    final calls = {
+      for (final call in ref.watch(voiceCallsProvider).byTab.values)
+        (call.serverKey, call.channelId),
+    };
+    // A call left, or moved to another channel, takes its video with it.
+    _calls.difference(calls).forEach(_others.remove);
+    _calls = calls;
+    _live = ref.watch(
       voiceSessionProvider.select(
         (voice) => (voice.serverKey, voice.channelId),
       ),
     );
-    return VideoFeeds(own: stateOrNull?.own);
+    return _view();
+  }
+
+  /// The live call's video, with this device's camera if it is on that
+  /// call's server.
+  VideoFeeds _view() {
+    final (server, channel) = _live;
+    if (server == null || channel == null) return const VideoFeeds();
+    final others = _others[(server, channel)];
+    return VideoFeeds(
+      cameras: others?.cameras ?? const {},
+      screens: others?.screens ?? const {},
+      own: _own[server],
+    );
   }
 
   void apply(RepoEvent event) {
-    final voice = ref.read(voiceSessionProvider);
     switch (event) {
-      case VideoTrackAdded(:final serverKey, :final channelId, :final userId)
-          when serverKey == voice.serverKey && channelId == voice.channelId:
-        state = event.screen
-            ? VideoFeeds(
-                cameras: state.cameras,
-                screens: {...state.screens, userId: event.feed},
-                own: state.own,
-              )
-            : VideoFeeds(
-                cameras: {...state.cameras, userId: event.feed},
-                screens: state.screens,
-                own: state.own,
-              );
+      case VideoTrackAdded(:final serverKey, :final channelId, :final userId):
+        final before = _others[(serverKey, channelId)];
+        _others[(serverKey, channelId)] = (
+          cameras: {...?before?.cameras, if (!event.screen) userId: event.feed},
+          screens: {...?before?.screens, if (event.screen) userId: event.feed},
+        );
       case VideoTrackRemoved(:final userId, :final trackId):
-        bool keep(VideoFeed? feed) => feed?.trackId != trackId;
-        if (keep(state.cameras[userId]) && keep(state.screens[userId])) return;
-        state = VideoFeeds(
-          cameras: {
-            for (final MapEntry(:key, :value) in state.cameras.entries)
-              if (key != userId || keep(value)) key: value,
-          },
-          screens: {
-            for (final MapEntry(:key, :value) in state.screens.entries)
-              if (key != userId || keep(value)) key: value,
-          },
-          own: state.own,
+        Map<int, VideoFeed> without(Map<int, VideoFeed> feeds) => {
+          for (final MapEntry(:key, :value) in feeds.entries)
+            if (key != userId || value.trackId != trackId) key: value,
+        };
+        _others.updateAll(
+          (_, call) =>
+              (cameras: without(call.cameras), screens: without(call.screens)),
         );
       default:
-        break;
+        return;
     }
+    state = _view();
   }
 
   /// What a track draws has changed shape: the tile keeps the video's
@@ -1054,8 +1075,8 @@ class VideoFeedsNotifier extends Notifier<VideoFeeds> {
   void resized(String trackId, int width, int height) {
     if (width <= 0 || height <= 0) return;
     var changed = false;
-    VideoFeed? sized(VideoFeed? feed) {
-      if (feed == null || feed.trackId != trackId) return feed;
+    VideoFeed sized(VideoFeed feed) {
+      if (feed.trackId != trackId) return feed;
       if (feed.width == width && feed.height == height) return feed;
       changed = true;
       return VideoFeed(
@@ -1067,24 +1088,26 @@ class VideoFeedsNotifier extends Notifier<VideoFeeds> {
       );
     }
 
-    final cameras = {
-      for (final MapEntry(:key, :value) in state.cameras.entries)
-        key: sized(value)!,
+    Map<int, VideoFeed> all(Map<int, VideoFeed> feeds) => {
+      for (final MapEntry(:key, :value) in feeds.entries) key: sized(value),
     };
-    final screens = {
-      for (final MapEntry(:key, :value) in state.screens.entries)
-        key: sized(value)!,
-    };
-    final own = sized(state.own);
-    if (!changed) return;
-    state = VideoFeeds(cameras: cameras, screens: screens, own: own);
+    _others.updateAll(
+      (_, call) => (cameras: all(call.cameras), screens: all(call.screens)),
+    );
+    _own.updateAll((_, feed) => sized(feed));
+    if (changed) state = _view();
   }
 
-  void setOwn(VideoFeed? feed) => state = VideoFeeds(
-    cameras: state.cameras,
-    screens: state.screens,
-    own: feed,
-  );
+  /// This device's camera preview in [serverKey]'s call; null once the
+  /// camera is off there.
+  void setOwn(String serverKey, VideoFeed? feed) {
+    if (feed == null) {
+      _own.remove(serverKey);
+    } else {
+      _own[serverKey] = feed;
+    }
+    state = _view();
+  }
 }
 
 final videoFeedsProvider = NotifierProvider<VideoFeedsNotifier, VideoFeeds>(
@@ -1094,10 +1117,28 @@ final videoFeedsProvider = NotifierProvider<VideoFeedsNotifier, VideoFeeds>(
 /// The tiles showing video and their sizes; the repository hears each
 /// change, so only what is visible is received and decoded (plan §7.11).
 class VideoWantsNotifier extends Notifier<List<VideoWant>> {
+  /// What each view on screen asks for, the newest view last: it counts.
+  /// A tab switch brings the new view before the old one is gone, so the
+  /// old one leaving must not take the new one's video with it.
+  final _views = <Object, List<VideoWant>>{};
+
   @override
   List<VideoWant> build() => const [];
 
-  void set(List<VideoWant> wants) {
+  /// [view] shows these tiles now.
+  void set(Object view, List<VideoWant> wants) {
+    _views[view] = wants;
+    _apply();
+  }
+
+  /// [view] is gone.
+  void remove(Object view) {
+    _views.remove(view);
+    _apply();
+  }
+
+  void _apply() {
+    final wants = _views.values.lastOrNull ?? const <VideoWant>[];
     if (listEquals(wants, state)) return;
     state = List.unmodifiable(wants);
     ref.read(repositoryProvider).setVideoWants(state);

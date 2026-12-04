@@ -119,14 +119,14 @@ class _StageState extends ConsumerState<_Stage> {
   @override
   void dispose() {
     final wants = _wants;
-    WidgetsBinding.instance.addPostFrameCallback((_) => wants.set(const []));
+    WidgetsBinding.instance.addPostFrameCallback((_) => wants.remove(this));
     super.dispose();
   }
 
   /// After layout, when every tile's size is known.
   void _report(List<VideoWant> wants) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _wants.set(wants);
+      if (mounted) _wants.set(this, wants);
     });
   }
 

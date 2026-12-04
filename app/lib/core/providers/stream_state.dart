@@ -43,38 +43,62 @@ final streamsProvider =
       StreamsNotifier.new,
     );
 
-/// The streams this device watches in its voice channel (§9.5): nothing
-/// of a stream is received until it is here. A new channel starts with
-/// none.
+/// The streams this device watches in the live call (§9.5): nothing of a
+/// stream is received until it is here. A new call starts with none; each
+/// call keeps its own through a tab switch, as its server does.
 class WatchingNotifier extends Notifier<Set<String>> {
+  final _watched = <(String?, int?), Set<String>>{};
+  var _calls = <(String?, int?)>{};
+  (String?, int?) _live = (null, null);
+
   @override
   Set<String> build() {
-    ref.watch(
+    final calls = _places(ref.watch(voiceCallsProvider));
+    // A call left, or moved to another channel, takes its list with it.
+    _calls.difference(calls).forEach(_watched.remove);
+    _calls = calls;
+    _live = ref.watch(
       voiceSessionProvider.select(
         (voice) => (voice.serverKey, voice.channelId),
       ),
     );
-    return const {};
+    return _view();
   }
+
+  static Set<(String?, int?)> _places(VoiceCallsState calls) => {
+    for (final call in calls.byTab.values) (call.serverKey, call.channelId),
+  };
+
+  Set<String> _view() => _watched[_live] ?? const {};
 
   OpencordRepository get _repository => ref.read(repositoryProvider);
 
   /// A full stream fails with [RepoErrorKind.streamFull].
   Future<void> watch(String key) async {
     if (state.contains(key)) return;
+    final call = _live;
+    bool inCall() => _places(ref.read(voiceCallsProvider)).contains(call);
+    final joined = inCall();
     await _repository.watchStream(key);
-    state = {...state, key};
+    // Left while asking: there is nothing to remember.
+    if (joined && !inCall()) return;
+    _watched[call] = {...?_watched[call], key};
+    state = _view();
   }
 
   Future<void> unwatch(String key) async {
     if (!state.contains(key)) return;
-    state = {...state}..remove(key);
+    _forget(key);
     await _repository.unwatchStream(key);
   }
 
   /// The stream is over.
-  void ended(String key) {
-    if (state.contains(key)) state = {...state}..remove(key);
+  void ended(String key) => _forget(key);
+
+  void _forget(String key) {
+    if (!_watched.values.any((keys) => keys.contains(key))) return;
+    _watched.updateAll((_, keys) => {...keys}..remove(key));
+    state = _view();
   }
 }
 

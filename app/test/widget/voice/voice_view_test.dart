@@ -558,7 +558,7 @@ void main() {
       final channel = _voiceChannel(app);
       final feeds = app.read(videoFeedsProvider.notifier);
       feeds.apply(VideoTrackAdded(_dev, channel, _mira, kira));
-      feeds.setOwn(own);
+      feeds.setOwn(_dev, own);
       await _pumpFor(tester, const Duration(milliseconds: 100));
       return app.read(serverProvider(_dev)).data!.self.id;
     }
