@@ -1107,6 +1107,179 @@ void main() {
       );
     });
 
+    // One camera and one screen share per device: started in another
+    // call, each moves there and ends in the first.
+    const quality = ScreenShareQuality(ScreenShareResolution.p720, 30);
+
+    /// In a call on both servers, with the microphone in the first.
+    Future<_Harness> inTwoCalls() async {
+      final harness = await ready();
+      for (final (server, channel) in [(_server, lounge), (other, studio)]) {
+        await harness.repository.joinCall(
+          server,
+          channel,
+          muted: false,
+          deafened: false,
+        );
+      }
+      harness.repository.setVoiceFocus(const VoiceFocus(micServer: _server));
+      return harness;
+    }
+
+    /// What the app heard of its own camera: (server, on).
+    List<(String, bool)> ownCamera(_Harness harness) => [
+      for (final event in harness.events.whereType<OwnCameraChanged>())
+        (event.serverKey, event.feed != null),
+    ];
+
+    /// What the app heard of its own screen share: (server, live).
+    List<(String, bool)> ownShare(_Harness harness) => [
+      for (final event in harness.events.whereType<OwnScreenShareChanged>())
+        (event.serverKey, event.share != null),
+    ];
+
+    test('the camera turned on in another call moves there', () async {
+      final harness = await inTwoCalls();
+      await harness.repository.setVoiceSelf(camera: true);
+      harness.repository.setVoiceFocus(const VoiceFocus(micServer: other));
+
+      await harness.repository.setVoiceSelf(camera: true);
+      await harness.settle();
+
+      expect(harness.core.calls.where((call) => call.startsWith('camera')), [
+        'cameraStart:null',
+        'cameraStart:null',
+      ]);
+      // Off in the first call before on in the second: the app keeps one
+      // own preview, which the second call's must not be wiped from.
+      expect(ownCamera(harness), [
+        (_server, true),
+        (_server, false),
+        (other, true),
+      ]);
+    });
+
+    test(
+      'a camera that cannot start in another call stays in the first',
+      () async {
+        final harness = await inTwoCalls();
+        await harness.repository.setVoiceSelf(camera: true);
+        harness.repository.setVoiceFocus(const VoiceFocus(micServer: other));
+        harness.core.cameraError = const core.CoreError.camera(
+          problem: core.CameraProblem.failed,
+          message: 'the camera is busy',
+        );
+
+        await expectLater(
+          harness.repository.setVoiceSelf(camera: true),
+          throwsA(isA<RepoException>()),
+        );
+        await harness.settle();
+
+        expect(harness.core.calls, isNot(contains('cameraStop')));
+        expect(ownCamera(harness), [(_server, true)]);
+        // It is still on there, so off turns it off.
+        harness.core.calls.clear();
+        await harness.repository.setVoiceSelf(camera: false);
+        await harness.settle();
+        expect(harness.core.calls, ['cameraStop']);
+        expect(ownCamera(harness).last, (_server, false));
+      },
+    );
+
+    test('a camera chosen while it is paused in another call keeps that '
+        'call when it cannot start', () async {
+      final harness = await inTwoCalls();
+      await harness.repository.setVoiceSelf(camera: true);
+      harness.repository.setVoiceFocus(const VoiceFocus(micServer: other));
+      harness.core.cameraError = const core.CoreError.camera(
+        problem: core.CameraProblem.failed,
+        message: 'the camera is busy',
+      );
+
+      await expectLater(
+        harness.repository.chooseCamera('pipewire:usb-camera'),
+        throwsA(isA<RepoException>()),
+      );
+      await harness.settle();
+
+      expect(harness.core.calls, isNot(contains('cameraStop')));
+      expect(ownCamera(harness), [(_server, true)]);
+    });
+
+    test('a camera chosen in its own call that cannot start is off', () async {
+      final harness = await inTwoCalls();
+      await harness.repository.setVoiceSelf(camera: true);
+      harness.core.cameraError = const core.CoreError.camera(
+        problem: core.CameraProblem.failed,
+        message: 'the camera is busy',
+      );
+
+      await expectLater(
+        harness.repository.chooseCamera('pipewire:usb-camera'),
+        throwsA(isA<RepoException>()),
+      );
+      await harness.settle();
+
+      // The old one closed before the new one could open.
+      expect(harness.core.calls.last, 'cameraStop');
+      expect(ownCamera(harness), [(_server, true), (_server, false)]);
+    });
+
+    test('a screen share started in another call moves there', () async {
+      final harness = await inTwoCalls();
+      await harness.repository.startScreenShare(quality);
+      harness.repository.setVoiceFocus(const VoiceFocus(micServer: other));
+
+      await harness.repository.startScreenShare(quality);
+      await harness.settle();
+
+      expect(ownShare(harness), [
+        (_server, true),
+        (_server, false),
+        (other, true),
+      ]);
+    });
+
+    test('a screen share that cannot start in another call stays in the '
+        'first', () async {
+      final harness = await inTwoCalls();
+      await harness.repository.startScreenShare(quality);
+      harness.repository.setVoiceFocus(const VoiceFocus(micServer: other));
+      harness.core.screenError = const core.CoreError.screen(
+        problem: core.ScreenProblem.cancelled,
+        message: 'the picker was closed',
+      );
+
+      await expectLater(
+        harness.repository.startScreenShare(quality),
+        throwsA(isA<RepoException>()),
+      );
+      await harness.settle();
+
+      expect(ownShare(harness), [(_server, true)]);
+    });
+
+    for (final (how, ended) in [
+      ('the server ends', voiceState(_self, null)),
+      (
+        'another device takes over',
+        voiceState(_self, lounge, thisDevice: false),
+      ),
+    ]) {
+      test('a call $how takes its camera and screen share with it', () async {
+        final harness = await inTwoCalls();
+        await harness.repository.setVoiceSelf(camera: true);
+        await harness.repository.startScreenShare(quality);
+
+        update(harness, ended);
+        await harness.settle();
+
+        expect(ownCamera(harness), [(_server, true), (_server, false)]);
+        expect(ownShare(harness), [(_server, true), (_server, false)]);
+      });
+    }
+
     test('a full channel is its own kind of refusal', () async {
       final harness = await ready();
       harness.core.joinError = const core.CoreError.server(

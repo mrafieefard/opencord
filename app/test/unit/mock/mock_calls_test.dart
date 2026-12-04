@@ -246,6 +246,123 @@ void main() {
     });
   });
 
+  // One camera and one screen share per device, as in the core.
+  List<(String, bool)> ownCamera(List<RepoEvent> events) => [
+    for (final event in events.whereType<OwnCameraChanged>())
+      (event.serverKey, event.feed != null),
+  ];
+
+  List<(String, bool)> ownShare(List<RepoEvent> events) => [
+    for (final event in events.whereType<OwnScreenShareChanged>())
+      (event.serverKey, event.share != null),
+  ];
+
+  test('the camera turned on in another call goes off in the first', () {
+    withCalls((async, repo, events, places) {
+      join(async, repo, places.dev);
+      join(async, repo, places.home);
+      final (dev, home) = (places.dev.server, places.home.server);
+      setFocus(
+        async,
+        repo,
+        focus(dev, {dev: (false, false), home: (true, true)}),
+      );
+      repo.setVoiceSelf(camera: true);
+      async.flushMicrotasks();
+      setFocus(
+        async,
+        repo,
+        focus(home, {dev: (true, true), home: (false, false)}),
+      );
+
+      repo.setVoiceSelf(camera: true);
+      async.flushMicrotasks();
+
+      final first = selfIn(events, places.dev);
+      expect((first?.camera, first?.cameraPaused), (false, false));
+      expect(selfIn(events, places.home)?.camera, isTrue);
+      expect(ownCamera(events), [(dev, false)]);
+    });
+  });
+
+  test('a screen share started in another call ends the one in the first', () {
+    withCalls((async, repo, events, places) {
+      join(async, repo, places.dev);
+      join(async, repo, places.home);
+      final (dev, home) = (places.dev.server, places.home.server);
+      setFocus(
+        async,
+        repo,
+        focus(dev, {dev: (false, false), home: (true, true)}),
+      );
+      repo.startScreenShare(p720);
+      async.flushMicrotasks();
+      setFocus(
+        async,
+        repo,
+        focus(home, {dev: (true, true), home: (false, false)}),
+      );
+
+      repo.startScreenShare(p720);
+      async.flushMicrotasks();
+
+      final first = selfIn(events, places.dev);
+      expect((first?.screensharing, first?.screenPaused), (false, false));
+      expect(selfIn(events, places.home)?.screensharing, isTrue);
+      expect(ownShare(events), [(dev, true), (dev, false), (home, true)]);
+      expect(events.whereType<StreamEnded>().map((e) => e.serverKey), [dev]);
+      expect(events.whereType<StreamStarted>().map((e) => e.serverKey), [
+        dev,
+        home,
+      ]);
+    });
+  });
+
+  test('a camera or screen share that cannot start in another call leaves '
+      'the first one on', () {
+    withCalls((async, repo, events, places) {
+      join(async, repo, places.dev);
+      join(async, repo, places.home);
+      final (dev, home) = (places.dev.server, places.home.server);
+      setFocus(
+        async,
+        repo,
+        focus(dev, {dev: (false, false), home: (true, true)}),
+      );
+      repo.setVoiceSelf(camera: true);
+      repo.startScreenShare(p720);
+      async.flushMicrotasks();
+      setFocus(
+        async,
+        repo,
+        focus(home, {dev: (true, true), home: (false, false)}),
+      );
+      repo
+        ..cameraError = const RepoException(
+          RepoErrorKind.cameraDenied,
+          'Camera access was denied.',
+        )
+        ..screenError = const RepoException(
+          RepoErrorKind.screenCancelled,
+          'Nothing was picked.',
+        );
+
+      final failed = <Object>[];
+      repo.setVoiceSelf(camera: true).catchError(failed.add);
+      repo.startScreenShare(p720).catchError(failed.add);
+      async.flushMicrotasks();
+
+      expect(failed, [isA<RepoException>(), isA<RepoException>()]);
+      final first = selfIn(events, places.dev);
+      expect((first?.camera, first?.cameraPaused), (true, true));
+      expect((first?.screensharing, first?.screenPaused), (true, true));
+      final second = selfIn(events, places.home);
+      expect((second?.camera, second?.screensharing), (false, false));
+      expect(ownCamera(events), isEmpty);
+      expect(ownShare(events), [(dev, true)]);
+    });
+  });
+
   test('debugTalkKeyNeedsRelease names the mic call', () {
     withCalls((async, repo, events, places) {
       join(async, repo, places.dev);

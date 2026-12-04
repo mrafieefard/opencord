@@ -4028,6 +4028,15 @@ class MockRepository implements OpencordRepository {
         'Join a voice channel first.',
       );
     }
+    // One screen share per device, as in the core: live in another call,
+    // it ends there.
+    if (_screenCall case final other? when other.server != session.server) {
+      _endScreenShare();
+      _updateSelf(
+        other,
+        (self) => self.copyWith(screensharing: false, screenPaused: false),
+      );
+    }
     await setVoiceSelf(screensharing: true);
     final key = mockStreamKey(session.channel, _selfVoice.userId);
     final stream = LiveStream(
@@ -4531,6 +4540,7 @@ class MockRepository implements OpencordRepository {
     );
     final session = _voice;
     if (session == null) return;
+    if (camera ?? false) _cameraOffElsewhere(session.server);
     _updateSelf(
       session,
       (self) => self.copyWith(
@@ -4542,6 +4552,19 @@ class MockRepository implements OpencordRepository {
         screenPaused: screensharing == false ? false : null,
       ),
     );
+  }
+
+  /// One camera per device, as in the core: on in [server]'s call, it goes
+  /// off in any other.
+  void _cameraOffElsewhere(String server) {
+    for (final MapEntry(key: other, value: channel) in _calls.entries) {
+      if (other == server || !(_selfOn(other)?.camera ?? false)) continue;
+      _updateSelf((
+        server: other,
+        channel: channel,
+      ), (self) => self.copyWith(camera: false, cameraPaused: false));
+      _emit(OwnCameraChanged(other, null));
+    }
   }
 
   @override

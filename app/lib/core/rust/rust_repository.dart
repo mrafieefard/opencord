@@ -947,14 +947,24 @@ class RustRepository implements OpencordRepository {
       if (channel == own) return null;
       if (channel == null) {
         _ownCalls.remove(server);
+        _videoEnded(server);
       } else {
+        // A move keeps the camera; the server ends the stream itself.
         _ownCalls[server] = channel;
       }
       return OwnVoiceChanged(server, channel);
     }
     if (own == null) return null;
     _ownCalls.remove(server);
+    _videoEnded(server);
     return OwnVoiceChanged(server, null, elsewhere: state.channelId != null);
+  }
+
+  /// The call on [server] ended here: the core turned off its camera and
+  /// ended its screen share with it.
+  void _videoEnded(String server) {
+    if (_cameraCall == server) _cameraOff();
+    if (_screenCall == server) _screenOff();
   }
 
   // Servers -----------------------------------------------------------------
@@ -2060,12 +2070,20 @@ class RustRepository implements OpencordRepository {
       '${sourceId == null ? "the system picks" : "source picked in the app"}',
       name: 'share',
     );
+    // The core shares in the microphone's call as it is now: the picker
+    // can take a while.
+    final call = _micCall;
+    // A share that cannot start here leaves the one live in another call.
     final started = await _call(
       () => _core.screenShareStart(_screenRequest(quality, audio), sourceId),
     );
     appLog('screen share started: ${started.sourceKind.name}', name: 'share');
-    // The core shares in the microphone's call.
-    _screenCall = _micCall;
+    // One screen share per device: the core ended the one in another call,
+    // and the app hears so before it hears of this one.
+    if (_screen != null && _screenCall != call) {
+      _emit(OwnScreenShareChanged(_screenCall, null));
+    }
+    _screenCall = call;
     _screen = OwnScreenShare(
       key: started.streamKey,
       source: streamSourceFrom(started.sourceKind),
@@ -2488,8 +2506,7 @@ class RustRepository implements OpencordRepository {
   Future<void> leaveCall(String serverKey) async {
     appLog('leaving the call on $serverKey', name: 'voice');
     // Leaving a call turns its camera off and ends its screen share.
-    if (_cameraCall == serverKey) _cameraOff();
-    if (_screenCall == serverKey) _screenOff();
+    _videoEnded(serverKey);
     _ownCalls.remove(serverKey);
     await _call(() => _core.voiceLeaveCall(serverKey));
     if (_speaking.remove(serverKey) != null) {
@@ -2537,7 +2554,11 @@ class RustRepository implements OpencordRepository {
   }) async {
     if (muted != null) _now(() => _core.voiceSetSelfMute(muted));
     if (deafened != null) _now(() => _core.voiceSetSelfDeaf(deafened));
-    if (camera == null || camera == _cameraOn) return;
+    if (camera == null) return;
+    // On in another call (paused there), turning it on here moves it: one
+    // camera per device.
+    final call = _micCall;
+    if (camera ? _cameraOn && _cameraCall == call : !_cameraOn) return;
     appLog(
       camera ? 'turning the camera on' : 'turning the camera off',
       name: 'voice',
@@ -2547,10 +2568,21 @@ class RustRepository implements OpencordRepository {
       _cameraOff();
       return;
     }
+    // A camera that cannot start here stays where it was.
     final started = await _call(() => _core.cameraStart(_cameraDevice));
+    _cameraMoved(call);
     _cameraOn = true;
-    _cameraCall = _micCall;
     _cameraStarted(started);
+  }
+
+  /// The camera started in [call]'s call; the core ended it in any other.
+  /// The app hears it went off there before it hears it is on here: it
+  /// keeps one own preview.
+  void _cameraMoved(String call) {
+    if (_cameraOn && _cameraCall != call) {
+      _emit(OwnCameraChanged(_cameraCall, null));
+    }
+    _cameraCall = call;
   }
 
   void _cameraStarted(core.CameraStarted started) => _emit(
@@ -2573,17 +2605,21 @@ class RustRepository implements OpencordRepository {
     if (deviceId == _cameraDevice) return;
     _cameraDevice = deviceId;
     if (!_cameraOn) return;
-    // Starting again replaces the camera that's on (a new track).
+    // Starting again replaces the camera that's on (a new track), in the
+    // microphone's call; one paused in another call moves there.
+    final call = _micCall;
+    final here = _cameraCall == call;
     try {
       final started = await _call(() => _core.cameraStart(deviceId));
-      // The core starts it in the microphone's call; one left paused in
-      // another call is off now.
-      if (_cameraCall != _micCall) _emit(OwnCameraChanged(_cameraCall, null));
-      _cameraCall = _micCall;
+      _cameraMoved(call);
       _cameraStarted(started);
     } on RepoException {
-      _now(_core.cameraStop);
-      _cameraOff();
+      // In its own call the old camera closed before the new one could
+      // open, so it is off now. Paused in another call, it stays there.
+      if (here) {
+        _now(_core.cameraStop);
+        _cameraOff();
+      }
       rethrow;
     }
   }
