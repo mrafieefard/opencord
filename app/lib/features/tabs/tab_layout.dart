@@ -84,7 +84,7 @@ class TabSlot {
 /// Tabs from [StripBounds.start], gap 4. Every name is capped at 140; while
 /// the tabs don't fit, the cap drops by 2 for all names alike, down to 32.
 /// If they still don't fit (six tabs on Windows at the narrowest window),
-/// it drops as far as fitting needs, so nothing reaches the `+`.
+/// they run past [StripBounds.end] and the strip scrolls ([overflowOf]).
 List<TabSlot> layoutTabs({
   required List<double> naturalNameWidths,
   required StripBounds bounds,
@@ -99,9 +99,6 @@ List<TabSlot> layoutTabs({
   while (need(cap) > room && cap > tabNameMin) {
     cap -= 2;
   }
-  if (need(cap) > room) {
-    cap = math.max(0, ((room - fixed) / count).floorToDouble());
-  }
   final slots = <TabSlot>[];
   var x = bounds.start;
   for (final natural in naturalNameWidths) {
@@ -110,4 +107,25 @@ List<TabSlot> layoutTabs({
     x += tabFixedWidth + name + tabGap;
   }
   return slots;
+}
+
+/// How far [slots] run past [StripBounds.end]: how far the strip scrolls.
+double overflowOf(List<TabSlot> slots, StripBounds bounds) => slots.isEmpty
+    ? 0
+    : math.max(0, slots.last.x + slots.last.width - bounds.end);
+
+/// The scroll, from [scroll], that brings [slot] inside [bounds] by as
+/// little as it can, never past [overflow].
+double scrollToShow(
+  TabSlot slot, {
+  required double scroll,
+  required StripBounds bounds,
+  required double overflow,
+}) {
+  var to = scroll;
+  if (slot.x + slot.width - to > bounds.end) {
+    to = slot.x + slot.width - bounds.end;
+  }
+  if (slot.x - to < bounds.start) to = slot.x - bounds.start;
+  return to.clamp(0, overflow);
 }

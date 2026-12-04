@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/providers/providers.dart';
@@ -319,6 +320,126 @@ void main() {
       'Camera paused',
     );
     await app.dispose(tester);
+  });
+
+  group('six tabs on Windows at 940 px scroll', () {
+    // 676 px of room; six tabs at their 32 px floor need 686.
+    final strip = stripBounds(
+      width: 940,
+      arrowsLeft: 8,
+      dividerX: 940 - 138 - 8,
+    );
+
+    Future<MockApp> six(WidgetTester tester) async {
+      final app = await MockApp.pump(
+        tester,
+        size: const Size(940, 800),
+        platform: TargetPlatform.windows,
+        windowInfo: const WindowInfo(chrome: WindowChrome.custom),
+      );
+      await playText(SceneDriver(tester));
+      for (var i = 0; i < 5; i++) {
+        app.read(voiceTabsProvider.notifier).add();
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      return app;
+    }
+
+    Future<void> wheel(WidgetTester tester, Offset at, double dy) async {
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(pointer.hover(at));
+      await tester.sendEventToBinding(pointer.scroll(Offset(0, dy)));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the front tab is scrolled into view', (tester) async {
+      final app = await six(tester);
+
+      expect(app.read(voiceTabsProvider).front, 6);
+      expect(_rect(tester, 6).right, moreOrLessEquals(strip.end, epsilon: .5));
+      expect(
+        _rect(tester, 1).left,
+        moreOrLessEquals(strip.start - 10, epsilon: .5),
+      );
+      await app.dispose(tester);
+    });
+
+    testWidgets('the wheel scrolls the strip, no further than it runs', (
+      tester,
+    ) async {
+      final app = await six(tester);
+
+      await wheel(tester, _rect(tester, 3).center, -100);
+      final back = _rect(tester, 1).left;
+      await wheel(tester, _rect(tester, 3).center, 100);
+
+      expect(back, moreOrLessEquals(strip.start, epsilon: .5));
+      expect(
+        _rect(tester, 1).left,
+        moreOrLessEquals(strip.start - 10, epsilon: .5),
+      );
+      await app.dispose(tester);
+    });
+
+    testWidgets('a trackpad scrolls the strip', (tester) async {
+      final app = await six(tester);
+      final pointer = TestPointer(2, PointerDeviceKind.trackpad);
+      expect(
+        _rect(tester, 1).left,
+        moreOrLessEquals(strip.start - 10, epsilon: .5),
+      );
+
+      await tester.sendEventToBinding(
+        pointer.panZoomStart(_rect(tester, 3).center),
+      );
+      await tester.sendEventToBinding(
+        pointer.panZoomUpdate(
+          _rect(tester, 3).center,
+          pan: const Offset(30, 0),
+        ),
+      );
+      await tester.sendEventToBinding(pointer.panZoomEnd());
+      await tester.pumpAndSettle();
+
+      expect(_rect(tester, 1).left, moreOrLessEquals(strip.start, epsilon: .5));
+      await app.dispose(tester);
+    });
+
+    testWidgets('a tab past the edge is cut off and takes no clicks there', (
+      tester,
+    ) async {
+      final app = await six(tester);
+      await wheel(tester, _rect(tester, 3).center, -100);
+      app.read(voiceTabsProvider.notifier).activate(3);
+      await tester.pumpAndSettle();
+      // Tab 6 reaches 10 px past the end; scroll back stays at 0 since
+      // tab 3 is in view.
+      expect(
+        _rect(tester, 6).right,
+        moreOrLessEquals(strip.end + 10, epsilon: .5),
+      );
+
+      await tester.tapAt(Offset(strip.end + 5, 20));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(app.read(voiceTabsProvider).front, 3);
+      await app.dispose(tester);
+    });
+
+    testWidgets('bringing a tab to the front scrolls to it', (tester) async {
+      final app = await six(tester);
+      app.read(voiceTabsProvider.notifier).activate(1);
+      await tester.pumpAndSettle();
+      final first = _rect(tester, 1).left;
+
+      app.read(voiceTabsProvider.notifier).activate(6);
+      await tester.pumpAndSettle();
+
+      expect(first, moreOrLessEquals(strip.start, epsilon: .5));
+      expect(_rect(tester, 6).right, moreOrLessEquals(strip.end, epsilon: .5));
+      await app.dispose(tester);
+    });
   });
 
   testWidgets('the crumb ignores the pointer and the row still drags', (

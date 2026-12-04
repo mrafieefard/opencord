@@ -50,7 +50,8 @@ void main() {
     expect(_narrowest['macos']!.start, 78 + 58 + 8);
   });
 
-  for (final MapEntry(key: platform, value: strip) in _narrowest.entries) {
+  for (final platform in ['linux-right', 'linux-left', 'macos']) {
+    final strip = _narrowest[platform]!;
     test('six_tabs_fit_at_the_minimum_width ($platform)', () {
       final slots = layoutTabs(
         naturalNameWidths: List.filled(6, 140),
@@ -59,8 +60,44 @@ void main() {
 
       expect(slots.first.x, strip.start);
       expect(slots.last.x + slots.last.width, lessThanOrEqualTo(strip.end));
+      expect(overflowOf(slots, strip), 0);
       // Names shrink alike.
       expect(slots.map((s) => s.nameWidth).toSet(), hasLength(1));
     });
   }
+
+  test('names never go under 32: what is left over scrolls', () {
+    // Windows at 940: six tabs need 6 · (79 + 32) + 5 · 4 = 686 of 676.
+    final strip = _narrowest['windows']!;
+    final slots = layoutTabs(
+      naturalNameWidths: List.filled(6, 140),
+      bounds: strip,
+    );
+
+    expect(slots.map((s) => s.nameWidth).toSet(), {tabNameMin});
+    expect(strip.end - strip.start, 676);
+    expect(overflowOf(slots, strip), 10);
+  });
+
+  group('scrollToShow', () {
+    const strip = StripBounds(start: 100, end: 400, plusX: 408);
+    const slot = TabSlot(x: 380, width: 60, nameWidth: 0);
+
+    test('scrolls a tab past the end back in, by as little as it can', () {
+      expect(scrollToShow(slot, scroll: 0, bounds: strip, overflow: 80), 40);
+    });
+
+    test('scrolls a tab before the start back in', () {
+      const first = TabSlot(x: 100, width: 60, nameWidth: 0);
+      expect(scrollToShow(first, scroll: 30, bounds: strip, overflow: 80), 0);
+    });
+
+    test('leaves a tab already in view where it is', () {
+      expect(scrollToShow(slot, scroll: 50, bounds: strip, overflow: 80), 50);
+    });
+
+    test('never scrolls past the overflow', () {
+      expect(scrollToShow(slot, scroll: 0, bounds: strip, overflow: 20), 20);
+    });
+  });
 }

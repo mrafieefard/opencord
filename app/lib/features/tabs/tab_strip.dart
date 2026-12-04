@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -36,6 +38,9 @@ const _crumbWidthFactor = 0.56;
 /// The crumb's gaps, and all of it but its two names and the slash:
 /// `[avatar 20][7][server][7][/][7][glyph 16][7][name]`.
 const _crumbGap = 7.0, _crumbFixed = 64.0;
+
+/// A scrolled strip fades out over this at a side with tabs hidden past it.
+const _edgeFade = 12.0;
 
 /// A label change cross-fades over this, with no bounce.
 const _fade = OcSpring(0.16, 0);
@@ -154,6 +159,13 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
       _pillWidth = _Spring(28),
       _pillOpacity = _Spring(0);
 
+  /// How far the tabs are scrolled left, when they run past the strip's end
+  /// by [_overflow] (six tabs on Windows at the narrowest window).
+  final _scroll = _Spring(0);
+  double _overflow = 0;
+  int? _lastFront;
+  StripBounds? _lastBounds;
+
   /// Seconds on the strip's own clock, which runs while anything moves.
   double _base = 0, _now = 0;
   List<int> _lastIds = const [];
@@ -187,6 +199,7 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
   }
 
   Iterable<_Spring> get _allSprings => [
+    _scroll,
     _pillX,
     _pillWidth,
     _pillOpacity,
@@ -341,6 +354,8 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
       _go(_pillOpacity, 0, c, snap: snap);
       _go(_pillX, x, c, snap: snap);
       _go(_pillWidth, crumbWidth, c, snap: snap);
+      _overflow = 0;
+      _go(_scroll, 0, c, snap: snap);
       return;
     }
     final slots = layoutTabs(
@@ -349,14 +364,38 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
       ],
       bounds: bounds,
     );
+    _overflow = overflowOf(slots, bounds);
+    final frontIndex = ids.indexOf(front);
+    final changed =
+        front != _lastFront ||
+        bounds != _lastBounds ||
+        !listEquals(ids, _lastIds);
+    if (changed && frontIndex >= 0) {
+      // The front tab is always in view; a scroll the user made stays
+      // until the tabs or the front change.
+      _go(
+        _scroll,
+        scrollToShow(
+          slots[frontIndex],
+          scroll: _scroll.target,
+          bounds: bounds,
+          overflow: _overflow,
+        ),
+        c,
+        snap: snap,
+      );
+    } else if (_scroll.target > _overflow) {
+      _go(_scroll, _overflow, c, snap: snap);
+    }
     final fromCrumb = _lastIds.length == 1 && ids.length > 1;
     for (final (index, id) in ids.indexed) {
       final motion = _motions[id]!;
       final slot = slots[index];
       motion.face?.nameWidth = slot.nameWidth;
       if (born.contains(id)) {
-        // Born at the +: it grows out of it and slides to its place.
-        final x = bounds.plusX + plusWidth / 2 - slot.width / 2;
+        // Born at the +: it grows out of it and slides to its place. Its
+        // x is in the scrolled strip, so the scroll is added back.
+        final x = bounds.plusX + plusWidth / 2 - slot.width / 2 + _scroll.value;
         motion.x.go(x, OcSpring.move, _now, snap: true);
         motion.m.go(1, OcSpring.move, _now, snap: true);
         motion.nameWidth.go(slot.nameWidth, OcSpring.move, _now, snap: true);
@@ -405,6 +444,8 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
     final width = MediaQuery.sizeOf(context).width;
     _place(width, tabs, tabsState.front, faces);
     _lastIds = [for (final tab in tabs) tab.id];
+    _lastFront = tabsState.front;
+    _lastBounds = widget.bounds;
     _started = true;
     final one = tabs.length == 1;
     final reduced = _reduced;
@@ -417,7 +458,7 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
     final talking = <int>{};
     final children = <Widget>[
       Positioned(
-        left: _pillX.value,
+        left: _pillX.value - _scroll.value,
         top: 6,
         width: math.max(0, _pillWidth.value),
         height: 28,
@@ -454,7 +495,58 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
       _pulse.stop();
       _pulse.value = 0;
     }
-    return Stack(clipBehavior: Clip.none, children: children);
+    final stack = Stack(clipBehavior: Clip.none, children: children);
+    if (_overflow <= 0 && _scroll.value <= 0) return stack;
+    // Scrolled, the tabs are cut at the strip's ends, and only what shows
+    // takes the pointer.
+    final bounds = widget.bounds;
+    final solid = colors.text.withValues(alpha: 1);
+    return Listener(
+      onPointerSignal: _onWheel,
+      onPointerPanZoomUpdate: (event) => _scrollBy(-_major(event.panDelta)),
+      child: ClipRect(
+        clipper: _StripClip(bounds),
+        // A side with tabs hidden past it fades out.
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) {
+            final w = math.max(1.0, rect.width);
+            final left = _scroll.value > .5 ? _edgeFade : 0.0;
+            final right = _scroll.value < _overflow - .5 ? _edgeFade : 0.0;
+            return LinearGradient(
+              // Only the mask's alpha counts.
+              colors: [Colors.transparent, solid, solid, Colors.transparent],
+              stops: [
+                bounds.start / w,
+                (bounds.start + left) / w,
+                (bounds.end - right) / w,
+                bounds.end / w,
+              ],
+            ).createShader(rect);
+          },
+          child: stack,
+        ),
+      ),
+    );
+  }
+
+  /// The larger of a delta's two directions: a plain wheel scrolls the
+  /// strip too.
+  static double _major(Offset delta) =>
+      delta.dx.abs() > delta.dy.abs() ? delta.dx : delta.dy;
+
+  void _onWheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    GestureBinding.instance.pointerSignalResolver.register(
+      event,
+      (event) => _scrollBy(_major((event as PointerScrollEvent).scrollDelta)),
+    );
+  }
+
+  void _scrollBy(double delta) {
+    final to = (_scroll.target + delta).clamp(0.0, _overflow);
+    if (to == _scroll.target) return;
+    setState(() => _scroll.go(to, OcSpring.move, _now, snap: true));
   }
 
   Widget _tab(
@@ -572,7 +664,7 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
     final tab = SizedBox(width: math.max(0, width), height: 28, child: content);
     return Positioned(
       key: ValueKey('tab-${motion.id}'),
-      left: motion.x.value,
+      left: motion.x.value - _scroll.value,
       top: 6,
       width: math.max(0, width),
       height: 28,
@@ -718,6 +810,20 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
   }
 
   static double _lerp(double a, double b, double t) => a + (b - a) * t;
+}
+
+/// The strip's ends, from top to bottom of the row.
+class _StripClip extends CustomClipper<Rect> {
+  const _StripClip(this.bounds);
+
+  final StripBounds bounds;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(bounds.start, 0, bounds.end, size.height);
+
+  @override
+  bool shouldReclip(_StripClip old) => old.bounds != bounds;
 }
 
 /// A tab's slot: its badge, which gives way to `×` on hover and focus.
