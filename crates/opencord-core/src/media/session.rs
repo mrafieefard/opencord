@@ -272,7 +272,7 @@ impl SessionTask {
                             let camera_on = self.video.camera_on_in(&self.server_key);
                             self.video.on_event(&self.server_key, &event);
                             if camera_on && !self.video.camera_on_in(&self.server_key) {
-                                self.client.set_voice_video(false);
+                                self.client.set_voice_video_in(&self.server_key, false);
                             }
                         }
                         video => {
@@ -323,8 +323,9 @@ impl SessionTask {
                     }
                     if self.video.camera_ended_in(&self.server_key) {
                         self.video.stop_camera_in(&self.server_key);
-                        self.client.set_voice_video(false);
+                        self.client.set_voice_video_in(&self.server_key, false);
                         let _ = self.events.send(MediaEvent::CameraStopped {
+                            server_key: self.server_key.clone(),
                             message: "the camera stopped".to_owned(),
                         });
                     }

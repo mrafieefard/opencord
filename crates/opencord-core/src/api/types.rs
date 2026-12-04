@@ -329,6 +329,31 @@ pub struct VoiceState {
     pub suppress: bool,
     pub self_video: bool,
     pub self_stream: bool,
+    /// Set while the camera is on but paused: its call isn't the one in
+    /// front on the user's device (voice tabs).
+    pub self_video_paused: bool,
+    /// Set while the screen share is on but paused, the same way.
+    pub self_stream_paused: bool,
+}
+
+/// Which of this device's calls get the microphone and which are heard,
+/// and the self flags each call's server is told (voice tabs, spec §3.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceFocus {
+    pub calls: Vec<VoiceFocusCall>,
+    /// The server key of the call that gets the microphone; none gets it
+    /// when `None`.
+    pub mic_server: Option<String>,
+}
+
+/// One call in a [`VoiceFocus`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceFocusCall {
+    pub server_key: String,
+    pub self_mute: bool,
+    pub self_deaf: bool,
+    /// Played: its voices, streams and music are heard.
+    pub audible: bool,
 }
 
 /// A screen share preset, as a maximum pixel count.
@@ -647,6 +672,12 @@ pub enum CoreEventPayload {
     VoiceRejoinFailed {
         channel_id: i64,
         message: String,
+    },
+    /// The microphone moved to this server's call while a talk key was
+    /// held: nothing is sent there until the key is let go and pressed
+    /// again.
+    TalkKeyNeedsRelease {
+        channel_id: i64,
     },
     VoiceSettingsUpdate(VoiceSettings),
     /// Someone went live, in a voice channel this user can view.
@@ -1495,12 +1526,13 @@ pub enum MediaEvent {
         width: u32,
         height: u32,
     },
-    /// This device's camera stopped by itself: unplugged, failed, or the
-    /// server no longer allows it.
-    CameraStopped { message: String },
-    /// This device's screen share ended by itself: the window closed, the
-    /// screen went, or the server or voice node stopped it.
-    ScreenShareStopped { message: String },
+    /// This device's camera stopped by itself in `server_key`'s call:
+    /// unplugged, failed, or the server no longer allows it.
+    CameraStopped { server_key: String, message: String },
+    /// This device's screen share in `server_key`'s call ended by itself:
+    /// the window closed, the screen went, or the server or voice node
+    /// stopped it.
+    ScreenShareStopped { server_key: String, message: String },
     /// How this device's voice connection is doing, once a second while
     /// connected (Phase 2 §12, connection diagnostics).
     ConnectionStats {

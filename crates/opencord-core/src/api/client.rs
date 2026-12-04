@@ -23,8 +23,8 @@ use super::types::{
     RoleChanges, ScreenAudioApp, ScreenAudioSupport, ScreenShareRequest, ScreenShareStarted,
     ScreenSource, ScreenThumbnail, Server, ServerChanges, ServerInfo, SoundDraft, SoundSelection,
     SoundboardSound, SoundboardSoundChanges, StreamSourceKind, TextureStats, TrustedFingerprint,
-    TunnelKind, User, VideoSupport, VideoWant, VoiceCue, VoiceSettings, VoiceSettingsChanges,
-    VoiceState,
+    TunnelKind, User, VideoSupport, VideoWant, VoiceCue, VoiceFocus, VoiceSettings,
+    VoiceSettingsChanges, VoiceState,
 };
 use crate::client::Client;
 use crate::frb_generated::StreamSink;
@@ -1085,8 +1085,39 @@ pub async fn voice_join(server_key: String, channel_id: i64) -> Result<VoiceStat
     on_runtime(move |client| async move { client.voice_join(&server_key, channel_id).await }).await
 }
 
+/// Leaves every call.
 pub async fn voice_leave() -> Result<(), CoreError> {
     on_runtime(move |client| async move { client.voice_leave().await }).await
+}
+
+/// Joins a voice channel on `server_key`, with these self flags, keeping
+/// the calls on other servers (voice tabs). A call there already moves.
+/// The new call isn't heard and gets no microphone until a focus names it
+/// (`voice_set_focus`).
+pub async fn voice_join_call(
+    server_key: String,
+    channel_id: i64,
+    muted: bool,
+    deafened: bool,
+) -> Result<VoiceState, CoreError> {
+    on_runtime(move |client| async move {
+        client
+            .voice_join_call(&server_key, channel_id, muted, deafened)
+            .await
+    })
+    .await
+}
+
+/// Leaves the call on `server_key`, keeping the others.
+pub async fn voice_leave_call(server_key: String) -> Result<(), CoreError> {
+    on_runtime(move |client| async move { client.voice_leave_call(&server_key).await }).await
+}
+
+/// Which call gets the microphone, which are heard, and each call's self
+/// flags, all at once (voice tabs, spec §3.5).
+#[frb(sync)]
+pub fn voice_set_focus(focus: VoiceFocus) -> Result<(), CoreError> {
+    client()?.voice_set_focus(focus)
 }
 
 /// Holds outside voice too, for the next join.

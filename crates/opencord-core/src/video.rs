@@ -489,6 +489,7 @@ impl Video {
                     tell(
                         &self.events,
                         MediaEvent::CameraStopped {
+                            server_key: server_key.clone(),
                             message: message.clone(),
                         },
                     );
@@ -759,6 +760,7 @@ impl Video {
         tell(
             &self.events,
             MediaEvent::ScreenShareStopped {
+                server_key: keys.0.clone(),
                 message: message.to_owned(),
             },
         );
@@ -771,10 +773,14 @@ impl Video {
         let ours = self
             .screen_share()
             .is_some_and(|(_, key)| key == stream_key);
-        if ours && self.stop_screen().is_some() {
+        if !ours {
+            return;
+        }
+        if let Some((server_key, _)) = self.stop_screen() {
             tell(
                 &self.events,
                 MediaEvent::ScreenShareStopped {
+                    server_key,
                     message: "The server ended the screen share".to_owned(),
                 },
             );
@@ -906,6 +912,7 @@ impl Video {
                     tell(
                         &self.events,
                         MediaEvent::CameraStopped {
+                            server_key: server_key.clone(),
                             message: error.to_string(),
                         },
                     );

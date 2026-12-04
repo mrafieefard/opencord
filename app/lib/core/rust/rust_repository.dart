@@ -676,6 +676,8 @@ class RustRepository implements OpencordRepository {
         :final message,
       ) =>
         VoiceRejoinFailed(server, channelId, message),
+      // Until the core holds several calls (voice tabs Task 15).
+      core.CoreEventPayload_TalkKeyNeedsRelease() => null,
       core.CoreEventPayload_VoiceSettingsUpdate(:final field0) =>
         VoiceSettingsChanged(server, voiceSettingsFrom(field0)),
       core.CoreEventPayload_StreamCreate(:final field0) => StreamStarted(
