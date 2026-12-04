@@ -300,6 +300,9 @@ class VoiceTabsNotifier extends Notifier<VoiceTabsState> {
     calls.removeTab(id);
   }
 
+  /// Whether [reopenClosed] has a tab to bring back and room for it.
+  bool get canReopen => _closed.isNotEmpty && state.tabs.length < maxTabs;
+
   /// Brings back the last closed tab at its old index, in front, with its
   /// place and history, and rejoins its call unless another tab has one on
   /// that server. Returns its id, or -1.

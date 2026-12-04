@@ -30,6 +30,7 @@ import 'package:opencord/features/music/music_panel.dart';
 import 'package:opencord/features/servers/server_rail.dart';
 import 'package:opencord/features/shell/debug_menu.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/features/tabs/new_tab_button.dart';
 import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/shell/navigation_history.dart';
 import 'package:opencord/features/shell/pane_button.dart';
@@ -329,6 +330,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
     FullscreenIntent: CallbackAction<FullscreenIntent>(
       onInvoke: (_) => _toggleFullscreen(),
     ),
+    ..._tabActions(),
     BackIntent: CallbackAction<BackIntent>(
       onInvoke: (_) => ref.read(navigationHistoryProvider.notifier).back(),
     ),
@@ -336,6 +338,40 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
       onInvoke: (_) => ref.read(navigationHistoryProvider.notifier).forward(),
     ),
   };
+
+  /// The tab keys (voice tabs §3.10). Each is off when it has nothing to
+  /// do, so the key goes on to whatever else wants it.
+  Map<Type, Action<Intent>> _tabActions() {
+    VoiceTabsNotifier tabs() => ref.read(voiceTabsProvider.notifier);
+    int count() => ref.read(voiceTabsProvider).tabs.length;
+    return {
+      NewTabIntent: _TabAction<NewTabIntent>(
+        (_) => count() < maxTabs,
+        (_) => tabs().add(),
+      ),
+      CloseTabIntent: _TabAction<CloseTabIntent>(
+        (_) => count() > 1,
+        (_) => tabs().close(ref.read(voiceTabsProvider).front),
+      ),
+      ReopenTabIntent: _TabAction<ReopenTabIntent>(
+        (_) => tabs().canReopen,
+        (_) => tabs().reopenClosed(),
+      ),
+      NextTabIntent: _TabAction<NextTabIntent>(
+        (_) => count() > 1,
+        (_) => tabs().next(),
+      ),
+      PreviousTabIntent: _TabAction<PreviousTabIntent>(
+        (_) => count() > 1,
+        (_) => tabs().previous(),
+      ),
+      TabAtIntent: _TabAction<TabAtIntent>(
+        (intent) =>
+            count() > 1 && (intent.index == 8 || intent.index < count()),
+        (intent) => tabs().activateIndex(intent.index),
+      ),
+    };
+  }
 
   /// From the keyboard there is no button to open it from: it opens above
   /// the window's bottom middle.
@@ -516,6 +552,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                       const AppTitleBar(
                         leading: HistoryArrows(),
                         center: TitleCrumb(),
+                        plus: NewTabButton(),
                       ),
                       const VoiceReconnectBar(),
                       Expanded(
@@ -1109,4 +1146,21 @@ bool _isBound(WidgetRef ref, MouseButton button) {
     }
   }
   return false;
+}
+
+/// A tab key's action: enabled only when it has something to do.
+class _TabAction<T extends Intent> extends Action<T> {
+  _TabAction(this._enabled, this._run);
+
+  final bool Function(T intent) _enabled;
+  final void Function(T intent) _run;
+
+  @override
+  bool isEnabled(T intent) => _enabled(intent);
+
+  @override
+  Object? invoke(T intent) {
+    _run(intent);
+    return null;
+  }
 }

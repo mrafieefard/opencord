@@ -36,6 +36,11 @@ abstract final class ShellKeys {
   static const srvMenu = Key('float-srvMenu');
   static const scrim = Key('float-scrim');
 
+  /// The title row's new-tab button and the divider before window buttons
+  /// (voice tabs); not frames, so not in [byName].
+  static const newTab = Key('title-new-tab');
+  static const tabDivider = Key('title-tab-divider');
+
   /// Every key by its name in §6, for the checks to measure.
   static const byName = <String, Key>{
     'titlebar': titlebar,
