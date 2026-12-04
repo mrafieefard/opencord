@@ -900,20 +900,32 @@ impl Video {
     /// taken), it goes off as when it stops by itself.
     async fn resume_camera(&self, device_id: Option<String>, run: u64) {
         let (frames, captured) = std::sync::mpsc::sync_channel(4);
-        let opened = self.cameras.open(device_id, frames, true).await;
+        let opened = match self.cameras.open(device_id, frames, true).await {
+            // The camera picked last may give pictures of another shape.
+            Ok(opened) => camera::fit(self, opened).await,
+            Err(error) => Err(error),
+        };
         let mut hub = lock(&self.hub);
         let wanted = hub
             .camera
             .as_ref()
             .is_some_and(|camera| camera.run == run && !camera.paused);
         match opened {
-            Ok(opened) if wanted => {
+            Ok((opened, reshaped)) if wanted => {
                 if let Some(camera) = hub.camera.as_mut() {
+                    if let Some(reshaped) = reshaped {
+                        camera.reshaped(reshaped);
+                    }
                     camera.resumed(opened.capture, captured);
                 }
             }
             // Paused again, or off, meanwhile.
-            Ok(opened) => screen::drop_later(opened.capture),
+            Ok((opened, reshaped)) => {
+                if let Some(reshaped) = reshaped {
+                    reshaped.unpublish();
+                }
+                screen::drop_later(opened.capture);
+            }
             Err(error) if wanted => {
                 tracing::warn!(%error, "the camera could not start again after a pause");
                 let camera = hub.camera.take();
@@ -1013,6 +1025,72 @@ mod camera {
         pub paused: bool,
         /// Which pause or resume it is on (`Hub::camera_runs`).
         pub run: u64,
+        /// The pictures' size its layers were made for.
+        size: (u32, u32),
+    }
+
+    /// A new track for a camera whose pictures changed shape, published
+    /// and not yet swapped in.
+    pub(in crate::video) struct Reshaped {
+        request: TrackRequest,
+        size: (u32, u32),
+        outlet: Outlet,
+    }
+
+    impl Reshaped {
+        /// Not wanted after all (the camera paused or went off meanwhile).
+        pub fn unpublish(self) {
+            if let Some(connection) = lock(&self.outlet).as_ref() {
+                connection.unpublish_track(&self.request.track_id);
+            }
+        }
+    }
+
+    /// `opened`, a camera opened to resume the paused one, and a new track
+    /// for it when its pictures have another size than the one published
+    /// (a camera picked while paused): the old layers would stretch or
+    /// upscale them. Published first, as a screen share's new quality is;
+    /// the paused camera's own track goes once it is swapped in.
+    pub(in crate::video) async fn fit(
+        video: &Video,
+        opened: OpenCamera,
+    ) -> Result<(OpenCamera, Option<Reshaped>), CoreError> {
+        let size = (opened.mode.width, opened.mode.height);
+        let outlet = {
+            let hub = lock(&video.hub);
+            match hub.camera.as_ref() {
+                Some(camera) if camera.size != size => Arc::clone(&camera.outlet),
+                _ => return Ok((opened, None)),
+            }
+        };
+        let request = TrackRequest {
+            track_id: format!("camera-{:016x}", rand_id()),
+            kind: TrackKind::Camera,
+            layers: camera_layers(size.0, size.1),
+        };
+        let connection = lock(&outlet).clone();
+        let published = match connection {
+            Some(connection) => connection
+                .publish_track(request.clone())
+                .await
+                .map_err(|error| camera_error(CameraProblem::Failed, error.to_string())),
+            None => Err(camera_error(
+                CameraProblem::NotInVoice,
+                "not in a voice channel",
+            )),
+        };
+        if let Err(error) = published {
+            std::thread::spawn(move || drop(opened));
+            return Err(error);
+        }
+        Ok((
+            opened,
+            Some(Reshaped {
+                request,
+                size,
+                outlet,
+            }),
+        ))
     }
 
     impl Camera {
@@ -1033,8 +1111,18 @@ mod camera {
             self.capture.is_some()
         }
 
-        /// Captures again into a new sender for the same track, starting
-        /// with a keyframe on every layer.
+        /// Its pictures change shape: `reshaped`'s track, already
+        /// published, takes over from its own, which goes.
+        pub fn reshaped(&mut self, reshaped: Reshaped) {
+            let old = std::mem::replace(&mut self.request, reshaped.request);
+            self.size = reshaped.size;
+            if let Some(connection) = lock(&self.outlet).as_ref() {
+                connection.unpublish_track(&old.track_id);
+            }
+        }
+
+        /// Captures again into a new sender for its track (a new one after
+        /// [`Self::reshaped`]), starting with a keyframe on every layer.
         pub fn resumed(&mut self, capture: Box<dyn Send>, frames: Receiver<RawFrame>) {
             let sender = sender(
                 self.request.track_id.clone(),
@@ -1167,6 +1255,7 @@ mod camera {
             capture: Some(capture),
             paused: false,
             run: 0,
+            size: (mode.width, mode.height),
         };
         Ok((
             camera,
@@ -1348,6 +1437,9 @@ mod tests {
     }
 
     const SIZE: (u32, u32) = (320, 180);
+    /// A camera whose pictures are 4:3, and their size.
+    const SQUARER: &str = "usb-4x3";
+    const SQUARER_SIZE: (u32, u32) = (240, 180);
 
     impl Cameras for FakeCameras {
         fn open(
@@ -1356,6 +1448,12 @@ mod tests {
             frames: SyncSender<RawFrame>,
             _switching: bool,
         ) -> BoxFuture<'static, Result<OpenCamera, CoreError>> {
+            // One camera of another shape, as a 4:3 webcam beside a 16:9 one.
+            let size = if device_id.as_deref() == Some(SQUARER) {
+                SQUARER_SIZE
+            } else {
+                SIZE
+            };
             lock(&self.devices).push(device_id);
             let index = self.opened.fetch_add(1, Ordering::SeqCst);
             let fails = index >= self.fail_from;
@@ -1373,15 +1471,15 @@ mod tests {
                             return;
                         }
                         let picture = opencord_media::video::pattern::scene(
-                            SIZE.0,
-                            SIZE.1,
+                            size.0,
+                            size.1,
                             number,
                             Instant::now(),
                         );
                         let frame = RawFrame {
                             format: RawFormat::Nv12,
-                            width: SIZE.0,
-                            height: SIZE.1,
+                            width: size.0,
+                            height: size.1,
                             data: picture.data,
                             captured: picture.captured,
                         };
@@ -1395,8 +1493,8 @@ mod tests {
                     capture: Box::new(FakeCapture { stop, open_now }),
                     mode: Mode {
                         format: RawFormat::Nv12,
-                        width: SIZE.0,
-                        height: SIZE.1,
+                        width: size.0,
+                        height: size.1,
                         fps: 30,
                     },
                 })
@@ -1802,6 +1900,48 @@ mod tests {
             *lock(&watched.cameras.devices),
             [None, Some("usb-camera".to_owned())],
             "it resumes on the camera picked last"
+        );
+        assert!(watched.video.camera_on_in("a"));
+    }
+
+    /// A camera picked while paused whose pictures have another shape (4:3
+    /// after 16:9) resumes on a new track in layers of its shape: the old
+    /// layers would stretch it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_of_another_shape_resumes_on_a_track_of_its_shape() {
+        let watched = Watched::new(usize::MAX);
+        let mut a = watched.connect("a", Ok(()));
+        watched.video.follow_mic(Some("a"));
+        let first = watched.video.start_camera(None).await.unwrap();
+        watched.video.follow_mic(Some("b"));
+        wait_for("the capture to close", || watched.open_now() == 0).await;
+        watched.video.choose_camera(Some(SQUARER.to_owned()));
+
+        watched.video.follow_mic(Some("a"));
+        wait_for("the camera again", || watched.open_now() == 1).await;
+        wait_for("its pictures", || watched.drawn() >= 3).await;
+
+        let asked = asked(&mut a).await;
+        let request = lock(&watched.video.hub)
+            .camera
+            .as_ref()
+            .map(|camera| camera.request.clone())
+            .unwrap();
+        assert_ne!(request.track_id, first.track_id, "a new track");
+        assert_eq!(
+            asked,
+            [
+                StandInCall::Published(first.track_id.clone()),
+                StandInCall::Published(request.track_id.clone()),
+                StandInCall::Unpublished(first.track_id),
+            ],
+            "the new one published before the old one goes"
+        );
+        let top = request.layers.last().unwrap();
+        assert_eq!(
+            top.width * SQUARER_SIZE.1,
+            top.height * SQUARER_SIZE.0,
+            "{top:?} is 4:3"
         );
         assert!(watched.video.camera_on_in("a"));
     }
