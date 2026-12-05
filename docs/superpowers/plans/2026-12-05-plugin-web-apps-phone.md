@@ -31,7 +31,8 @@
   - The Mac runs the checks, getting and returning git bundles as before.
   - Nothing here needs a newer iOS than the app's current minimum. Features that need a newer one have a fallback:
     - a data store per identifier is iOS 17+;
-    - `isInspectable` is iOS 16.4+.
+    - `isInspectable` is iOS 16.4+;
+    - WebAssembly needs iOS 16+ (`'wasm-unsafe-eval'`); before that, a plugin's WebAssembly doesn't run, and the docs say so.
 - **Android:**
   - `minSdkVersion` stays 26.
   - `androidx.webkit` provides the message listener with an allowed-origin rule (`WEB_MESSAGE_LISTENER`), the document-start script (`DOCUMENT_START_SCRIPT`) and a storage profile per plugin (`MULTI_PROFILE`).
@@ -223,14 +224,14 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 **Owner:** Sonnet. **Score:** 3.
 
 **What it does:**
-- **`viewSession.ts`** opens through `core.viewOpen`. On `Web`, it asks `core.webAppInitScript(viewId)`, then calls `createArea`, and answers `fetch` through `core.webAppFetch`. It routes messages by the W1 bridge table, the same as desktop:
+- **`viewSession.ts`** opens through `core.viewOpen`. On `Web`, it asks `core.webAppInitScript(viewId, themeJson)`, then calls `createArea`, and answers `fetch` through `core.webAppFetch`. It routes messages by the W1 bridge table, the same as desktop:
   - `send` and `error` → `core.viewInput` (`error` also shows an error strip when `showErrors`);
-  - `upload_*` → a temporary file, `core.viewUpload`, then `uploaded`;
+  - `upload_*` → a temporary file, `core.viewUpload`, then `uploaded`, with W1 Task 9's limits (refused above the server's upload limit, aborted past the declared size, one at a time per view, deleted after the answer, on close and at start);
   - `pick_files` → the system picker, `core.webAppPick` per file, then `picked`;
   - `fullscreen` → an activity moves to its page;
   - core outputs `event` → `post`; `state` → a reload or the closed state.
 - **After `loaded`, and on every theme change,** `theme` goes to the page.
-- **`dialog`:** one at a time across the app, through the phone's dialog host, centred, with W1's copy and `Don't show dialogs from {Plugin}`; answered at once when the plugin's dialogs are off.
+- **`dialog`:** one at a time across the app, through the phone's dialog host, centred, with W1's copy and `Don't show dialogs from {Plugin}`; answered at once when the plugin's dialogs are off. A dialog from an area that isn't on screen waits until it is; closing the view answers it as cancelled.
 - **`chooseFiles`** (Android's hook): the same system picker, answered with `answerFiles`.
 - **`openLink`:** only with `sincePressMs` ≤ 1000, through the confirm `phoneHost.ts` uses for links today, then the system browser.
 - **`PluginArea.tsx`** shows these states, with W1's copy:
@@ -253,6 +254,8 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - `messages_route_to_the_core_and_actions_to_the_app`
 - `back_goes_through_page_history_then_leaves`
 - `dialogs_queue_one_at_a_time`
+- `a_hidden_area_waits_to_show_its_dialog`
+- `an_upload_past_its_declared_size_is_aborted`
 - `turned_off_dialogs_answer_at_once`
 - `a_picked_file_reaches_the_page`
 - `an_upload_reaches_the_server_and_answers`

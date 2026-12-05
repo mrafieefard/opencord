@@ -100,7 +100,8 @@ On 2026-12-05:
    Opencord's own. It has "Don't show dialogs from {Plugin}"; once ticked,
    that plugin's dialogs answer at once (`alert` returns, `confirm` is
    false, `prompt` is null) until the viewer turns them back on in the
-   plugin's settings row. One dialog shows at a time across the app.
+   plugin's settings row. One dialog shows at a time across the app, and a
+   dialog from an area that isn't on screen waits until it is.
    **Fullscreen fills the plugin's area** (owner, 2026-12-05): the page's
    fullscreen element covers the area, never the window or the screen. An
    activity in a small tile moves to its large view first.
@@ -575,4 +576,5 @@ Between W1 and W2, the phone shows plugin channels and activities as
 
 6. WebAssembly stays on (2026-12-05), as on Telegram's mini apps and
    Discord's activities. A listed website could therefore supply
-   WebAssembly code; JavaScript still comes only from the package.
+   WebAssembly code; JavaScript still comes only from the package. On
+   iPhone, WebAssembly needs iOS 16 or later.
