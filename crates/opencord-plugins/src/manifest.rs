@@ -371,7 +371,8 @@ fn read_web_domains(web: &Table) -> Result<Vec<String>, ManifestError> {
     let mut domains = Vec::with_capacity(items.len());
     for (index, item) in items.into_iter().enumerate() {
         let domain = as_text(item, &format!("{field}[{}]", index + 1))?;
-        let host = domain.strip_prefix("*.").unwrap_or(&domain);
+        let wildcard = domain.strip_prefix("*.");
+        let host = wildcard.unwrap_or(&domain);
         if is_ip(host) {
             return Err(invalid(
                 field,
@@ -388,6 +389,14 @@ fn read_web_domains(web: &Table) -> Result<Vec<String>, ManifestError> {
             return Err(invalid(
                 field,
                 format!("can't be a local name: {}", shown(&domain)),
+            ));
+        }
+        // `*.com` would be every site under a top-level name. (Public
+        // suffixes like `*.co.uk` would need a suffix list: a known limit.)
+        if wildcard.is_some() && !host.contains('.') {
+            return Err(invalid(
+                field,
+                format!("has an invalid name: {}", shown(&domain)),
             ));
         }
         domains.push(domain);
@@ -1340,6 +1349,9 @@ return m
             ("x.com:80", name("x.com:80")),
             ("https://x.com", name("https://x.com")),
             ("foo..bar", name("foo..bar")),
+            // A wildcard over a whole top-level name lets in every site.
+            ("*.com", name("*.com")),
+            ("*.co", name("*.co")),
         ];
         for (domain, message) in cases {
             assert_eq!(
