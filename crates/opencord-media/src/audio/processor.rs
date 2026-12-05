@@ -13,7 +13,8 @@ use rtrb::{Consumer, Producer};
 use super::capture::{Capture, EncodedFrame, InputMode};
 use super::codec::CodecError;
 use super::convert::{ConvertError, FromDevice, ToDevice};
-use super::playback::{MAX_VOLUME, MIC_TEST_USER, Playback};
+use super::engine::CallSlot;
+use super::playback::{MAX_VOLUME, MIC_TEST_CALL, MIC_TEST_USER, Playback};
 use super::processing::{ProcessingSettings, VoiceProcessing};
 use super::{TICK, dbfs};
 
@@ -167,9 +168,10 @@ impl Processor {
         }
     }
 
-    /// A packet from `user_id`.
+    /// A packet from `user_id` on `call`.
     pub fn receive(
         &mut self,
+        call: CallSlot,
         user_id: i64,
         timestamp: u32,
         marker: bool,
@@ -177,7 +179,7 @@ impl Processor {
         arrived: Instant,
     ) {
         self.playback
-            .receive(user_id, timestamp, marker, payload, arrived);
+            .receive(call, user_id, timestamp, marker, payload, arrived);
     }
 
     /// Fills interleaved speaker samples, playing as many ticks as that
@@ -239,9 +241,10 @@ impl Processor {
         self.shared.drain(..over);
     }
 
-    /// A packet of `user_id`'s screen share sound.
+    /// A packet of `user_id`'s screen share sound on `call`.
     pub fn receive_stream(
         &mut self,
+        call: CallSlot,
         user_id: i64,
         timestamp: u32,
         marker: bool,
@@ -249,29 +252,40 @@ impl Processor {
         arrived: Instant,
     ) {
         self.playback
-            .receive_stream(user_id, timestamp, marker, payload, arrived);
+            .receive_stream(call, user_id, timestamp, marker, payload, arrived);
     }
 
-    pub fn remove_stream(&mut self, user_id: i64) {
-        self.playback.remove_stream(user_id);
+    pub fn remove_stream(&mut self, call: CallSlot, user_id: i64) {
+        self.playback.remove_stream(call, user_id);
     }
 
     /// See [`Playback::stream_delays`].
-    pub fn stream_delays(&self) -> Vec<(i64, std::time::Duration)> {
+    pub fn stream_delays(&self) -> Vec<(CallSlot, i64, std::time::Duration)> {
         self.playback.stream_delays().collect()
     }
 
-    pub fn set_stream_volume(&mut self, user_id: i64, volume: f32) {
-        self.playback.set_stream_volume(user_id, volume);
+    pub fn set_stream_volume(&mut self, call: CallSlot, user_id: i64, volume: f32) {
+        self.playback.set_stream_volume(call, user_id, volume);
     }
 
-    pub fn set_stream_mute(&mut self, user_id: i64, muted: bool) {
-        self.playback.set_stream_mute(user_id, muted);
+    pub fn set_stream_mute(&mut self, call: CallSlot, user_id: i64, muted: bool) {
+        self.playback.set_stream_mute(call, user_id, muted);
+    }
+
+    /// See [`Playback::set_call_audible`].
+    pub fn set_call_audible(&mut self, call: CallSlot, audible: bool) {
+        self.playback.set_call_audible(call, audible);
+    }
+
+    /// See [`Playback::remove_call`].
+    pub fn remove_call(&mut self, call: CallSlot) {
+        self.playback.remove_call(call);
     }
 
     fn deliver_mic_test(&mut self, now: Instant) {
         for frame in self.mic_test_frames.drain(..) {
             self.playback.receive(
+                MIC_TEST_CALL,
                 MIC_TEST_USER,
                 frame.position as u32,
                 frame.marker,
@@ -297,8 +311,8 @@ impl Processor {
         self.playback.stop_sounds();
     }
 
-    pub fn remove_user(&mut self, user_id: i64) {
-        self.playback.remove(user_id);
+    pub fn remove_user(&mut self, call: CallSlot, user_id: i64) {
+        self.playback.remove(call, user_id);
     }
 
     pub fn set_muted(&mut self, muted: bool) {
@@ -355,6 +369,11 @@ impl Processor {
         self.capture.set_push_to_talk(held || self.test_only());
     }
 
+    /// Ends the talk spurt going on: see [`Capture::interrupt`].
+    pub fn end_talk(&mut self) {
+        self.capture.interrupt();
+    }
+
     pub fn set_input_volume(&mut self, volume: f32) {
         self.input_volume = volume.clamp(0.0, MAX_VOLUME);
     }
@@ -363,12 +382,12 @@ impl Processor {
         self.playback.set_master(volume);
     }
 
-    pub fn set_user_volume(&mut self, user_id: i64, volume: f32) {
-        self.playback.set_volume(user_id, volume);
+    pub fn set_user_volume(&mut self, call: CallSlot, user_id: i64, volume: f32) {
+        self.playback.set_volume(call, user_id, volume);
     }
 
-    pub fn set_local_mute(&mut self, user_id: i64, muted: bool) {
-        self.playback.set_local_mute(user_id, muted);
+    pub fn set_local_mute(&mut self, call: CallSlot, user_id: i64, muted: bool) {
+        self.playback.set_local_mute(call, user_id, muted);
     }
 
     pub fn set_bitrate(&mut self, bitrate: u32) -> Result<(), ProcessorError> {
@@ -395,9 +414,10 @@ impl Processor {
         self.capture.is_priority() && self.sends()
     }
 
-    /// Whether `user_id` speaks with priority (the node relays it).
-    pub fn set_priority(&mut self, user_id: i64, priority: bool) {
-        self.playback.set_priority(user_id, priority);
+    /// Whether `user_id` on `call` speaks with priority (the node relays
+    /// it).
+    pub fn set_priority(&mut self, call: CallSlot, user_id: i64, priority: bool) {
+        self.playback.set_priority(call, user_id, priority);
     }
 
     /// Hear what would be sent.
@@ -407,15 +427,15 @@ impl Processor {
         self.gate_changed(before);
         if !on {
             self.mic_test_frames.clear();
-            self.playback.remove(MIC_TEST_USER);
+            self.playback.remove(MIC_TEST_CALL, MIC_TEST_USER);
         }
     }
 
     /// Adds to `changes` who started or stopped speaking since the last
     /// call.
-    pub fn speaking_changes(&mut self, changes: &mut Vec<(i64, bool)>) {
+    pub fn speaking_changes(&mut self, changes: &mut Vec<(CallSlot, i64, bool)>) {
         self.playback.speaking_changes(changes);
-        changes.retain(|(user_id, _)| *user_id != MIC_TEST_USER);
+        changes.retain(|(call, user_id, _)| (*call, *user_id) != (MIC_TEST_CALL, MIC_TEST_USER));
     }
 
     /// The loudest microphone tick, in dBFS, since the last call.
@@ -496,6 +516,7 @@ mod tests {
             while next < frames.len() && frames[next].position / TICK as u64 <= index as u64 {
                 let frame = &frames[next];
                 listener.receive(
+                    CallSlot(1),
                     1,
                     frame.position as u32,
                     frame.marker,
@@ -568,6 +589,7 @@ mod tests {
         let mut written = 0;
         for (index, frame) in frames.iter().enumerate() {
             bob.receive(
+                CallSlot(1),
                 1,
                 frame.position as u32,
                 frame.marker,
@@ -623,6 +645,7 @@ mod tests {
             let now_ms = index as u64 * 10;
             while let Some((at, frame)) = arrivals.next_if(|(at, _)| *at <= now_ms) {
                 listener.receive(
+                    CallSlot(1),
                     1,
                     frame.position as u32,
                     frame.marker,
@@ -737,6 +760,7 @@ mod tests {
             let now_ms = index as u64 * 10;
             while let Some((at, frame)) = arrivals.next_if(|(at, _)| *at <= now_ms) {
                 bob.receive(
+                    CallSlot(1),
                     1,
                     frame.position as u32,
                     frame.marker,
@@ -945,6 +969,7 @@ mod tests {
                     .filter(|frame| with_others && frame.position / TICK as u64 == index)
                 {
                     processor.receive(
+                        CallSlot(1),
                         1,
                         frame.position as u32,
                         frame.marker,
@@ -1159,6 +1184,7 @@ mod tests {
                 .filter(|frame| frame.position / TICK as u64 == index as u64)
             {
                 bob.receive(
+                    CallSlot(1),
                     1,
                     frame.position as u32,
                     frame.marker,
@@ -1169,7 +1195,7 @@ mod tests {
             bob.play_unheard(now);
             changes.clear();
             bob.speaking_changes(&mut changes);
-            if changes.contains(&(1, false)) {
+            if changes.contains(&(CallSlot(1), 1, false)) {
                 stopped_at = Some(index);
             }
             // Bob's own voice must not be taken for an echo of Alice's.
@@ -1240,6 +1266,7 @@ mod tests {
                 let now = start + Duration::from_millis(index as u64 * 10);
                 while let Some((_, frame)) = arrivals.next_if(|(at, _)| *at <= index) {
                     bob.receive(
+                        CallSlot(1),
                         1,
                         frame.position as u32,
                         frame.marker,
@@ -1365,6 +1392,52 @@ mod tests {
         assert!(
             with_canceller.iter().all(|tick| *tick < 150),
             "local media echo was sent after adaptation at {with_canceller:?}"
+        );
+    }
+
+    #[test]
+    fn an_inaudible_call_is_not_an_echo_reference() {
+        // What the echo canceller is given (the tick `play` rendered last)
+        // while call 2's voice arrives, heard or not.
+        let rendered = |audible: bool| -> f32 {
+            let mut alice = Processor::new(settings(), (SAMPLE_RATE, 2), (SAMPLE_RATE, 2)).unwrap();
+            let mut bob = Processor::new(settings(), (SAMPLE_RATE, 2), (SAMPLE_RATE, 2)).unwrap();
+            let frames = speak(&mut alice, 100, 0.2);
+            bob.set_call_audible(CallSlot(2), audible);
+            let start = Instant::now();
+            let mut next = 0;
+            let mut reference = Vec::new();
+            for index in 0..100 {
+                let now = start + Duration::from_millis(index as u64 * 10);
+                while next < frames.len() && frames[next].position / TICK as u64 <= index as u64 {
+                    let frame = &frames[next];
+                    bob.receive(
+                        CallSlot(2),
+                        1,
+                        frame.position as u32,
+                        frame.marker,
+                        Arc::from(&frame.payload[..]),
+                        start + Duration::from_millis(frame.position / 48),
+                    );
+                    next += 1;
+                }
+                let mut out = vec![0.0; 2 * TICK];
+                bob.play(now, &mut out);
+                if index >= 50 {
+                    reference.extend_from_slice(&bob.tick);
+                }
+            }
+            dbfs(&reference)
+        };
+
+        let heard = rendered(true);
+        let unheard = rendered(false);
+
+        assert!(heard > -30.0, "a heard call is an echo to cancel: {heard}");
+        assert_eq!(
+            unheard,
+            crate::audio::SILENT_DBFS,
+            "a call not played is not one"
         );
     }
 }

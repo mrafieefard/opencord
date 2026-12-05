@@ -157,6 +157,63 @@ async fn members_who_can_see_the_channel_see_people_join_and_leave() {
     outsider.assert_no_event(QUIET, is_voice_event).await;
 }
 
+fn update_voice(channel_id: i64, update: proto::UpdateVoiceState) -> Request {
+    Request::UpdateVoiceState(proto::UpdateVoiceState {
+        channel_id: Some(channel_id),
+        ..update
+    })
+}
+
+#[tokio::test]
+async fn paused_flags_reach_the_others() {
+    let mut room = room().await;
+
+    let shown = voice_state(
+        room.member
+            .ok(update_voice(
+                room.voice,
+                proto::UpdateVoiceState {
+                    self_video: true,
+                    self_video_paused: true,
+                    ..Default::default()
+                },
+            ))
+            .await,
+    );
+
+    assert!(shown.self_video && shown.self_video_paused);
+    let seen = state_of(&mut room.owner, room.member_id).await;
+    assert!(seen.self_video, "{seen:?}");
+    assert!(seen.self_video_paused, "{seen:?}");
+}
+
+#[tokio::test]
+async fn video_off_clears_its_pause() {
+    let mut room = room().await;
+    room.member.ok(join_voice(room.voice)).await;
+    let joined = state_of(&mut room.owner, room.member_id).await;
+    assert_eq!(joined.channel_id, Some(room.voice));
+
+    let shown = voice_state(
+        room.member
+            .ok(update_voice(
+                room.voice,
+                proto::UpdateVoiceState {
+                    self_mute: true,
+                    self_video: false,
+                    self_video_paused: true,
+                    ..Default::default()
+                },
+            ))
+            .await,
+    );
+
+    assert!(!shown.self_video_paused, "{shown:?}");
+    let seen = state_of(&mut room.owner, room.member_id).await;
+    assert!(seen.self_mute, "the update after the join: {seen:?}");
+    assert!(!seen.self_video_paused, "{seen:?}");
+}
+
 #[tokio::test]
 async fn joining_sends_a_voice_token_for_that_session_and_channel() {
     let mut room = room().await;

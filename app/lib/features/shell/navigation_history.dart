@@ -303,6 +303,16 @@ class NavigationHistory extends Notifier<HistoryState> {
     }
   }
 
+  /// Puts back a tab's history (voice tabs), pushing no entry.
+  void restore(HistoryState history) {
+    _stepping = true;
+    try {
+      state = _buildState(entries: history.entries, index: history.index);
+    } finally {
+      _stepping = false;
+    }
+  }
+
   void back() {
     for (int i = state.index - 1; i >= 0; i--) {
       final entry = state.entries[i];

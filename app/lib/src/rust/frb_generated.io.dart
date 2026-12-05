@@ -321,6 +321,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  VoiceFocus dco_decode_box_autoadd_voice_focus(dynamic raw);
+
+  @protected
   VoiceSettings dco_decode_box_autoadd_voice_settings(dynamic raw);
 
   @protected
@@ -719,6 +722,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<VideoWant> dco_decode_list_video_want(dynamic raw);
+
+  @protected
+  List<VoiceFocusCall> dco_decode_list_voice_focus_call(dynamic raw);
 
   @protected
   List<VoiceState> dco_decode_list_voice_state(dynamic raw);
@@ -1168,6 +1174,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VoiceDraft dco_decode_voice_draft(dynamic raw);
 
   @protected
+  VoiceFocus dco_decode_voice_focus(dynamic raw);
+
+  @protected
+  VoiceFocusCall dco_decode_voice_focus_call(dynamic raw);
+
+  @protected
   VoiceSettings dco_decode_voice_settings(dynamic raw);
 
   @protected
@@ -1561,6 +1573,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VoiceConnectionState sse_decode_box_autoadd_voice_connection_state(
     SseDeserializer deserializer,
   );
+
+  @protected
+  VoiceFocus sse_decode_box_autoadd_voice_focus(SseDeserializer deserializer);
 
   @protected
   VoiceSettings sse_decode_box_autoadd_voice_settings(
@@ -2065,6 +2080,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<VideoWant> sse_decode_list_video_want(SseDeserializer deserializer);
+
+  @protected
+  List<VoiceFocusCall> sse_decode_list_voice_focus_call(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<VoiceState> sse_decode_list_voice_state(SseDeserializer deserializer);
@@ -2584,6 +2604,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VoiceDraft sse_decode_voice_draft(SseDeserializer deserializer);
 
   @protected
+  VoiceFocus sse_decode_voice_focus(SseDeserializer deserializer);
+
+  @protected
+  VoiceFocusCall sse_decode_voice_focus_call(SseDeserializer deserializer);
+
+  @protected
   VoiceSettings sse_decode_voice_settings(SseDeserializer deserializer);
 
   @protected
@@ -3086,6 +3112,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_voice_connection_state(
     VoiceConnectionState self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_voice_focus(
+    VoiceFocus self,
     SseSerializer serializer,
   );
 
@@ -3740,6 +3772,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_video_want(
     List<VideoWant> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_voice_focus_call(
+    List<VoiceFocusCall> self,
     SseSerializer serializer,
   );
 
@@ -4402,6 +4440,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_voice_draft(VoiceDraft self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_voice_focus(VoiceFocus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_voice_focus_call(
+    VoiceFocusCall self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_voice_settings(VoiceSettings self, SseSerializer serializer);

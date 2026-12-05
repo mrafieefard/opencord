@@ -7,9 +7,11 @@ import 'package:opencord/core/logs/app_log.dart';
 import 'package:opencord/core/mock/mock_repository.dart';
 import 'package:opencord/core/mock/mock_world.dart';
 import 'package:opencord/core/model/channel.dart';
+import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/updates/restart_note.dart';
 import 'package:opencord/features/updates/voice_rejoin.dart';
 
@@ -20,13 +22,42 @@ class _Recording extends MockRepository {
   _Recording({super.clock}) : super(random: Random(3), simulateLife: false);
 
   final calls = <String>[];
+
+  /// Mute and deafen each join carried.
+  final joinFlags = <(bool, bool)>[];
   RepoException? joinError;
 
+  /// How long a join on a server takes (a far server).
+  final joinTakes = <String, Duration>{};
+
+  /// The call with the microphone, as each focus named it.
+  final mics = <String?>[];
+
   @override
-  Future<void> joinVoice(String serverKey, int channelId) async {
+  void setVoiceFocus(VoiceFocus focus) {
+    mics.add(focus.micServer);
+    super.setVoiceFocus(focus);
+  }
+
+  @override
+  Future<void> joinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  }) async {
     calls.add('join $channelId');
+    joinFlags.add((muted, deafened));
     if (joinError case final error?) throw error;
-    await super.joinVoice(serverKey, channelId);
+    if (joinTakes[serverKey] case final takes?) {
+      await Future<void>.delayed(takes);
+    }
+    await super.joinCall(
+      serverKey,
+      channelId,
+      muted: muted,
+      deafened: deafened,
+    );
   }
 
   @override
@@ -204,8 +235,9 @@ void main() {
             ),
           );
       async.elapse(const Duration(seconds: 1));
-      expect(repo.calls.first, 'self muted=true deafened=true');
-      expect(repo.calls.indexOf('join $channel'), greaterThan(0));
+      // The flags go with the join itself: no moment with a live mic.
+      expect(repo.calls.first, 'join $channel');
+      expect(repo.joinFlags, [(true, true)]);
       final session = container.read(voiceSessionProvider);
       expect(session.connected, isTrue);
       expect((session.muted, session.deafened), (true, true));
@@ -264,6 +296,248 @@ void main() {
       async.elapse(const Duration(seconds: 1));
       final session = container.read(voiceSessionProvider);
       expect((session.muted, session.deafened), (false, false));
+    });
+  });
+
+  test('each call rejoins on its own server', () {
+    // Fails if only one call comes back, a call lands in the wrong tab, or
+    // Hear and the front tab aren't restored.
+    withApp((async, container, repo, connect) {
+      final world = buildMockWorld(_base);
+      int voiceIn(int server, String name) => world
+          .servers[server]
+          .channels
+          .values
+          .firstWhere((c) => c.kind == ChannelKind.voice && c.name == name)
+          .id;
+      final (dev, home) = (world.servers[0].key, world.servers[2].key);
+      final general = voiceIn(0, 'General');
+      final garage = voiceIn(2, 'Garage');
+      container.listen(voiceTabsProvider, (_, _) {});
+      container.read(voiceRejoinProvider).restoreTabs([
+        TabNote(
+          call: VoiceNote(serverKey: dev, channelId: general),
+        ),
+        TabNote(
+          call: VoiceNote(serverKey: home, channelId: garage, muted: true),
+          hear: true,
+        ),
+        const TabNote(text: FriendsPlace()),
+      ], front: 2);
+
+      connect();
+      async.elapse(const Duration(seconds: 3));
+
+      final calls = container.read(voiceCallsProvider);
+      final tabs = container.read(voiceTabsProvider);
+      expect(tabs.tabs.map((t) => t.id), [1, 2, 3]);
+      expect(tabs.front, 3);
+      expect(tabs.byId(3)?.text, const FriendsPlace());
+      expect(
+        (calls.byTab[1]?.serverKey, calls.byTab[1]?.channelId),
+        (dev, general),
+      );
+      expect(
+        (calls.byTab[2]?.serverKey, calls.byTab[2]?.channelId),
+        (home, garage),
+      );
+      expect((calls.byTab[2]?.muted, calls.byTab[2]?.hear), (true, true));
+      expect(
+        logs.where((l) => l.contains('rejoined voice after the update')),
+        hasLength(2),
+      );
+    });
+  });
+
+  test('a background call that comes back first never gets the mic', () {
+    // Fails if the calls rejoin while another tab is in front, or all at
+    // once: the first back is live and takes the microphone, with its own
+    // flags, in a call that heard the user muted before the update.
+    withApp((async, container, repo, connect) {
+      final world = buildMockWorld(_base);
+      int voiceIn(int server, String name) => world
+          .servers[server]
+          .channels
+          .values
+          .firstWhere((c) => c.kind == ChannelKind.voice && c.name == name)
+          .id;
+      final (dev, home) = (world.servers[0].key, world.servers[2].key);
+      container.listen(voiceTabsProvider, (_, _) {});
+      container.listen(voiceFocusSyncProvider, (_, _) {});
+      // The front tab's server is far: its join takes 5 s.
+      repo.joinTakes[dev] = const Duration(seconds: 5);
+      container.read(voiceRejoinProvider).restoreTabs([
+        TabNote(
+          call: VoiceNote(serverKey: dev, channelId: voiceIn(0, 'General')),
+        ),
+        TabNote(
+          call: VoiceNote(serverKey: home, channelId: voiceIn(2, 'Garage')),
+        ),
+      ]);
+
+      connect();
+      async.elapse(const Duration(seconds: 10));
+
+      final calls = container.read(voiceCallsProvider);
+      expect(calls.byTab.keys.toSet(), {1, 2}, reason: 'both came back');
+      expect(calls.live?.serverKey, dev);
+      expect(repo.mics, isNot(contains(home)));
+    });
+  });
+
+  test('the call live before the update is live after it when the front '
+      'tab has none', () {
+    // Fails if the note doesn't say which call was live, or the restore
+    // doesn't bring that one back first: with a text tab in front, the
+    // call back first is live, here the background one.
+    withApp((async, container, repo, connect) {
+      final world = buildMockWorld(_base);
+      int voiceIn(int server, String name) => world
+          .servers[server]
+          .channels
+          .values
+          .firstWhere((c) => c.kind == ChannelKind.voice && c.name == name)
+          .id;
+      final (dev, home) = (world.servers[0].key, world.servers[2].key);
+      container.listen(voiceTabsProvider, (_, _) {});
+      container.listen(voiceFocusSyncProvider, (_, _) {});
+      repo.joinTakes[dev] = const Duration(seconds: 5);
+      container.read(voiceRejoinProvider).restoreTabs([
+        TabNote(
+          call: VoiceNote(serverKey: dev, channelId: voiceIn(0, 'General')),
+          live: true,
+        ),
+        TabNote(
+          call: VoiceNote(serverKey: home, channelId: voiceIn(2, 'Garage')),
+        ),
+        const TabNote(text: FriendsPlace()),
+      ], front: 2);
+
+      connect();
+      async.elapse(const Duration(seconds: 10));
+
+      final calls = container.read(voiceCallsProvider);
+      expect(calls.byTab.keys.toSet(), {1, 2}, reason: 'both came back');
+      expect(container.read(voiceTabsProvider).front, 3);
+      expect(calls.live?.serverKey, dev);
+      expect(repo.mics, isNot(contains(home)));
+    });
+  });
+
+  test('a tab closed while its call comes back loses the call', () {
+    // Fails if the call still joins into the closed tab (it would be held
+    // live and take the microphone), or if the hold outlives its tab.
+    withApp((async, container, repo, connect) {
+      final world = buildMockWorld(_base);
+      int voiceIn(int server, String name) => world
+          .servers[server]
+          .channels
+          .values
+          .firstWhere((c) => c.kind == ChannelKind.voice && c.name == name)
+          .id;
+      final (dev, home) = (world.servers[0].key, world.servers[2].key);
+      container.listen(voiceTabsProvider, (_, _) {});
+      container.listen(voiceFocusSyncProvider, (_, _) {});
+      repo.joinTakes[dev] = const Duration(seconds: 5);
+      container.read(voiceRejoinProvider).restoreTabs([
+        TabNote(
+          call: VoiceNote(serverKey: dev, channelId: voiceIn(0, 'General')),
+          live: true,
+        ),
+        TabNote(
+          call: VoiceNote(serverKey: home, channelId: voiceIn(2, 'Garage')),
+        ),
+      ]);
+      connect();
+      async.elapse(const Duration(seconds: 3));
+      final micsBefore = repo.mics.length;
+
+      // The held tab (its slow join still out) is closed.
+      container.read(voiceTabsProvider.notifier).close(1);
+      async.elapse(const Duration(seconds: 10));
+
+      final calls = container.read(voiceCallsProvider);
+      expect(calls.onServer(dev), isNull, reason: 'no call in a closed tab');
+      expect(calls.byTab.keys, [2]);
+      expect(calls.live?.serverKey, home);
+      expect(repo.mics.skip(micsBefore), isNot(contains(dev)));
+    });
+  });
+
+  test('a tab closed before its server connects never joins, and the call '
+      'held for it lets go', () {
+    // Fails if the rejoin doesn't check that its tab still exists (the call
+    // joins into a closed tab), or if closing the held tab keeps the hold
+    // (no call is live while a text tab is in front).
+    withApp((async, container, repo, connect) {
+      final world = buildMockWorld(_base);
+      int voiceIn(int server, String name) => world
+          .servers[server]
+          .channels
+          .values
+          .firstWhere((c) => c.kind == ChannelKind.voice && c.name == name)
+          .id;
+      final (dev, home) = (world.servers[0].key, world.servers[2].key);
+      final general = voiceIn(0, 'General');
+      container.listen(voiceTabsProvider, (_, _) {});
+      container.listen(voiceFocusSyncProvider, (_, _) {});
+      container.read(voiceRejoinProvider).restoreTabs([
+        TabNote(
+          call: VoiceNote(serverKey: dev, channelId: general),
+          live: true,
+        ),
+        TabNote(
+          call: VoiceNote(serverKey: home, channelId: voiceIn(2, 'Garage')),
+        ),
+        const TabNote(text: FriendsPlace()),
+      ], front: 2);
+      async.elapse(const Duration(milliseconds: 100));
+
+      container.read(voiceTabsProvider.notifier).close(1);
+      connect();
+      async.elapse(const Duration(seconds: 10));
+
+      expect(repo.calls, isNot(contains('join $general')));
+      final calls = container.read(voiceCallsProvider);
+      expect(calls.byTab.keys, [2]);
+      expect(calls.live?.serverKey, home, reason: 'the hold let go');
+    });
+  });
+
+  test('a server that never connects skips only its call', () {
+    // Fails if one server's wait holds back or cancels the others.
+    withApp((async, container, repo, connect) {
+      final world = buildMockWorld(_base);
+      final home = world.servers[2];
+      final garage = home.channels.values
+          .firstWhere((c) => c.kind == ChannelKind.voice && c.name == 'Garage')
+          .id;
+      container.listen(voiceTabsProvider, (_, _) {});
+      var done = false;
+      container
+          .read(voiceRejoinProvider)
+          .restoreTabs([
+            const TabNote(
+              call: VoiceNote(serverKey: 'nowhere.example:7710', channelId: 5),
+            ),
+            TabNote(
+              call: VoiceNote(serverKey: home.key, channelId: garage),
+            ),
+          ])
+          .then((_) => done = true);
+
+      connect();
+      async.elapse(const Duration(seconds: 3));
+      final early = container.read(voiceCallsProvider).byTab[2]?.channelId;
+      async.elapse(const Duration(seconds: 30));
+
+      expect(early, garage);
+      expect(done, isTrue);
+      expect(container.read(voiceCallsProvider).byTab.keys, [2]);
+      expect(
+        logs.join('\n'),
+        contains("nowhere.example:7710 didn't connect in 30 s"),
+      );
     });
   });
 }

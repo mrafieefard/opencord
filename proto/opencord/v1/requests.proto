@@ -475,6 +475,12 @@ message UpdateVoiceState {
   bool self_deaf = 3;
   bool self_video = 4;
   bool self_stream = 5;
+  // Set while the camera is on but paused: its call isn't the one in front
+  // on the user's device.
+  bool self_video_paused = 6;
+  // Set while the screen share is on but paused: its call isn't the one in
+  // front on the user's device.
+  bool self_stream_paused = 7;
 }
 
 // -> ack. How long this device's keyboard and mouse have been idle, for

@@ -508,6 +508,44 @@ impl VoiceConnection {
     pub fn close(&self) {
         let _ = self.commands.send(Command::Close);
     }
+
+    /// A connection to no voice node, for other crates' tests. Every
+    /// track it is asked to publish gets `answer`; each publish and
+    /// unpublish is reported on the receiver. Needs a Tokio runtime.
+    #[doc(hidden)]
+    pub fn stand_in(
+        answer: Result<(), TrackError>,
+    ) -> (Self, mpsc::UnboundedReceiver<StandInCall>) {
+        let (commands, mut received) = mpsc::unbounded_channel();
+        let (calls, heard) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(command) = received.recv().await {
+                let call = match command {
+                    Command::Publish { request, reply } => {
+                        let _ = reply.send(answer.clone());
+                        StandInCall::Published(request.track_id)
+                    }
+                    Command::Unpublish(track_id) => StandInCall::Unpublished(track_id),
+                    _ => continue,
+                };
+                let _ = calls.send(call);
+            }
+        });
+        let connection = Self {
+            commands,
+            audio_ssrc: 0,
+            limits: None,
+        };
+        (connection, heard)
+    }
+}
+
+/// What a [`VoiceConnection::stand_in`] was asked to do, by track id.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StandInCall {
+    Published(String),
+    Unpublished(String),
 }
 
 impl Drop for VoiceConnection {

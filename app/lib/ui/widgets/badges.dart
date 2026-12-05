@@ -84,9 +84,12 @@ class MentionBadge extends StatelessWidget {
   }
 }
 
-/// An inverted LIVE pill for screen sharing (§5.3).
+/// An inverted LIVE pill for screen sharing (§5.3); PAUSED, quiet, while
+/// the stream is paused (voice tabs spec §3.9).
 class LivePill extends StatelessWidget {
-  const LivePill({super.key});
+  const LivePill({super.key, this.paused = false});
+
+  final bool paused;
 
   @override
   Widget build(BuildContext context) {
@@ -95,13 +98,13 @@ class LivePill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: colors.accent,
+        color: paused ? colors.selected : colors.accent,
         borderRadius: BorderRadius.circular(5),
       ),
       child: Text(
-        'LIVE',
+        paused ? 'PAUSED' : 'LIVE',
         style: _badgeText.copyWith(
-          color: colors.onAccent,
+          color: paused ? colors.textMuted : colors.onAccent,
           fontSize: 10.5,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.4,

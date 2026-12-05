@@ -502,7 +502,7 @@ async fn the_connection_stats_match_what_arrives() {
     );
 
     // Five seconds of Alice talking, 250 frames.
-    let talking = tokio::spawn(async move {
+    let mut talking = tokio::spawn(async move {
         let mut every = tokio::time::interval(Duration::from_millis(20));
         for index in 0..250u32 {
             every.tick().await;
@@ -516,43 +516,43 @@ async fn the_connection_stats_match_what_arrives() {
         }
         alice
     });
+    let started = tokio::time::Instant::now();
     let mut arrived = 0u32;
     let mut stats = Vec::new();
-    let end = tokio::time::Instant::now() + Duration::from_secs(6);
+    // How many of the reports came while she talked. A later one covers only
+    // the last few packets, or none, so its loss and bitrates say little.
+    let mut while_talking = 0;
+    let end = started + Duration::from_secs(6);
     while let Ok(Some(event)) = tokio::time::timeout_at(end, bob_events.recv()).await {
         match event {
             VoiceEvent::Audio(_) => arrived += 1,
-            VoiceEvent::Stats(report) => stats.push(report),
+            VoiceEvent::Stats(report) => {
+                stats.push(report);
+                if !talking.is_finished() {
+                    while_talking = stats.len();
+                }
+            }
             _ => {}
         }
     }
-    let _alice = talking.await.unwrap();
+    let _alice = (&mut talking).await.unwrap();
 
     let measured = 1.0 - f64::from(arrived) / 250.0;
-    let last = stats.last().copied().expect("no statistics");
-    println!(
-        "measured loss {measured:.3}, {} reports, last {last:?}",
-        stats.len()
-    );
     assert!(stats.len() >= 4, "{} reports in 6 s", stats.len());
-    let reported: Vec<f32> = stats.iter().filter_map(|report| report.loss_in).collect();
+    let spoken = &stats[..while_talking];
+    assert!(spoken.len() >= 2, "{} reports while talking", spoken.len());
+    let last = spoken[spoken.len() - 1];
+    println!(
+        "measured loss {measured:.3}, {} reports, last while talking {last:?}",
+        spoken.len()
+    );
+    let reported: Vec<f32> = spoken.iter().filter_map(|report| report.loss_in).collect();
     let mean = reported.iter().sum::<f32>() / reported.len().max(1) as f32;
     assert!(
         (f64::from(mean) - measured).abs() < 0.08,
         "reported {mean:.3} lost, measured {measured:.3}"
     );
-    let rtt = stats
-        .iter()
-        .filter_map(|report| report.rtt)
-        .max()
-        .expect("no round trip");
-    // RTCP counts its delay in 1/65536 s and the shim's timers are not
-    // exact: within 10 % below.
-    assert!(
-        rtt >= 2 * delay * 9 / 10 && rtt < 2 * delay + Duration::from_millis(100),
-        "round trip {rtt:?}"
-    );
-    let jitter = stats
+    let jitter = spoken
         .iter()
         .filter_map(|report| report.jitter)
         .max()
@@ -562,4 +562,26 @@ async fn the_connection_stats_match_what_arrives() {
         "jitter {jitter:?}"
     );
     assert!(last.bitrate_in > 0 && last.bitrate_out > 0, "{last:?}");
+
+    // Bob sends no media, so his round trip comes from the connectivity
+    // checks: one every few seconds, and a fifth of the answers are lost.
+    // Until one gets through the shim, the reports repeat the time from
+    // before it. RTCP counts its delay in 1/65536 s and the shim's timers
+    // are not exact: within 10 % below.
+    let shortest = 2 * delay * 9 / 10;
+    let mut rtt = stats.iter().filter_map(|report| report.rtt).max();
+    let end = started + Duration::from_secs(25);
+    while rtt.is_none_or(|rtt| rtt < shortest) {
+        match tokio::time::timeout_at(end, bob_events.recv()).await {
+            Ok(Some(VoiceEvent::Stats(report))) => rtt = rtt.max(report.rtt),
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    println!("round trip {rtt:?} after {:?}", started.elapsed());
+    let rtt = rtt.expect("no round trip");
+    assert!(
+        rtt >= shortest && rtt < 2 * delay + Duration::from_millis(100),
+        "round trip {rtt:?}"
+    );
 }

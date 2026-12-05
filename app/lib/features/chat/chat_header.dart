@@ -300,10 +300,8 @@ class _VoiceViewButtons extends ConsumerWidget {
     final prefs = ref.watch(voiceViewPrefsProvider);
     final notifier = ref.read(voiceViewPrefsProvider.notifier);
     final inCall = ref.watch(
-      voiceSessionProvider.select(
-        (voice) =>
-            voice.serverKey == channel.server &&
-            voice.channelId == channel.channel,
+      voiceCallsProvider.select(
+        (calls) => calls.inChannel(channel.server, channel.channel) != null,
       ),
     );
     return Row(

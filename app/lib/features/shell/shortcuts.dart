@@ -70,6 +70,36 @@ class ForwardIntent extends Intent {
   const ForwardIntent();
 }
 
+/// Opens a tab (voice tabs §3.10).
+class NewTabIntent extends Intent {
+  const NewTabIntent();
+}
+
+/// Closes the front tab; with one tab, nothing.
+class CloseTabIntent extends Intent {
+  const CloseTabIntent();
+}
+
+/// Brings back the last closed tab.
+class ReopenTabIntent extends Intent {
+  const ReopenTabIntent();
+}
+
+class NextTabIntent extends Intent {
+  const NextTabIntent();
+}
+
+class PreviousTabIntent extends Intent {
+  const PreviousTabIntent();
+}
+
+/// The tab at [index] (0–7); 8 is the last tab.
+class TabAtIntent extends Intent {
+  const TabAtIntent(this.index);
+
+  final int index;
+}
+
 /// Ctrl+Shift+F12 in debug builds (plan §11).
 class DebugMenuIntent extends Intent {
   const DebugMenuIntent();
@@ -116,6 +146,55 @@ Map<ShortcutActivator, Intent> shellShortcuts(TargetPlatform platform) {
       const SingleActivator(LogicalKeyboardKey.f11): const FullscreenIntent(),
     if (kDebugMode)
       primary(LogicalKeyboardKey.f12, shift: true): const DebugMenuIntent(),
+    ...tabShortcuts(platform),
+  };
+}
+
+/// Chrome's tab keys, and Safari's on macOS (voice tabs §3.10). On macOS
+/// the menu bar's Window menu owns ⌘T, ⇧⌘T, ⌘W, ⇧⌘[ and ⇧⌘], so they
+/// aren't bound here too.
+Map<ShortcutActivator, Intent> tabShortcuts(TargetPlatform platform) {
+  final mac = platform == TargetPlatform.macOS;
+  SingleActivator primary(LogicalKeyboardKey key, {bool shift = false}) =>
+      appShortcut(key, platform, shift: shift);
+  const digits = [
+    LogicalKeyboardKey.digit1,
+    LogicalKeyboardKey.digit2,
+    LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5,
+    LogicalKeyboardKey.digit6,
+    LogicalKeyboardKey.digit7,
+    LogicalKeyboardKey.digit8,
+    LogicalKeyboardKey.digit9,
+  ];
+  return {
+    const SingleActivator(LogicalKeyboardKey.tab, control: true):
+        const NextTabIntent(),
+    const SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true):
+        const PreviousTabIntent(),
+    for (final (index, digit) in digits.indexed)
+      primary(digit): TabAtIntent(index),
+    if (mac) ...{
+      const SingleActivator(
+        LogicalKeyboardKey.arrowRight,
+        alt: true,
+        meta: true,
+      ): const NextTabIntent(),
+      const SingleActivator(
+        LogicalKeyboardKey.arrowLeft,
+        alt: true,
+        meta: true,
+      ): const PreviousTabIntent(),
+    } else ...{
+      primary(LogicalKeyboardKey.keyT): const NewTabIntent(),
+      primary(LogicalKeyboardKey.keyW): const CloseTabIntent(),
+      primary(LogicalKeyboardKey.keyT, shift: true): const ReopenTabIntent(),
+      const SingleActivator(LogicalKeyboardKey.pageDown, control: true):
+          const NextTabIntent(),
+      const SingleActivator(LogicalKeyboardKey.pageUp, control: true):
+          const PreviousTabIntent(),
+    },
   };
 }
 

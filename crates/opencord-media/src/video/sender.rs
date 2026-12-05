@@ -57,6 +57,9 @@ enum Command {
         size_scale: f32,
     },
     Keyframe(u8),
+    /// Paused, nothing is encoded or sent, not even a screen's repeats;
+    /// going on, every layer starts with a keyframe.
+    Pause(bool),
     /// A screen's new quality: a new track, its layers and its shape.
     Reshape {
         track_id: String,
@@ -156,6 +159,13 @@ impl VideoSender {
         let _ = self.commands.send(Command::Keyframe(layer));
     }
 
+    /// Pauses or goes on: while paused nothing is encoded or sent and the
+    /// pictures that come are dropped; going on, each layer's first
+    /// picture is a keyframe, so viewers see one at once.
+    pub fn pause(&self, paused: bool) {
+        let _ = self.commands.send(Command::Pause(paused));
+    }
+
     /// Whether the thread has ended: the camera's frames stopped (it was
     /// unplugged, or failed).
     pub fn finished(&self) -> bool {
@@ -207,6 +217,8 @@ struct Sending<S, P> {
     encoder: Arc<Mutex<Option<String>>>,
     /// For the session log (D82).
     stats: ShareStats,
+    /// See [`VideoSender::pause`].
+    paused: bool,
 }
 
 impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
@@ -238,6 +250,7 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
             preview,
             encoder: Arc::default(),
             stats: ShareStats::new(Instant::now()),
+            paused: false,
         }
     }
 
@@ -278,7 +291,11 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
                     Err(mpsc::TryRecvError::Disconnected) => return,
                 }
             }
-            if let Some(frame) = frame {
+            if self.paused {
+                if frame.is_some() {
+                    self.stats.dropped("paused");
+                }
+            } else if let Some(frame) = frame {
                 self.frame(&frame);
             } else if repeat {
                 self.repeat();
@@ -340,6 +357,18 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
                     }
                     state.bitrate = bitrate;
                 }
+            }
+            Command::Pause(paused) => {
+                if self.paused && !paused {
+                    for state in &mut self.layers {
+                        state.keyframe_due = true;
+                    }
+                }
+                if paused {
+                    // Nothing old is sent again on the way back.
+                    self.last = None;
+                }
+                self.paused = paused;
             }
             Command::Keyframe(layer) => {
                 self.stats.keyframe_requested();
@@ -1011,6 +1040,35 @@ mod tests {
             "{} pictures in 2.6 s",
             repeated.len()
         );
+    }
+
+    /// A screen share paused with its call (voice tabs, spec §3.9): its
+    /// capture goes on, but nothing is encoded or sent, not even the
+    /// repeats; going on, viewers get a keyframe at once.
+    #[test]
+    fn a_paused_screen_share_resumes_with_a_keyframe() {
+        crate::video::codec::needs_codec!();
+        let (sender, frames, received) = started_screen();
+        feed_sized(&frames, 0, 10, (1280, 720));
+        drain(&received);
+
+        sender.pause(true);
+        feed_sized(&frames, 10, 10, (1280, 720));
+        // Longer than a repeat's second.
+        std::thread::sleep(Duration::from_millis(1_500));
+        let while_paused = received.try_iter().count();
+        sender.pause(false);
+        feed_sized(&frames, 20, 5, (1280, 720));
+        let after = drain(&received);
+
+        assert_eq!(while_paused, 0, "sent while paused");
+        for layer in [0, 1] {
+            assert_eq!(
+                sizes(&after, layer).first().map(|size| size.2),
+                Some(true),
+                "layer {layer}'s first picture after going on is a keyframe"
+            );
+        }
     }
 
     #[test]

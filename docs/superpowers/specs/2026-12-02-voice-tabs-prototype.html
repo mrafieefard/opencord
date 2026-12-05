@@ -1,0 +1,862 @@
+<title>Voice Tabs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,500,0,0&icon_names=add,arrow_back,arrow_forward,call_end,chat,check,close,crop_square,graphic_eq,headphones,headset_off,mic,mic_off,remove,tag,volume_up&display=block">
+<style>
+  /* Layout: a page of controls over one scaled copy of the desktop window, drawn at its real 1040 × 620 px. */
+  :root {
+    --page: #ECECEF; --card: #FFFFFF; --ink: #16161A; --ink2: #5A5A62; --line: #D6D6DC;
+    --pick: #16161A; --pickInk: #FFFFFF; --stripe: rgba(20, 20, 30, .045); --focus: #2F6FEB;
+    --f: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --page: #0E0E10; --card: #18181B; --ink: #EDEDEF; --ink2: #A1A1A8; --line: #2A2A30;
+    --pick: #EDEDEF; --pickInk: #0E0E10; --stripe: rgba(255, 255, 255, .03); --focus: #4C8DFF; color-scheme: dark; } }
+  :root[data-theme="dark"] {
+    --page: #0E0E10; --card: #18181B; --ink: #EDEDEF; --ink2: #A1A1A8; --line: #2A2A30;
+    --pick: #EDEDEF; --pickInk: #0E0E10; --stripe: rgba(255, 255, 255, .03); --focus: #4C8DFF; color-scheme: dark; }
+
+  body { background: var(--page); color: var(--ink); font-family: var(--f); }
+  .page { max-width: 1100px; margin: 0 auto; padding-block: 28px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  h1 { margin: 0 0 6px; font-size: 1.6rem; letter-spacing: -.01em; text-wrap: balance; }
+  .lede { margin: 0 0 18px; color: var(--ink2); max-width: 68ch; line-height: 1.5; }
+  .ctl { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; margin-bottom: 14px; font-size: .85rem; color: var(--ink2); }
+  .grp { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--card); }
+  .seg button, .btn { border: 0; background: var(--card); color: var(--ink); padding: 6px 11px; font: inherit; font-size: .82rem; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on, .btn.on { background: var(--pick); color: var(--pickInk); }
+  .btn { border: 1px solid var(--line); border-radius: 9px; }
+  .seg button:focus-visible, .btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .desk { padding: 18px; border-radius: 14px; background: repeating-linear-gradient(135deg, var(--stripe) 0 12px, transparent 12px 24px); }
+  .stage { position: relative; width: 100%; max-width: 1040px; margin: 0 auto; }
+  .cap { min-height: 1.5em; margin: 14px auto 0; max-width: 1040px; text-align: center; color: var(--ink); font-weight: 500; }
+  .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px 32px; max-width: 1040px; margin: 22px auto 0; }
+  .notes h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--ink2); margin: 0 0 10px; }
+  .notes ol, .notes ul { margin: 0; padding-left: 1.2em; line-height: 1.55; color: var(--ink); font-size: .9rem; }
+  .notes li { margin-bottom: .35rem; }
+  .legend { list-style: none; padding: 0 !important; }
+  .legend li { display: flex; align-items: center; gap: 10px; }
+  .chip { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: #18181B; flex: none; }
+
+  .ms { font-family: 'Material Symbols Rounded'; font-weight: normal; font-style: normal; font-size: 20px; line-height: 1; letter-spacing: normal; text-transform: none; display: inline-block; white-space: nowrap; direction: ltr; font-feature-settings: 'liga'; -webkit-font-smoothing: antialiased; font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 24; }
+
+  /* ---------- The window: the app's own colours (OcColors) ---------- */
+  .win { position: absolute; left: 0; top: 0; width: 1040px; height: 620px; transform-origin: 0 0; border-radius: 12px; overflow: hidden; background: var(--rail); color: var(--text); font-family: Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; box-shadow: 0 24px 60px rgba(0, 0, 0, .3), 0 0 0 1px rgba(127, 127, 127, .2); }
+  .win.dark { --rail: #0A0A0B; --float: #121214; --chat: #0E0E10; --elev: #1F1F23; --hover: #1C1C20; --sel: #27272C; --press: #34343A; --border: #222226; --rule: #2C2C32; --text: #EDEDEF; --text2: #A1A1A8; --muted: #6E6E76; --voice: #4C8DFF; --red: #F2555A; --icon: #2B2B30; --iconA: #3E3E45; --accent: #EDEDEF; --onAccent: #0E0E10; --tabOn: #27272C; --tabOnShadow: none; --tabHover: #1C1C20; --shadow: 0 4px 18px rgba(0, 0, 0, .25); --menuShadow: 0 4px 13px rgba(0, 0, 0, .5); }
+  .win.light { --rail: #E9E9EC; --float: #FFFFFF; --chat: #F3F3F5; --elev: #FFFFFF; --hover: #F2F2F4; --sel: #E7E7EA; --press: #D6D6DC; --border: #E3E3E7; --rule: #D1D1D7; --text: #111114; --text2: #55555C; --muted: #8A8A92; --voice: #2F6FEB; --red: #DC3E42; --icon: #D9D9DE; --iconA: #C1C1C8; --accent: #111114; --onAccent: #FFFFFF; --tabOn: #FFFFFF; --tabOnShadow: 0 1px 2px rgba(17, 17, 20, .1); --tabHover: #DEDEE3; --shadow: 0 4px 13px rgba(17, 17, 20, .12); --menuShadow: 0 4px 13px rgba(17, 17, 20, .12); }
+
+  /* The title row: 40 px, flush, on the rail's colour. */
+  .tb { position: absolute; left: 0; top: 0; right: 0; height: 40px; }
+  .lights { position: absolute; left: 13px; top: 14px; display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 6px; display: block; }
+  .lights i:nth-child(1) { background: #FF5F57; } .lights i:nth-child(2) { background: #FEBC2E; } .lights i:nth-child(3) { background: #28C840; }
+  .lnx { position: absolute; top: 5px; display: flex; }
+  .lnx span { width: 30px; height: 30px; display: grid; place-items: center; }
+  .lnx b { width: 24px; height: 24px; border-radius: 12px; background: var(--sel); display: grid; place-items: center; color: var(--text); }
+  .lnx .ms { font-size: 15px; }
+  .caps { position: absolute; top: 0; right: 0; display: flex; }
+  .caps span { width: 46px; height: 32px; display: grid; place-items: center; color: var(--text); }
+  .caps span:hover { background: var(--hover); }
+  .caps span:last-child:hover { background: #C42B1C; color: #fff; }
+  .caps svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1; fill: none; }
+  .arrows { position: absolute; top: 6px; display: flex; gap: 2px; }
+  .ib { width: 28px; height: 28px; border-radius: 8px; border: 0; padding: 0; display: grid; place-items: center; background: transparent; color: var(--text2); cursor: pointer; transition: background-color .08s, color .08s; }
+  .ib:hover { background: var(--tabHover); color: var(--text); }
+  .ib:active { background: var(--press); }
+  .ib[disabled] { color: var(--muted); cursor: default; background: transparent; }
+  .ib .ms { font-size: 18px; }
+  .ib:focus-visible, .tab:focus-visible, .x:focus-visible { outline: 2px solid var(--voice); outline-offset: 1px; }
+  .plus { position: absolute; top: 6px; z-index: 3; }
+  .plus .ms { font-size: 20px; }
+  .plus.press { background: var(--press); }
+  .plus.hint::after { content: ""; position: absolute; inset: -4px; border-radius: 11px; border: 2px solid var(--voice); animation: hint 1.1s ease-out infinite; pointer-events: none; }
+  @keyframes hint { from { opacity: 1; transform: scale(.92); } to { opacity: 0; transform: scale(1.18); } }
+  .sep { position: absolute; top: 12px; width: 1px; height: 16px; background: var(--rule); }
+
+  /* Tabs. Every position is written per frame from springs; text never changes size while it moves. */
+  .strip { position: absolute; inset: 0; pointer-events: none; }
+  .ind { position: absolute; left: 0; top: 6px; height: 28px; border-radius: 8px; background: var(--tabOn); box-shadow: var(--tabOnShadow); }
+  .tab { position: absolute; left: 0; top: 6px; height: 28px; border-radius: 8px; pointer-events: auto; cursor: pointer; transform-origin: 50% 50%; transition: background-color .08s; outline: none; }
+  .tab.crumb { pointer-events: none; cursor: default; }
+  .tab:not(.crumb):not(.active):hover { background: var(--tabHover); }
+  .face { position: absolute; inset: 0; pointer-events: none; }
+  .face > * { position: absolute; left: 0; top: 0; }
+  .av { width: 20px; height: 20px; border-radius: 6px; background: var(--sel); display: grid; place-items: center; font-size: 8.5px; font-weight: 700; color: var(--text); transform-origin: 0 0; line-height: 1; transition: background-color .2s; }
+  .tab:not(.crumb) .av { background: var(--iconA); }
+  .mid { line-height: 28px; font-size: 13px; font-weight: 500; color: var(--text2); white-space: nowrap; }
+  .mid i { font-style: normal; margin-left: 7px; color: var(--muted); font-weight: 400; }
+  .gl { font-size: 16px; color: var(--text2); transition: color .12s; }
+  .nm { line-height: 28px; font-size: 13px; font-weight: 600; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .12s; }
+  .tab.crumb .nm, .tab.active .nm { color: var(--text); }
+  .tab.live .gl { color: var(--voice); }
+  .tab.held .gl, .tab.held .nm { color: var(--muted); }
+  .tab.held.active .nm { color: var(--text2); }
+  .slot { position: absolute; left: 0; top: 6px; width: 16px; height: 16px; }
+  .bd { position: absolute; left: 0; top: 0; font-size: 16px; transition: opacity .08s; }
+  .bd.live { color: var(--voice); } .bd.self { color: var(--red); } .bd.held { color: var(--muted); }
+  .bd.hear { color: var(--voice); } .bd.idle { color: var(--text2); }
+  .bd.talk { color: var(--voice); animation: talk .9s ease-in-out infinite alternate; }
+  @keyframes talk { from { opacity: 1; } to { opacity: .45; } }
+  .tab.heard .gl { color: var(--voice); }
+  .x { position: absolute; left: -2px; top: -2px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--text2); display: grid; place-items: center; opacity: 0; cursor: pointer; transition: opacity .08s, background-color .08s; }
+  .x .ms { font-size: 15px; }
+  .tab:hover .x, .tab:focus-within .x { opacity: 1; } .tab:hover .bd, .tab:focus-within .bd { opacity: 0; }
+  .x:hover { background: var(--press); color: var(--text); }
+
+  /* The floats under the title row (floating UI: gap 8, radius 16). */
+  .body { position: absolute; top: 40px; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 8px; }
+  .fl { background: var(--float); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; position: relative; }
+  .rail { width: 62px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 8px; }
+  .ri { width: 46px; height: 46px; border-radius: 23px; background: var(--icon); display: grid; place-items: center; font-weight: 600; font-size: 14px; color: var(--text); cursor: pointer; position: relative; flex: none; transition: border-radius .2s, background-color .12s; }
+  .ri:hover { border-radius: 16px; }
+  .ri.on { border-radius: 14px; background: var(--iconA); }
+  .ri.home .ms { font-size: 20px; }
+  .vdot { position: absolute; right: -4px; bottom: -4px; width: 20px; height: 20px; border-radius: 10px; background: var(--float); display: grid; place-items: center; }
+  .vdot .ms { font-size: 13px; color: var(--voice); }
+  .vdot.held .ms { color: var(--muted); }
+  .rsep { width: 32px; height: 1px; background: var(--border); flex: none; }
+  .col { width: 248px; flex: none; display: flex; flex-direction: column; gap: 8px; }
+  .chan { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .chan h3 { margin: 0; height: 52px; display: flex; align-items: center; padding: 0 16px; font-size: 15px; font-weight: 600; border-bottom: 1px solid var(--border); }
+  .list { padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+  .cat { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 10px 8px 4px; }
+  .row { height: 32px; border-radius: 8px; display: flex; align-items: center; gap: 8px; padding: 0 8px; color: var(--text2); font-size: 14px; font-weight: 500; cursor: pointer; }
+  .row:hover { background: var(--hover); color: var(--text); }
+  .row.on { background: var(--sel); color: var(--text); }
+  .row .ms { font-size: 18px; }
+  .row.incall .ms { color: var(--voice); }
+  .who { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px 0 34px; font-size: 13px; color: var(--text2); }
+  .who.you { color: var(--text); font-weight: 500; }
+  .who small { color: var(--muted); font-size: 11px; }
+  .a { border-radius: 50%; background: var(--icon); display: grid; place-items: center; font-weight: 700; color: var(--text); flex: none; }
+  .who .a { width: 22px; height: 22px; font-size: 9px; }
+  .st { margin-left: auto; display: flex; gap: 2px; }
+  .st .ms { font-size: 15px; }
+  .st .self { color: var(--red); } .st .held { color: var(--muted); }
+  .vcard { padding: 10px 8px 10px 14px; display: flex; align-items: center; gap: 8px; flex: none; }
+  .vcard div { flex: 1; min-width: 0; }
+  .vcard b { display: block; font-size: 12.5px; font-weight: 600; color: var(--voice); transition: color .12s; }
+  .vcard.held b { color: var(--muted); }
+  /* The voice card shows in every tab. Its channel line goes to the call, in whichever tab holds it. */
+  .vbox { flex: none; display: flex; flex-direction: column; }
+  .vgo { cursor: pointer; }
+  .vgo:hover span:first-of-type { text-decoration: underline; color: var(--text); }
+  .vcard span { display: block; font-size: 12px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .me { height: 62px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 12px; }
+  .me .a { width: 34px; height: 34px; font-size: 12px; }
+  .me .n { font-size: 13px; font-weight: 600; } .me .s { font-size: 11.5px; color: var(--text2); margin-top: 2px; }
+  .btns { margin-left: auto; display: flex; gap: 2px; }
+  .cb { width: 32px; height: 32px; border-radius: 8px; border: 0; padding: 0; background: transparent; color: var(--text2); display: grid; place-items: center; cursor: pointer; }
+  .cb:hover { background: var(--hover); color: var(--text); }
+  .cb.off, .cb.off:hover { color: var(--red); }
+  .cb .ms { font-size: 20px; }
+  .main { flex: 1; min-width: 0; background: var(--chat); display: flex; flex-direction: column; }
+  .mh { height: 52px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 18px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 15px; }
+  .mh .ms { font-size: 20px; color: var(--text2); }
+  .mh small { font-weight: 500; color: var(--muted); font-size: 13px; margin-left: 4px; }
+  .msgs { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 16px; padding: 18px; }
+  .msg { display: flex; gap: 12px; }
+  .msg .a { width: 36px; height: 36px; font-size: 12px; }
+  .msg b { font-size: 14px; font-weight: 600; }
+  .msg time { font-size: 11.5px; color: var(--muted); margin-left: 6px; }
+  .msg p { margin: 3px 0 0; font-size: 14px; line-height: 1.45; }
+  .composer { margin: 0 18px 18px; height: 44px; border-radius: 12px; background: var(--elev); display: flex; align-items: center; padding: 0 14px; color: var(--muted); font-size: 14px; flex: none; }
+  .tiles { flex: 1; display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 18px; align-content: center; }
+  .tile { height: 150px; border-radius: 14px; background: var(--elev); position: relative; display: grid; place-items: center; }
+  .tile .a { width: 64px; height: 64px; font-size: 20px; box-shadow: 0 0 0 0 transparent; transition: box-shadow .15s; }
+  .tile.talk .a { box-shadow: 0 0 0 3px var(--voice); }
+  .tile.held { opacity: .55; }
+  .tn { position: absolute; left: 10px; bottom: 10px; font-size: 12.5px; font-weight: 600; background: var(--float); padding: 4px 8px; border-radius: 8px; display: flex; align-items: center; gap: 4px; }
+  .tn .ms { font-size: 14px; }
+  .tn .self { color: var(--red); } .tn .held { color: var(--muted); }
+  .join { align-self: center; margin: 0 0 22px; height: 38px; padding: 0 18px; border-radius: 10px; border: 0; background: var(--accent); color: var(--onAccent); font: inherit; font-weight: 600; font-size: 14px; cursor: pointer; flex: none; }
+  .toast { position: absolute; left: 50%; bottom: 24px; transform: translate(-50%, 8px); opacity: 0; background: var(--elev); color: var(--text); font-size: 13px; padding: 10px 14px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .3); transition: opacity .15s, transform .2s; pointer-events: none; max-width: 460px; text-align: center; z-index: 9; }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  /* The tab's right-click menu: OcMenu's panel (radius 10, padding 4, 32 px rows of radius 6). */
+  .menu { position: absolute; left: 0; top: 0; z-index: 20; min-width: 190px; max-width: 300px; padding: 4px; background: var(--elev); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--menuShadow); }
+  .mi { width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; display: flex; align-items: center; gap: 10px; cursor: pointer; text-align: left; white-space: nowrap; }
+  .mi:hover, .mi:focus-visible { background: var(--sel); outline: none; }
+  .mi .ic { font-size: 18px; color: var(--text2); }
+  .mi .lb { flex: 1; }
+  .mi kbd { font: inherit; font-size: 11.5px; color: var(--muted); margin-left: 16px; }
+  .mi .ck { font-size: 18px; width: 18px; margin-left: 12px; color: var(--text); }
+  .msep { height: 1px; background: var(--border); margin: 4px 6px; }
+  #ptt { touch-action: none; }
+  @media (prefers-reduced-motion: reduce) { .plus.hint::after { animation: none; opacity: 1; } }
+</style>
+
+<div class="page">
+  <h1>Voice tabs</h1>
+  <p class="lede">Each tab keeps its own place and its own call. Your mic goes to one call only: the front tab's, or, when the front tab has no call, the last call you were in, which stays live. Other calls stay connected and deafened, unless you right-click their tab and pick Hear in background. Each call gets back the mute it had when you return to it. Everything in the window works: press the + by the window buttons, join voice channels, right-click tabs, mute, hold to talk.</p>
+
+  <div class="ctl">
+    <div class="grp">Platform
+      <div class="seg" data-k="platform"><button data-v="win" class="on">Windows</button><button data-v="linux">Linux</button><button data-v="linuxL">Linux, buttons left</button><button data-v="mac">macOS</button></div>
+    </div>
+    <div class="grp">Window
+      <div class="seg" data-k="theme"><button data-v="dark" class="on">Dark</button><button data-v="light">Light</button></div>
+    </div>
+    <div class="grp">Talk with
+      <div class="seg" data-k="talk"><button data-v="va" class="on">Voice activity</button><button data-v="ptt">Push to talk</button></div>
+      <button class="btn" id="ptt" hidden>Hold to talk (V)</button>
+    </div>
+    <div class="grp">Sounds
+      <div class="seg" data-k="sound"><button data-v="on" class="on">On</button><button data-v="off">Off</button></div>
+    </div>
+    <div class="grp">
+      <button class="btn" id="tour">Play the tour</button>
+      <button class="btn" id="slow" aria-pressed="false">Slow motion</button>
+      <button class="btn" id="reset">Reset</button>
+    </div>
+  </div>
+
+  <div class="desk">
+    <div class="stage" id="stage">
+      <div class="win dark" id="win">
+        <div class="tb" id="tb">
+          <div id="leftChrome"></div>
+          <div class="arrows" id="arrows">
+            <button class="ib" title="Back"><span class="ms">arrow_back</span></button>
+            <button class="ib" disabled title="Forward"><span class="ms">arrow_forward</span></button>
+          </div>
+          <div class="strip" id="strip"><div class="ind" id="ind"></div></div>
+          <button class="ib plus" id="plus" title="New tab"><span class="ms">add</span></button>
+          <div class="sep" id="sep"></div>
+          <div id="rightChrome"></div>
+        </div>
+        <div class="body" id="body">
+          <div class="fl rail" id="rail"></div>
+          <div class="col">
+            <div class="fl chan" id="chan"></div>
+            <div class="fl vbox" id="vbox" hidden>
+              <div class="vcard" id="vcard"></div>
+            </div>
+            <div class="fl me" id="me"></div>
+          </div>
+          <div class="fl main" id="main"></div>
+        </div>
+        <div class="toast" id="toast" role="status"></div>
+        <div class="menu" id="menu" role="menu" hidden></div>
+      </div>
+    </div>
+  </div>
+  <p class="cap" id="cap" aria-live="polite">Press the + by the window buttons.</p>
+
+  <div class="notes">
+    <section>
+      <h2>Try this</h2>
+      <ol>
+        <li>Press +. The title turns into a tab and a new tab opens on #general. It has no call, so Lounge stays live: you still hear it and talk in it.</li>
+        <li>The voice card under the channel list stays in every tab. In the new tab, click Lounge in the channel list, or the channel line on the card: you are already in that call, so you go to the tab that holds it.</li>
+        <li>In the new tab, pick Night Owls on the rail and join Late Night. Lounge stays connected in the first tab, deafened.</li>
+        <li>Right-click the Lounge tab and pick Hear in background. You hear both calls. Your mic stays in Late Night, so Lounge sees you muted.</li>
+        <li>Set Talk with to Push to talk, then hold V (or the Hold to talk button). Only the live call hears you. Switch tabs while holding: the new call waits until you let go and press again.</li>
+        <li>Deafen. Every call goes quiet, the heard ones too.</li>
+        <li>Listen as you switch tabs. When you start hearing a call, you get the undeafen sound. When a call goes quiet, you get the deafen sound. Mute, deafen, join and leave play their usual sounds. These are the app's own sound files.</li>
+        <li>Mute, go to the other tab, then come back. The call is still muted.</li>
+        <li>In the second tab, join Pairing on Opencord Dev. A server holds one call per person, so your Lounge call moves to this tab.</li>
+        <li>Close tabs from their right-click menu or their × until one is left. It turns back into the title.</li>
+      </ol>
+    </section>
+    <section>
+      <h2>What a call tab shows</h2>
+      <ul class="legend">
+        <li><span class="chip"><span class="ms" style="font-size:16px;color:#4C8DFF">graphic_eq</span></span>The live call: your mic goes here</li>
+        <li><span class="chip"><span class="ms" style="font-size:16px;color:#A1A1A8">mic</span></span>Push to talk, key not held</li>
+        <li><span class="chip"><span class="ms" style="font-size:16px;color:#F2555A">mic_off</span></span>You muted this call</li>
+        <li><span class="chip"><span class="ms" style="font-size:16px;color:#F2555A">headset_off</span></span>You deafened this call</li>
+        <li><span class="chip"><span class="ms" style="font-size:16px;color:#4C8DFF">headphones</span></span>In the background and set to Hear: you hear it, it sees you muted</li>
+        <li><span class="chip"><span class="ms" style="font-size:16px;color:#6E6E76">headset_off</span></span>In the background, deafened</li>
+      </ul>
+    </section>
+  </div>
+</div>
+
+<script>
+(() => {
+  const W = 1040, H = 620;
+  // OcSpring presets: duration, bounce. Layout never overshoots; only what arrives bounces.
+  const P = { move: { d: .3, b: 0 }, pane: { d: .28, b: 0 }, out: { d: .2, b: 0 }, pop: { d: .2, b: .1 }, fade: { d: .16, b: 0 } };
+  const instant = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let speed = 1;
+
+  const SERVERS = [
+    { id: 'od', name: 'Opencord Dev', abbr: 'OD', text: ['general', 'dev-log', 'clips'], voice: { 'Lounge': ['Kian', 'Noor'], 'Pairing': [] } },
+    { id: 'no', name: 'Night Owls', abbr: 'NO', text: ['general', 'music', 'screenshots'], voice: { 'Late Night': ['Ravi', 'Elle', 'Tomas'], 'Movie Room': ['Ana'] } },
+    { id: 'sl', name: 'Synth Lab', abbr: 'SL', text: ['patches', 'gear', 'jams'], voice: { 'Jam Room': ['Sora', 'Leo'], 'Listening': [] } },
+  ];
+  const S = Object.fromEntries(SERVERS.map(s => [s.id, s]));
+  const MSG = {
+    'od:general': [['Noor', '10:42', 'Canary is up. The reconnect bar finally waits a second before it shows.'], ['Kian', '10:44', 'Testing screen share in Lounge, come by if you have a minute.']],
+    'od:dev-log': [['Kian', '09:12', 'Moved the voice cues into their own provider.'], ['Noor', '09:30', 'Windows CI is green again after the FFmpeg bump.']],
+    'od:clips': [['Ana', '18:03', 'Clip from last night, sound on.'], ['Kian', '18:05', 'The timing on that dodge.']],
+    'no:general': [['Ravi', '23:10', 'Who is still up?'], ['Elle', '23:11', 'Always. Late Night in five.'], ['Tomas', '23:14', 'Bringing snacks and a terrible movie.']],
+    'no:music': [['Elle', '22:40', 'Queue is open, add anything slow.'], ['Ravi', '22:41', 'Adding two hours of ambient, you were warned.']],
+    'no:screenshots': [['Tomas', '21:02', 'New desk, cables finally tidy.'], ['Ana', '21:05', 'Is that a second monitor just for chat?']],
+    'sl:patches': [['Sora', '16:20', 'Uploaded the pad patch from Sunday.'], ['Leo', '16:25', 'The filter sweep at 0:40 is lovely.']],
+    'sl:gear': [['Leo', '14:02', 'Has anyone tried the new eight-voice poly?'], ['Sora', '14:10', 'Mine arrives Friday, I will report back.']],
+    'sl:jams': [['Sora', '19:55', 'Jam Room at eight. Bring a loop in D minor.']],
+  };
+
+  const $ = id => document.getElementById(id);
+
+  /* ---------- The app's own voice sounds (crates/opencord-media/sounds/cues), as MP3 ---------- */
+  const CUE_SRC = {mute: 'data:audio/mpeg;base64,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zf+3ZVd7fZ//oYI0n7liblacW5N3hKxhVLjziHU+Za+L2Uq2Yr98ZDsgNamz6xLaESKYETAna3eHYkD/+1LEGIAJHHszTSStISSSIwHMrKhrZI10R1HaC9p1O5n+xN9PZX1///X//9aXBhMBn7h6Z3AZiQunCAqJEHDms8cFHnLAUDVHZcjFbLJqFYWyKx8xesoNeitB2iCX2aNwbXLeK27r3fUN7rV59LYvPt/6d//rIBBKDBMeT6hiAHBYGGuAq8B6OFCz4gZGOEBSUVh9feGFAg8QgzTL+Tec6M84+4dTPLpSkvibHzbzKykSJ4lfeq/rtXVT////f///+rSATprrPftZbqz4mGhu6v/7UsQtgAmkfRYuZSUBEIumNaedDAUrDQIZIUMwjWAmn2xKdWQNsjx7eOUF8bklaPNSPONBp1olqkvI+n93/oK/6dmn6/ZjvrdsWpVUWZZSFQQYosQcXhhwHG3jKslIGClnWY1B2YmHdQGgqFoaBDKIhcB/pbGVf70VaL2p/o1PdHJ1/2e6h/7dtnp/QnSU89RJapssOTHgVkTyfMSQqOJh2FhnC3iXmo0rW6CQ9jhVKpGvqvtb1RXd6/ri31kEa93f//+zd21KECJBUJO4KTMw//tSxEKDCERpFk5oQwDlCeMJvBRQckcBb0eNFhe1KW0QnvUyu9XPHFek/vlWtQmFXpS/ffl0Uqo08KibD9nH3jfd7LK9G76fi7lkutTZCReMgKHX6HZTAIw0Z4XlBgyVPl7XMmtLCxAch8LvCLC8TjCQmLPY9tC8YBohWRdfet+VRTWqqmupSkf5XxF8TEVndEsPdES2P20AVErVTtSA5i3Te+arloJK2EY5VXiDlmrKGUEOv1HaHDJunSjGsBgQcWNlUGjw8CkSOiSUm5mtK/X/+1LEYoNIcD0MLeUigSCF4MGsGEg/+6R1//2EXCqtfSS0gsSGB84WhBOHQWA4nYOkgFBVRcqUbc1HUIiGkbDWTZIip1A3m/JKpgm4qI38FRGAmiwqKiMy3hIVZ2xZ////+skaxqf//ZGRZUxBTUU0LjBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/7UsR6g4jEfv4nsGUBIYuawPYkCFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//tSxJEDwAABpAAAACAAADSAAAAEVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=', unmute: 'data:audio/mpeg;base64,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', deafen: 'data:audio/mpeg;base64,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', undeafen: 'data:audio/mpeg;base64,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', join: 'data:audio/mpeg;base64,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', leave: 'data:audio/mpeg;base64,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gQbgDwrjPeABBwtaiMAOQFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTQuMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//tSxIwDwAABpAAAACAAADSAAAAEVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/+1LEoYPAAAGkAAAAIAAANIAAAARVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVQ==', };
+  let soundOn = true;
+  function playCue(name) {
+    if (!soundOn || !CUE_SRC[name]) return;
+    const a = new Audio(CUE_SRC[name]);
+    a.volume = .6;
+    a.play().catch(() => {});
+  }
+  const win = $('win'), stage = $('stage'), strip = $('strip'), plus = $('plus');
+  const clamp = v => Math.max(0, Math.min(1, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  /* ---------- Springs: mass 1, stiffness (2π/d)², damping (1−b)·4π/d ---------- */
+  const moving = new Set();
+  let raf = 0, last = 0;
+  class Spring {
+    constructor(v, eps = .02) { this.v = v; this.t = v; this.vel = 0; this.c = P.move; this.eps = eps; }
+    go(t, c, snap) {
+      this.t = t; if (c) this.c = c;
+      if (instant || snap) { this.v = t; this.vel = 0; moving.delete(this); }
+      else moving.add(this);
+      kick();
+    }
+    step(dt) {
+      const w = 2 * Math.PI / this.c.d, k = w * w, damp = (1 - this.c.b) * 2 * w;
+      const n = Math.max(1, Math.ceil(dt / .004)), h = dt / n;
+      for (let i = 0; i < n; i++) { this.vel += (-k * (this.v - this.t) - damp * this.vel) * h; this.v += this.vel * h; }
+      if (Math.abs(this.v - this.t) < this.eps && Math.abs(this.vel) < this.eps * 20) { this.v = this.t; this.vel = 0; return false; }
+      return true;
+    }
+  }
+  const unit = v => new Spring(v, .0004);
+  function kick() { if (!raf) raf = requestAnimationFrame(tick); }
+  function tick(now) {
+    raf = 0;
+    const dt = last ? Math.min(.05, (now - last) / 1000) * speed : 0;
+    last = now;
+    for (const s of [...moving]) if (!s.step(dt)) moving.delete(s);
+    draw();
+    if (moving.size) raf = requestAnimationFrame(tick); else last = 0;
+  }
+
+  /* ---------- State ---------- */
+  let platform = 'win', talkMode = 'va', pttHeld = false, pttTarget = 0;
+  let micOrder = [];  // tabs whose call last had the mic, newest first
+  let tabs = [], activeId = 0, seq = 0;
+  let self = { muted: false, deaf: false, before: false };
+  let lastText = { od: 'general', no: 'general', sl: 'patches' };
+  const ind = { el: $('ind'), x: new Spring(0), w: new Spring(28), o: unit(0) };
+
+  const live = () => tabs.filter(t => !t.closing);
+  const activeTab = () => tabs.find(t => t.id === activeId);
+  // Your mic goes to one call only: the front tab's. When the front tab has no call,
+  // the last call you were in stays live: you hear it and talk in it.
+  function micTab() {
+    const a = activeTab();
+    if (a && a.call) return a;
+    for (const id of micOrder) { const t = live().find(x => x.id === id && x.call); if (t) return t; }
+    return null;
+  }
+  function touchMic(t) { if (t && t.call) micOrder = [t.id, ...micOrder.filter(i => i !== t.id)]; }
+  // Deafen means you hear nothing: it silences heard background calls too.
+  function frontDeaf() { const m = micTab(); return m ? m.call.deaf : self.deaf; }
+  function hears(t) {
+    if (!t || !t.call) return false;
+    if (t === micTab()) return !t.call.deaf;
+    return !!t.call.hear && !frontDeaf();
+  }
+  function talking(t) {
+    if (!t || t !== micTab() || t.call.muted || t.call.deaf) return false;
+    return talkMode === 'va' || (pttHeld && pttTarget === t.id);
+  }
+  // What a call's members see. call.muted and call.deaf stay what you chose, for when you come back.
+  function seen(t) { return t === micTab() ? { muted: t.call.muted, deaf: t.call.deaf } : { muted: true, deaf: !hears(t) }; }
+  function badge(t) {
+    if (!t.call) return null;
+    if (t === micTab()) {
+      if (t.call.deaf) return { icon: 'headset_off', cls: 'self', tip: 'You deafened this call' };
+      if (t.call.muted) return { icon: 'mic_off', cls: 'self', tip: 'You muted this call' };
+      if (talkMode === 'ptt') {
+        if (talking(t)) return { icon: 'graphic_eq', cls: 'talk', tip: 'Talking: only this call hears you' };
+        return { icon: 'mic', cls: 'idle', tip: pttHeld ? 'Let go and press again to talk here' : 'Hold V to talk in this call' };
+      }
+      return { icon: 'graphic_eq', cls: 'live', tip: 'Live: others hear you' };
+    }
+    if (hears(t)) return { icon: 'headphones', cls: 'hear', tip: 'You hear this call. Your mic stays with the front tab, so it sees you muted' };
+    if (t.call.hear) return { icon: 'headset_off', cls: 'held', tip: 'Set to Hear, but you are deafened' };
+    return { icon: 'headset_off', cls: 'held', tip: 'Deafened while another tab is in front. Right-click to hear it' };
+  }
+
+  /* ---------- Geometry: real numbers from the app ---------- */
+  function geom() {
+    const arrowsW = 58;
+    switch (platform) {
+      case 'win': { const sepX = W - 138 - 8; const plusX = sepX - 8 - 28; return { arrowsX: 8, plusX, sepX, L: 8 + arrowsW + 8, R: plusX - 8 }; }
+      case 'linux': { const sepX = W - 5 - 90 - 7; const plusX = sepX - 8 - 28; return { arrowsX: 8, plusX, sepX, L: 8 + arrowsW + 8, R: plusX - 8 }; }
+      case 'linuxL': { const ax = 5 + 90 + 4; const plusX = W - 8 - 28; return { arrowsX: ax, plusX, sepX: null, L: ax + arrowsW + 8, R: plusX - 8 }; }
+      default: { const plusX = W - 8 - 28; return { arrowsX: 78, plusX, sepX: null, L: 78 + arrowsW + 8, R: plusX - 8 }; }
+    }
+  }
+  const lnxButtons = '<div class="lnx" style="LEFT"><span><b><span class="ms">remove</span></b></span><span><b><span class="ms">crop_square</span></b></span><span><b><span class="ms">close</span></b></span></div>';
+  const winCaps = '<div class="caps"><span><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg></span><span><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></span><span><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></span></div>';
+  function renderChrome() {
+    const g = geom();
+    $('leftChrome').innerHTML = platform === 'mac' ? '<div class="lights"><i></i><i></i><i></i></div>' : platform === 'linuxL' ? lnxButtons.replace('LEFT', 'left:5px') : '';
+    $('rightChrome').innerHTML = platform === 'win' ? winCaps : platform === 'linux' ? lnxButtons.replace('LEFT', 'right:5px') : '';
+    $('arrows').style.left = g.arrowsX + 'px';
+    plus.style.left = g.plusX + 'px';
+    $('sep').hidden = g.sepX == null;
+    if (g.sepX != null) $('sep').style.left = g.sepX + 'px';
+  }
+
+  /* ---------- Tabs ---------- */
+  // A tab: [6][avatar 18][6][glyph 16][5][name][6][badge or × 16][6] = 79 + name.
+  // The crumb: [avatar 20][7][server name][7][/][7][glyph 16][7][name], as TitleCrumb draws it.
+  const TAB_FIXED = 79, NAME_MAX = 140, CRUMB_NAME_MAX = 240, GAP = 4, MAX_TABS = 6;
+
+  function makeTab(view, text, call) {
+    const t = { id: ++seq, view, text, call, closing: false, faces: [], face: null,
+      x: new Spring(0), m: unit(0), o: unit(1), s: unit(1), nw: new Spring(0), mw: new Spring(0) };
+    t.el = document.createElement('div');
+    t.el.className = 'tab'; t.el.setAttribute('role', 'tab'); t.el.tabIndex = 0;
+    t.slot = document.createElement('span'); t.slot.className = 'slot';
+    t.slot.innerHTML = '<span class="ms bd"></span><button class="x" title="Close tab" aria-label="Close tab"><span class="ms">close</span></button>';
+    t.el.append(t.slot);
+    t.el.addEventListener('click', e => { if (e.target.closest('.x')) closeTab(t); else if (live().length > 1) activate(t); });
+    t.el.addEventListener('keydown', e => {
+      if (e.target !== t.el) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(t); }
+      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); if (live().length > 1) openMenu(t); }
+    });
+    t.el.addEventListener('contextmenu', e => { e.preventDefault(); if (live().length > 1 && !t.closing) openMenu(t, e.clientX, e.clientY); });
+    strip.append(t.el);
+    return t;
+  }
+  function wantedFace(t, crumb) {
+    if (crumb) return { srv: t.view.srv, ch: t.view.ch, kind: t.view.kind };
+    return t.call ? { srv: t.call.srv, ch: t.call.ch, kind: 'voice' } : { srv: t.text.srv, ch: t.text.ch, kind: 'text' };
+  }
+  function ensureFace(t, crumb, snap) {
+    const f = wantedFace(t, crumb), key = f.srv + '|' + f.ch + '|' + f.kind;
+    if (t.face && t.face.key === key) return;
+    const s = S[f.srv], el = document.createElement('span');
+    el.className = 'face';
+    el.innerHTML = `<span class="av">${s.abbr}</span><span class="mid">${s.name}<i>/</i></span><span class="ms gl">${f.kind === 'voice' ? 'volume_up' : 'tag'}</span><span class="nm">${f.ch}</span>`;
+    t.el.insertBefore(el, t.slot);
+    const [av, mid, gl, nm] = el.children;
+    const fc = { key, el, av, mid, gl, nm, o: unit(0), midW: mid.offsetWidth, natural: nm.offsetWidth + 1, nameW: 0 };
+    if (t.face && !snap) { t.face.o.go(0, P.fade); fc.o.go(1, P.fade); } else { if (t.face) t.face.o.go(0, null, true); fc.o.go(1, null, true); }
+    t.faces.push(fc); t.face = fc;
+  }
+  function setName(fc, w) { fc.nameW = w; fc.nm.style.maxWidth = w + 'px'; }
+
+  function layout(c, snap) {
+    const ts = live(), n = ts.length, g = geom();
+    const crumb = n === 1;
+    ts.forEach(t => { t.el.classList.toggle('crumb', crumb); ensureFace(t, crumb, snap); });
+    if (crumb) {
+      const t = ts[0], fc = t.face;
+      setName(fc, Math.min(fc.natural, CRUMB_NAME_MAX));
+      const cw = 57 + fc.midW + fc.nameW;
+      t.m.go(0, c, snap); t.x.go(W / 2 - cw / 2, c, snap);
+      t.nw.go(fc.nameW, c, snap); t.mw.go(fc.midW, c, snap);
+      ind.o.go(0, c, snap); ind.x.go(W / 2 - cw / 2, c, snap); ind.w.go(cw, c, snap);
+      return;
+    }
+    const avail = g.R - g.L;
+    const need = cap => ts.reduce((a, t) => a + TAB_FIXED + Math.min(t.face.natural, cap), 0) + GAP * (n - 1);
+    let cap = NAME_MAX;
+    while (need(cap) > avail && cap > 32) cap -= 2;
+    ts.forEach(t => setName(t.face, Math.min(t.face.natural, cap)));
+    const total = need(cap);
+    // The list starts at the left, right after the back and forward arrows.
+    let x = g.L;
+    for (const t of ts) {
+      t.m.go(1, c, snap); t.x.go(x, c, snap); t.nw.go(t.face.nameW, c, snap); t.mw.go(t.face.midW, c, snap);
+      t.slotX = x; x += TAB_FIXED + t.face.nameW + GAP;
+    }
+    const a = activeTab();
+    ind.o.go(1, P.fade, snap); ind.x.go(a.slotX, c, snap); ind.w.go(TAB_FIXED + a.face.nameW, c, snap);
+  }
+
+  function draw() {
+    for (const t of tabs) {
+      const m = t.m.v, nw = t.nw.v;
+      const width = lerp(57 + t.mw.v + nw, TAB_FIXED + nw, m);
+      t.el.style.width = width + 'px';
+      t.el.style.transform = `translate3d(${t.x.v}px,0,0) scale(${t.s.v})`;
+      t.el.style.opacity = t.o.v;
+      for (const fc of t.faces) {
+        const avS = 1 - .1 * m, avL = 6 * m;
+        fc.av.style.transform = `translate(${avL}px,${4 + m}px) scale(${avS})`;
+        fc.mid.style.transform = `translate(${avL + 20 * avS + 7}px,0)`;
+        fc.mid.style.opacity = clamp(1 - m * 2.5);
+        const glL = lerp(34 + fc.midW, 30, m);
+        fc.gl.style.transform = `translate(${glL}px,6px)`;
+        fc.nm.style.transform = `translate(${glL + 16 + lerp(7, 5, m)}px,0)`;
+        fc.el.style.opacity = fc.o.v;
+      }
+      t.slot.style.transform = `translate(${lerp(57 + t.mw.v, 51, m) + nw + 6}px,0)`;
+      t.slot.style.opacity = clamp((m - .5) * 2);
+      t.slot.style.pointerEvents = m > .9 ? 'auto' : 'none';
+      t.faces = t.faces.filter(fc => { if (fc !== t.face && fc.o.t === 0 && fc.o.v < .01) { fc.el.remove(); return false; } return true; });
+    }
+    tabs = tabs.filter(t => { if (t.closing && t.o.v < .01) { t.el.remove(); return false; } return true; });
+    ind.el.style.transform = `translate3d(${ind.x.v}px,0,0)`;
+    ind.el.style.width = ind.w.v + 'px';
+    ind.el.style.opacity = ind.o.v;
+    drawMenu();
+  }
+
+  function paintTabs() {
+    const ts = live(), mic = micTab();
+    for (const t of ts) {
+      t.el.classList.toggle('active', t.id === activeId && ts.length > 1);
+      t.el.classList.toggle('live', !!t.call && t === mic);
+      t.el.classList.toggle('heard', !!t.call && t !== mic && hears(t));
+      t.el.classList.toggle('held', !!t.call && t !== mic && !hears(t));
+      t.el.setAttribute('aria-selected', String(t.id === activeId));
+      const b = badge(t), bd = t.slot.querySelector('.bd');
+      bd.textContent = b ? b.icon : ''; bd.className = 'ms bd ' + (b ? b.cls : '');
+      const place = t.call ? `${t.call.ch} · ${S[t.call.srv].name}` : `#${t.text.ch} · ${S[t.text.srv].name}`;
+      t.el.title = b ? `${place}\n${b.tip}` : place;
+    }
+    plus.disabled = ts.length >= MAX_TABS;
+    plus.title = plus.disabled ? 'Six tabs is the most' : 'New tab';
+  }
+
+  function refresh(c = P.move, fade) { touchMic(activeTab()); paintTabs(); layout(c); paintContent(fade); soundFor(); }
+
+  // What reaches your ears and your mic. A change with no sound of its own (a tab switch,
+  // Hear on or off) plays the sound for what changed: you start hearing a call → undeafen;
+  // a call goes quiet → deafen; only your mic changes → unmute or mute.
+  let lastEar = null, pendingCue = null;
+  const callKey = t => t.call.srv + '|' + t.call.ch;
+  function earState() {
+    const m = micTab();
+    return {
+      heard: new Set(live().filter(t => hears(t)).map(callKey)),
+      talkTo: m && !m.call.muted && !m.call.deaf ? callKey(m) : '',
+    };
+  }
+  function cueFor(a, b) {
+    if ([...b.heard].some(k => !a.heard.has(k))) return 'undeafen';
+    if ([...a.heard].some(k => !b.heard.has(k))) return 'deafen';
+    if (!a.talkTo && b.talkTo) return 'unmute';
+    if (a.talkTo && !b.talkTo) return 'mute';
+    return null;
+  }
+  function soundFor() {
+    const now = earState();
+    const cue = pendingCue || (lastEar ? cueFor(lastEar, now) : null);
+    pendingCue = null; lastEar = now;
+    if (cue) playCue(cue);
+  }
+
+  /* ---------- Actions ---------- */
+  function addTab() {
+    const ts = live(); if (ts.length >= MAX_TABS) return;
+    const a = activeTab(), g = geom();
+    const from = ts.length === 1;
+    const t = makeTab({ srv: a.text.srv, ch: a.text.ch, kind: 'text' }, { ...a.text }, null);
+    ensureFace(t, false, true); setName(t.face, Math.min(t.face.natural, NAME_MAX));
+    const w = TAB_FIXED + t.face.nameW;
+    // Born at the + button: it grows out of it and slides to its place.
+    t.x.go(g.plusX + 14 - w / 2, null, true); t.m.go(1, null, true); t.nw.go(t.face.nameW, null, true);
+    t.s.go(.55, null, true); t.o.go(0, null, true);
+    t.s.go(1, P.pop); t.o.go(1, P.fade);
+    if (from) { ind.x.go(g.plusX, null, true); ind.w.go(28, null, true); ind.o.go(1, null, true); }
+    tabs.push(t); activeId = t.id;
+    plus.classList.add('press'); setTimeout(() => plus.classList.remove('press'), 120);
+    refresh(P.move, true);
+  }
+  function closeTab(t) {
+    const ts = live(), i = ts.indexOf(t);
+    if (ts.length < 2) return;
+    closeMenu();
+    const wasActive = t.id === activeId;
+    if (t.call) pendingCue = 'leave';
+    t.closing = true; t.call = null;
+    t.o.go(0, P.out); t.s.go(.85, P.out);
+    if (wasActive) activeId = (ts[i + 1] || ts[i - 1]).id;
+    refresh(P.out, wasActive);
+  }
+  function activate(t) {
+    if (t.closing || t.id === activeId) return;
+    activeId = t.id; closeMenu();
+    // A held talk key never carries over: the new call waits for a fresh press.
+    if (pttHeld && t.call) toast(`Let go and press again to talk in ${t.call.ch}.`);
+    refresh(P.move, true);
+  }
+  function openText(srv, ch) {
+    const t = activeTab();
+    t.view = { srv, ch, kind: 'text' }; t.text = { srv, ch }; lastText[srv] = ch;
+    refresh();
+  }
+  function openServer(srv) { openText(srv, lastText[srv]); }
+  function join(srv, ch) {
+    const t = activeTab();
+    t.view = { srv, ch, kind: 'voice' };
+    if (t.call && t.call.srv === srv && t.call.ch === ch) { refresh(); return; }
+    let flags = { muted: self.muted, deaf: self.deaf, before: self.before, hear: false };
+    const other = live().find(x => x !== t && x.call && x.call.srv === srv);
+    if (other) {
+      flags = { ...other.call }; other.call = null;
+      toast(`Your ${S[srv].name} call moved to this tab. A server holds one call per person.`);
+    } else if (t.call) flags = { ...t.call };
+    t.call = { srv, ch, muted: flags.muted, deaf: flags.deaf, before: flags.before, hear: flags.hear };
+    pttTarget = 0; pendingCue = 'join';
+    refresh();
+  }
+  // The call the voice card shows: the live one, in this tab or another.
+  function cardTab() { return micTab(); }
+  function leave() { const c = cardTab(); if (c) { c.call = null; pendingCue = 'leave'; refresh(); } }
+  // A call you are already in, opened from another tab, takes you to the tab that holds it.
+  function goToCall(srv, ch) {
+    const owner = youIn(srv, ch);
+    if (!owner) return false;
+    owner.view = { srv, ch, kind: 'voice' };
+    if (owner === activeTab()) refresh(); else activate(owner);
+    return true;
+  }
+  function flagsInFocus() { const m = micTab(); return m ? m.call : self; }
+  function toggleMute() {
+    const f = flagsInFocus();
+    if (f.deaf) { f.deaf = false; f.muted = false; pendingCue = 'undeafen'; }
+    else { f.muted = !f.muted; pendingCue = f.muted ? 'mute' : 'unmute'; }
+    refresh();
+  }
+  function toggleDeaf() {
+    const f = flagsInFocus();
+    if (f.deaf) { f.deaf = false; f.muted = f.before; } else { f.before = f.muted; f.deaf = true; f.muted = true; }
+    pendingCue = f.deaf ? 'deafen' : 'undeafen';
+    refresh();
+  }
+
+  let toastTimer = 0;
+  function toast(text) { const el = $('toast'); el.textContent = text; el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 3200); }
+
+  /* ---------- The window's content, for the tab in front ---------- */
+  const initials = n => n.slice(0, 2).toUpperCase();
+  function youIn(srv, ch) { return live().find(t => t.call && t.call.srv === srv && t.call.ch === ch); }
+  function youIcons(t) {
+    const s = seen(t), cls = t === micTab() ? 'self' : 'held';
+    if (s.deaf) return `<span class="ms ${cls}">headset_off</span>`;
+    if (s.muted) return `<span class="ms ${cls}">mic_off</span>`;
+    return '';
+  }
+  function paintContent(fade) {
+    const t = activeTab(), v = t.view, s = S[v.srv], mic = micTab();
+    $('rail').innerHTML = `<div class="ri home" title="Private messages"><span class="ms">chat</span></div><div class="rsep"></div>` +
+      SERVERS.map(x => {
+        const c = live().find(tt => tt.call && tt.call.srv === x.id);
+        const heardHere = c && c !== mic && hears(c);
+        const dot = c ? `<span class="vdot ${c === mic || heardHere ? '' : 'held'}"><span class="ms">${heardHere ? 'headphones' : 'volume_up'}</span></span>` : '';
+        return `<div class="ri ${x.id === v.srv ? 'on' : ''}" data-srv="${x.id}" title="${x.name}">${x.abbr}${dot}</div>`;
+      }).join('');
+    const voiceRows = Object.entries(s.voice).map(([ch, people]) => {
+      const me = youIn(s.id, ch);
+      const who = people.map(p => `<div class="who"><span class="a">${initials(p)}</span>${p}</div>`).join('') +
+        (me ? `<div class="who you"><span class="a">YO</span>You${me !== t ? ' <small>other tab</small>' : ''}<span class="st">${youIcons(me)}</span></div>` : '');
+      return `<div class="row ${v.kind === 'voice' && v.ch === ch ? 'on' : ''} ${me ? 'incall' : ''}" data-voice="${ch}"><span class="ms">volume_up</span>${ch}</div>${who}`;
+    }).join('');
+    $('chan').innerHTML = `<h3>${s.name}</h3><div class="list"><div class="cat">Text channels</div>` +
+      s.text.map(c => `<div class="row ${v.kind === 'text' && v.ch === c ? 'on' : ''}" data-text="${c}"><span class="ms">tag</span>${c}</div>`).join('') +
+      `<div class="cat">Voice channels</div>${voiceRows}</div>`;
+    if (v.kind === 'text') {
+      const msgs = (MSG[`${s.id}:${v.ch}`] || []).map(([n, time, text]) => `<div class="msg"><span class="a">${initials(n)}</span><div><b>${n}</b><time>${time}</time><p>${text}</p></div></div>`).join('');
+      $('main').innerHTML = `<div class="mh"><span class="ms">tag</span>${v.ch}<small>${s.name}</small></div><div class="msgs">${msgs}</div><div class="composer">Message #${v.ch}</div>`;
+    } else {
+      const me = youIn(s.id, v.ch);
+      const tiles = s.voice[v.ch].map(p => `<div class="tile" data-p="${p}"><span class="a">${initials(p)}</span><span class="tn">${p}</span></div>`).join('') +
+        (me ? `<div class="tile you ${hears(me) ? '' : 'held'} ${talkMode === 'ptt' && talking(me) ? 'talk' : ''}" data-tab="${me.id}"><span class="a">YO</span><span class="tn">You ${youIcons(me)}</span></div>` : '');
+      const btn = !me ? '<button class="join" data-join>Join voice</button>' : '';
+      $('main').innerHTML = `<div class="mh"><span class="ms">volume_up</span>${v.ch}<small>${s.name}</small></div><div class="tiles">${tiles || '<div style="grid-column:1/-1;text-align:center;color:var(--muted)">Nobody here yet</div>'}</div>${btn}`;
+    }
+    const heard = live().filter(x => x.call && x !== mic && hears(x));
+    const card = cardTab(), elsewhere = !!card && card !== t, vc = $('vcard');
+    $('vbox').hidden = !card;
+    if (card) {
+      // What you hear is on the tab bar already; the card only says where the call is.
+      const note = elsewhere ? 'In another tab' : '';
+      vc.classList.toggle('held', elsewhere && !hears(card));
+      vc.innerHTML = `<div><b>Voice connected</b><span class="vgo" data-goto title="${elsewhere ? 'Go to its tab' : 'Go to the call'}">${card.call.ch} / ${S[card.call.srv].name}</span>${note ? `<span>${note}</span>` : ''}</div><button class="cb" data-leave title="Leave call"><span class="ms">call_end</span></button>`;
+    }
+    const f = flagsInFocus();
+    const status = mic ? (talkMode === 'ptt' && talking(mic) ? 'Talking in ' : 'In ') + mic.call.ch : heard.length ? 'Listening' : 'Online';
+    $('me').innerHTML = `<span class="a">YO</span><div><div class="n">You</div><div class="s">${status}</div></div><div class="btns">` +
+      `<button class="cb ${f.muted ? 'off' : ''}" data-mute title="${f.muted ? 'Unmute' : 'Mute'}"><span class="ms">${f.muted ? 'mic_off' : 'mic'}</span></button>` +
+      `<button class="cb ${f.deaf ? 'off' : ''}" data-deaf title="${f.deaf ? 'Undeafen' : 'Deafen'}"><span class="ms">${f.deaf ? 'headset_off' : 'headphones'}</span></button></div>`;
+    if (fade && !instant) for (const id of ['chan', 'main']) $(id).firstElementChild && [...$(id).children].forEach(el => el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 / speed, easing: 'ease-out' }));
+  }
+
+  $('body').addEventListener('click', e => {
+    const el = e.target.closest('[data-srv],[data-text],[data-voice],[data-join],[data-leave],[data-goto],[data-mute],[data-deaf]');
+    if (!el) return;
+    const v = activeTab().view;
+    if (el.dataset.srv) openServer(el.dataset.srv);
+    else if (el.dataset.text) openText(v.srv, el.dataset.text);
+    else if (el.dataset.voice) { if (!goToCall(v.srv, el.dataset.voice)) join(v.srv, el.dataset.voice); }
+    else if ('join' in el.dataset) join(v.srv, v.ch);
+    else if ('leave' in el.dataset) leave();
+    else if ('goto' in el.dataset) { const c = cardTab(); if (c) goToCall(c.call.srv, c.call.ch); }
+    else if ('mute' in el.dataset) toggleMute();
+    else if ('deaf' in el.dataset) toggleDeaf();
+  });
+  plus.addEventListener('click', () => { plus.classList.remove('hint'); addTab(); });
+
+  // Others talk now and then.
+  setInterval(() => {
+    document.querySelectorAll('.tile[data-p]').forEach(el => el.classList.toggle('talk', Math.random() < .3));
+    const you = document.querySelector('.tile.you');
+    if (you && talkMode === 'va') { const m = micTab(); you.classList.toggle('talk', !!m && you.dataset.tab == m.id && talking(m) && Math.random() < .5); }
+  }, 700);
+
+  /* ---------- Right-click menu on a tab ---------- */
+  const menu = $('menu'), menuS = unit(1);
+  let menuTab = null, menuByKey = false;
+  function openMenu(t, cx, cy) {
+    closeMenu();
+    menuTab = t; menuByKey = cx == null;
+    const hear = t.call ? `<button class="mi" role="menuitemcheckbox" aria-checked="${!!t.call.hear}" data-act="hear"><span class="ms ic">headphones</span><span class="lb">Hear in background</span><span class="ms ck">${t.call.hear ? 'check' : ''}</span></button><div class="msep"></div>` : '';
+    menu.innerHTML = hear + `<button class="mi" role="menuitem" data-act="close"><span class="ms ic">close</span><span class="lb">Close tab</span><kbd>${platform === 'mac' ? '⌘W' : 'Ctrl+W'}</kbd></button>`;
+    menu.hidden = false;
+    // The window is scaled to fit the page, so pointer positions come back to window pixels.
+    const rect = win.getBoundingClientRect(), k = rect.width / W;
+    const tx = cx == null ? t.slotX + 10 : (cx - rect.left) / k;
+    const ty = cy == null ? 38 : (cy - rect.top) / k;
+    const mw = menu.offsetWidth, mh = menu.offsetHeight, M = 8;
+    const x = Math.min(Math.max(tx, M), W - M - mw), y = Math.min(Math.max(ty, M), H - M - mh);
+    menu.style.left = x + 'px'; menu.style.top = y + 'px';
+    // Grows from its corner nearest the pointer, as popup_route.dart does; closes at once.
+    menu.style.transformOrigin = `${tx <= x + mw / 2 ? 'left' : 'right'} ${ty <= y + mh / 2 ? 'top' : 'bottom'}`;
+    menuS.go(0, null, true); menuS.go(1, P.pop); drawMenu();
+    if (menuByKey) menu.querySelector('.mi').focus();
+  }
+  function drawMenu() {
+    if (menu.hidden) return;
+    const v = menuS.v;
+    menu.style.opacity = clamp(v);
+    menu.style.transform = `translateY(${-2 * (1 - v)}px) scale(${.97 + .03 * v})`;
+  }
+  function closeMenu() {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    if (menuByKey && menuTab && !menuTab.closing) menuTab.el.focus();
+    menuTab = null;
+  }
+  menu.addEventListener('click', e => {
+    const b = e.target.closest('.mi'); if (!b || !menuTab) return;
+    const t = menuTab;
+    if (b.dataset.act === 'hear') {
+      // The check flips in place and the menu stays open, like OcMenu's check rows.
+      t.call.hear = !t.call.hear;
+      b.setAttribute('aria-checked', String(t.call.hear));
+      b.querySelector('.ck').textContent = t.call.hear ? 'check' : '';
+      refresh();
+    } else { closeMenu(); closeTab(t); }
+  });
+  menu.addEventListener('keydown', e => {
+    const items = [...menu.querySelectorAll('.mi')], i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
+  });
+  document.addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target)) closeMenu(); }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+  window.addEventListener('blur', closeMenu);
+
+  /* ---------- Push to talk: the mic goes to the front tab's call only ---------- */
+  const pttBtn = $('ptt');
+  function pttDown() {
+    if (talkMode !== 'ptt' || pttHeld) return;
+    const m = micTab();
+    pttHeld = true; pttTarget = m ? m.id : 0;
+    pttBtn.classList.add('on'); paintTabs(); paintContent(false);
+  }
+  function pttUp() {
+    if (!pttHeld) return;
+    pttHeld = false; pttTarget = 0;
+    pttBtn.classList.remove('on'); paintTabs(); paintContent(false);
+  }
+  const typing = e => e.target.closest && e.target.closest('input, textarea, [contenteditable]');
+  document.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'v' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing(e)) pttDown(); });
+  document.addEventListener('keyup', e => { if (e.key.toLowerCase() === 'v') pttUp(); });
+  window.addEventListener('blur', pttUp);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pttUp(); });
+  pttBtn.addEventListener('pointerdown', e => { e.preventDefault(); pttDown(); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(n => pttBtn.addEventListener(n, pttUp));
+
+  /* ---------- Controls ---------- */
+  function reset() {
+    closeMenu(); pttHeld = false; pttTarget = 0; micOrder = []; pttBtn.classList.remove('on');
+    tabs.forEach(t => t.el.remove()); tabs = []; seq = 0;
+    self = { muted: false, deaf: false, before: false };
+    lastText = { od: 'general', no: 'general', sl: 'patches' };
+    const t = makeTab({ srv: 'od', ch: 'Lounge', kind: 'voice' }, { srv: 'od', ch: 'general' }, { srv: 'od', ch: 'Lounge', muted: false, deaf: false, before: false, hear: false });
+    tabs.push(t); activeId = t.id; touchMic(t);
+    paintTabs(); layout(null, true); paintContent(false); draw();
+    lastEar = earState(); pendingCue = null;
+    plus.classList.add('hint');
+    $('cap').textContent = 'Press the + by the window buttons.';
+  }
+  document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    const k = seg.dataset.k, v = b.dataset.v;
+    if (k === 'platform') { closeMenu(); platform = v; renderChrome(); layout(null, true); draw(); }
+    if (k === 'theme') { win.classList.toggle('dark', v === 'dark'); win.classList.toggle('light', v === 'light'); }
+    if (k === 'sound') soundOn = v === 'on';
+    if (k === 'talk') { talkMode = v; pttBtn.hidden = v !== 'ptt'; pttHeld = false; pttTarget = 0; pttBtn.classList.remove('on'); refresh(); }
+  }));
+  $('slow').addEventListener('click', e => {
+    speed = speed === 1 ? .2 : 1;
+    e.currentTarget.classList.toggle('on', speed !== 1);
+    e.currentTarget.setAttribute('aria-pressed', String(speed !== 1));
+  });
+  let tourToken = 0;
+  $('reset').addEventListener('click', () => { tourToken++; reset(); });
+  win.addEventListener('pointerdown', e => { if (e.isTrusted) tourToken++; });
+  $('tour').addEventListener('click', async () => {
+    const token = ++tourToken;
+    const wait = ms => new Promise(r => setTimeout(r, ms / Math.max(speed, .3)));
+    const say = text => { $('cap').textContent = text; };
+    const steps = [
+      [() => { reset(); say('You are in Lounge on Opencord Dev. The title shows where you are.'); }, 1600],
+      [() => { plus.classList.remove('hint'); say('Press +. The title becomes a tab, and a new tab opens on #general.'); addTab(); }, 2000],
+      [() => { say('This tab has no call, so Lounge stays live: you still hear it and talk in it.'); }, 2600],
+      [() => { say('In the new tab, go to Night Owls…'); openServer('no'); }, 1300],
+      [() => { say('…and join Late Night. Lounge stays connected in the first tab, deafened.'); join('no', 'Late Night'); }, 2400],
+      [() => { say('Right-click the Lounge tab.'); openMenu(live()[0]); }, 1500],
+      [() => { say('Pick Hear in background. You hear both calls, but your mic stays in Late Night, so Lounge sees you muted.'); menu.querySelector('[data-act=hear]').click(); }, 2800],
+      [() => { closeMenu(); say('In this tab, go to Opencord Dev…'); openServer('od'); }, 1300],
+      [() => { say('…and click Lounge. You are already in it, so you go to its tab. Your mic moves with you, and Late Night goes deaf.'); goToCall('od', 'Lounge'); }, 3000],
+      [() => { say('Right-click Late Night…'); openMenu(live()[1]); }, 1400],
+      [() => { say('…and close it. With one tab left, it turns back into the title.'); menu.querySelector('[data-act=close]').click(); }, 0],
+    ];
+    for (const [run, ms] of steps) {
+      if (token !== tourToken) return;
+      run();
+      if (ms) await wait(ms);
+    }
+  });
+
+  function fit() {
+    const k = Math.min(1, stage.clientWidth / W);
+    win.style.transform = `scale(${k})`;
+    stage.style.height = H * k + 'px';
+  }
+  new ResizeObserver(fit).observe(stage);
+
+  let started = false;
+  const start = () => { if (started) return; started = true; renderChrome(); fit(); reset(); };
+  const fontsIn = document.fonts
+    ? Promise.all(['500 13px Inter', '600 13px Inter', '700 9px Inter', '20px "Material Symbols Rounded"'].map(f => document.fonts.load(f, 'Opencord add'))).catch(() => {})
+    : Promise.resolve();
+  fontsIn.then(start);
+  setTimeout(start, 2500);
+})();
+</script>

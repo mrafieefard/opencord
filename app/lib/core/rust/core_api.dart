@@ -74,6 +74,10 @@ abstract interface class CoreApi {
 
   void cameraStop();
 
+  /// The camera the user picked: every later start or resume, in any call,
+  /// opens it. Nothing starts now.
+  void cameraChoose(String? deviceId);
+
   Future<core.ScreenShareStarted> screenShareStart(
     core.ScreenShareRequest request,
     String? sourceId,
@@ -522,7 +526,25 @@ abstract interface class CoreApi {
   /// Leaves any other voice channel first, on any server.
   Future<core.VoiceState> voiceJoin(String serverKey, int channelId);
 
+  /// Leaves every call.
   Future<void> voiceLeave();
+
+  /// Joins on [serverKey] with these self flags, keeping the calls on other
+  /// servers. The new call isn't heard and gets no microphone until a focus
+  /// names it.
+  Future<core.VoiceState> voiceJoinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  });
+
+  /// Leaves the call on [serverKey], keeping the others.
+  Future<void> voiceLeaveCall(String serverKey);
+
+  /// Which call gets the microphone, which are heard, and each call's self
+  /// flags, all at once.
+  void voiceSetFocus(core.VoiceFocus focus);
 
   /// Holds outside voice too, for the next join.
   void voiceSetSelfMute(bool muted);
@@ -979,6 +1001,9 @@ class FrbCoreApi implements CoreApi {
 
   @override
   void cameraStop() => frb.cameraStop();
+
+  @override
+  void cameraChoose(String? deviceId) => frb.cameraChoose(deviceId: deviceId);
 
   @override
   Future<core.ScreenShareStarted> screenShareStart(
@@ -1795,6 +1820,26 @@ class FrbCoreApi implements CoreApi {
 
   @override
   Future<void> voiceLeave() => frb.voiceLeave();
+
+  @override
+  Future<core.VoiceState> voiceJoinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  }) => frb.voiceJoinCall(
+    serverKey: serverKey,
+    channelId: channelId,
+    muted: muted,
+    deafened: deafened,
+  );
+
+  @override
+  Future<void> voiceLeaveCall(String serverKey) =>
+      frb.voiceLeaveCall(serverKey: serverKey);
+
+  @override
+  void voiceSetFocus(core.VoiceFocus focus) => frb.voiceSetFocus(focus: focus);
 
   @override
   void voiceSetSelfMute(bool muted) => frb.voiceSetSelfMute(muted: muted);

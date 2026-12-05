@@ -146,6 +146,8 @@ VoiceParticipant participantFrom(core.VoiceState state) => VoiceParticipant(
   serverMuted: state.serverMute,
   serverDeafened: state.serverDeaf,
   suppressed: state.suppress,
+  cameraPaused: state.selfVideoPaused,
+  screenPaused: state.selfStreamPaused,
 );
 
 /// Who is in each voice channel, in the order the server listed them.

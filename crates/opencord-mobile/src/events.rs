@@ -560,6 +560,7 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
         | CoreEventPayload::PrivateSettingsUpdate(_)
         | CoreEventPayload::StorageUpdate(_)
         | CoreEventPayload::VoiceRejoinFailed { .. }
+        | CoreEventPayload::TalkKeyNeedsRelease { .. }
         | CoreEventPayload::StagedUploadProgress { .. }
         | CoreEventPayload::DownloadProgress { .. }
         | CoreEventPayload::PluginUpdate(_)

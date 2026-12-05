@@ -226,6 +226,9 @@ class FakeCoreApi extends Fake implements CoreApi {
   @override
   void cameraStop() => calls.add('cameraStop');
 
+  @override
+  void cameraChoose(String? deviceId) => calls.add('cameraChoose:$deviceId');
+
   /// What screenShareStart answers, or throws.
   core.ScreenShareStarted screen = const core.ScreenShareStarted(
     streamKey: 'stream:5:1',
@@ -478,6 +481,31 @@ class FakeCoreApi extends Fake implements CoreApi {
   Future<void> voiceLeave() async => calls.add('voiceLeave');
 
   @override
+  Future<core.VoiceState> voiceJoinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  }) async {
+    calls.add('voiceJoinCall:$serverKey:$channelId:$muted:$deafened');
+    if (joinError case final error?) throw error;
+    return voiceState(1, channelId, selfMute: muted);
+  }
+
+  @override
+  Future<void> voiceLeaveCall(String serverKey) async =>
+      calls.add('voiceLeaveCall:$serverKey');
+
+  /// Every focus voiceSetFocus was sent, in order.
+  final focuses = <core.VoiceFocus>[];
+
+  @override
+  void voiceSetFocus(core.VoiceFocus focus) {
+    calls.add('voiceSetFocus:${focus.micServer}');
+    focuses.add(focus);
+  }
+
+  @override
   void voiceSetSelfMute(bool muted) => calls.add('selfMute:$muted');
 
   @override
@@ -712,4 +740,6 @@ core.VoiceState voiceState(
   suppress: suppress,
   selfVideo: false,
   selfStream: false,
+  selfVideoPaused: false,
+  selfStreamPaused: false,
 );

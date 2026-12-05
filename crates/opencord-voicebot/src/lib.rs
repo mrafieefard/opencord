@@ -327,6 +327,38 @@ impl Heard {
     }
 }
 
+/// When a voice was on: each run of packets with no gap longer than `gap`
+/// between two of them, as (first arrival, last arrival, packets).
+pub fn spans(arrivals: &[Instant], gap: Duration) -> Vec<(Instant, Instant, usize)> {
+    let mut spans: Vec<(Instant, Instant, usize)> = Vec::new();
+    for &at in arrivals {
+        match spans.last_mut() {
+            Some(span) if at.saturating_duration_since(span.1) <= gap => {
+                span.1 = at;
+                span.2 += 1;
+            }
+            _ => spans.push((at, at, 1)),
+        }
+    }
+    spans
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::*;
+
+    #[test]
+    fn a_voice_that_stops_and_starts_again_is_two_spans() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let arrivals = [at(0), at(20), at(40), at(400), at(420)];
+
+        let spans = spans(&arrivals, Duration::from_millis(250));
+
+        assert_eq!(spans, vec![(at(0), at(40), 3), (at(400), at(420), 2)]);
+    }
+}
+
 /// The level of `frequency` in mono `samples` at 48 kHz, in dBFS.
 pub fn tone_dbfs(samples: &[f32], frequency: f32) -> f32 {
     if samples.is_empty() {

@@ -22,6 +22,15 @@ abstract final class OcShadows {
   static List<BoxShadow> menu(OcColors colors) =>
       colors == OcColors.dark ? _menuDark : _menuLight;
 
+  /// Under the front tab's pill (voice tabs §3.1): none in dark, one soft
+  /// line in light, where `rail` and `selected` are too close.
+  static List<BoxShadow> tab(OcColors colors) =>
+      colors == OcColors.dark ? const [] : _tabLight;
+
+  static const _tabLight = [
+    BoxShadow(color: Color(0x1A111114), offset: Offset(0, 1), blurRadius: 2),
+  ];
+
   static const _floatDark = [
     BoxShadow(color: Color(0x73000000), offset: Offset(0, 8), blurRadius: 19.9),
   ];

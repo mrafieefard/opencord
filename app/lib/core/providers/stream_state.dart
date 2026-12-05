@@ -43,38 +43,62 @@ final streamsProvider =
       StreamsNotifier.new,
     );
 
-/// The streams this device watches in its voice channel (§9.5): nothing
-/// of a stream is received until it is here. A new channel starts with
-/// none.
+/// The streams this device watches in the live call (§9.5): nothing of a
+/// stream is received until it is here. A new call starts with none; each
+/// call keeps its own through a tab switch, as its server does.
 class WatchingNotifier extends Notifier<Set<String>> {
+  final _watched = <(String?, int?), Set<String>>{};
+  var _calls = <(String?, int?)>{};
+  (String?, int?) _live = (null, null);
+
   @override
   Set<String> build() {
-    ref.watch(
+    final calls = _places(ref.watch(voiceCallsProvider));
+    // A call left, or moved to another channel, takes its list with it.
+    _calls.difference(calls).forEach(_watched.remove);
+    _calls = calls;
+    _live = ref.watch(
       voiceSessionProvider.select(
         (voice) => (voice.serverKey, voice.channelId),
       ),
     );
-    return const {};
+    return _view();
   }
+
+  static Set<(String?, int?)> _places(VoiceCallsState calls) => {
+    for (final call in calls.byTab.values) (call.serverKey, call.channelId),
+  };
+
+  Set<String> _view() => _watched[_live] ?? const {};
 
   OpencordRepository get _repository => ref.read(repositoryProvider);
 
   /// A full stream fails with [RepoErrorKind.streamFull].
   Future<void> watch(String key) async {
     if (state.contains(key)) return;
+    final call = _live;
+    bool inCall() => _places(ref.read(voiceCallsProvider)).contains(call);
+    final joined = inCall();
     await _repository.watchStream(key);
-    state = {...state, key};
+    // Left while asking: there is nothing to remember.
+    if (joined && !inCall()) return;
+    _watched[call] = {...?_watched[call], key};
+    state = _view();
   }
 
   Future<void> unwatch(String key) async {
     if (!state.contains(key)) return;
-    state = {...state}..remove(key);
+    _forget(key);
     await _repository.unwatchStream(key);
   }
 
   /// The stream is over.
-  void ended(String key) {
-    if (state.contains(key)) state = {...state}..remove(key);
+  void ended(String key) => _forget(key);
+
+  void _forget(String key) {
+    if (!_watched.values.any((keys) => keys.contains(key))) return;
+    _watched.updateAll((_, keys) => {...keys}..remove(key));
+    state = _view();
   }
 }
 
@@ -84,8 +108,15 @@ final watchingProvider = NotifierProvider<WatchingNotifier, Set<String>>(
 
 /// This device's own screen share while live, and going live.
 class OwnScreenShareNotifier extends Notifier<OwnScreenShare?> {
+  /// This device's share in each call that has one, by server.
+  final _shares = <String, OwnScreenShare>{};
+  String? _live;
+
   @override
-  OwnScreenShare? build() => null;
+  OwnScreenShare? build() {
+    _live = ref.watch(voiceSessionProvider.select((voice) => voice.serverKey));
+    return _shares[_live];
+  }
 
   OpencordRepository get _repository => ref.read(repositoryProvider);
 
@@ -116,8 +147,16 @@ class OwnScreenShareNotifier extends Notifier<OwnScreenShare?> {
 
   Future<void> stop() => _repository.stopScreenShare();
 
-  /// The repository's news: live, changed, or over.
-  void set(OwnScreenShare? share) => state = share;
+  /// The repository's news of the share in [serverKey]'s call: live,
+  /// changed, or over.
+  void set(String serverKey, OwnScreenShare? share) {
+    if (share == null) {
+      _shares.remove(serverKey);
+    } else {
+      _shares[serverKey] = share;
+    }
+    state = _shares[_live];
+  }
 }
 
 final ownScreenShareProvider =
@@ -127,18 +166,33 @@ final ownScreenShareProvider =
 
 /// Who watches this device's own stream; only the streamer hears it.
 class OwnStreamViewersNotifier extends Notifier<List<int>> {
+  /// Who watches this device's share in each call, by server: told only on
+  /// a change, so kept through a tab switch.
+  final _viewers = <String, ({String key, List<int> ids})>{};
+  String? _key;
+
   @override
   List<int> build() {
-    ref.watch(ownScreenShareProvider.select((share) => share?.key));
-    return const [];
+    _key = ref.watch(ownScreenShareProvider.select((share) => share?.key));
+    return _view();
   }
 
+  List<int> _view() =>
+      _viewers.values.where((own) => own.key == _key).firstOrNull?.ids ??
+      const [];
+
   void apply(StreamViewersChanged event) {
-    if (event.key != ref.read(ownScreenShareProvider)?.key) return;
-    if (!listEquals(event.viewerIds, state)) {
-      state = List.unmodifiable(event.viewerIds);
-    }
+    _viewers[event.serverKey] = (
+      key: event.key,
+      ids: List.unmodifiable(event.viewerIds),
+    );
+    final next = _view();
+    if (!listEquals(next, state)) state = next;
   }
+
+  /// The share in [serverKey]'s call is over; one starting again in the
+  /// same stream has nobody watching yet.
+  void ended(String serverKey) => _viewers.remove(serverKey);
 }
 
 final ownStreamViewersProvider =

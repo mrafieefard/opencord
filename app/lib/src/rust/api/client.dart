@@ -923,7 +923,33 @@ Future<VoiceState> voiceJoin({
   channelId: channelId,
 );
 
+/// Leaves every call.
 Future<void> voiceLeave() => RustLib.instance.api.crateApiClientVoiceLeave();
+
+/// Joins a voice channel on `server_key`, with these self flags, keeping
+/// the calls on other servers (voice tabs). A call there already moves.
+/// The new call isn't heard and gets no microphone until a focus names it
+/// (`voice_set_focus`).
+Future<VoiceState> voiceJoinCall({
+  required String serverKey,
+  required PlatformInt64 channelId,
+  required bool muted,
+  required bool deafened,
+}) => RustLib.instance.api.crateApiClientVoiceJoinCall(
+  serverKey: serverKey,
+  channelId: channelId,
+  muted: muted,
+  deafened: deafened,
+);
+
+/// Leaves the call on `server_key`, keeping the others.
+Future<void> voiceLeaveCall({required String serverKey}) =>
+    RustLib.instance.api.crateApiClientVoiceLeaveCall(serverKey: serverKey);
+
+/// Which call gets the microphone, which are heard, and each call's self
+/// flags, all at once (voice tabs, spec §3.5).
+void voiceSetFocus({required VoiceFocus focus}) =>
+    RustLib.instance.api.crateApiClientVoiceSetFocus(focus: focus);
 
 /// Holds outside voice too, for the next join.
 void voiceSetSelfMute({required bool muted}) =>
@@ -954,6 +980,12 @@ Future<CameraStarted> cameraStart({String? deviceId}) =>
     RustLib.instance.api.crateApiClientCameraStart(deviceId: deviceId);
 
 void cameraStop() => RustLib.instance.api.crateApiClientCameraStop();
+
+/// The camera the user picked (`None`: the system's first). Every later
+/// start or resume, in any call, opens it. Nothing starts now: a camera
+/// paused in another call stays paused.
+void cameraChoose({String? deviceId}) =>
+    RustLib.instance.api.crateApiClientCameraChoose(deviceId: deviceId);
 
 /// Goes live in this device's voice channel (Phase 2 plan §9): where the
 /// system has a picker (`VideoSupport::own_screen_picker` false) it chooses

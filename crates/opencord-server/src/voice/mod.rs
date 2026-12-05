@@ -410,6 +410,8 @@ mod tests {
             self_deaf: false,
             self_video: false,
             self_stream: false,
+            self_video_paused: false,
+            self_stream_paused: false,
             suppress: false,
         }
     }
