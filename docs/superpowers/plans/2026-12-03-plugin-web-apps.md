@@ -23,10 +23,11 @@ The native parts get their bytes from the core through Dart (native → method c
   |---|---|---|---|
   | Sonnet | `feat/plugin-web-apps`, from `docs/plugins-web-apps` (it holds the design and this plan) | `/home/amin/dev/opencord-webapps` | One **draft** PR into `beta`, opened at CP1, never merged by Claude |
   | Opus | `feat/plugin-web-apps-native`, from CP1's commit | `/home/amin/dev/opencord-webapps-native` | A draft PR into `beta` titled `ci: native web areas (do not merge)`, only so CI runs: CI runs on pull requests into `beta`, `canary` and `main`, not on other branches. Closed after Task 15 |
-- **Commands:** every `cargo`, `flutter`, `dart` and `flutter_rust_bridge_codegen` command starts with `source .superpowers/sdd/media/env.sh &&` (use the main working copy's `env.sh` by absolute path from a worktree). Run `df -h /` before each `.github/check.sh` and each Flutter desktop build. Stop and report if less than 5 GB is free. Never run `cargo clean`. Both tracks may share one `CARGO_TARGET_DIR`: after merging the other track, `touch` the changed Rust files before building.
+- **Where this runs:** the implementer server, which pulls `origin/docs/plugins-web-apps` (the design and both plans). `/home/amin/dev/opencord` is the main working copy there too (a link on the server). Worktrees are made beside it.
+- **Commands:** every `cargo`, `flutter`, `dart` and `flutter_rust_bridge_codegen` command starts with `source /home/amin/dev/opencord/.superpowers/sdd/media/env.sh &&` when that file exists (it's untracked, so a machine may not have it). Without it, export `CARGO_INCREMENTAL=0` and check once that `cargo --version`, `flutter --version` and `flutter_rust_bridge_codegen --version` work; if one doesn't, stop and report which. Run `df -h /` before each `.github/check.sh` and each Flutter desktop build. Stop and report if less than 5 GB is free. Never run `cargo clean`. Both tracks may share one `CARGO_TARGET_DIR`: after merging the other track, `touch` the changed Rust files before building.
 - **Codegen:** after changing `crates/opencord-core/src/api/`, run `cd app && flutter_rust_bridge_codegen generate` and commit the generated files with the change. Only the Opus track changes the core's API before Task 15.
 - **Merging with other work:** voice tabs is already in `beta` (#61); Task 1 starts by merging `origin/beta`. The phone's catch-up work (#55, `feat/mobile-features`) is still open and also changes the bindings: whichever lands second regenerates them (FRB and `ubrn`). Generated files are never hand-merged.
-- **No input injected into the owner's desktop.** Never run `ydotool`, `xdotool` or anything like them against it. Keystroke tests run only inside Xvfb (`xvfb-run`), where `xdotool` is allowed. Otherwise, use in-app test hooks or list the check as a hand check.
+- **No input injected into a real desktop session** (the owner's laptop, or the server's own desktop). Never run `ydotool`, `xdotool` or anything like them against it. Keystroke tests run only inside Xvfb (`xvfb-run`), where `xdotool` is allowed. Otherwise, use in-app test hooks or list the check as a hand check.
 - **The phone doesn't change in W1.** `app/packages/opencord_blocks`, `mobile/flutter_module`, `mobile/modules/plugin-area` and `mobile/plugins/withPluginArea.ts` stay, since the phone still uses them. For `ViewPlatform::Phone`, the core sends the one batch `{"seq":1,"ops":[{"op":"too_old"}]}` for every plugin view and runs nothing. The phone's CI jobs must stay green.
 - **Standing rules for Sonnet:** you are Sonnet 5.5 in Claude Code; `CLAUDE.md` loads by itself. Follow `GEMINI.md`'s "How to write code here" (all subsections), "Write docs from the code, not from memory" and "Reports and the ledger". Ignore its "Current work" and "When you're stuck". Don't edit `GEMINI.md`.
 - **Origin and URLs:**
@@ -192,7 +193,7 @@ The native parts get their bytes from the core through Dart (native → method c
   - the folder `web/` joins `server`, `client` and `assets`, with extensions `html, css, js, mjs, json, wasm, data, png, jpg, jpeg, webp, gif, svg, woff2, woff, ttf, otf, ogg, mp3, wav, m4a, mp4, webm`;
   - a path starting `web/_opencord/` or equal to `web/_opencord` is refused.
 
-- [ ] **Step 0:** in `/home/amin/dev/opencord-webapps`, `git switch -c feat/plugin-web-apps` (the plan and design are already on this branch), then `git merge origin/beta` (a merge commit) and build once before changing anything.
+- [ ] **Step 0:** `cd /home/amin/dev/opencord && git fetch origin`. If `/home/amin/dev/opencord-webapps` doesn't exist, make it: `git worktree add -b feat/plugin-web-apps /home/amin/dev/opencord-webapps origin/docs/plugins-web-apps`. If it exists, `git switch -c feat/plugin-web-apps` inside it. Then, in the worktree, `git merge origin/beta` (a merge commit) and build once before changing anything.
 - [ ] **Step 1: Write failing tests** in `manifest.rs` and `package.rs`:
   - `an_api_2_plugin_names_its_web_app` (a manifest with `api = 2` and `web = { entry = "web/index.html", domains = {"api.example.com","*.cdn.example.com"} }` evaluates; `domains` come back in order);
   - `api_2_refuses_client_and_api_1_refuses_web` (both exact messages);
@@ -333,7 +334,7 @@ The native parts get their bytes from the core through Dart (native → method c
 - `create` fails with `webkit_missing` when the library can't be loaded; the app never fails to start (test: run with `LD_LIBRARY_PATH` hiding it).
 - Shortcut combinations from `setShortcuts` are checked in the key handler before the page gets them and reported; all other keys go to the page.
 - First, the test build's unchecked items (§13), as checks inside Xvfb:
-  - typing with `xdotool` inside the Xvfb display (IME: at least dead-key `é`), focus moving between Flutter and the page. `xdotool` isn't installed on this machine, so locally these tests skip with a printed note; CI installs it and runs them;
+  - typing with `xdotool` inside the Xvfb display (IME: at least dead-key `é`), focus moving between Flutter and the page. where `xdotool` isn't installed, these tests skip with a printed note; CI installs it and runs them;
   - the Flutter menu over the page (picture swap);
   - the WebKitGTK missing path;
   - persistence of `localStorage` across restarts, separate per storage id.
