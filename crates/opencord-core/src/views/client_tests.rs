@@ -131,6 +131,8 @@ fn opened(api: u32, sha256: String) -> proto::ViewOpened {
             size_bytes: CHANGED.len() as u64,
         }],
         show_errors: true,
+        web_domains: Vec::new(),
+        dev: false,
     }
 }
 

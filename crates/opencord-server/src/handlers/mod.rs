@@ -226,6 +226,8 @@ async fn dispatch(ctx: &Ctx<'_>, request: proto::Request) -> Result<Response, Ap
         Kind::ReportViewError(request) => views::report_error(ctx, request),
         Kind::StartActivity(request) => activities::start(ctx, request).await,
         Kind::EndActivity(request) => activities::end(ctx, request).await,
+        Kind::GetPluginWebApp(request) => plugins::web_app(ctx, request).await,
+        Kind::SetPluginWebDomains(request) => plugins::set_web_domains(ctx, request).await,
     }
 }
 
