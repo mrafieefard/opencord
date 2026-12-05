@@ -12,22 +12,24 @@ use opencord_common::address::{
     is_link, parse_fingerprint,
 };
 use opencord_proto::v1 as proto;
+use prost::Message as _;
 use proto::request::Kind as Request;
 use proto::response::Result as Response;
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::api::types::{
-    AddServerOutcome, AttachmentVariant, AudioSettings, Ban, CameraStarted, Channel,
-    ChannelChanges, ChannelKind, ChannelPosition, CoreError, CoreEvent, CoreEventPayload,
-    ErrorCode, HotkeyBinding, HotkeySupport, IdentityInfo, Invite, MediaEvent, MediaHandle, Member,
-    Message, OutgoingFile, OverwriteTargetKind, PermissionOverwrite, PlaybackItem, PresenceStatus,
-    PrivacySettingsData, PrivateContact, PrivateEvent, PrivateMessage, PrivateOpened,
-    PrivateSettings, Role, RoleChanges, S3Config, ScreenProblem, ScreenShareRequest,
-    ScreenShareStarted, ScreenStream, Server, ServerChanges, ServerInfo, SharedServer, SoundDraft,
-    SoundSelection, SoundboardSound, SoundboardSoundChanges, StorageInfo, StorageTestResult,
-    StorageTestTarget, StreamSourceKind, UploadSettings, User, VideoWant, VoiceCue, VoiceDraft,
-    VoiceSettings, VoiceSettingsChanges, VoiceState,
+    ActivitySession, AddServerOutcome, AttachmentVariant, AudioSettings, Ban, CameraStarted,
+    Channel, ChannelChanges, ChannelKind, ChannelPosition, CoreError, CoreEvent, CoreEventPayload,
+    CreatedPluginDevToken, ErrorCode, HotkeyBinding, HotkeySupport, IdentityInfo, Invite, KeyWords,
+    MediaEvent, MediaHandle, Member, Message, OutgoingFile, OverwriteTargetKind, OwnDevice,
+    PermissionOverwrite, PlaybackItem, Plugin, PluginConfigValue, PluginDevToken, PluginLogLine,
+    PluginReview, PresenceStatus, PrivacySettingsData, PrivateContact, PrivateEvent,
+    PrivateMessage, PrivateOpened, PrivateSettings, Role, RoleChanges, S3Config, ScreenProblem,
+    ScreenShareRequest, ScreenShareStarted, ScreenStream, Server, ServerChanges, ServerInfo,
+    SharedServer, SoundDraft, SoundSelection, SoundboardSound, SoundboardSoundChanges, StorageInfo,
+    StorageTestResult, StorageTestTarget, StreamSourceKind, UploadSettings, User, VideoWant,
+    VoiceCue, VoiceDraft, VoiceFocus, VoiceSettings, VoiceSettingsChanges, VoiceState,
 };
 use crate::artwork::ArtworkCache;
 use crate::attachments::cache::{self, MediaCache};
@@ -40,16 +42,19 @@ use crate::connection::{
     MediaTokens, Route, Routes,
 };
 use crate::convert;
-use crate::http::MediaHttp;
+use crate::http::{HttpResponse, MediaHttp};
 use crate::identity::Identity;
-use crate::media::{self, Media, MediaOptions, MediaTarget};
+use crate::media::{self, Media, MediaNotice, MediaOptions};
 use crate::music_listening::MusicListening;
 use crate::now_playing::{NowPlaying, Player};
 use crate::private::actions;
 use crate::private::outbox::{self, SendOptions};
+use crate::private::own_devices;
 use crate::private::service::{PrivateService, Transport, parse_hex};
+use crate::private::trust;
 use crate::soundboard::Soundboard;
 use crate::store::{SavedServer, Store, StoreError};
+use crate::views::client::{ViewTransport, Views};
 use crate::voice::VoiceServer;
 use crate::voice_message::player::VoicePlayer;
 use crate::voice_message::recorder::{TapEngine, VoiceRecorder};
@@ -57,11 +62,20 @@ use opencord_media::hotkeys::Hotkeys;
 use proto::private_payload::Body as PayloadBody;
 
 /// Voice server updates kept for a slow listener.
+mod calls;
+
+use calls::{Call, MAX_FOCUS_CALLS, Voice};
+
 const VOICE_SERVER_BACKLOG: usize = 16;
 /// A rejoin told to slow down tries this many times in all, waiting at
 /// least [`REJOIN_WAIT`] between tries.
 const REJOIN_TRIES: u32 = 5;
 const REJOIN_WAIT: Duration = Duration::from_secs(1);
+/// Sending this device's mute, deafen and camera again, after an update
+/// that didn't reach the server: first after this long, doubling...
+const SELF_SYNC_MIN: Duration = Duration::from_secs(1);
+/// ...up to this.
+const SELF_SYNC_MAX: Duration = Duration::from_secs(15);
 /// How often this device's idle time is looked at while in voice, and how
 /// often the server hears it again while away (§12, AFK moves).
 const IDLE_CHECK_EVERY: Duration = Duration::from_secs(5);
@@ -113,6 +127,48 @@ struct Inner {
     voice_player: Arc<VoicePlayer>,
     media_player: Arc<crate::media_player::CoreMediaPlayer>,
     private: PrivateService,
+    views: Views,
+    /// What `Identify` lists in `features`; the desktop adds
+    /// `"plugin_channels"` before connecting.
+    features: RwLock<Vec<String>>,
+}
+
+/// `Identify.features` until the app says otherwise.
+const DEFAULT_FEATURES: &[&str] = &["plugin_users"];
+/// At most this many features, each 1 to 32 of `[a-z_]`.
+const MAX_FEATURES: usize = 8;
+
+/// The plugin views' way to the client, held weakly.
+impl ViewTransport for ClientTransport {
+    fn request(&self, key: &str, kind: Request) -> BoxFuture<'static, Result<Response, CoreError>> {
+        Transport::request(self, key, kind)
+    }
+
+    fn get(
+        &self,
+        key: &str,
+        path: String,
+        limit: usize,
+    ) -> BoxFuture<'static, Result<HttpResponse, CoreError>> {
+        let client = self.0.upgrade().map(|inner| Client { inner });
+        let key = key.to_owned();
+        Box::pin(async move {
+            let client = client.ok_or(CoreError::NotConnected)?;
+            let media = MediaHttp::new(
+                Arc::clone(&client.inner.routes),
+                Arc::clone(&client.inner.media_tokens),
+            );
+            media.request(&client, &key, "GET", &path, &[], limit).await
+        })
+    }
+
+    fn in_call(&self, key: &str, channel_id: i64) -> bool {
+        let Some(inner) = self.0.upgrade() else {
+            return false;
+        };
+        let client = Client { inner };
+        client.lock_voice().in_call(key, channel_id)
+    }
 }
 
 /// The private messages service's way to the client, held weakly.
@@ -169,39 +225,6 @@ impl Transport for ClientTransport {
 /// The app's id, as its desktop file names it; the system's portals ask for
 /// it.
 const APP_ID: &str = "dev.opencord.opencord";
-
-/// This device's voice: at most one channel across all servers (Phase 2
-/// plan §3.5), and the self flags it joins with.
-#[derive(Debug, Default)]
-struct Voice {
-    /// The server and channel this device is in, or is getting back into.
-    target: Option<(String, i64)>,
-    mute: bool,
-    deaf: bool,
-    /// This device's camera is on.
-    video: bool,
-    /// The server's side of this device's voice state.
-    server_mute: bool,
-    server_deaf: bool,
-    suppress: bool,
-    /// The user's id on each server, from its last `Ready`.
-    self_ids: HashMap<String, i64>,
-    /// The portal's token for the last screen shared, so sharing it again
-    /// can skip the picker.
-    screen_restore_token: Option<String>,
-}
-
-impl Voice {
-    /// What voice media needs to know.
-    fn media_target(&self) -> Option<MediaTarget> {
-        self.target.as_ref().map(|(key, channel_id)| MediaTarget {
-            server_key: key.clone(),
-            channel_id: *channel_id,
-            muted: self.mute || self.server_mute || self.suppress,
-            deafened: self.deaf || self.server_deaf,
-        })
-    }
-}
 
 impl From<StoreError> for CoreError {
     fn from(error: StoreError) -> Self {
@@ -270,6 +293,12 @@ impl Client {
                     data_dir.to_owned(),
                     Arc::new(ClientTransport(weak.clone())),
                 ),
+                views: Views::new(
+                    runtime.clone(),
+                    data_dir,
+                    Arc::new(ClientTransport(weak.clone())),
+                ),
+                features: RwLock::new(DEFAULT_FEATURES.iter().map(|f| (*f).to_owned()).collect()),
             }),
         };
         client.spawn_wake_watch();
@@ -296,7 +325,185 @@ impl Client {
             .unwrap_or_else(PoisonError::into_inner) = Some(Credentials {
             identity,
             display_name,
+            features: Vec::new(),
         });
+    }
+
+    /// What `Identify` lists in `features` from the next connection on;
+    /// `["plugin_users"]` until called. The desktop adds
+    /// `"plugin_channels"`; the phone's facade never calls this, so phones
+    /// get no plugin channels before milestone 4.
+    /// What this device's plugin views say they're on (§11.4): the phone's
+    /// facade sets `Phone` at start; the desktop keeps `Desktop`.
+    pub fn set_view_platform(&self, platform: crate::views::ViewPlatform) {
+        self.inner.views.set_platform(platform);
+    }
+
+    pub fn view_platform(&self) -> crate::views::ViewPlatform {
+        self.inner.views.platform()
+    }
+
+    pub fn set_plugin_features(&self, features: Vec<String>) -> Result<(), CoreError> {
+        let valid = |feature: &String| {
+            (1..=32).contains(&feature.len())
+                && feature.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        };
+        if features.len() > MAX_FEATURES || !features.iter().all(valid) {
+            return Err(invalid_input(format!(
+                "at most {MAX_FEATURES} features, each 1 to 32 of a-z and _"
+            )));
+        }
+        *self
+            .inner
+            .features
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = features;
+        Ok(())
+    }
+
+    /// Every plugin view's batches from now on; an earlier receiver hears
+    /// nothing more. A view's first batches can come before
+    /// [`Self::view_open`] returns its id: keep what arrives for ids not
+    /// known yet.
+    pub fn view_outputs(&self) -> mpsc::UnboundedReceiver<crate::views::client::ViewOutput> {
+        self.inner.views.outputs()
+    }
+
+    /// Opens the plugin channel `channel_id` on server `key`; the core's id
+    /// for the view, kept when it opens again on a new session.
+    /// `context_json` is the renderer's first `context` input, without
+    /// `kind`.
+    pub async fn view_open(
+        &self,
+        key: &str,
+        channel_id: i64,
+        context_json: &str,
+    ) -> Result<String, CoreError> {
+        let at = crate::views::client::At::Channel(channel_id);
+        self.inner.views.open(key, at, context_json).await
+    }
+
+    /// Opens the activity session `session_id`, running in the call
+    /// `channel_id`, on server `key`; as [`Self::view_open`]. The server
+    /// refuses it unless this device is in that call.
+    pub async fn view_open_activity(
+        &self,
+        key: &str,
+        session_id: i64,
+        channel_id: i64,
+        activity_key: &str,
+        context_json: &str,
+    ) -> Result<String, CoreError> {
+        let at = crate::views::client::At::Activity {
+            session_id,
+            channel_id,
+            activity_key: activity_key.to_owned(),
+        };
+        self.inner.views.open(key, at, context_json).await
+    }
+
+    /// Starts a plugin's activity in the call `channel_id`, which this
+    /// device is in; the running session if it already runs there.
+    pub async fn start_activity(
+        &self,
+        key: &str,
+        channel_id: i64,
+        plugin_id: String,
+        activity_key: String,
+    ) -> Result<ActivitySession, CoreError> {
+        let request = Request::StartActivity(proto::StartActivity {
+            channel_id,
+            plugin_id,
+            activity_key,
+        });
+        match self.request(key, request).await? {
+            Response::ActivitySession(session) => Ok(convert::activity_session(session)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Ends an activity session for everyone in its call: its starter, or
+    /// a member who may manage the channel.
+    pub async fn end_activity(&self, key: &str, session_id: i64) -> Result<(), CoreError> {
+        let request = Request::EndActivity(proto::EndActivity { session_id });
+        expect_ack(self.request(key, request).await?)
+    }
+
+    /// An input from the view's renderer, as JSON (the wire format).
+    pub fn view_input(&self, view_id: &str, json: &str) {
+        self.inner.views.input(view_id, json);
+    }
+
+    /// Closes the view; nothing more arrives for it.
+    pub fn view_close(&self, view_id: &str) {
+        self.inner.views.close(view_id);
+    }
+
+    /// The cached file of a plugin's asset under `assets/`; an empty
+    /// `sha256` takes the hash its views were given, or learns it.
+    pub async fn plugin_asset_file(
+        &self,
+        key: &str,
+        plugin_id: &str,
+        path: &str,
+        sha256: &str,
+    ) -> Result<String, CoreError> {
+        self.inner
+            .views
+            .asset_file(key, plugin_id, path, sha256)
+            .await
+    }
+
+    /// A file holding the image an `image` block's source names (its
+    /// source and `version`, as JSON). An `attachment` is refused: it comes
+    /// from `attachment_bytes`, through the encrypted cache.
+    pub async fn plugin_image_file(
+        &self,
+        key: &str,
+        plugin_id: &str,
+        source_json: &str,
+    ) -> Result<String, CoreError> {
+        self.inner
+            .views
+            .image_file(key, plugin_id, source_json)
+            .await
+    }
+
+    /// Uploads the file a view's picker (block `node_id`) chose, for that
+    /// view, and answers the picker with its `upload` event, or with
+    /// `upload_error` and the reason. Fails only for a view that isn't open.
+    pub async fn view_upload(
+        &self,
+        view_id: &str,
+        node_id: u64,
+        path: String,
+    ) -> Result<(), CoreError> {
+        let (key, server_view) = self
+            .inner
+            .views
+            .place_of(view_id)
+            .ok_or_else(|| invalid_input("that view isn't open"))?;
+        let uploaded = match server_view {
+            Some(server_view) => {
+                crate::attachments::view_upload::upload(self, &key, server_view, path).await
+            }
+            None => Err(CoreError::NotConnected),
+        };
+        let input = match uploaded {
+            Ok((name, size)) => serde_json::json!({
+                "kind": "event", "node": node_id, "event": "upload",
+                "data": { "name": name, "size": size },
+            }),
+            Err(error) => {
+                tracing::info!(view = %view_id, ?error, "a view's upload failed");
+                serde_json::json!({
+                    "kind": "event", "node": node_id, "event": "upload_error",
+                    "data": { "message": error.to_string() },
+                })
+            }
+        };
+        self.inner.views.input(view_id, &input.to_string());
+        Ok(())
     }
 
     pub fn identity_info(&self) -> Option<IdentityInfo> {
@@ -456,6 +663,7 @@ impl Client {
     /// Disconnects and forgets the server and its pinned certificate.
     pub async fn remove_server(&self, key: &str) -> Result<(), CoreError> {
         self.inner.private.before_remove(key).await;
+        self.inner.views.close_server(key);
         let connection = self.lock_connections().remove(key);
         if let Some(connection) = connection {
             stop(connection).await;
@@ -641,6 +849,69 @@ impl Client {
 
     pub async fn private_hide(&self, peer: &str) -> Result<(), CoreError> {
         actions::private_hide(&self.inner.private, peer).await
+    }
+
+    /// This person's other devices with chat keys of their own, and whether
+    /// this device has chats (design 2026-11-01 §7.1).
+    pub async fn private_own_devices(&self) -> Result<(Vec<OwnDevice>, bool), CoreError> {
+        own_devices::own_devices(&self.inner.private).await
+    }
+
+    /// The 16 words this device and `device_id` both show, and the keys
+    /// they were made from.
+    pub async fn private_pairing_words(&self, device_id: &str) -> Result<KeyWords, CoreError> {
+        own_devices::pairing_words(&self.inner.private, device_id).await
+    }
+
+    /// They match, here: `device_id` is given this device's chat key, only
+    /// while listed with `keys` (as `private_pairing_words` gave them).
+    pub async fn private_approve_device(
+        &self,
+        device_id: &str,
+        keys: &str,
+    ) -> Result<(), CoreError> {
+        own_devices::approve(&self.inner.private, device_id, keys).await
+    }
+
+    /// They match or They don't match, for the chat key `device_id` offered,
+    /// on the words made from `keys`.
+    pub async fn private_accept_keys_from(
+        &self,
+        device_id: &str,
+        matched: bool,
+        keys: &str,
+    ) -> Result<(), CoreError> {
+        own_devices::accept(&self.inner.private, device_id, matched, keys).await
+    }
+
+    /// The 16 words for the chat with `peer`, and the keys they were made
+    /// from; with `new_keys`, for the other chat key their devices offer
+    /// (design 2026-11-01 §9).
+    pub async fn private_words(&self, peer: &str, new_keys: bool) -> Result<KeyWords, CoreError> {
+        trust::chat_words(&self.inner.private, peer, new_keys).await
+    }
+
+    /// They match (`matched`) or They don't match, for the chat with
+    /// `peer`, on the words made from `keys` (as `private_words` gave
+    /// them); on the new keys, a match pins them.
+    pub async fn private_verify(
+        &self,
+        peer: &str,
+        new_keys: bool,
+        matched: bool,
+        keys: &str,
+    ) -> Result<(), CoreError> {
+        trust::verify(&self.inner.private, peer, new_keys, matched, keys).await
+    }
+
+    /// Use new keys anyway: `peer`'s other chat key is pinned, unverified.
+    pub async fn private_accept_new_keys(&self, peer: &str) -> Result<(), CoreError> {
+        trust::accept_new_keys(&self.inner.private, peer).await
+    }
+
+    /// Not mine: `device_id` is hidden here and never sent anything.
+    pub async fn private_reject_device(&self, device_id: &str) -> Result<(), CoreError> {
+        own_devices::reject(&self.inner.private, device_id).await
     }
 
     pub async fn send_message(
@@ -866,6 +1137,10 @@ impl Client {
         self.inner.media_player.set_volume(volume, muted);
     }
 
+    pub fn media_set_speed(&self, speed: f32) {
+        self.inner.media_player.set_speed(speed);
+    }
+
     pub fn media_close(&self) {
         self.inner.media_player.close(&self.inner.now_playing);
     }
@@ -933,6 +1208,30 @@ impl Client {
             name,
             topic,
             parent_id,
+            plugin_id: None,
+            type_key: None,
+        });
+        expect_channel(self.request(key, request).await?)
+    }
+
+    /// A channel of the type `type_key` a plugin running on the server
+    /// registered (§14.2).
+    pub async fn create_plugin_channel(
+        &self,
+        key: &str,
+        plugin_id: String,
+        type_key: String,
+        name: String,
+        topic: Option<String>,
+        parent_id: Option<i64>,
+    ) -> Result<Channel, CoreError> {
+        let request = Request::CreateChannel(proto::CreateChannel {
+            kind: proto::ChannelKind::Plugin as i32,
+            name,
+            topic,
+            parent_id,
+            plugin_id: Some(plugin_id),
+            type_key: Some(type_key),
         });
         expect_channel(self.request(key, request).await?)
     }
@@ -1116,6 +1415,243 @@ impl Client {
         }
     }
 
+    pub async fn upload_plugin_package(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+    ) -> Result<PluginReview, CoreError> {
+        let media = MediaHttp::new(
+            Arc::clone(&self.inner.routes),
+            Arc::clone(&self.inner.media_tokens),
+        );
+        let timeout_duration =
+            std::time::Duration::from_secs(30 + (bytes.len() as u64) / (256 * 1024));
+        let response = media
+            .request_with_timeout(
+                self,
+                key,
+                "POST",
+                "/plugins/packages",
+                &bytes,
+                256 * 1024,
+                timeout_duration,
+            )
+            .await?;
+        let decoded = proto::Response::decode(response.body.as_slice())
+            .map_err(|error| CoreError::Connection {
+                message: error.to_string(),
+            })?
+            .result;
+        match decoded {
+            Some(Response::PluginReview(review)) => Ok(convert::plugin_review(*review)),
+            Some(Response::Error(error)) => Err(convert::error(error)),
+            Some(other) => Err(unexpected(&other)),
+            None => Err(CoreError::Connection {
+                message: format!("the server answered {}", response.status),
+            }),
+        }
+    }
+
+    pub async fn fetch_plugins(&self, key: &str) -> Result<Vec<Plugin>, CoreError> {
+        match self
+            .request(key, Request::FetchPlugins(proto::FetchPlugins {}))
+            .await?
+        {
+            Response::Plugins(list) => Ok(list.plugins.into_iter().map(convert::plugin).collect()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub async fn fetch_plugin_reviews(&self, key: &str) -> Result<Vec<PluginReview>, CoreError> {
+        match self
+            .request(
+                key,
+                Request::FetchPluginReviews(proto::FetchPluginReviews {}),
+            )
+            .await?
+        {
+            Response::PluginReviews(list) => Ok(list
+                .reviews
+                .into_iter()
+                .map(convert::plugin_review)
+                .collect()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub async fn confirm_plugin_review(
+        &self,
+        key: &str,
+        review_id: String,
+        granted: Vec<String>,
+        config: Vec<PluginConfigValue>,
+        accept_license: bool,
+    ) -> Result<Plugin, CoreError> {
+        let request = Request::ConfirmPluginReview(proto::ConfirmPluginReview {
+            review_id,
+            granted,
+            config: config
+                .into_iter()
+                .map(|c| proto::PluginConfigValue {
+                    key: c.key,
+                    value: c.value,
+                    has_value: c.has_value,
+                })
+                .collect(),
+            accept_license,
+        });
+        match self.request(key, request).await? {
+            Response::Plugin(plugin) => Ok(convert::plugin(plugin)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub async fn discard_plugin_review(
+        &self,
+        key: &str,
+        review_id: String,
+    ) -> Result<(), CoreError> {
+        let request = Request::DiscardPluginReview(proto::DiscardPluginReview { review_id });
+        expect_ack(self.request(key, request).await?)
+    }
+
+    pub async fn set_plugin_permissions(
+        &self,
+        key: &str,
+        plugin_id: String,
+        granted: Vec<String>,
+    ) -> Result<Plugin, CoreError> {
+        let request =
+            Request::SetPluginPermissions(proto::SetPluginPermissions { plugin_id, granted });
+        match self.request(key, request).await? {
+            Response::Plugin(plugin) => Ok(convert::plugin(plugin)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub async fn set_plugin_config(
+        &self,
+        key: &str,
+        plugin_id: String,
+        config: Vec<PluginConfigValue>,
+    ) -> Result<Plugin, CoreError> {
+        let request = Request::SetPluginConfig(proto::SetPluginConfig {
+            plugin_id,
+            config: config
+                .into_iter()
+                .map(|c| proto::PluginConfigValue {
+                    key: c.key,
+                    value: c.value,
+                    has_value: c.has_value,
+                })
+                .collect(),
+        });
+        match self.request(key, request).await? {
+            Response::Plugin(plugin) => Ok(convert::plugin(plugin)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub async fn set_plugin_running(
+        &self,
+        key: &str,
+        plugin_id: String,
+        running: bool,
+    ) -> Result<Plugin, CoreError> {
+        let request = Request::SetPluginRunning(proto::SetPluginRunning { plugin_id, running });
+        match self.request(key, request).await? {
+            Response::Plugin(plugin) => Ok(convert::plugin(plugin)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub async fn restart_plugin(&self, key: &str, plugin_id: String) -> Result<Plugin, CoreError> {
+        let request = Request::RestartPlugin(proto::RestartPlugin { plugin_id });
+        match self.request(key, request).await? {
+            Response::Plugin(plugin) => Ok(convert::plugin(plugin)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub async fn uninstall_plugin(
+        &self,
+        key: &str,
+        plugin_id: String,
+        delete_data: bool,
+    ) -> Result<(), CoreError> {
+        let request = Request::UninstallPlugin(proto::UninstallPlugin {
+            plugin_id,
+            delete_data,
+        });
+        expect_ack(self.request(key, request).await?)
+    }
+
+    pub async fn fetch_plugin_log(
+        &self,
+        key: &str,
+        plugin_id: String,
+        before: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<PluginLogLine>, CoreError> {
+        let request = Request::FetchPluginLog(proto::FetchPluginLog {
+            plugin_id,
+            before,
+            limit,
+        });
+        match self.request(key, request).await? {
+            Response::PluginLog(log) => Ok(log
+                .lines
+                .into_iter()
+                .map(convert::plugin_log_line)
+                .collect()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub async fn watch_plugin_log(
+        &self,
+        key: &str,
+        plugin_id: String,
+        watch: bool,
+    ) -> Result<(), CoreError> {
+        let request = Request::WatchPluginLog(proto::WatchPluginLog { plugin_id, watch });
+        expect_ack(self.request(key, request).await?)
+    }
+
+    pub async fn create_plugin_dev_token(
+        &self,
+        key: &str,
+        plugin_id: String,
+        days: u32,
+    ) -> Result<CreatedPluginDevToken, CoreError> {
+        let request =
+            Request::CreatePluginDevToken(proto::CreatePluginDevToken { plugin_id, days });
+        match self.request(key, request).await? {
+            Response::CreatedPluginDevToken(token) => Ok(convert::created_plugin_dev_token(token)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    pub async fn revoke_plugin_dev_token(&self, key: &str, token_id: i64) -> Result<(), CoreError> {
+        let request = Request::RevokePluginDevToken(proto::RevokePluginDevToken { token_id });
+        expect_ack(self.request(key, request).await?)
+    }
+
+    pub async fn fetch_plugin_dev_tokens(
+        &self,
+        key: &str,
+    ) -> Result<Vec<PluginDevToken>, CoreError> {
+        let request = Request::FetchPluginDevTokens(proto::FetchPluginDevTokens {});
+        match self.request(key, request).await? {
+            Response::PluginDevTokens(list) => Ok(list
+                .tokens
+                .into_iter()
+                .map(convert::plugin_dev_token)
+                .collect()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// `None` or empty clears the nickname.
     pub async fn update_nickname(
         &self,
@@ -1236,7 +1772,8 @@ impl Client {
         options: MediaOptions,
     ) -> Option<mpsc::UnboundedReceiver<MediaEvent>> {
         let (events, receiver) = mpsc::unbounded_channel();
-        let media = Media::new(self.inner.runtime.clone(), options, events);
+        let (notices, mut notices_received) = mpsc::unbounded_channel();
+        let media = Media::new(self.inner.runtime.clone(), options, events, notices);
         media.set_music_listening(
             *self
                 .inner
@@ -1264,9 +1801,45 @@ impl Client {
                 }
             }
         });
+        let watcher = Arc::downgrade(&self.inner);
+        self.inner.runtime.spawn(async move {
+            while let Some(notice) = notices_received.recv().await {
+                let Some(inner) = watcher.upgrade() else {
+                    return;
+                };
+                Self { inner }.on_media_notice(notice);
+            }
+        });
         self.sync_media();
         self.spawn_idle_reports();
         Some(receiver)
+    }
+
+    /// What voice media says the servers or the app should hear.
+    fn on_media_notice(&self, notice: MediaNotice) {
+        match notice {
+            MediaNotice::PauseChanged {
+                server_key,
+                camera,
+                screen,
+            } => {
+                let changed = self.lock_voice().set_paused(&server_key, camera, screen);
+                if changed {
+                    self.send_self_flags(&server_key);
+                }
+            }
+            MediaNotice::CameraOff { server_key } => self.set_voice_video_in(&server_key, false),
+            MediaNotice::TalkKeyNeedsRelease {
+                server_key,
+                channel_id,
+            } => {
+                tracing::info!(target: "opencord_core::voice", server = %crate::log::alias::server(&server_key), channel = %crate::log::alias::channel(channel_id), "the talk key needs a fresh press");
+                self.emit(
+                    &server_key,
+                    CoreEventPayload::TalkKeyNeedsRelease { channel_id },
+                );
+            }
+        }
     }
 
     /// Notices the computer waking up: the wall clock runs on while it
@@ -1306,39 +1879,51 @@ impl Client {
         }
     }
 
-    /// While in voice, tells the server when this device has been idle
-    /// past [`opencord_media::idle::THRESHOLD`] and when it is in use
-    /// again, so it can move the user to the AFK channel (§12).
+    /// While in voice, tells each server with a call when this device has
+    /// been idle past [`opencord_media::idle::THRESHOLD`] and when it is in
+    /// use again, so it can move the user to the AFK channel (§12).
     fn spawn_idle_reports(&self) {
         let watcher = Arc::downgrade(&self.inner);
         self.inner.runtime.spawn(async move {
             let mut every = tokio::time::interval(IDLE_CHECK_EVERY);
-            let mut sent: Option<IdleReport> = None;
+            // What each server with a call was told last.
+            let mut sent: HashMap<String, IdleReport> = HashMap::new();
             loop {
                 every.tick().await;
                 let Some(inner) = watcher.upgrade() else {
                     return;
                 };
                 let client = Self { inner };
-                let target = client.lock_voice().target.clone();
-                let Some(target) = target else {
-                    sent = None;
+                let targets: Vec<(String, i64)> = client
+                    .lock_voice()
+                    .calls
+                    .iter()
+                    .map(|(key, call)| (key.clone(), call.channel_id))
+                    .collect();
+                sent.retain(|key, _| targets.iter().any(|(target, _)| target == key));
+                if targets.is_empty() {
                     continue;
-                };
+                }
                 let Some(idle) = opencord_media::idle::idle_time().await else {
                     continue;
                 };
-                let Some(input_idle_ms) = idle_report(sent.as_ref(), &target, idle) else {
-                    continue;
-                };
-                let request =
-                    Request::UpdateVoiceActivity(proto::UpdateVoiceActivity { input_idle_ms });
-                if client.request(&target.0, request).await.is_ok() {
-                    sent = Some(IdleReport {
-                        target,
-                        away: input_idle_ms.is_some(),
-                        at: std::time::Instant::now(),
-                    });
+                for target in targets {
+                    let Some(input_idle_ms) = idle_report(sent.get(&target.0), &target, idle)
+                    else {
+                        continue;
+                    };
+                    let request =
+                        Request::UpdateVoiceActivity(proto::UpdateVoiceActivity { input_idle_ms });
+                    if client.request(&target.0, request).await.is_ok() {
+                        sent.insert(
+                            target.0.clone(),
+                            IdleReport {
+                                target,
+                                away: input_idle_ms.is_some(),
+                                at: std::time::Instant::now(),
+                            },
+                        );
+                    }
                 }
             }
         });
@@ -1431,104 +2016,287 @@ impl Client {
         let _ = self.request(key, request).await;
     }
 
-    /// Tells voice media where this device's voice is now.
+    /// Tells voice media where this device's voice is now: every call,
+    /// which are heard and which one gets the microphone.
     fn sync_media(&self) {
         let Some(media) = self.inner.media.get() else {
             return;
         };
-        let target = self.lock_voice().media_target();
-        media.on_target(self, target);
+        let focus = self.lock_voice().media_focus();
+        media.on_focus(self, focus);
     }
 
-    /// Joins a voice channel, leaving any other one first, on any server.
+    /// Joins a voice channel, leaving every other call first, on any
+    /// server; the focus goes back to the one call (the phone apps' way).
     pub async fn voice_join(&self, key: &str, channel_id: i64) -> Result<VoiceState, CoreError> {
-        let elsewhere = {
-            let voice = self.lock_voice();
-            voice
-                .target
-                .as_ref()
-                .filter(|(target_key, _)| target_key != key)
-                .map(|(target_key, _)| target_key.clone())
-        };
-        if let Some(other) = elsewhere {
-            let _ = self.request(&other, leave_voice()).await;
-            {
-                let mut voice = self.lock_voice();
-                if voice
-                    .target
-                    .as_ref()
-                    .is_some_and(|(target, _)| *target == other)
-                {
-                    voice.target = None;
-                    voice.video = false;
-                }
+        let elsewhere: Vec<String> = self
+            .lock_voice()
+            .calls
+            .keys()
+            .filter(|target_key| *target_key != key)
+            .cloned()
+            .collect();
+        {
+            let mut voice = self.lock_voice();
+            for other in &elsewhere {
+                voice.remove(other);
             }
-            self.sync_media();
+            voice.focus = None;
         }
-        let request = self.voice_update(channel_id);
-        let state = expect_voice_state(self.request(key, request).await?)?;
-        self.lock_voice().target = Some((key.to_owned(), channel_id));
         self.sync_media();
+        for other in elsewhere {
+            if let Err(error) = self.request(&other, leave_voice()).await {
+                // Not connected there: its voice state goes with the
+                // session.
+                tracing::debug!(target: "opencord_core::voice", server = %crate::log::alias::server(&other), %error, "leaving a call on the way to another");
+            }
+        }
+        let joining = {
+            let voice = self.lock_voice();
+            let (mute, deaf) = (voice.mute, voice.deaf);
+            let video = voice.calls.get(key).is_some_and(|call| call.video);
+            Call {
+                video,
+                ..Call::joined(channel_id, mute, deaf)
+            }
+        };
+        self.join_call(key, joining).await
+    }
+
+    /// Joins a voice channel on `key` with these self flags, keeping the
+    /// calls on other servers (voice tabs). A call there already moves,
+    /// keeping its camera. The microphone stays where it was, and the new
+    /// call isn't heard, until a focus names it.
+    pub async fn voice_join_call(
+        &self,
+        key: &str,
+        channel_id: i64,
+        muted: bool,
+        deafened: bool,
+    ) -> Result<VoiceState, CoreError> {
+        let joining = {
+            let mut voice = self.lock_voice();
+            voice.keep_focus_for_join();
+            match voice.calls.get(key) {
+                Some(call) => Call {
+                    channel_id,
+                    mute: muted,
+                    deaf: deafened,
+                    ..call.clone()
+                },
+                None => Call::joined(channel_id, muted, deafened),
+            }
+        };
+        self.join_call(key, joining).await
+    }
+
+    /// Asks `key`'s server for `joining`'s channel and flags; once it says
+    /// yes, the call is this device's.
+    async fn join_call(&self, key: &str, joining: Call) -> Result<VoiceState, CoreError> {
+        let channel_id = joining.channel_id;
+        let channel = crate::log::alias::channel(channel_id);
+        tracing::info!(target: "opencord_core::voice", server = %crate::log::alias::server(key), %channel, "voice joining");
+        let request = Request::UpdateVoiceState(joining.update());
+        let state = expect_voice_state(self.request(key, request).await?)
+            .inspect_err(|error| tracing::warn!(target: "opencord_core::voice", %channel, %error, "voice join refused"))?;
+        tracing::info!(target: "opencord_core::voice", %channel, "voice joined");
+        let changed_meanwhile = !self.lock_voice().joined(key, joining).held_by(&state);
+        self.sync_media();
+        // Muted or unmuted while joining: the join carried the flags from
+        // before.
+        if changed_meanwhile {
+            self.send_self_flags(key);
+        }
         Ok(convert::voice_state(state.clone(), &state.session_id))
     }
 
-    /// Leaves voice, wherever this device is.
+    /// Leaves voice on every server.
     pub async fn voice_leave(&self) -> Result<(), CoreError> {
         // Leaving stops the camera (the media session does), so the next
         // join must not say it's on.
-        let target = {
+        let left: Vec<String> = {
             let mut voice = self.lock_voice();
-            voice.video = false;
-            voice.target.take()
+            let keys: Vec<String> = voice.calls.keys().cloned().collect();
+            for key in &keys {
+                voice.remove(key);
+            }
+            voice.focus = None;
+            keys
         };
         self.sync_media();
-        match target {
-            Some((key, _)) => self.request(&key, leave_voice()).await.map(|_| ()),
-            None => Ok(()),
+        let mut first_error = None;
+        for key in left {
+            if let Err(error) = self.request(&key, leave_voice()).await {
+                first_error.get_or_insert(error);
+            }
         }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    /// Leaves the call on `key`, keeping the others.
+    pub async fn voice_leave_call(&self, key: &str) -> Result<(), CoreError> {
+        let left = self.lock_voice().remove(key).is_some();
+        self.sync_media();
+        if !left {
+            return Ok(());
+        }
+        self.request(key, leave_voice()).await.map(|_| ())
+    }
+
+    /// The app's focus (voice tabs, spec §3.5): each call's self flags and
+    /// whether it is heard, and the call with the microphone. Each server
+    /// hears only its own flags, and a camera or screen share pausing or
+    /// going on rides in the same update.
+    pub fn voice_set_focus(&self, focus: VoiceFocus) -> Result<(), CoreError> {
+        if focus.calls.len() > MAX_FOCUS_CALLS {
+            return Err(CoreError::InvalidInput {
+                message: format!("a focus names at most {MAX_FOCUS_CALLS} calls"),
+            });
+        }
+        tracing::info!(target: "opencord_core::voice", "voice focus: {}", calls::describe_focus(&focus));
+        let mut changed = self.lock_voice().set_focus(focus);
+        self.sync_media();
+        for key in self.pull_pauses() {
+            if !changed.contains(&key) {
+                changed.push(key);
+            }
+        }
+        for key in changed {
+            self.send_self_flags(&key);
+        }
+        Ok(())
+    }
+
+    /// What media has paused in each call now, after a focus; the servers
+    /// whose flags changed.
+    fn pull_pauses(&self) -> Vec<String> {
+        let Some(media) = self.inner.media.get() else {
+            return Vec::new();
+        };
+        let keys: Vec<String> = self.lock_voice().calls.keys().cloned().collect();
+        keys.into_iter()
+            .filter(|key| {
+                let (camera, screen) = media.video().paused(key);
+                self.lock_voice().set_paused(key, camera, screen)
+            })
+            .collect()
     }
 
     /// Self mute and deafen. They hold outside voice too, for the next
-    /// join; in voice, the server hears about them in the background.
+    /// join; without a focus, the one call's server hears about them in
+    /// the background. With one, the focus gives each call its own.
     pub fn set_voice_self(&self, mute: Option<bool>, deaf: Option<bool>) {
-        let (changed, target) = {
-            let mut voice = self.lock_voice();
-            let before = (voice.mute, voice.deaf);
-            voice.mute = mute.unwrap_or(voice.mute);
-            voice.deaf = deaf.unwrap_or(voice.deaf);
-            (before != (voice.mute, voice.deaf), voice.target.clone())
-        };
+        let changed = self.lock_voice().set_self(mute, deaf);
         self.sync_media();
         // Unchanged, nothing to tell: each update counts against the
         // server's voice state limit (10 in 10 s).
-        if !changed {
-            return;
-        }
-        if let Some((key, channel_id)) = target {
-            let client = self.clone();
-            self.inner.runtime.spawn(async move {
-                let request = client.voice_update(channel_id);
-                let _ = client.request(&key, request).await;
-            });
+        for key in changed {
+            self.send_self_flags(&key);
         }
     }
 
-    /// Tells the server whether this device's camera is on.
+    /// Tells the microphone's call's server whether this device's camera
+    /// is on there. Other calls keep their own.
     pub fn set_voice_video(&self, on: bool) {
-        let target = {
+        let key = self.lock_voice().mic().map(str::to_owned);
+        if let Some(key) = key {
+            self.set_voice_video_in(&key, on);
+        }
+    }
+
+    /// Tells `key`'s server whether this device's camera is on there.
+    pub(crate) fn set_voice_video_in(&self, key: &str, on: bool) {
+        {
             let mut voice = self.lock_voice();
-            if voice.video == on {
+            let Some(call) = voice.calls.get_mut(key) else {
+                return;
+            };
+            if call.video == on {
                 return;
             }
-            voice.video = on;
-            voice.target.clone()
-        };
-        if let Some((key, channel_id)) = target {
-            let client = self.clone();
-            self.inner.runtime.spawn(async move {
-                let request = client.voice_update(channel_id);
-                let _ = client.request(&key, request).await;
-            });
+            call.video = on;
+            if !on {
+                call.video_paused = false;
+            }
+        }
+        self.send_self_flags(key);
+    }
+
+    /// Sends `key`'s call's self flags to its server, again until the
+    /// server holds them (D98). The node forwards a voice only when the
+    /// server has it unmuted, so an update refused for coming too often, or
+    /// lost with the connection, left everyone unable to hear this device
+    /// while it showed unmuted here, until it joined again. Changes while
+    /// one is on its way go together in the next. Each server has its own.
+    fn send_self_flags(&self, key: &str) {
+        {
+            let mut voice = self.lock_voice();
+            let Some(call) = voice.calls.get_mut(key) else {
+                return;
+            };
+            call.self_dirty = true;
+            if call.self_syncing {
+                return;
+            }
+            call.self_syncing = true;
+        }
+        let client = self.clone();
+        let key = key.to_owned();
+        self.inner
+            .runtime
+            .spawn(async move { client.sync_self_flags(&key).await });
+    }
+
+    async fn sync_self_flags(&self, key: &str) {
+        let mut pause = SELF_SYNC_MIN;
+        loop {
+            let wanted = {
+                let mut voice = self.lock_voice();
+                let Some(call) = voice.calls.get_mut(key) else {
+                    return;
+                };
+                if !call.self_dirty {
+                    call.self_syncing = false;
+                    return;
+                }
+                call.self_dirty = false;
+                call.clone()
+            };
+            let request = Request::UpdateVoiceState(wanted.update());
+            let wait = match self.request(key, request).await {
+                Ok(Response::VoiceState(state)) if wanted.held_by(&state) => {
+                    pause = SELF_SYNC_MIN;
+                    continue;
+                }
+                // The server holds something else: once more.
+                Ok(_) => pause,
+                Err(CoreError::Server {
+                    code: ErrorCode::RateLimited,
+                    retry_after_ms,
+                    ..
+                }) => retry_after_ms.map_or(pause, |ms| {
+                    Duration::from_millis(u64::from(ms)).max(SELF_SYNC_MIN)
+                }),
+                // Refused for good (not in voice there any more): the
+                // voice state says what happened.
+                Err(CoreError::Server { .. }) => {
+                    if let Some(call) = self.lock_voice().calls.get_mut(key) {
+                        call.self_syncing = false;
+                    }
+                    return;
+                }
+                // Not connected, or no answer: when it is back.
+                Err(error) => {
+                    tracing::debug!(target: "opencord_core::voice", %error, "voice flags not sent; trying again");
+                    pause
+                }
+            };
+            match self.lock_voice().calls.get_mut(key) {
+                Some(call) => call.self_dirty = true,
+                None => return,
+            }
+            tokio::time::sleep(wait).await;
+            pause = (pause * 2).min(SELF_SYNC_MAX);
         }
     }
 
@@ -1553,7 +2321,10 @@ impl Client {
     ) -> Result<CameraStarted, CoreError> {
         let media = self.inner.media.get().ok_or(CoreError::NotInitialized)?;
         let started = media.video().start_camera(device_id).await?;
-        self.set_voice_video(true);
+        // The call it started in: the microphone may have moved since.
+        if let Some(key) = media.video().camera_call(&started.track_id) {
+            self.set_voice_video_in(&key, true);
+        }
         Ok(started)
     }
 
@@ -1562,6 +2333,13 @@ impl Client {
             media.video().stop_camera();
         }
         self.set_voice_video(false);
+    }
+
+    /// The camera the user picked: every later start or resume opens it.
+    pub fn camera_choose(&self, device_id: Option<String>) {
+        if let Some(media) = self.inner.media.get() {
+            media.video().choose_camera(device_id);
+        }
     }
 
     /// Goes live: picks the source (the system's picker, or `source_id`
@@ -1578,8 +2356,18 @@ impl Client {
         let media = self.inner.media.get().ok_or(CoreError::NotInitialized)?;
         let not_in_voice =
             || screen::screen_error(ScreenProblem::NotInVoice, "not in a voice channel");
-        let (server_key, channel_id) = self.lock_voice().target.clone().ok_or_else(not_in_voice)?;
-        let token = self.lock_voice().screen_restore_token.clone();
+        let (server_key, channel_id) = self
+            .lock_voice()
+            .mic_call()
+            .map(|(key, call)| (key, call.channel_id))
+            .ok_or_else(not_in_voice)?;
+        // Beside another call's share, the system asks again: the token
+        // would quietly share the same source here too.
+        let token = if media.video().sharing_elsewhere(&server_key) {
+            None
+        } else {
+            self.lock_voice().screen_restore_token.clone()
+        };
         let pending = screen::pick(screen::shape(&request), token, source_id).await?;
         if pending.restore_token.is_some() {
             self.lock_voice().screen_restore_token = pending.restore_token.clone();
@@ -1594,14 +2382,23 @@ impl Client {
                 return Err(error);
             }
         };
-        let started = media
+        let live = media
             .video()
             .publish_screen(pending, server_key.clone(), stream_key.clone(), request)
             .await;
-        if started.is_err() {
-            self.delete_stream(&server_key, &stream_key).await;
+        match live {
+            Ok(live) => {
+                // The stream this call's share replaced is over.
+                if let Some((server_key, stream_key)) = live.replaced {
+                    self.delete_stream(&server_key, &stream_key).await;
+                }
+                Ok(live.started)
+            }
+            Err(error) => {
+                self.delete_stream(&server_key, &stream_key).await;
+                Err(error)
+            }
         }
-        started
     }
 
     /// A new quality: the server checks it against its maximum first.
@@ -1622,7 +2419,7 @@ impl Client {
             Response::Stream(_) => {}
             other => return Err(unexpected(&other)),
         }
-        media.video().reshape_screen(request).await
+        media.video().reshape_screen(&server_key, request).await
     }
 
     pub async fn screen_share_stop(&self) -> Result<(), CoreError> {
@@ -1665,9 +2462,24 @@ impl Client {
         }
     }
 
-    /// Starts or stops watching a stream in this device's voice channel.
+    /// Starts or stops watching a stream in one of this device's calls:
+    /// the one in the stream's channel (`stream:<channel>:<user>`), or the
+    /// microphone's.
     pub async fn stream_watch(&self, stream_key: &str, watching: bool) -> Result<(), CoreError> {
-        let Some((server_key, _)) = self.lock_voice().target.clone() else {
+        let channel = stream_key
+            .split(':')
+            .nth(1)
+            .and_then(|channel| channel.parse::<i64>().ok());
+        let server_key = {
+            let voice = self.lock_voice();
+            let in_channel = voice
+                .calls
+                .iter()
+                .find(|(_, call)| Some(call.channel_id) == channel)
+                .map(|(key, _)| key.clone());
+            in_channel.or_else(|| voice.mic().map(str::to_owned))
+        };
+        let Some(server_key) = server_key else {
             return Err(CoreError::Server {
                 code: ErrorCode::VoiceNotConnected,
                 message: "not in a voice channel".to_owned(),
@@ -1689,7 +2501,7 @@ impl Client {
             .next()
             .and_then(|user| user.parse::<i64>().ok());
         if let (false, Some(user_id), Some(media)) = (watching, streamer, self.inner.media.get()) {
-            media.stop_stream_audio(user_id);
+            media.stop_stream_audio(&server_key, user_id);
         }
         Ok(())
     }
@@ -1881,14 +2693,23 @@ impl Client {
         match &event.payload {
             CoreEventPayload::Ready(snapshot) => {
                 let self_id = snapshot.self_user.id;
+                let member = snapshot.members.iter().find(|m| m.user.id == self_id);
+                let viewer = match member {
+                    Some(member) => viewer_of(member),
+                    None => crate::views::Viewer {
+                        id: self_id.to_string(),
+                        name: snapshot.self_user.display_name.clone(),
+                        roles: Vec::new(),
+                    },
+                };
+                self.inner.views.set_viewer(key, viewer);
                 let rejoin = {
                     let mut voice = self.lock_voice();
                     voice.self_ids.insert(key.clone(), self_id);
                     voice
-                        .target
-                        .as_ref()
-                        .filter(|(target_key, _)| target_key == key)
-                        .map(|(_, channel_id)| *channel_id)
+                        .calls
+                        .get(key)
+                        .map(|call| call.channel_id)
                         .filter(|channel_id| {
                             !snapshot.voice_states.iter().any(|state| {
                                 state.user_id == self_id
@@ -1911,34 +2732,43 @@ impl Client {
                     if voice.self_ids.get(key) != Some(&state.user_id) {
                         return;
                     }
-                    let here = voice
-                        .target
-                        .as_ref()
-                        .is_some_and(|(target_key, _)| target_key == key);
+                    let here = voice.calls.contains_key(key);
                     if state.this_device {
                         match state.channel_id {
                             Some(channel_id) => {
-                                voice.target = Some((key.clone(), channel_id));
-                                voice.server_mute = state.server_mute;
-                                voice.server_deaf = state.server_deaf;
-                                voice.suppress = state.suppress;
+                                // A call the server put this device in
+                                // first, a join still on its way, takes
+                                // the flags the server holds.
+                                let call = voice.calls.entry(key.clone()).or_insert_with(|| {
+                                    Call::joined(channel_id, state.self_mute, state.self_deaf)
+                                });
+                                call.channel_id = channel_id;
+                                call.server_mute = state.server_mute;
+                                call.server_deaf = state.server_deaf;
+                                call.suppress = state.suppress;
                             }
                             None if here => {
-                                voice.target = None;
-                                voice.video = false;
+                                voice.remove(key);
                             }
                             None => {}
                         }
                     } else if here {
-                        voice.target = None;
-                        voice.video = false;
+                        voice.remove(key);
                     }
                 }
                 self.sync_media();
             }
+            CoreEventPayload::MemberUpdate(member)
+                if self.lock_voice().self_ids.get(key) == Some(&member.user.id) =>
+            {
+                self.inner.views.set_viewer(key, viewer_of(member));
+            }
+            // A plugin started, stopped or changed: its assets may have too.
+            CoreEventPayload::PluginChannelTypesUpdate(_)
+            | CoreEventPayload::PluginActivitiesUpdate(_) => self.inner.views.forget_assets(key),
             CoreEventPayload::StreamDelete { stream_key, .. } => {
                 if let Some(media) = self.inner.media.get() {
-                    media.video().screen_ended_by_server(stream_key);
+                    media.video().screen_ended_by_server(key, stream_key);
                 }
             }
             _ => {}
@@ -1951,25 +2781,27 @@ impl Client {
     /// channel.
     async fn rejoin(&self, key: &str, channel_id: i64) {
         let mut tries = 0;
-        let code = loop {
-            let request = self.voice_update(channel_id);
+        let (code, message) = loop {
+            let Some(request) = self.voice_update(key) else {
+                return;
+            };
             let Err(CoreError::Server {
                 code,
+                message,
                 retry_after_ms,
-                ..
             }) = self.request(key, request).await
             else {
                 return;
             };
             tries += 1;
             if code != ErrorCode::RateLimited || tries == REJOIN_TRIES {
-                break code;
+                break (code, message);
             }
             let wait = retry_after_ms.map_or(REJOIN_WAIT, |ms| {
                 Duration::from_millis(u64::from(ms)).max(REJOIN_WAIT)
             });
             tokio::time::sleep(wait).await;
-            if self.lock_voice().target != Some((key.to_owned(), channel_id)) {
+            if !self.lock_voice().in_call(key, channel_id) {
                 return;
             }
         };
@@ -1978,14 +2810,20 @@ impl Client {
         }
         let self_id = {
             let mut voice = self.lock_voice();
-            if voice.target != Some((key.to_owned(), channel_id)) {
+            if !voice.in_call(key, channel_id) {
                 return;
             }
-            voice.target = None;
-            voice.video = false;
+            voice.remove(key);
             voice.self_ids.get(key).copied()
         };
         self.sync_media();
+        let _ = self.inner.outward.send(CoreEvent {
+            server_key: key.to_owned(),
+            payload: CoreEventPayload::VoiceRejoinFailed {
+                channel_id,
+                message,
+            },
+        });
         if let Some(user_id) = self_id {
             let _ = self.inner.outward.send(CoreEvent {
                 server_key: key.to_owned(),
@@ -2000,20 +2838,19 @@ impl Client {
                     suppress: false,
                     self_video: false,
                     self_stream: false,
+                    self_video_paused: false,
+                    self_stream_paused: false,
                 }),
             });
         }
     }
 
-    fn voice_update(&self, channel_id: i64) -> Request {
+    /// The update asking `key`'s server for this device's call there and
+    /// its flags.
+    fn voice_update(&self, key: &str) -> Option<Request> {
         let voice = self.lock_voice();
-        Request::UpdateVoiceState(proto::UpdateVoiceState {
-            channel_id: Some(channel_id),
-            self_mute: voice.mute,
-            self_deaf: voice.deaf,
-            self_video: voice.video,
-            self_stream: false,
-        })
+        let call = voice.calls.get(key)?;
+        Some(Request::UpdateVoiceState(call.update()))
     }
 
     fn lock_voice(&self) -> MutexGuard<'_, Voice> {
@@ -2098,6 +2935,7 @@ impl Client {
             clocks: Arc::clone(&self.inner.clocks),
             uploads: Arc::clone(&self.inner.uploads),
             private: self.inner.private.clone(),
+            views: self.inner.views.clone(),
         }
     }
 
@@ -2126,11 +2964,19 @@ impl Client {
     }
 
     fn credentials(&self) -> Option<Credentials> {
-        self.inner
+        let mut credentials = self
+            .inner
             .credentials
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .clone()?;
+        credentials.features = self
+            .inner
+            .features
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        Some(credentials)
     }
 
     fn lock_store(&self) -> MutexGuard<'_, Store> {
@@ -2188,6 +3034,19 @@ fn parse_address(input: &str) -> Result<ServerAddress, CoreError> {
 fn invalid_input(error: impl std::fmt::Display) -> CoreError {
     CoreError::InvalidInput {
         message: error.to_string(),
+    }
+}
+
+/// Who this device is on a server, for its plugin views: ids as decimal
+/// strings, the name members see.
+fn viewer_of(member: &Member) -> crate::views::Viewer {
+    crate::views::Viewer {
+        id: member.user.id.to_string(),
+        name: member
+            .nickname
+            .clone()
+            .unwrap_or_else(|| member.user.display_name.clone()),
+        roles: member.role_ids.iter().map(i64::to_string).collect(),
     }
 }
 

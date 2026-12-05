@@ -23,8 +23,8 @@ use super::types::{
     RoleChanges, ScreenAudioApp, ScreenAudioSupport, ScreenShareRequest, ScreenShareStarted,
     ScreenSource, ScreenThumbnail, Server, ServerChanges, ServerInfo, SoundDraft, SoundSelection,
     SoundboardSound, SoundboardSoundChanges, StreamSourceKind, TextureStats, TrustedFingerprint,
-    TunnelKind, User, VideoSupport, VideoWant, VoiceCue, VoiceSettings, VoiceSettingsChanges,
-    VoiceState,
+    TunnelKind, User, VideoSupport, VideoWant, VoiceCue, VoiceFocus, VoiceSettings,
+    VoiceSettingsChanges, VoiceState,
 };
 use crate::client::Client;
 use crate::frb_generated::StreamSink;
@@ -70,6 +70,10 @@ pub fn init(app_data_dir: String) -> Result<(), CoreError> {
             RUNTIME.get_or_init(|| runtime)
         }
     };
+    #[cfg(any(target_os = "linux", windows))]
+    opencord_media::video::codec::openh264::set_library_dir(crate::openh264::library_dir(
+        Path::new(&app_data_dir),
+    ));
     let (client, mut events) = Client::new(Path::new(&app_data_dir), runtime.handle().clone())?;
     let media_events = client.enable_media(MediaOptions { open_devices: true });
     if CLIENT.set(client).is_err() {
@@ -768,12 +772,13 @@ pub async fn command_execute(
     server_key: String,
     channel_id: i64,
     name: String,
+    source: String,
     options: Vec<CommandOptionValue>,
     nonce: String,
 ) -> Result<CommandOutcome, CoreError> {
     on_runtime(move |client| async move {
         client
-            .command_execute(&server_key, channel_id, name, options, nonce)
+            .command_execute(&server_key, channel_id, name, source, options, nonce)
             .await
     })
     .await
@@ -784,12 +789,13 @@ pub async fn command_autocomplete(
     server_key: String,
     channel_id: i64,
     name: String,
+    source: String,
     option: String,
     value: String,
 ) -> Result<Vec<CommandChoice>, CoreError> {
     on_runtime(move |client| async move {
         client
-            .command_autocomplete(&server_key, channel_id, name, option, value)
+            .command_autocomplete(&server_key, channel_id, name, source, option, value)
             .await
     })
     .await
@@ -1083,8 +1089,39 @@ pub async fn voice_join(server_key: String, channel_id: i64) -> Result<VoiceStat
     on_runtime(move |client| async move { client.voice_join(&server_key, channel_id).await }).await
 }
 
+/// Leaves every call.
 pub async fn voice_leave() -> Result<(), CoreError> {
     on_runtime(move |client| async move { client.voice_leave().await }).await
+}
+
+/// Joins a voice channel on `server_key`, with these self flags, keeping
+/// the calls on other servers (voice tabs). A call there already moves.
+/// The new call isn't heard and gets no microphone until a focus names it
+/// (`voice_set_focus`).
+pub async fn voice_join_call(
+    server_key: String,
+    channel_id: i64,
+    muted: bool,
+    deafened: bool,
+) -> Result<VoiceState, CoreError> {
+    on_runtime(move |client| async move {
+        client
+            .voice_join_call(&server_key, channel_id, muted, deafened)
+            .await
+    })
+    .await
+}
+
+/// Leaves the call on `server_key`, keeping the others.
+pub async fn voice_leave_call(server_key: String) -> Result<(), CoreError> {
+    on_runtime(move |client| async move { client.voice_leave_call(&server_key).await }).await
+}
+
+/// Which call gets the microphone, which are heard, and each call's self
+/// flags, all at once (voice tabs, spec §3.5).
+#[frb(sync)]
+pub fn voice_set_focus(focus: VoiceFocus) -> Result<(), CoreError> {
+    client()?.voice_set_focus(focus)
 }
 
 /// Holds outside voice too, for the next join.
@@ -1151,6 +1188,15 @@ pub async fn camera_start(device_id: Option<String>) -> Result<CameraStarted, Co
 #[frb(sync)]
 pub fn camera_stop() -> Result<(), CoreError> {
     client()?.camera_stop();
+    Ok(())
+}
+
+/// The camera the user picked (`None`: the system's first). Every later
+/// start or resume, in any call, opens it. Nothing starts now: a camera
+/// paused in another call stays paused.
+#[frb(sync)]
+pub fn camera_choose(device_id: Option<String>) -> Result<(), CoreError> {
+    client()?.camera_choose(device_id);
     Ok(())
 }
 
@@ -1483,6 +1529,118 @@ pub async fn soundboard_preview(server_key: String, sound_ref: String) -> Result
 #[frb(sync)]
 pub fn audio_attenuation_supported() -> bool {
     opencord_media::attenuation::supported()
+}
+
+/// Whether this computer can use Cisco's OpenH264 (D100); its switch is
+/// hidden where it cannot.
+#[frb(sync)]
+pub fn cisco_open_h264_supported() -> bool {
+    #[cfg(any(target_os = "linux", windows))]
+    return crate::openh264::supported();
+    #[cfg(not(any(target_os = "linux", windows)))]
+    false
+}
+
+/// The switch for Cisco's OpenH264 (D100), which Cisco's licence asks for.
+/// On downloads it from Cisco if this computer lacks it; off stops new
+/// video encoders using it. Call it once [`init`] has run.
+#[frb(sync)]
+pub fn set_cisco_open_h264(enabled: bool) {
+    #[cfg(any(target_os = "linux", windows))]
+    if let Some(runtime) = RUNTIME.get() {
+        crate::openh264::set_enabled(enabled, runtime.handle());
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = enabled;
+}
+
+/// How fetching Cisco's OpenH264 (D100) is going.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CiscoOpenH264Download {
+    /// Switched off, or not asked for yet.
+    Idle,
+    Downloading,
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CiscoOpenH264Status {
+    pub download: CiscoOpenH264Download,
+    /// This device is trying to send video and no encoder opens.
+    pub no_encoder: bool,
+}
+
+/// The status now and whenever it changes.
+pub fn cisco_open_h264_status(sink: StreamSink<CiscoOpenH264Status>) {
+    #[cfg(any(target_os = "linux", windows))]
+    if let Some(runtime) = RUNTIME.get() {
+        runtime.spawn(async move {
+            let mut download = crate::openh264::state();
+            let mut no_encoder = opencord_media::video::sender::no_encoder();
+            loop {
+                let status = CiscoOpenH264Status {
+                    download: *download.borrow_and_update(),
+                    no_encoder: *no_encoder.borrow_and_update(),
+                };
+                if sink.add(status).is_err() {
+                    return;
+                }
+                let changed = tokio::select! {
+                    changed = download.changed() => changed,
+                    changed = no_encoder.changed() => changed,
+                };
+                if changed.is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = sink;
+}
+
+/// Tries the download again now.
+#[frb(sync)]
+pub fn retry_cisco_open_h264() {
+    #[cfg(any(target_os = "linux", windows))]
+    if let Some(runtime) = RUNTIME.get() {
+        crate::openh264::try_again(runtime.handle());
+    }
+}
+
+/// Where Cisco serves this computer's build.
+#[frb(sync)]
+pub fn cisco_open_h264_url() -> Option<String> {
+    #[cfg(any(target_os = "linux", windows))]
+    return opencord_media::video::codec::openh264::cisco_build().map(|build| build.url.to_owned());
+    #[cfg(not(any(target_os = "linux", windows)))]
+    None
+}
+
+/// Keeps a copy the user downloaded from Cisco, packed or not; false if it
+/// isn't Cisco's build for this computer or can't be saved (the log says).
+pub async fn install_cisco_open_h264(path: String) -> bool {
+    #[cfg(any(target_os = "linux", windows))]
+    {
+        let Some(runtime) = RUNTIME.get() else {
+            return false;
+        };
+        let installing = runtime.spawn(crate::openh264::install_file(path.into()));
+        match installing.await {
+            Ok(Ok(())) => true,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the chosen OpenH264 file was refused");
+                false
+            }
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// Plays a voice event's sound on this device only (Phase 2 §12), at

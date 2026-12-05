@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:ui' show FlutterView;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/app.dart';
+import 'package:opencord/app_start.dart';
 import 'package:opencord/core/mock/mock_repository.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
@@ -15,6 +17,7 @@ import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/window/native_window.dart';
 import 'package:opencord/features/window/window_providers.dart';
 import 'package:opencord/features/links/app_links.dart';
+import 'package:opencord/features/desktop/cisco_openh264.dart';
 import 'package:opencord/features/desktop/hotkey_binding.dart';
 import 'package:opencord/features/desktop/tray_binding.dart';
 import 'package:opencord/features/desktop/notification_binding.dart';
@@ -26,7 +29,7 @@ class MockApp {
 
   final ProviderContainer container;
   final MockRepository repository;
-  final MemoryKeyValueStore store;
+  final KeyValueStore store;
 
   /// Wraps the whole app, for pixel checks.
   static final boundaryKey = GlobalKey();
@@ -35,7 +38,7 @@ class MockApp {
     WidgetTester tester, {
     Size size = const Size(1440, 900),
     double textScale = 1,
-    MemoryKeyValueStore? store,
+    KeyValueStore? store,
     AppSettings Function(AppSettings settings)? settings,
     NativeWindow? window,
     WindowInfo windowInfo = WindowInfo.none,
@@ -46,6 +49,12 @@ class MockApp {
     bool withIdentity = true,
     RepoCapabilities capabilities = RepoCapabilities.everything,
     RepoException? identityUnavailable,
+    // Another window of the app's, as the media viewer's, beside its main
+    // one.
+    (FlutterView, Widget)? otherView,
+    // Built by `startupWidget`, as `main` builds it, so what happens once
+    // the app has started (the update service) runs too.
+    bool throughStartup = false,
   }) async {
     debugDefaultTargetPlatformOverride = platform;
     tester.view.physicalSize = size;
@@ -77,23 +86,49 @@ class MockApp {
       container.read(appSettingsProvider.notifier).update(settings);
     }
     container.read(eventPumpProvider);
-    container.read(trayBindingProvider);
+    // Listened, not read: a provider nobody listens to is paused, and the
+    // tray would stop following the app.
+    container.listen(trayBindingProvider, (_, _) {});
     container.read(hotkeyBindingProvider);
     container.read(notificationBindingProvider);
     container.read(loginItemBindingProvider);
+    container.read(ciscoOpenH264BindingProvider);
     for (final link in links) {
       container.read(appLinkInboxProvider.notifier).add(link);
     }
     repository.start();
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: boundaryKey,
-        child: UncontrolledProviderScope(
-          container: container,
-          child: const OpencordApp(),
-        ),
-      ),
+    repository.updatePresence(container.read(selfPresenceProvider));
+    final app = RepaintBoundary(
+      key: boundaryKey,
+      child: throughStartup
+          ? await startupWidget(
+              () async => container,
+              window: () => window ?? const NullNativeWindow(),
+            )
+          : UncontrolledProviderScope(
+              container: container,
+              child: const OpencordApp(),
+            ),
     );
+    if (otherView case (final view, final child)?) {
+      await tester.pumpWidget(
+        wrapWithView: false,
+        ViewCollection(
+          views: [
+            View(view: tester.view, child: app),
+            View(
+              view: view,
+              child: UncontrolledProviderScope(
+                container: container,
+                child: child,
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      await tester.pumpWidget(app);
+    }
     await tester.pump(const Duration(seconds: 1));
     await tester.pump();
     return MockApp._(container, repository, keyValues);

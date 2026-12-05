@@ -74,13 +74,6 @@ bool BoolArg(const flutter::EncodableMap& map, const char* key,
   return flag == nullptr ? fallback : *flag;
 }
 
-std::string StringArg(const flutter::EncodableMap& map, const char* key) {
-  const flutter::EncodableValue* value = Find(map, key);
-  if (value == nullptr) return std::string();
-  const auto* text = std::get_if<std::string>(value);
-  return text == nullptr ? std::string() : *text;
-}
-
 }  // namespace
 
 WindowChannel::WindowChannel(HWND window, HWND view,
@@ -154,7 +147,7 @@ LRESULT WindowChannel::HitTest(POINT screen_point) const {
 std::optional<LRESULT> WindowChannel::HandleMessage(HWND hwnd, UINT message,
                                                     WPARAM wparam,
                                                     LPARAM lparam) {
-  const bool frameless = custom_ && !fullscreen_;
+  const bool frameless = !fullscreen_;
   switch (message) {
     case WM_NCCALCSIZE: {
       if (!frameless || wparam == FALSE) return std::nullopt;
@@ -243,7 +236,7 @@ LRESULT CALLBACK WindowChannel::ViewProc(HWND hwnd, UINT message,
                                          UINT_PTR, DWORD_PTR data) {
   if (message == WM_NCHITTEST) {
     auto* self = reinterpret_cast<WindowChannel*>(data);
-    if (self->custom_ && !self->fullscreen_) {
+    if (!self->fullscreen_) {
       const LRESULT hit =
           self->HitTest({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
       // Let the top-level window answer for the top resize strip and the
@@ -348,7 +341,6 @@ void WindowChannel::ShowSystemMenu() {
 
 flutter::EncodableValue WindowChannel::Configure(
     const flutter::EncodableMap& args) {
-  custom_ = StringArg(args, "chrome") != "system";
   intercept_close_ = BoolArg(args, "interceptClose", false);
   min_width_ = IntArg(args, "minWidth").value_or(min_width_);
   min_height_ = IntArg(args, "minHeight").value_or(min_height_);
@@ -385,16 +377,38 @@ flutter::EncodableValue WindowChannel::Configure(
                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   maximize_on_show_ = BoolArg(args, "maximized", false);
   start_hidden_ = BoolArg(args, "hidden", false);
+  // "showOnFirstFrame" (the covered start after an update) needs nothing
+  // here: the window always shows on the first frame unless hidden
+  // (FlutterWindow::OnCreate), so "background" isn't applied either.
 
   flutter::EncodableMap info;
   info[flutter::EncodableValue("chrome")] =
-      flutter::EncodableValue(std::string(custom_ ? "custom" : "system"));
+      flutter::EncodableValue(std::string("custom"));
   info[flutter::EncodableValue("transparent")] = flutter::EncodableValue(false);
   info[flutter::EncodableValue("frameMargin")] = flutter::EncodableValue(0);
   info[flutter::EncodableValue("buttonLayout")] =
       flutter::EncodableValue(std::string());
   info[flutter::EncodableValue("status")] = Status();
   return flutter::EncodableValue(info);
+}
+
+// Where the Flutter view is on the screen, in physical pixels (the runner
+// is per-monitor DPI aware): what the app captures for the update cover
+// (Task 14). The view, not the top-level window, whose rect has the resize
+// borders and, maximized, hangs past the monitor's edge.
+flutter::EncodableValue WindowChannel::PhysicalBounds() const {
+  RECT rect;
+  if (!GetWindowRect(view_, &rect)) return flutter::EncodableValue();
+  flutter::EncodableMap map;
+  map[flutter::EncodableValue("x")] =
+      flutter::EncodableValue(static_cast<int>(rect.left));
+  map[flutter::EncodableValue("y")] =
+      flutter::EncodableValue(static_cast<int>(rect.top));
+  map[flutter::EncodableValue("width")] =
+      flutter::EncodableValue(static_cast<int>(rect.right - rect.left));
+  map[flutter::EncodableValue("height")] =
+      flutter::EncodableValue(static_cast<int>(rect.bottom - rect.top));
+  return flutter::EncodableValue(map);
 }
 
 void WindowChannel::HandleMethodCall(
@@ -451,6 +465,9 @@ void WindowChannel::HandleMethodCall(
     SetLaunchAtLogin(flag != nullptr && *flag);
   } else if (method == "status") {
     result->Success(Status());
+    return;
+  } else if (method == "physicalBounds") {
+    result->Success(PhysicalBounds());
     return;
   } else if (method == "startResize") {
     // Windows resizes from its own borders.

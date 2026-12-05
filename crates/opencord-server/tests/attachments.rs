@@ -39,6 +39,9 @@ async fn room() -> Room {
 #[tokio::test]
 async fn create_upload_checks_permissions_and_size() {
     let Room {
+        // Kept for the whole test: dropped, it deletes the server's database
+        // folder, and the next database connection can't open.
+        server: _server,
         mut owner,
         mut member,
         everyone,
@@ -60,6 +63,7 @@ async fn create_upload_checks_permissions_and_size() {
         .await;
 
     // A member without ATTACH_FILES gets FORBIDDEN.
+    let started = std::time::Instant::now();
     let error = member
         .error(Req::CreateUpload(proto::CreateUpload {
             channel_id: text,
@@ -69,6 +73,7 @@ async fn create_upload_checks_permissions_and_size() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     assert_eq!(error.code, proto::ErrorCode::Forbidden as i32);
@@ -92,6 +97,7 @@ async fn create_upload_checks_permissions_and_size() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     assert_eq!(error.code, proto::ErrorCode::FileTooLarge as i32);
@@ -113,6 +119,7 @@ async fn create_upload_checks_permissions_and_size() {
                 width: None,
                 height: None,
                 duration_ms: None,
+                view_id: None,
             }))
             .await;
         match res {
@@ -131,6 +138,7 @@ async fn create_upload_checks_permissions_and_size() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     assert_eq!(error.code, proto::ErrorCode::Conflict as i32);
@@ -154,6 +162,7 @@ async fn create_upload_checks_permissions_and_size() {
                 width: None,
                 height: None,
                 duration_ms: None,
+                view_id: None,
             }))
             .await;
         let upload_id = match res {
@@ -166,18 +175,45 @@ async fn create_upload_checks_permissions_and_size() {
     }
 
     // A 21st create within a minute -> RATE_LIMITED.
-    let error = member
-        .error(Req::CreateUpload(proto::CreateUpload {
-            channel_id: text,
-            filename: "file21.txt".into(),
-            size_bytes: 1024,
-            kind: proto::AttachmentKind::File.into(),
-            width: None,
-            height: None,
-            duration_ms: None,
-        }))
-        .await;
+    // In slow environments (such as Windows CI), tokens may replenish during earlier calls.
+    let mut rate_limited = None;
+    let mut extra = 0usize;
+    for i in 20..100 {
+        let res = member
+            .request(Req::CreateUpload(proto::CreateUpload {
+                channel_id: text,
+                filename: format!("file{i}.txt"),
+                size_bytes: 1024,
+                kind: proto::AttachmentKind::File.into(),
+                width: None,
+                height: None,
+                duration_ms: None,
+                view_id: None,
+            }))
+            .await;
+        match res {
+            Res::Upload(u) => {
+                extra += 1;
+                member
+                    .ok_paced(Req::CancelUpload(proto::CancelUpload {
+                        upload_id: u.upload_id,
+                    }))
+                    .await;
+            }
+            Res::Error(e) if e.code == proto::ErrorCode::RateLimited as i32 => {
+                rate_limited = Some(e);
+                break;
+            }
+            other => panic!("expected Upload or RateLimited, got {other:?}"),
+        }
+    }
+    let error = rate_limited.expect("rate limit was reached");
     assert_eq!(error.code, proto::ErrorCode::RateLimited as i32);
+    assert!(
+        extra as u128 <= started.elapsed().as_millis() / 3_000,
+        "{extra} extra in {:?}",
+        started.elapsed()
+    );
 }
 
 #[tokio::test]
@@ -200,6 +236,7 @@ async fn pieces_must_arrive_in_order_and_have_the_right_size() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload = match res {
@@ -291,6 +328,7 @@ async fn a_repeated_piece_gets_a_conflict_and_the_upload_continues() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload_id = match res {
@@ -406,6 +444,7 @@ async fn another_users_upload_is_not_found() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload_id = match res {
@@ -469,6 +508,7 @@ async fn cancel_removes_the_row_and_temp_file() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload_id = match res {
@@ -531,6 +571,7 @@ async fn a_zero_byte_file_finishes_without_a_piece() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload_id = match res {
@@ -581,6 +622,7 @@ async fn nothing_plain_reaches_the_temp_folder() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload_id = match res {
@@ -682,6 +724,7 @@ async fn a_voice_message_gets_the_server_waveform() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload = match res {
@@ -871,6 +914,7 @@ async fn a_storage_failure_fails_the_upload_cleanly() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload = match res {
@@ -966,6 +1010,7 @@ async fn processing_resumes_after_a_restart() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload = match res {
@@ -1375,6 +1420,7 @@ async fn expired_uploads_are_swept() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload_id = match res {
@@ -1507,6 +1553,7 @@ async fn upload_voice_test(
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let upload = match res {
@@ -1691,6 +1738,7 @@ async fn someone_elses_or_unready_uploads_cannot_be_sent() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     let unready_id = match unready_res {
@@ -1714,6 +1762,8 @@ async fn someone_elses_or_unready_uploads_cannot_be_sent() {
             kind: proto::ChannelKind::Text.into(),
             topic: None,
             parent_id: None,
+            plugin_id: None,
+            type_key: None,
         }))
         .await;
     let ch2_id = match ch2_res {
@@ -1973,6 +2023,8 @@ async fn deleting_a_channel_deletes_its_files() {
             kind: proto::ChannelKind::Text.into(),
             topic: None,
             parent_id: None,
+            plugin_id: None,
+            type_key: None,
         }))
         .await;
     let ch_id = match ch_res {
@@ -2169,6 +2221,7 @@ async fn blocked_extensions_stop_uploads() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     assert_eq!(err.code, proto::ErrorCode::FileTypeBlocked as i32);
@@ -2183,6 +2236,7 @@ async fn blocked_extensions_stop_uploads() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     assert_eq!(err.code, proto::ErrorCode::FileTypeBlocked as i32);
@@ -2202,6 +2256,7 @@ async fn blocked_extensions_stop_uploads() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     assert!(matches!(res, Res::Upload(_)));
@@ -2216,6 +2271,7 @@ async fn blocked_extensions_stop_uploads() {
             width: None,
             height: None,
             duration_ms: Some(1000),
+            view_id: None,
         }))
         .await;
     assert!(matches!(res, Res::Upload(_)));
@@ -2267,6 +2323,7 @@ async fn role_limits_raise_members_and_respect_the_editor() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     assert!(matches!(res, Res::Upload(_)));
@@ -2402,6 +2459,7 @@ async fn the_owner_is_limited_only_by_the_ceiling() {
             width: None,
             height: None,
             duration_ms: None,
+            view_id: None,
         }))
         .await;
     assert_eq!(err.code, proto::ErrorCode::FileTooLarge as i32);

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'package:opencord/core/logs/app_log.dart';
 import 'package:opencord/features/window/window_mode.dart';
 
 enum ResizeEdge {
@@ -132,6 +133,54 @@ class WindowGeometry {
   int get hashCode => Object.hash(width, height, x, y, maximized);
 }
 
+/// Where the window's Flutter view is on the screen, in physical pixels:
+/// exactly what a capture of the app's root shows (on Linux, without the
+/// transparent frame margin). The launcher opens its cover there (design:
+/// "The launcher holds the cover").
+@immutable
+class WindowBounds {
+  const WindowBounds({
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+  });
+
+  static WindowBounds? fromMap(Object? map) {
+    if (map is! Map) return null;
+    final (x, y, width, height) = (
+      map['x'],
+      map['y'],
+      map['width'],
+      map['height'],
+    );
+    if (x is! int || y is! int || width is! int || height is! int) {
+      return null;
+    }
+    if (width <= 0 || height <= 0) return null;
+    return WindowBounds(x: x, y: y, width: width, height: height);
+  }
+
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+
+  @override
+  bool operator ==(Object other) =>
+      other is WindowBounds &&
+      other.x == x &&
+      other.y == y &&
+      other.width == width &&
+      other.height == height;
+
+  @override
+  int get hashCode => Object.hash(x, y, width, height);
+
+  @override
+  String toString() => 'WindowBounds($x, $y, ${width}x$height)';
+}
+
 /// What the native window was created with.
 @immutable
 class WindowInfo {
@@ -171,12 +220,14 @@ abstract interface class NativeWindow {
   /// them over and quit.
   Stream<String> get links;
 
-  /// [chrome] is what the app wants. Windows applies it at once; on Linux
-  /// it takes effect at the next start, and the returned info says what the
-  /// window has now. [hidden] keeps the window from showing with the first
-  /// frame (start minimized to the tray).
+  /// Sets the window up for the app's own title bar; the returned info says
+  /// what the window has. [hidden] keeps the window from showing with the first
+  /// frame (start minimized to the tray). [showOnFirstFrame] is the start
+  /// after an update restart, which opens covered: the window shows with the
+  /// first frame the app draws, never before it (Windows and Linux do that
+  /// on every start; macOS shows its window from launch and takes
+  /// [background] for its window and view instead).
   Future<WindowInfo> configure({
-    required WindowChrome chrome,
     required int background,
     required double minWidth,
     required double minHeight,
@@ -185,7 +236,13 @@ abstract interface class NativeWindow {
     WindowGeometry? restore,
     bool interceptClose = false,
     bool hidden = false,
+    bool showOnFirstFrame = false,
   });
+
+  /// Where the Flutter view is now, in physical pixels; null where it
+  /// can't be known (Wayland, which hides window positions) or there is no
+  /// runner.
+  Future<WindowBounds?> physicalBounds();
 
   Future<void> setTitle(String title);
 
@@ -209,7 +266,9 @@ abstract interface class NativeWindow {
 
   Future<void> hide();
 
-  Future<void> show();
+  /// Shows the window and brings it forward. [activationToken] is what the
+  /// desktop gave the tray click for that (Wayland's xdg-activation).
+  Future<void> show({String? activationToken});
 
   Future<void> setUrgent(bool urgent);
 
@@ -301,7 +360,6 @@ class ChannelNativeWindow implements NativeWindow {
 
   @override
   Future<WindowInfo> configure({
-    required WindowChrome chrome,
     required int background,
     required double minWidth,
     required double minHeight,
@@ -310,10 +368,11 @@ class ChannelNativeWindow implements NativeWindow {
     WindowGeometry? restore,
     bool interceptClose = false,
     bool hidden = false,
+    bool showOnFirstFrame = false,
   }) async {
     final info = await _invoke<Map<Object?, Object?>>('configure', {
       'hidden': hidden,
-      'chrome': chrome.name,
+      'showOnFirstFrame': showOnFirstFrame,
       'background': background,
       'minWidth': minWidth.round(),
       'minHeight': minHeight.round(),
@@ -332,6 +391,10 @@ class ChannelNativeWindow implements NativeWindow {
       status: WindowStatus.fromMap(info['status']),
     );
   }
+
+  @override
+  Future<WindowBounds?> physicalBounds() async =>
+      WindowBounds.fromMap(await _invoke<Object?>('physicalBounds'));
 
   @override
   Future<void> setTitle(String title) => _invoke<void>('setTitle', title);
@@ -360,13 +423,19 @@ class ChannelNativeWindow implements NativeWindow {
   Future<void> close() => _invoke<void>('close');
 
   @override
-  Future<void> quit() => _invoke<void>('quit');
+  Future<void> quit() {
+    // While the core's writer still runs (D82); process exit is the
+    // fallback.
+    endSessionLog?.call();
+    return _invoke<void>('quit');
+  }
 
   @override
   Future<void> hide() => _invoke<void>('hide');
 
   @override
-  Future<void> show() => _invoke<void>('show');
+  Future<void> show({String? activationToken}) =>
+      _invoke<void>('show', activationToken);
 
   @override
   Future<void> setUrgent(bool urgent) => _invoke<void>('setUrgent', urgent);
@@ -401,7 +470,6 @@ class NullNativeWindow implements NativeWindow {
 
   @override
   Future<WindowInfo> configure({
-    required WindowChrome chrome,
     required int background,
     required double minWidth,
     required double minHeight,
@@ -410,7 +478,11 @@ class NullNativeWindow implements NativeWindow {
     WindowGeometry? restore,
     bool interceptClose = false,
     bool hidden = false,
+    bool showOnFirstFrame = false,
   }) async => WindowInfo.none;
+
+  @override
+  Future<WindowBounds?> physicalBounds() async => null;
 
   @override
   Future<void> setTitle(String title) async {}
@@ -443,7 +515,7 @@ class NullNativeWindow implements NativeWindow {
   Future<void> hide() async {}
 
   @override
-  Future<void> show() async {}
+  Future<void> show({String? activationToken}) async {}
 
   @override
   Future<void> setUrgent(bool urgent) async {}

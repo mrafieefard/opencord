@@ -12,9 +12,11 @@ import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/channels/channel_row.dart';
 import 'package:opencord/features/members/member_actions.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/soundboard/soundboard_ring.dart';
 import 'package:opencord/features/voice/voice_controls.dart';
 import 'package:opencord/features/voice/voice_focus.dart';
+import 'package:opencord/features/voice/voice_layout.dart';
 import 'package:opencord/features/settings/server_settings.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
@@ -63,6 +65,9 @@ class VoiceChannelRow extends ConsumerWidget {
   }
 
   Future<void> _join(BuildContext context, WidgetRef ref) async {
+    // A call another tab holds: go there instead of joining.
+    if (await goToCall(ref, serverKey, channel.id)) return;
+    if (!context.mounted) return;
     ref.read(navigationProvider.notifier).openChannel(serverKey, channel.id);
     await joinVoice(context, ref, serverKey, channel.id);
   }
@@ -143,25 +148,25 @@ class VoiceChannelRow extends ConsumerWidget {
       builder: (context, state) => AnimatedContainer(
         duration: OcMotion.of(context).hover,
         height: 36,
-        margin: const EdgeInsets.symmetric(horizontal: OcSpace.s8),
-        padding: const EdgeInsets.symmetric(horizontal: OcSpace.s10),
+        margin: const EdgeInsets.fromLTRB(8, 0, 8, 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: selected || dropping
               ? colors.selected
               : state.active
               ? colors.hover
               : null,
-          borderRadius: BorderRadius.circular(OcRadius.row),
+          borderRadius: BorderRadius.circular(10),
           border: dropping ? Border.all(color: colors.text) : null,
         ),
         child: Row(
           children: [
             Icon(
               OcIcons.volumeUp,
-              size: OcSize.iconRow,
+              size: 18,
               color: selected ? colors.text : colors.textSecondary,
             ),
-            const SizedBox(width: OcSpace.s8),
+            const SizedBox(width: 10),
             Expanded(
               child: EllipsisText(
                 channel.name,
@@ -173,11 +178,11 @@ class VoiceChannelRow extends ConsumerWidget {
             ),
             if (read.mentions > 0) ...[
               const MentionBadge(),
-              const SizedBox(width: OcSpace.s4),
+              const SizedBox(width: 4),
             ],
             if (read.unread > 0) ...[
               UnreadBadge(count: read.unread, muted: muted),
-              const SizedBox(width: OcSpace.s4),
+              const SizedBox(width: 4),
             ],
             if (!voice)
               Text(
@@ -187,7 +192,10 @@ class VoiceChannelRow extends ConsumerWidget {
             else if (participants > 0)
               Text(
                 '$participants',
-                style: OcText.small.copyWith(color: colors.textMuted),
+                style: OcText.meta.copyWith(
+                  fontSize: 12.5,
+                  color: colors.textMuted,
+                ),
               ),
           ],
         ),
@@ -272,9 +280,9 @@ class _Participant extends ConsumerWidget {
   /// Clicking LIVE joins the channel if needed and watches the stream
   /// (§9.5).
   Future<void> _watch(BuildContext context, WidgetRef ref) async {
-    ref.read(navigationProvider.notifier).openChannel(serverKey, channelId);
-    final voice = ref.read(voiceSessionProvider);
-    if (voice.serverKey != serverKey || voice.channelId != channelId) {
+    if (!await goToCall(ref, serverKey, channelId)) {
+      if (!context.mounted) return;
+      ref.read(navigationProvider.notifier).openChannel(serverKey, channelId);
       await joinVoice(context, ref, serverKey, channelId);
     }
     if (!context.mounted) return;
@@ -300,7 +308,7 @@ class _Participant extends ConsumerWidget {
               channel: channelId,
             )).notifier,
           )
-          .focus((userId: participant.userId, screen: true)),
+          .focus(personTile(participant.userId, screen: true)),
     );
   }
 
@@ -312,6 +320,11 @@ class _Participant extends ConsumerWidget {
         serverKey,
       ).select((s) => s.data?.members[participant.userId]),
     );
+    final author = ref.watch(
+      serverProvider(
+        serverKey,
+      ).select((s) => s.data?.authorOf(participant.userId)),
+    );
     final speaking = ref.watch(
       speakingProvider(serverKey).select((s) => s.contains(participant.userId)),
     );
@@ -322,7 +335,7 @@ class _Participant extends ConsumerWidget {
         user: participant.userId,
       )).select((audio) => audio.muted),
     );
-    final name = member?.displayName ?? 'Someone';
+    final name = author?.name ?? 'Someone';
     final state = [
       if (mutedHere) 'muted by you',
       if (participant.muted) 'muted',
@@ -349,70 +362,64 @@ class _Participant extends ConsumerWidget {
       semanticLabel: state.isEmpty ? name : '$name, ${state.join(', ')}',
       cursor: SystemMouseCursors.basic,
       builder: (context, hover) => Container(
-        margin: const EdgeInsets.fromLTRB(36, 1, 8, 1),
-        padding: const EdgeInsets.fromLTRB(8, 1, 8, 1),
+        height: 30,
+        margin: const EdgeInsets.fromLTRB(42, 0, 16, 0),
         decoration: BoxDecoration(
           color: hover.active ? colors.hover : null,
-          borderRadius: BorderRadius.circular(OcRadius.row),
+          borderRadius: BorderRadius.circular(10),
         ),
-        child: SizedBox(
-          height: 28,
-          child: Row(
-            children: [
-              SoundboardRing(
-                playing: sound != null,
-                child: MemberAvatar(
-                  serverKey: serverKey,
-                  userId: participant.userId,
-                  name: name,
-                  size: OcSize.voiceAvatar,
-                  speaking: speaking,
+        child: Row(
+          children: [
+            SoundboardRing(
+              playing: sound != null,
+              child: MemberAvatar(
+                serverKey: serverKey,
+                userId: participant.userId,
+                name: name,
+                size: 22,
+                speaking: speaking,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: EllipsisText(
+                name,
+                style: OcText.small.copyWith(
+                  fontSize: 13,
+                  color: speaking ? colors.text : colors.textSecondary,
                 ),
               ),
-              const SizedBox(width: OcSpace.s8),
-              Flexible(
-                child: EllipsisText(
-                  name,
-                  style: OcText.small.copyWith(
-                    color: speaking ? colors.text : colors.textSecondary,
-                  ),
+            ),
+            if (sound?.emoji case final emoji?)
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: ExcludeSemantics(
+                  child: Text(emoji, style: const TextStyle(fontSize: 13)),
                 ),
               ),
-              if (sound?.emoji case final emoji?)
-                Padding(
-                  padding: const EdgeInsets.only(left: OcSpace.s4),
-                  child: ExcludeSemantics(
-                    child: Text(emoji, style: const TextStyle(fontSize: 13)),
-                  ),
-                ),
-              const Spacer(),
-              for (final icon in [
-                if (mutedHere) OcIcons.volumeOff,
-                if (participant.muted || participant.serverMuted)
-                  OcIcons.micOff,
-                if (participant.deafened || participant.serverDeafened)
-                  OcIcons.headsetOff,
-                if (participant.camera) OcIcons.videocam,
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(left: OcSpace.s4),
-                  child: Icon(
-                    icon,
-                    size: OcSize.iconInline,
-                    color: colors.textMuted,
-                  ),
-                ),
-              if (participant.screensharing) ...[
-                const SizedBox(width: OcSpace.s4),
-                Hoverable(
-                  onTap: () => _watch(context, ref),
-                  semanticLabel: 'Watch $name',
-                  focusRadius: BorderRadius.circular(8),
-                  builder: (context, state) => const LivePill(),
-                ),
-              ],
+            const Spacer(),
+            for (final icon in [
+              if (mutedHere) OcIcons.volumeOff,
+              if (participant.muted || participant.serverMuted) OcIcons.micOff,
+              if (participant.deafened || participant.serverDeafened)
+                OcIcons.headsetOff,
+              if (participant.camera) OcIcons.videocam,
+            ])
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Icon(icon, size: 16, color: colors.textMuted),
+              ),
+            if (participant.screensharing) ...[
+              const SizedBox(width: 4),
+              Hoverable(
+                onTap: () => _watch(context, ref),
+                semanticLabel: 'Watch $name',
+                focusRadius: BorderRadius.circular(5),
+                builder: (context, state) =>
+                    LivePill(paused: participant.screenPaused),
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );

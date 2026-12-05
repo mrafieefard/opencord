@@ -8,7 +8,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`
 
 class AcmeAccount {
   /// An account exists with the CA in use.
@@ -38,6 +38,68 @@ class AcmeAccount {
           exists == other.exists &&
           email == other.email &&
           termsUrl == other.termsUrl;
+}
+
+enum ActivityEndReason { ended, plugin, callEmpty, pluginStopped, unavailable }
+
+/// One activity running in one call (§15.2).
+class ActivitySession {
+  final PlatformInt64 id;
+
+  /// The voice channel.
+  final PlatformInt64 channelId;
+  final String pluginId;
+  final String activityKey;
+  final String name;
+  final String icon;
+  final String pluginName;
+  final PlatformInt64 starterId;
+  final PlatformInt64 startedAtMs;
+
+  /// Who has it open, ascending.
+  final Int64List viewerIds;
+
+  const ActivitySession({
+    required this.id,
+    required this.channelId,
+    required this.pluginId,
+    required this.activityKey,
+    required this.name,
+    required this.icon,
+    required this.pluginName,
+    required this.starterId,
+    required this.startedAtMs,
+    required this.viewerIds,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      channelId.hashCode ^
+      pluginId.hashCode ^
+      activityKey.hashCode ^
+      name.hashCode ^
+      icon.hashCode ^
+      pluginName.hashCode ^
+      starterId.hashCode ^
+      startedAtMs.hashCode ^
+      viewerIds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ActivitySession &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          channelId == other.channelId &&
+          pluginId == other.pluginId &&
+          activityKey == other.activityKey &&
+          name == other.name &&
+          icon == other.icon &&
+          pluginName == other.pluginName &&
+          starterId == other.starterId &&
+          startedAtMs == other.startedAtMs &&
+          viewerIds == other.viewerIds;
 }
 
 @freezed
@@ -481,6 +543,13 @@ class Channel {
   /// Voice channels only: whether it holds messages too.
   final bool textInVoice;
 
+  /// Plugin channels only: the plugin and the type it registered.
+  final String? pluginId;
+  final String? typeKey;
+
+  /// Plugin channels only.
+  final PluginChannelState? pluginState;
+
   const Channel({
     required this.id,
     required this.kind,
@@ -492,6 +561,9 @@ class Channel {
     required this.bitrate,
     required this.userLimit,
     required this.textInVoice,
+    this.pluginId,
+    this.typeKey,
+    this.pluginState,
   });
 
   @override
@@ -505,7 +577,10 @@ class Channel {
       overwrites.hashCode ^
       bitrate.hashCode ^
       userLimit.hashCode ^
-      textInVoice.hashCode;
+      textInVoice.hashCode ^
+      pluginId.hashCode ^
+      typeKey.hashCode ^
+      pluginState.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -521,7 +596,10 @@ class Channel {
           overwrites == other.overwrites &&
           bitrate == other.bitrate &&
           userLimit == other.userLimit &&
-          textInVoice == other.textInVoice;
+          textInVoice == other.textInVoice &&
+          pluginId == other.pluginId &&
+          typeKey == other.typeKey &&
+          pluginState == other.pluginState;
 }
 
 /// Absent fields stay unchanged. An empty topic clears it; `parent_id` 0
@@ -569,7 +647,15 @@ class ChannelChanges {
           textInVoice == other.textInVoice;
 }
 
-enum ChannelKind { text, voice, category }
+enum ChannelKind {
+  text,
+  voice,
+  category,
+
+  /// A channel of a type a plugin registers (plugins design §14); only
+  /// apps that ask for `plugin_channels` hear of them.
+  plugin,
+}
 
 class ChannelPermissions {
   final PlatformInt64 channelId;
@@ -764,10 +850,27 @@ class CommandOutcome {
           ephemeral == other.ephemeral;
 }
 
+/// Where a command's reply stands.
+enum CommandRunState {
+  answered,
+
+  /// The plugin asked for more time; the reply will replace this.
+  thinking,
+
+  /// It never came.
+  noAnswer;
+
+  static Future<CommandRunState> default_() =>
+      RustLib.instance.api.crateApiTypesCommandRunStateDefault();
+}
+
 /// Changes to a command on the Commands page; `None` stays.
 class CommandSettingsChanges {
   /// Empty to change only `results_public`.
   final String name;
+
+  /// Empty for Opencord's commands, `plugin:<id>` for a plugin's.
+  final String source;
   final bool? enabled;
 
   /// An empty list for every channel.
@@ -776,6 +879,7 @@ class CommandSettingsChanges {
 
   const CommandSettingsChanges({
     required this.name,
+    required this.source,
     this.enabled,
     this.channelIds,
     this.resultsPublic,
@@ -787,6 +891,7 @@ class CommandSettingsChanges {
   @override
   int get hashCode =>
       name.hashCode ^
+      source.hashCode ^
       enabled.hashCode ^
       channelIds.hashCode ^
       resultsPublic.hashCode;
@@ -797,6 +902,7 @@ class CommandSettingsChanges {
       other is CommandSettingsChanges &&
           runtimeType == other.runtimeType &&
           name == other.name &&
+          source == other.source &&
           enabled == other.enabled &&
           channelIds == other.channelIds &&
           resultsPublic == other.resultsPublic;
@@ -1036,6 +1142,21 @@ sealed class CoreEventPayload with _$CoreEventPayload {
   /// channel that becomes visible is followed by its participants.
   const factory CoreEventPayload.voiceStateUpdate(VoiceState field0) =
       CoreEventPayload_VoiceStateUpdate;
+
+  /// Getting back into `channel_id` after a fresh session was refused,
+  /// for the server's reason; the `VoiceStateUpdate` saying this device
+  /// left follows.
+  const factory CoreEventPayload.voiceRejoinFailed({
+    required PlatformInt64 channelId,
+    required String message,
+  }) = CoreEventPayload_VoiceRejoinFailed;
+
+  /// The microphone moved to this server's call while a talk key was
+  /// held: nothing is sent there until the key is let go and pressed
+  /// again.
+  const factory CoreEventPayload.talkKeyNeedsRelease({
+    required PlatformInt64 channelId,
+  }) = CoreEventPayload_TalkKeyNeedsRelease;
   const factory CoreEventPayload.voiceSettingsUpdate(VoiceSettings field0) =
       CoreEventPayload_VoiceSettingsUpdate;
 
@@ -1171,6 +1292,64 @@ sealed class CoreEventPayload with _$CoreEventPayload {
     required bool done,
     String? error,
   }) = CoreEventPayload_DownloadProgress;
+  const factory CoreEventPayload.pluginUpdate(Plugin field0) =
+      CoreEventPayload_PluginUpdate;
+  const factory CoreEventPayload.pluginRemove({required String pluginId}) =
+      CoreEventPayload_PluginRemove;
+  const factory CoreEventPayload.pluginReviewUpdate(PluginReview field0) =
+      CoreEventPayload_PluginReviewUpdate;
+  const factory CoreEventPayload.pluginReviewRemove({
+    required String reviewId,
+  }) = CoreEventPayload_PluginReviewRemove;
+  const factory CoreEventPayload.pluginLogAppend({
+    required String pluginId,
+    required List<PluginLogLine> lines,
+  }) = CoreEventPayload_PluginLogAppend;
+  const factory CoreEventPayload.pluginUsersUpdate(List<PluginUser> field0) =
+      CoreEventPayload_PluginUsersUpdate;
+
+  /// Every channel type running plugins register now, in place of the
+  /// earlier list.
+  const factory CoreEventPayload.pluginChannelTypesUpdate(
+    List<PluginChannelType> field0,
+  ) = CoreEventPayload_PluginChannelTypesUpdate;
+  const factory CoreEventPayload.pluginActivitiesUpdate(
+    List<PluginActivity> field0,
+  ) = CoreEventPayload_PluginActivitiesUpdate;
+  const factory CoreEventPayload.activitySessionCreate(ActivitySession field0) =
+      CoreEventPayload_ActivitySessionCreate;
+  const factory CoreEventPayload.activitySessionUpdate(ActivitySession field0) =
+      CoreEventPayload_ActivitySessionUpdate;
+  const factory CoreEventPayload.activitySessionDelete({
+    required PlatformInt64 sessionId,
+    required PlatformInt64 channelId,
+    required ActivityEndReason reason,
+  }) = CoreEventPayload_ActivitySessionDelete;
+}
+
+class CreatedPluginDevToken {
+  final PluginDevToken token;
+  final String secret;
+  final String serverFingerprint;
+
+  const CreatedPluginDevToken({
+    required this.token,
+    required this.secret,
+    required this.serverFingerprint,
+  });
+
+  @override
+  int get hashCode =>
+      token.hashCode ^ secret.hashCode ^ serverFingerprint.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CreatedPluginDevToken &&
+          runtimeType == other.runtimeType &&
+          token == other.token &&
+          secret == other.secret &&
+          serverFingerprint == other.serverFingerprint;
 }
 
 /// A sound every client has (plan §11.8), played as `default:<id>`.
@@ -1408,18 +1587,22 @@ class DomainUpdate {
 class EphemeralMessage {
   final PlatformInt64 channelId;
 
-  /// The nonce `command_execute` was given.
+  /// The nonce `command_execute` was given. A later one with the same
+  /// nonce replaces this.
   final String nonce;
   final String content;
+  final CommandRunState state;
 
   const EphemeralMessage({
     required this.channelId,
     required this.nonce,
     required this.content,
+    required this.state,
   });
 
   @override
-  int get hashCode => channelId.hashCode ^ nonce.hashCode ^ content.hashCode;
+  int get hashCode =>
+      channelId.hashCode ^ nonce.hashCode ^ content.hashCode ^ state.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1428,7 +1611,8 @@ class EphemeralMessage {
           runtimeType == other.runtimeType &&
           channelId == other.channelId &&
           nonce == other.nonce &&
-          content == other.content;
+          content == other.content &&
+          state == other.state;
 }
 
 enum ErrorCode {
@@ -1487,6 +1671,12 @@ enum ErrorCode {
   deviceListChanged,
   privateMessagesUnavailable,
   friendsOnly,
+  pluginLimit,
+  pluginUnavailable,
+
+  /// None of their devices has a chat key this device accepted (design
+  /// 2026-11-01 §8.2). Never from a server.
+  keysNotAccepted,
   unknown,
 }
 
@@ -1525,6 +1715,8 @@ class GeneratedIdentity {
           info == other.info;
 }
 
+enum GithubCheck { unspecified, verified, mismatch, failed }
+
 /// What a global hotkey does (Phase 2 plan §7.13).
 enum HotkeyAction {
   pushToTalk,
@@ -1539,9 +1731,11 @@ enum HotkeyAction {
   toggleMusicMute,
 }
 
-/// A hotkey: a key and the modifiers held with it, as the XDG shortcuts
-/// specification writes them, such as `CTRL+SHIFT+m` or `F12`. An action
-/// may have several; it is down while any of its keys is.
+/// A hotkey: a key or a mouse button and the modifiers held with it, as
+/// the XDG shortcuts specification writes them, such as `CTRL+SHIFT+m`,
+/// `F12` or `CTRL+Mouse4` (`Mouse3`, `Mouse4` and `Mouse5` are the middle,
+/// back and forward buttons). An action may have several; it is down while
+/// any of its keys is.
 class HotkeyBinding {
   final HotkeyAction action;
   final String accelerator;
@@ -1564,9 +1758,13 @@ class HotkeyBinding {
 sealed class HotkeySupport with _$HotkeySupport {
   const HotkeySupport._();
 
-  /// System-wide, through `method`.
-  const factory HotkeySupport.global({required String method}) =
-      HotkeySupport_Global;
+  /// System-wide, through `method`; mouse buttons too when `mouse`.
+  /// Otherwise (Wayland's portal takes keys only) the app handles the
+  /// mouse keybinds itself while focused.
+  const factory HotkeySupport.global({
+    required String method,
+    required bool mouse,
+  }) = HotkeySupport_Global;
 
   /// Only while Opencord is focused, because of `reason`. `settings_url`
   /// opens the system settings where the user can allow them, when that
@@ -1654,6 +1852,26 @@ class Invite {
           maxUses == other.maxUses &&
           uses == other.uses &&
           expiresAtMs == other.expiresAtMs;
+}
+
+/// 16 words to compare, and the keys they were made from (hex), which the
+/// answer hands back so a tap can only act on what was shown.
+class KeyWords {
+  final List<String> words;
+  final String keys;
+
+  const KeyWords({required this.words, required this.keys});
+
+  @override
+  int get hashCode => words.hashCode ^ keys.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KeyWords &&
+          runtimeType == other.runtimeType &&
+          words == other.words &&
+          keys == other.keys;
 }
 
 /// What Lavalink needs from this server.
@@ -2182,15 +2400,32 @@ sealed class MediaEvent with _$MediaEvent {
     required String trackId,
   }) = MediaEvent_VideoTrackRemoved;
 
-  /// This device's camera stopped by itself: unplugged, failed, or the
-  /// server no longer allows it.
-  const factory MediaEvent.cameraStopped({required String message}) =
-      MediaEvent_CameraStopped;
+  /// What a camera or screen draws has changed shape, so the tile
+  /// showing it can follow. A track is added at the size its source
+  /// said it had, which a window's is not: its rectangle holds an
+  /// invisible resize border, and it stops being true the moment the
+  /// window is resized. This says what is actually being drawn, for
+  /// this device's own camera and screen as well as everyone else's.
+  const factory MediaEvent.videoSizeChanged({
+    required String trackId,
+    required int width,
+    required int height,
+  }) = MediaEvent_VideoSizeChanged;
 
-  /// This device's screen share ended by itself: the window closed, the
-  /// screen went, or the server or voice node stopped it.
-  const factory MediaEvent.screenShareStopped({required String message}) =
-      MediaEvent_ScreenShareStopped;
+  /// This device's camera stopped by itself in `server_key`'s call:
+  /// unplugged, failed, or the server no longer allows it.
+  const factory MediaEvent.cameraStopped({
+    required String serverKey,
+    required String message,
+  }) = MediaEvent_CameraStopped;
+
+  /// This device's screen share in `server_key`'s call ended by itself:
+  /// the window closed, the screen went, or the server or voice node
+  /// stopped it.
+  const factory MediaEvent.screenShareStopped({
+    required String serverKey,
+    required String message,
+  }) = MediaEvent_ScreenShareStopped;
 
   /// How this device's voice connection is doing, once a second while
   /// connected (Phase 2 §12, connection diagnostics).
@@ -2309,8 +2544,12 @@ class Message {
   /// Set on messages this client sent, to match pending ones.
   final String? nonce;
 
-  /// A command's public result: the command run, by the author.
+  /// A command's public result: the command run.
   final String? command;
+
+  /// Who ran it; the author unless a plugin answered.
+  final PlatformInt64? commandUserId;
+  final CommandRunState commandState;
 
   /// In the order they were attached.
   final List<Attachment> attachments;
@@ -2324,6 +2563,8 @@ class Message {
     this.editedAtMs,
     this.nonce,
     this.command,
+    this.commandUserId,
+    required this.commandState,
     required this.attachments,
   });
 
@@ -2337,6 +2578,8 @@ class Message {
       editedAtMs.hashCode ^
       nonce.hashCode ^
       command.hashCode ^
+      commandUserId.hashCode ^
+      commandState.hashCode ^
       attachments.hashCode;
 
   @override
@@ -2352,6 +2595,8 @@ class Message {
           editedAtMs == other.editedAtMs &&
           nonce == other.nonce &&
           command == other.command &&
+          commandUserId == other.commandUserId &&
+          commandState == other.commandState &&
           attachments == other.attachments;
 }
 
@@ -3108,6 +3353,35 @@ class OutgoingFile {
 
 enum OverwriteTargetKind { role, member }
 
+/// Another device signed in as this person, with a chat key of its own
+/// (design 2026-11-01 §7.1).
+class OwnDevice {
+  /// Hex.
+  final String deviceId;
+  final OwnDeviceState state;
+
+  const OwnDevice({required this.deviceId, required this.state});
+
+  @override
+  int get hashCode => deviceId.hashCode ^ state.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnDevice &&
+          runtimeType == other.runtimeType &&
+          deviceId == other.deviceId &&
+          state == other.state;
+}
+
+enum OwnDeviceState {
+  /// Listed with another chat key.
+  other,
+
+  /// It offered this device its chat key, waiting for They match.
+  offering,
+}
+
 class PermissionOverwrite {
   final OverwriteTargetKind targetKind;
   final PlatformInt64 targetId;
@@ -3146,6 +3420,457 @@ sealed class PlaybackItem with _$PlaybackItem {
   }) = PlaybackItem_Attachment;
   const factory PlaybackItem.draft({required BigInt draftId}) =
       PlaybackItem_Draft;
+}
+
+class Plugin {
+  final String id;
+  final String name;
+  final String version;
+  final String author;
+  final String description;
+  final String github;
+  final String license;
+  final PluginSignature signature;
+  final String keyFingerprint;
+  final GithubCheck githubCheck;
+  final PluginState state;
+  final String statusReason;
+  final List<PluginPermissionGrant> permissions;
+  final List<String> domains;
+  final List<PluginConfigField> configFields;
+  final List<PluginConfigValue> config;
+  final PlatformInt64 userId;
+  final PlatformInt64 roleId;
+  final PlatformInt64 installedAtMs;
+  final PlatformInt64 updatedAtMs;
+  final int cpuPermille;
+  final BigInt memoryBytes;
+  final BigInt databaseBytes;
+  final BigInt filesBytes;
+
+  const Plugin({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.author,
+    required this.description,
+    required this.github,
+    required this.license,
+    required this.signature,
+    required this.keyFingerprint,
+    required this.githubCheck,
+    required this.state,
+    required this.statusReason,
+    required this.permissions,
+    required this.domains,
+    required this.configFields,
+    required this.config,
+    required this.userId,
+    required this.roleId,
+    required this.installedAtMs,
+    required this.updatedAtMs,
+    required this.cpuPermille,
+    required this.memoryBytes,
+    required this.databaseBytes,
+    required this.filesBytes,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      version.hashCode ^
+      author.hashCode ^
+      description.hashCode ^
+      github.hashCode ^
+      license.hashCode ^
+      signature.hashCode ^
+      keyFingerprint.hashCode ^
+      githubCheck.hashCode ^
+      state.hashCode ^
+      statusReason.hashCode ^
+      permissions.hashCode ^
+      domains.hashCode ^
+      configFields.hashCode ^
+      config.hashCode ^
+      userId.hashCode ^
+      roleId.hashCode ^
+      installedAtMs.hashCode ^
+      updatedAtMs.hashCode ^
+      cpuPermille.hashCode ^
+      memoryBytes.hashCode ^
+      databaseBytes.hashCode ^
+      filesBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Plugin &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          version == other.version &&
+          author == other.author &&
+          description == other.description &&
+          github == other.github &&
+          license == other.license &&
+          signature == other.signature &&
+          keyFingerprint == other.keyFingerprint &&
+          githubCheck == other.githubCheck &&
+          state == other.state &&
+          statusReason == other.statusReason &&
+          permissions == other.permissions &&
+          domains == other.domains &&
+          configFields == other.configFields &&
+          config == other.config &&
+          userId == other.userId &&
+          roleId == other.roleId &&
+          installedAtMs == other.installedAtMs &&
+          updatedAtMs == other.updatedAtMs &&
+          cpuPermille == other.cpuPermille &&
+          memoryBytes == other.memoryBytes &&
+          databaseBytes == other.databaseBytes &&
+          filesBytes == other.filesBytes;
+}
+
+/// An activity a running plugin registered (design 2026-11-07 §15.1).
+class PluginActivity {
+  final String pluginId;
+  final String activityKey;
+  final String name;
+  final String description;
+
+  /// A path under the plugin's `assets/`, or empty.
+  final String icon;
+  final String pluginName;
+
+  const PluginActivity({
+    required this.pluginId,
+    required this.activityKey,
+    required this.name,
+    required this.description,
+    required this.icon,
+    required this.pluginName,
+  });
+
+  @override
+  int get hashCode =>
+      pluginId.hashCode ^
+      activityKey.hashCode ^
+      name.hashCode ^
+      description.hashCode ^
+      icon.hashCode ^
+      pluginName.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginActivity &&
+          runtimeType == other.runtimeType &&
+          pluginId == other.pluginId &&
+          activityKey == other.activityKey &&
+          name == other.name &&
+          description == other.description &&
+          icon == other.icon &&
+          pluginName == other.pluginName;
+}
+
+/// Whether a plugin channel can be opened now.
+enum PluginChannelState {
+  available,
+
+  /// Its plugin isn't running, or isn't installed.
+  pluginStopped,
+
+  /// Its plugin runs but no longer registers this type.
+  typeGone,
+}
+
+/// A channel type a running plugin registers (plugins design §14.1).
+class PluginChannelType {
+  final String pluginId;
+  final String typeKey;
+  final String name;
+  final String description;
+
+  /// A path under the plugin's `assets/`, or empty.
+  final String icon;
+  final String pluginName;
+
+  const PluginChannelType({
+    required this.pluginId,
+    required this.typeKey,
+    required this.name,
+    required this.description,
+    required this.icon,
+    required this.pluginName,
+  });
+
+  @override
+  int get hashCode =>
+      pluginId.hashCode ^
+      typeKey.hashCode ^
+      name.hashCode ^
+      description.hashCode ^
+      icon.hashCode ^
+      pluginName.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginChannelType &&
+          runtimeType == other.runtimeType &&
+          pluginId == other.pluginId &&
+          typeKey == other.typeKey &&
+          name == other.name &&
+          description == other.description &&
+          icon == other.icon &&
+          pluginName == other.pluginName;
+}
+
+class PluginConfigField {
+  final String key;
+  final String label;
+  final PluginConfigKind kind;
+  final List<String> choices;
+  final bool required_;
+
+  const PluginConfigField({
+    required this.key,
+    required this.label,
+    required this.kind,
+    required this.choices,
+    required this.required_,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      label.hashCode ^
+      kind.hashCode ^
+      choices.hashCode ^
+      required_.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginConfigField &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          label == other.label &&
+          kind == other.kind &&
+          choices == other.choices &&
+          required_ == other.required_;
+}
+
+enum PluginConfigKind {
+  text,
+  secret,
+  number,
+  boolean,
+  choice,
+  role,
+  channel,
+  user,
+}
+
+class PluginConfigValue {
+  final String key;
+  final String value;
+  final bool hasValue;
+
+  const PluginConfigValue({
+    required this.key,
+    required this.value,
+    required this.hasValue,
+  });
+
+  @override
+  int get hashCode => key.hashCode ^ value.hashCode ^ hasValue.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginConfigValue &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          value == other.value &&
+          hasValue == other.hasValue;
+}
+
+class PluginDevToken {
+  final PlatformInt64 id;
+  final String pluginId;
+  final PlatformInt64 createdBy;
+  final PlatformInt64 createdAtMs;
+  final PlatformInt64 expiresAtMs;
+  final PlatformInt64? lastUsedAtMs;
+
+  const PluginDevToken({
+    required this.id,
+    required this.pluginId,
+    required this.createdBy,
+    required this.createdAtMs,
+    required this.expiresAtMs,
+    this.lastUsedAtMs,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      pluginId.hashCode ^
+      createdBy.hashCode ^
+      createdAtMs.hashCode ^
+      expiresAtMs.hashCode ^
+      lastUsedAtMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginDevToken &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          pluginId == other.pluginId &&
+          createdBy == other.createdBy &&
+          createdAtMs == other.createdAtMs &&
+          expiresAtMs == other.expiresAtMs &&
+          lastUsedAtMs == other.lastUsedAtMs;
+}
+
+enum PluginLogLevel { info, warn, error, action }
+
+class PluginLogLine {
+  final BigInt seq;
+  final PlatformInt64 atMs;
+  final PluginLogLevel level;
+  final String text;
+
+  const PluginLogLine({
+    required this.seq,
+    required this.atMs,
+    required this.level,
+    required this.text,
+  });
+
+  @override
+  int get hashCode =>
+      seq.hashCode ^ atMs.hashCode ^ level.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginLogLine &&
+          runtimeType == other.runtimeType &&
+          seq == other.seq &&
+          atMs == other.atMs &&
+          level == other.level &&
+          text == other.text;
+}
+
+class PluginPermissionGrant {
+  final String name;
+  final bool granted;
+  final bool grantable;
+
+  const PluginPermissionGrant({
+    required this.name,
+    required this.granted,
+    required this.grantable,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ granted.hashCode ^ grantable.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginPermissionGrant &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          granted == other.granted &&
+          grantable == other.grantable;
+}
+
+class PluginReview {
+  final String reviewId;
+  final Plugin plugin;
+  final Plugin? installed;
+  final List<String> newPermissions;
+  final bool licenseNeedsAcceptance;
+  final PlatformInt64 expiresAtMs;
+  final bool dev;
+
+  const PluginReview({
+    required this.reviewId,
+    required this.plugin,
+    this.installed,
+    required this.newPermissions,
+    required this.licenseNeedsAcceptance,
+    required this.expiresAtMs,
+    required this.dev,
+  });
+
+  @override
+  int get hashCode =>
+      reviewId.hashCode ^
+      plugin.hashCode ^
+      installed.hashCode ^
+      newPermissions.hashCode ^
+      licenseNeedsAcceptance.hashCode ^
+      expiresAtMs.hashCode ^
+      dev.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginReview &&
+          runtimeType == other.runtimeType &&
+          reviewId == other.reviewId &&
+          plugin == other.plugin &&
+          installed == other.installed &&
+          newPermissions == other.newPermissions &&
+          licenseNeedsAcceptance == other.licenseNeedsAcceptance &&
+          expiresAtMs == other.expiresAtMs &&
+          dev == other.dev;
+}
+
+enum PluginSignature { unsigned, signed, dev }
+
+enum PluginState { starting, running, stopped, crashed }
+
+class PluginUser {
+  final PlatformInt64 userId;
+  final String pluginId;
+  final String name;
+  final String avatarHash;
+  final bool installed;
+
+  const PluginUser({
+    required this.userId,
+    required this.pluginId,
+    required this.name,
+    required this.avatarHash,
+    required this.installed,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      pluginId.hashCode ^
+      name.hashCode ^
+      avatarHash.hashCode ^
+      installed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PluginUser &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          pluginId == other.pluginId &&
+          name == other.name &&
+          avatarHash == other.avatarHash &&
+          installed == other.installed;
 }
 
 enum PortProtocol { tcp, udp }
@@ -3238,7 +3963,6 @@ class PrivacySettingsData {
 class PrivateContact {
   /// Their public key, lowercase hex.
   final String peer;
-  final String fingerprint;
 
   /// The name last seen.
   final String? name;
@@ -3259,10 +3983,17 @@ class PrivateContact {
 
   /// The first line of the latest text, at most 100 characters.
   final String? preview;
+  final PrivateVerification verification;
+
+  /// A device of theirs is signed by a chat key this device hasn't
+  /// accepted (design 2026-11-01 §8.2).
+  final bool newKeys;
+
+  /// At the last look, a device of theirs had the accepted chat key.
+  final bool reachable;
 
   const PrivateContact({
     required this.peer,
-    required this.fingerprint,
     this.name,
     required this.friend,
     required this.requestSpam,
@@ -3274,12 +4005,14 @@ class PrivateContact {
     required this.muted,
     required this.hidden,
     this.preview,
+    required this.verification,
+    required this.newKeys,
+    required this.reachable,
   });
 
   @override
   int get hashCode =>
       peer.hashCode ^
-      fingerprint.hashCode ^
       name.hashCode ^
       friend.hashCode ^
       requestSpam.hashCode ^
@@ -3290,7 +4023,10 @@ class PrivateContact {
       unread.hashCode ^
       muted.hashCode ^
       hidden.hashCode ^
-      preview.hashCode;
+      preview.hashCode ^
+      verification.hashCode ^
+      newKeys.hashCode ^
+      reachable.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -3298,7 +4034,6 @@ class PrivateContact {
       other is PrivateContact &&
           runtimeType == other.runtimeType &&
           peer == other.peer &&
-          fingerprint == other.fingerprint &&
           name == other.name &&
           friend == other.friend &&
           requestSpam == other.requestSpam &&
@@ -3309,13 +4044,22 @@ class PrivateContact {
           unread == other.unread &&
           muted == other.muted &&
           hidden == other.hidden &&
-          preview == other.preview;
+          preview == other.preview &&
+          verification == other.verification &&
+          newKeys == other.newKeys &&
+          reachable == other.reachable;
 }
 
 @freezed
 sealed class PrivateEvent with _$PrivateEvent {
   const PrivateEvent._();
 
+  /// This person's other devices with other chat keys, and whether this
+  /// device has any chats.
+  const factory PrivateEvent.ownDevicesChanged({
+    required List<OwnDevice> devices,
+    required bool hasChats,
+  }) = PrivateEvent_OwnDevicesChanged;
   const factory PrivateEvent.contactChanged(PrivateContact field0) =
       PrivateEvent_ContactChanged;
   const factory PrivateEvent.contactRemoved({required String peer}) =
@@ -3392,23 +4136,44 @@ class PrivateMessage {
           state == other.state;
 }
 
-enum PrivateMessageKind { text, divider, moved, undecryptable }
+enum PrivateMessageKind {
+  text,
+  divider,
+  moved,
+  undecryptable,
+
+  /// "*Name*'s keys changed." or, outgoing, "Your keys changed." (design
+  /// 2026-11-01 §8.2).
+  keysChanged,
+
+  /// "*Name* signed in on a new device." (§8.2).
+  newDevice,
+
+  /// A message from a device whose chat key this device hasn't accepted;
+  /// it isn't shown (§8.1).
+  unacceptedKeys,
+}
 
 class PrivateOpened {
   /// The old database couldn't be read with the key and was moved aside.
   final bool startedFresh;
 
-  const PrivateOpened({required this.startedFresh});
+  /// The database was from before chat keys (design 2026-11-01 §10): its
+  /// chats were removed. Says so once.
+  final bool keysReset;
+
+  const PrivateOpened({required this.startedFresh, required this.keysReset});
 
   @override
-  int get hashCode => startedFresh.hashCode;
+  int get hashCode => startedFresh.hashCode ^ keysReset.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is PrivateOpened &&
           runtimeType == other.runtimeType &&
-          startedFresh == other.startedFresh;
+          startedFresh == other.startedFresh &&
+          keysReset == other.keysReset;
 }
 
 enum PrivateSendState { received, sending, sent, failed }
@@ -3446,6 +4211,15 @@ class PrivateSettings {
           enabled == other.enabled &&
           friendsOnly == other.friendsOnly &&
           allowedByConfig == other.allowedByConfig;
+}
+
+/// Whether two people compared their words (design 2026-11-01 §9.3).
+enum PrivateVerification {
+  unverified,
+  verified,
+
+  /// They said the words didn't match.
+  mismatch,
 }
 
 /// Where the server is reached from the internet (Phase 3 plan §5.1).
@@ -3544,6 +4318,13 @@ class ReadySnapshot {
   final UploadSettings uploadSettings;
   final bool privateMessages;
   final PrivateSettings privateSettings;
+  final List<PluginUser> pluginUsers;
+
+  /// The channel types running plugins register; empty unless the app
+  /// asked for `plugin_channels`.
+  final List<PluginChannelType> pluginChannelTypes;
+  final List<PluginActivity> pluginActivities;
+  final List<ActivitySession> activitySessions;
 
   const ReadySnapshot({
     required this.selfUser,
@@ -3564,6 +4345,10 @@ class ReadySnapshot {
     required this.uploadSettings,
     required this.privateMessages,
     required this.privateSettings,
+    required this.pluginUsers,
+    required this.pluginChannelTypes,
+    required this.pluginActivities,
+    required this.activitySessions,
   });
 
   @override
@@ -3585,7 +4370,11 @@ class ReadySnapshot {
       commands.hashCode ^
       uploadSettings.hashCode ^
       privateMessages.hashCode ^
-      privateSettings.hashCode;
+      privateSettings.hashCode ^
+      pluginUsers.hashCode ^
+      pluginChannelTypes.hashCode ^
+      pluginActivities.hashCode ^
+      activitySessions.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -3609,7 +4398,11 @@ class ReadySnapshot {
           commands == other.commands &&
           uploadSettings == other.uploadSettings &&
           privateMessages == other.privateMessages &&
-          privateSettings == other.privateSettings;
+          privateSettings == other.privateSettings &&
+          pluginUsers == other.pluginUsers &&
+          pluginChannelTypes == other.pluginChannelTypes &&
+          pluginActivities == other.pluginActivities &&
+          activitySessions == other.activitySessions;
 }
 
 class Role {
@@ -3626,6 +4419,7 @@ class Role {
   /// The largest file its members may upload; `None` leaves it to their
   /// other roles.
   final BigInt? maxUploadBytes;
+  final String? pluginId;
 
   const Role({
     required this.id,
@@ -3636,6 +4430,7 @@ class Role {
     required this.hoist,
     required this.mentionable,
     this.maxUploadBytes,
+    this.pluginId,
   });
 
   @override
@@ -3647,7 +4442,8 @@ class Role {
       permissions.hashCode ^
       hoist.hashCode ^
       mentionable.hashCode ^
-      maxUploadBytes.hashCode;
+      maxUploadBytes.hashCode ^
+      pluginId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -3661,7 +4457,8 @@ class Role {
           permissions == other.permissions &&
           hoist == other.hoist &&
           mentionable == other.mentionable &&
-          maxUploadBytes == other.maxUploadBytes;
+          maxUploadBytes == other.maxUploadBytes &&
+          pluginId == other.pluginId;
 }
 
 class RoleChanges {
@@ -4933,6 +5730,27 @@ class VideoWant {
           height == other.height;
 }
 
+/// A batch for the renderer of one plugin view: the core's id for the
+/// view and the batch as JSON (plugins milestone 2 plan, "The view wire
+/// format").
+class ViewOutput {
+  final String viewId;
+  final String json;
+
+  const ViewOutput({required this.viewId, required this.json});
+
+  @override
+  int get hashCode => viewId.hashCode ^ json.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ViewOutput &&
+          runtimeType == other.runtimeType &&
+          viewId == other.viewId &&
+          json == other.json;
+}
+
 @freezed
 sealed class VoiceConnectionState with _$VoiceConnectionState {
   const VoiceConnectionState._();
@@ -4999,6 +5817,63 @@ class VoiceDraft {
           draftId == other.draftId &&
           durationMs == other.durationMs &&
           waveform == other.waveform;
+}
+
+/// Which of this device's calls get the microphone and which are heard,
+/// and the self flags each call's server is told (voice tabs, spec §3.5).
+class VoiceFocus {
+  final List<VoiceFocusCall> calls;
+
+  /// The server key of the call that gets the microphone; none gets it
+  /// when `None`.
+  final String? micServer;
+
+  const VoiceFocus({required this.calls, this.micServer});
+
+  @override
+  int get hashCode => calls.hashCode ^ micServer.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VoiceFocus &&
+          runtimeType == other.runtimeType &&
+          calls == other.calls &&
+          micServer == other.micServer;
+}
+
+/// One call in a [`VoiceFocus`].
+class VoiceFocusCall {
+  final String serverKey;
+  final bool selfMute;
+  final bool selfDeaf;
+
+  /// Played: its voices, streams and music are heard.
+  final bool audible;
+
+  const VoiceFocusCall({
+    required this.serverKey,
+    required this.selfMute,
+    required this.selfDeaf,
+    required this.audible,
+  });
+
+  @override
+  int get hashCode =>
+      serverKey.hashCode ^
+      selfMute.hashCode ^
+      selfDeaf.hashCode ^
+      audible.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VoiceFocusCall &&
+          runtimeType == other.runtimeType &&
+          serverKey == other.serverKey &&
+          selfMute == other.selfMute &&
+          selfDeaf == other.selfDeaf &&
+          audible == other.audible;
 }
 
 /// Server-wide voice, video and soundboard settings.
@@ -5162,6 +6037,13 @@ class VoiceState {
   final bool selfVideo;
   final bool selfStream;
 
+  /// Set while the camera is on but paused: its call isn't the one in
+  /// front on the user's device (voice tabs).
+  final bool selfVideoPaused;
+
+  /// Set while the screen share is on but paused, the same way.
+  final bool selfStreamPaused;
+
   const VoiceState({
     required this.userId,
     this.channelId,
@@ -5173,6 +6055,8 @@ class VoiceState {
     required this.suppress,
     required this.selfVideo,
     required this.selfStream,
+    required this.selfVideoPaused,
+    required this.selfStreamPaused,
   });
 
   @override
@@ -5186,7 +6070,9 @@ class VoiceState {
       serverDeaf.hashCode ^
       suppress.hashCode ^
       selfVideo.hashCode ^
-      selfStream.hashCode;
+      selfStream.hashCode ^
+      selfVideoPaused.hashCode ^
+      selfStreamPaused.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -5202,7 +6088,9 @@ class VoiceState {
           serverDeaf == other.serverDeaf &&
           suppress == other.suppress &&
           selfVideo == other.selfVideo &&
-          selfStream == other.selfStream;
+          selfStream == other.selfStream &&
+          selfVideoPaused == other.selfVideoPaused &&
+          selfStreamPaused == other.selfStreamPaused;
 }
 
 /// A voice connection over the last second (Phase 2 §12).

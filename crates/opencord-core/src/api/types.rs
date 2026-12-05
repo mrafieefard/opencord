@@ -87,6 +87,7 @@ pub struct Role {
     /// The largest file its members may upload; `None` leaves it to their
     /// other roles.
     pub max_upload_bytes: Option<u64>,
+    pub plugin_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,6 +106,78 @@ pub enum ChannelKind {
     Text,
     Voice,
     Category,
+    /// A channel of a type a plugin registers (plugins design §14); only
+    /// apps that ask for `plugin_channels` hear of them.
+    Plugin,
+}
+
+/// Whether a plugin channel can be opened now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginChannelState {
+    Available,
+    /// Its plugin isn't running, or isn't installed.
+    PluginStopped,
+    /// Its plugin runs but no longer registers this type.
+    TypeGone,
+}
+
+/// A batch for the renderer of one plugin view: the core's id for the
+/// view and the batch as JSON (plugins milestone 2 plan, "The view wire
+/// format").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewOutput {
+    pub view_id: String,
+    pub json: String,
+}
+
+/// A channel type a running plugin registers (plugins design §14.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginChannelType {
+    pub plugin_id: String,
+    pub type_key: String,
+    pub name: String,
+    pub description: String,
+    /// A path under the plugin's `assets/`, or empty.
+    pub icon: String,
+    pub plugin_name: String,
+}
+
+/// An activity a running plugin registered (design 2026-11-07 §15.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginActivity {
+    pub plugin_id: String,
+    pub activity_key: String,
+    pub name: String,
+    pub description: String,
+    /// A path under the plugin's `assets/`, or empty.
+    pub icon: String,
+    pub plugin_name: String,
+}
+
+/// One activity running in one call (§15.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivitySession {
+    pub id: i64,
+    /// The voice channel.
+    pub channel_id: i64,
+    pub plugin_id: String,
+    pub activity_key: String,
+    pub name: String,
+    pub icon: String,
+    pub plugin_name: String,
+    pub starter_id: i64,
+    pub started_at_ms: i64,
+    /// Who has it open, ascending.
+    pub viewer_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivityEndReason {
+    Ended,
+    Plugin,
+    CallEmpty,
+    PluginStopped,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +209,11 @@ pub struct Channel {
     pub user_limit: u32,
     /// Voice channels only: whether it holds messages too.
     pub text_in_voice: bool,
+    /// Plugin channels only: the plugin and the type it registered.
+    pub plugin_id: Option<String>,
+    pub type_key: Option<String>,
+    /// Plugin channels only.
+    pub plugin_state: Option<PluginChannelState>,
 }
 
 /// Absent fields stay unchanged. An empty topic clears it; `parent_id` 0
@@ -167,8 +245,11 @@ pub struct Message {
     pub edited_at_ms: Option<i64>,
     /// Set on messages this client sent, to match pending ones.
     pub nonce: Option<String>,
-    /// A command's public result: the command run, by the author.
+    /// A command's public result: the command run.
     pub command: Option<String>,
+    /// Who ran it; the author unless a plugin answered.
+    pub command_user_id: Option<i64>,
+    pub command_state: CommandRunState,
     /// In the order they were attached.
     pub attachments: Vec<Attachment>,
 }
@@ -248,6 +329,31 @@ pub struct VoiceState {
     pub suppress: bool,
     pub self_video: bool,
     pub self_stream: bool,
+    /// Set while the camera is on but paused: its call isn't the one in
+    /// front on the user's device (voice tabs).
+    pub self_video_paused: bool,
+    /// Set while the screen share is on but paused, the same way.
+    pub self_stream_paused: bool,
+}
+
+/// Which of this device's calls get the microphone and which are heard,
+/// and the self flags each call's server is told (voice tabs, spec §3.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceFocus {
+    pub calls: Vec<VoiceFocusCall>,
+    /// The server key of the call that gets the microphone; none gets it
+    /// when `None`.
+    pub mic_server: Option<String>,
+}
+
+/// One call in a [`VoiceFocus`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceFocusCall {
+    pub server_key: String,
+    pub self_mute: bool,
+    pub self_deaf: bool,
+    /// Played: its voices, streams and music are heard.
+    pub audible: bool,
 }
 
 /// A screen share preset, as a maximum pixel count.
@@ -367,6 +473,12 @@ pub struct ReadySnapshot {
     pub upload_settings: UploadSettings,
     pub private_messages: bool,
     pub private_settings: PrivateSettings,
+    pub plugin_users: Vec<PluginUser>,
+    /// The channel types running plugins register; empty unless the app
+    /// asked for `plugin_channels`.
+    pub plugin_channel_types: Vec<PluginChannelType>,
+    pub plugin_activities: Vec<PluginActivity>,
+    pub activity_sessions: Vec<ActivitySession>,
 }
 
 /// What the owner chose for private messages on a server.
@@ -554,6 +666,19 @@ pub enum CoreEventPayload {
     /// Someone joined, left, moved or changed their voice flags. A voice
     /// channel that becomes visible is followed by its participants.
     VoiceStateUpdate(VoiceState),
+    /// Getting back into `channel_id` after a fresh session was refused,
+    /// for the server's reason; the `VoiceStateUpdate` saying this device
+    /// left follows.
+    VoiceRejoinFailed {
+        channel_id: i64,
+        message: String,
+    },
+    /// The microphone moved to this server's call while a talk key was
+    /// held: nothing is sent there until the key is let go and pressed
+    /// again.
+    TalkKeyNeedsRelease {
+        channel_id: i64,
+    },
     VoiceSettingsUpdate(VoiceSettings),
     /// Someone went live, in a voice channel this user can view.
     StreamCreate(ScreenStream),
@@ -648,6 +773,30 @@ pub enum CoreEventPayload {
         total_bytes: u64,
         done: bool,
         error: Option<String>,
+    },
+    PluginUpdate(Plugin),
+    PluginRemove {
+        plugin_id: String,
+    },
+    PluginReviewUpdate(PluginReview),
+    PluginReviewRemove {
+        review_id: String,
+    },
+    PluginLogAppend {
+        plugin_id: String,
+        lines: Vec<PluginLogLine>,
+    },
+    PluginUsersUpdate(Vec<PluginUser>),
+    /// Every channel type running plugins register now, in place of the
+    /// earlier list.
+    PluginChannelTypesUpdate(Vec<PluginChannelType>),
+    PluginActivitiesUpdate(Vec<PluginActivity>),
+    ActivitySessionCreate(ActivitySession),
+    ActivitySessionUpdate(ActivitySession),
+    ActivitySessionDelete {
+        session_id: i64,
+        channel_id: i64,
+        reason: ActivityEndReason,
     },
 }
 
@@ -1009,6 +1158,11 @@ pub enum ErrorCode {
     DeviceListChanged,
     PrivateMessagesUnavailable,
     FriendsOnly,
+    PluginLimit,
+    PluginUnavailable,
+    /// None of their devices has a chat key this device accepted (design
+    /// 2026-11-01 §8.2). Never from a server.
+    KeysNotAccepted,
     Unknown,
 }
 
@@ -1088,9 +1242,11 @@ pub enum HotkeyAction {
     ToggleMusicMute,
 }
 
-/// A hotkey: a key and the modifiers held with it, as the XDG shortcuts
-/// specification writes them, such as `CTRL+SHIFT+m` or `F12`. An action
-/// may have several; it is down while any of its keys is.
+/// A hotkey: a key or a mouse button and the modifiers held with it, as
+/// the XDG shortcuts specification writes them, such as `CTRL+SHIFT+m`,
+/// `F12` or `CTRL+Mouse4` (`Mouse3`, `Mouse4` and `Mouse5` are the middle,
+/// back and forward buttons). An action may have several; it is down while
+/// any of its keys is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HotkeyBinding {
     pub action: HotkeyAction,
@@ -1100,8 +1256,10 @@ pub struct HotkeyBinding {
 /// Whether hotkeys work while Opencord is in the background.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeySupport {
-    /// System-wide, through `method`.
-    Global { method: String },
+    /// System-wide, through `method`; mouse buttons too when `mouse`.
+    /// Otherwise (Wayland's portal takes keys only) the app handles the
+    /// mouse keybinds itself while focused.
+    Global { method: String, mouse: bool },
     /// Only while Opencord is focused, because of `reason`. `settings_url`
     /// opens the system settings where the user can allow them, when that
     /// is what's missing; the app binds again when its window is focused.
@@ -1357,12 +1515,24 @@ pub enum MediaEvent {
         user_id: i64,
         track_id: String,
     },
-    /// This device's camera stopped by itself: unplugged, failed, or the
-    /// server no longer allows it.
-    CameraStopped { message: String },
-    /// This device's screen share ended by itself: the window closed, the
-    /// screen went, or the server or voice node stopped it.
-    ScreenShareStopped { message: String },
+    /// What a camera or screen draws has changed shape, so the tile
+    /// showing it can follow. A track is added at the size its source
+    /// said it had, which a window's is not: its rectangle holds an
+    /// invisible resize border, and it stops being true the moment the
+    /// window is resized. This says what is actually being drawn, for
+    /// this device's own camera and screen as well as everyone else's.
+    VideoSizeChanged {
+        track_id: String,
+        width: u32,
+        height: u32,
+    },
+    /// This device's camera stopped by itself in `server_key`'s call:
+    /// unplugged, failed, or the server no longer allows it.
+    CameraStopped { server_key: String, message: String },
+    /// This device's screen share in `server_key`'s call ended by itself:
+    /// the window closed, the screen went, or the server or voice node
+    /// stopped it.
+    ScreenShareStopped { server_key: String, message: String },
     /// How this device's voice connection is doing, once a second while
     /// connected (Phase 2 §12, connection diagnostics).
     ConnectionStats {
@@ -1933,13 +2103,26 @@ pub struct CommandOutcome {
     pub ephemeral: bool,
 }
 
+/// Where a command's reply stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CommandRunState {
+    #[default]
+    Answered,
+    /// The plugin asked for more time; the reply will replace this.
+    Thinking,
+    /// It never came.
+    NoAnswer,
+}
+
 /// A reply only this device sees; never stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EphemeralMessage {
     pub channel_id: i64,
-    /// The nonce `command_execute` was given.
+    /// The nonce `command_execute` was given. A later one with the same
+    /// nonce replaces this.
     pub nonce: String,
     pub content: String,
+    pub state: CommandRunState,
 }
 
 /// Changes to a command on the Commands page; `None` stays.
@@ -1947,6 +2130,8 @@ pub struct EphemeralMessage {
 pub struct CommandSettingsChanges {
     /// Empty to change only `results_public`.
     pub name: String,
+    /// Empty for Opencord's commands, `plugin:<id>` for a plugin's.
+    pub source: String,
     pub enabled: Option<bool>,
     /// An empty list for every channel.
     pub channel_ids: Option<Vec<i64>>,
@@ -2121,6 +2306,9 @@ pub enum AttachmentVariant {
 pub struct PrivateOpened {
     /// The old database couldn't be read with the key and was moved aside.
     pub started_fresh: bool,
+    /// The database was from before chat keys (design 2026-11-01 §10): its
+    /// chats were removed. Says so once.
+    pub keys_reset: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2144,6 +2332,48 @@ pub enum PrivateMessageKind {
     Divider,
     Moved,
     Undecryptable,
+    /// "*Name*'s keys changed." or, outgoing, "Your keys changed." (design
+    /// 2026-11-01 §8.2).
+    KeysChanged,
+    /// "*Name* signed in on a new device." (§8.2).
+    NewDevice,
+    /// A message from a device whose chat key this device hasn't accepted;
+    /// it isn't shown (§8.1).
+    UnacceptedKeys,
+}
+
+/// 16 words to compare, and the keys they were made from (hex), which the
+/// answer hands back so a tap can only act on what was shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyWords {
+    pub words: Vec<String>,
+    pub keys: String,
+}
+
+/// Whether two people compared their words (design 2026-11-01 §9.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivateVerification {
+    Unverified,
+    Verified,
+    /// They said the words didn't match.
+    Mismatch,
+}
+
+/// Another device signed in as this person, with a chat key of its own
+/// (design 2026-11-01 §7.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnDevice {
+    /// Hex.
+    pub device_id: String,
+    pub state: OwnDeviceState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnDeviceState {
+    /// Listed with another chat key.
+    Other,
+    /// It offered this device its chat key, waiting for They match.
+    Offering,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2158,7 +2388,6 @@ pub enum PrivateSendState {
 pub struct PrivateContact {
     /// Their public key, lowercase hex.
     pub peer: String,
-    pub fingerprint: String,
     /// The name last seen.
     pub name: Option<String>,
     pub friend: FriendStatus,
@@ -2175,6 +2404,12 @@ pub struct PrivateContact {
     pub hidden: bool,
     /// The first line of the latest text, at most 100 characters.
     pub preview: Option<String>,
+    pub verification: PrivateVerification,
+    /// A device of theirs is signed by a chat key this device hasn't
+    /// accepted (design 2026-11-01 §8.2).
+    pub new_keys: bool,
+    /// At the last look, a device of theirs had the accepted chat key.
+    pub reachable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2212,11 +2447,166 @@ pub struct PrivacySettingsData {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrivateEvent {
+    /// This person's other devices with other chat keys, and whether this
+    /// device has any chats.
+    OwnDevicesChanged {
+        devices: Vec<OwnDevice>,
+        has_chats: bool,
+    },
     ContactChanged(PrivateContact),
-    ContactRemoved { peer: String },
+    ContactRemoved {
+        peer: String,
+    },
     MessageAdded(PrivateMessage),
     MessageChanged(PrivateMessage),
-    MessageDeleted { peer: String, message_id: String },
-    Typing { peer: String },
-    FriendRequestReceived { peer: String, spam: bool },
+    MessageDeleted {
+        peer: String,
+        message_id: String,
+    },
+    Typing {
+        peer: String,
+    },
+    FriendRequestReceived {
+        peer: String,
+        spam: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginState {
+    Starting,
+    Running,
+    Stopped,
+    Crashed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginSignature {
+    Unsigned,
+    Signed,
+    Dev,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GithubCheck {
+    Unspecified,
+    Verified,
+    Mismatch,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginConfigKind {
+    Text,
+    Secret,
+    Number,
+    Boolean,
+    Choice,
+    Role,
+    Channel,
+    User,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginConfigField {
+    pub key: String,
+    pub label: String,
+    pub kind: PluginConfigKind,
+    pub choices: Vec<String>,
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginConfigValue {
+    pub key: String,
+    pub value: String,
+    pub has_value: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginPermissionGrant {
+    pub name: String,
+    pub granted: bool,
+    pub grantable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginUser {
+    pub user_id: i64,
+    pub plugin_id: String,
+    pub name: String,
+    pub avatar_hash: String,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plugin {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    pub github: String,
+    pub license: String,
+    pub signature: PluginSignature,
+    pub key_fingerprint: String,
+    pub github_check: GithubCheck,
+    pub state: PluginState,
+    pub status_reason: String,
+    pub permissions: Vec<PluginPermissionGrant>,
+    pub domains: Vec<String>,
+    pub config_fields: Vec<PluginConfigField>,
+    pub config: Vec<PluginConfigValue>,
+    pub user_id: i64,
+    pub role_id: i64,
+    pub installed_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub cpu_permille: u32,
+    pub memory_bytes: u64,
+    pub database_bytes: u64,
+    pub files_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginReview {
+    pub review_id: String,
+    pub plugin: Plugin,
+    pub installed: Option<Plugin>,
+    pub new_permissions: Vec<String>,
+    pub license_needs_acceptance: bool,
+    pub expires_at_ms: i64,
+    pub dev: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginLogLevel {
+    Info,
+    Warn,
+    Error,
+    Action,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginLogLine {
+    pub seq: u64,
+    pub at_ms: i64,
+    pub level: PluginLogLevel,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginDevToken {
+    pub id: i64,
+    pub plugin_id: String,
+    pub created_by: i64,
+    pub created_at_ms: i64,
+    pub expires_at_ms: i64,
+    pub last_used_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedPluginDevToken {
+    pub token: PluginDevToken,
+    pub secret: String,
+    pub server_fingerprint: String,
 }

@@ -6,12 +6,13 @@ import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/features/chat/composer.dart';
 import 'package:opencord/features/chat/composer_state.dart';
 import 'package:opencord/features/chat/message_item.dart';
-import 'package:opencord/features/chat/suggestion_list.dart';
+import 'package:opencord/features/chat/popup/composer_popup.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
 
 import '../../support/app.dart';
+import '../../support/fake_view.dart';
 
 const _server = 'opencord.example:7710';
 const _priya = 1005;
@@ -213,17 +214,17 @@ void main() {
     final general = await _open(tester, app, 'general');
 
     await _type(tester, 'hey @Pri');
-    expect(find.byType(SuggestionList), findsOneWidget);
+    expect(find.byType(ComposerPopup), findsOneWidget);
     expect(
       find.descendant(
-        of: find.byType(SuggestionList),
+        of: find.byType(ComposerPopup),
         matching: find.text('Priya Shah'),
       ),
       findsOneWidget,
     );
     await _press(tester, LogicalKeyboardKey.enter);
     expect(_text(tester), 'hey @Priya Shah ');
-    expect(find.byType(SuggestionList), findsNothing);
+    expect(find.byType(ComposerPopup), findsNothing);
 
     await _type(tester, '${_text(tester)}thanks');
     await _press(tester, LogicalKeyboardKey.enter);
@@ -242,9 +243,9 @@ void main() {
     expect(_text(tester), 'party 🎉 ');
 
     await _type(tester, 'more :fir');
-    expect(find.byType(SuggestionList), findsOneWidget);
+    expect(find.byType(ComposerPopup), findsOneWidget);
     await _press(tester, LogicalKeyboardKey.escape);
-    expect(find.byType(SuggestionList), findsNothing);
+    expect(find.byType(ComposerPopup), findsNothing);
     expect(_text(tester), 'more :fir');
     await app.dispose(tester);
   });
@@ -338,6 +339,125 @@ void main() {
     expect(_text(tester), 'h');
     final field = tester.widget<TextField>(_input);
     expect(field.focusNode!.hasFocus, isTrue);
+    await app.dispose(tester);
+  });
+
+  // The media viewer's window types into itself: its Esc still closes it.
+  testWidgets('typing_in_another_window_stays_there', (tester) async {
+    final otherFocus = FocusNode();
+    addTearDown(otherFocus.dispose);
+    final app = await MockApp.pump(
+      tester,
+      otherView: (
+        FakeFlutterView(
+          2,
+          display: tester.view.display,
+          platformDispatcher: tester.platformDispatcher,
+        ),
+        MaterialApp(
+          home: Focus(focusNode: otherFocus, child: const SizedBox()),
+        ),
+      ),
+    );
+    await _open(tester, app, 'general');
+    otherFocus.requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pump();
+
+    expect(_text(tester), '');
+    expect(otherFocus.hasPrimaryFocus, isTrue);
+    await app.dispose(tester);
+  });
+
+  testWidgets('enter_inside_an_open_fence_adds_a_line', (tester) async {
+    final app = await MockApp.pump(tester);
+    final general = await _open(tester, app, 'general');
+    final initialCount = _messages(app, general).length;
+
+    await _type(tester, '```py ');
+    expect(_button('Send'), findsOneWidget);
+
+    // Enter inside open fence inserts a line and sends nothing
+    await _press(tester, LogicalKeyboardKey.enter);
+    await _pumpFor(tester, const Duration(milliseconds: 300));
+    expect(_messages(app, general).length, initialCount);
+
+    // Continue typing code and closing fence
+    await _type(tester, '${_text(tester)}x = 1\n```');
+    // After closing fence, Enter sends
+    await _press(tester, LogicalKeyboardKey.enter);
+    await _pumpFor(tester, const Duration(milliseconds: 600));
+
+    expect(_messages(app, general).length, initialCount + 1);
+    expect(_messages(app, general).last.content, '```py \nx = 1\n```');
+    await app.dispose(tester);
+  });
+
+  testWidgets('the_cursor_decides', (tester) async {
+    final app = await MockApp.pump(tester);
+    final general = await _open(tester, app, 'general');
+    final initialCount = _messages(app, general).length;
+
+    // Focus input and set cursor before the opening fence
+    await _type(tester, 'temp');
+    final controller = tester.widget<TextField>(_input).controller!;
+    controller.value = const TextEditingValue(
+      text: '```py\ncode\n```',
+      selection: TextSelection.collapsed(offset: 0),
+    );
+    await tester.pump();
+
+    await _press(tester, LogicalKeyboardKey.enter);
+    await _pumpFor(tester, const Duration(milliseconds: 600));
+
+    expect(_messages(app, general).length, initialCount + 1);
+    expect(_messages(app, general).last.content, '```py\ncode\n```');
+    await app.dispose(tester);
+  });
+
+  testWidgets('a_suggestion_still_takes_enter_first', (tester) async {
+    final app = await MockApp.pump(tester);
+    await _open(tester, app, 'general');
+
+    await _type(tester, '```py\n@Pri');
+    expect(find.byType(ComposerPopup), findsOneWidget);
+
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(_text(tester), '```py\n@Priya Shah ');
+    expect(find.byType(ComposerPopup), findsNothing);
+    await app.dispose(tester);
+  });
+
+  testWidgets('shift_enter_is_unchanged', (tester) async {
+    final app = await MockApp.pump(tester);
+    final general = await _open(tester, app, 'general');
+    final initialCount = _messages(app, general).length;
+
+    await _type(tester, 'hello');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+
+    expect(_messages(app, general).length, initialCount);
+    await app.dispose(tester);
+  });
+
+  testWidgets('the_send_button_sends_an_open_fence_as_it_is', (tester) async {
+    final app = await MockApp.pump(tester);
+    final general = await _open(tester, app, 'general');
+    final initialCount = _messages(app, general).length;
+
+    await _type(tester, '```py\nunclosed');
+    expect(_button('Send'), findsOneWidget);
+
+    await tester.tap(_button('Send'));
+    await _pumpFor(tester, const Duration(milliseconds: 600));
+
+    expect(_messages(app, general).length, initialCount + 1);
+    expect(_messages(app, general).last.content, '```py\nunclosed');
     await app.dispose(tester);
   });
 }

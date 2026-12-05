@@ -25,6 +25,8 @@ class OcColors extends ThemeExtension<OcColors> {
     required this.avatarShades,
     required this.voice,
     required this.recording,
+    required this.warning,
+    required this.iconDisabled,
   });
 
   static const dark = OcColors(
@@ -54,6 +56,8 @@ class OcColors extends ThemeExtension<OcColors> {
     ],
     voice: Color(0xFF4C8DFF),
     recording: Color(0xFFF2555A),
+    warning: Color(0xFFF5C451),
+    iconDisabled: Color(0xFF27272C),
   );
 
   static const light = OcColors(
@@ -83,6 +87,8 @@ class OcColors extends ThemeExtension<OcColors> {
     ],
     voice: Color(0xFF2F6FEB),
     recording: Color(0xFFDC3E42),
+    warning: Color(0xFF8A6100),
+    iconDisabled: Color(0xFFC1C1C8),
   );
 
   /// Server rail background.
@@ -150,6 +156,12 @@ class OcColors extends ThemeExtension<OcColors> {
   /// The recording dot and the cancel state only.
   final Color recording;
 
+  /// Warnings the user should act on: the yellow of the icon and border.
+  final Color warning;
+
+  /// Disabled icons (§2.3).
+  final Color iconDisabled;
+
   /// The grey an id always gets as its avatar background.
   Color avatarShade(Object id) =>
       avatarShades[stableHash(id.toString()) % avatarShades.length];
@@ -173,6 +185,7 @@ class OcColors extends ThemeExtension<OcColors> {
     'bubbleOut': bubbleOut,
     'mentionBg': mentionBg,
     'scrim': scrim,
+    'iconDisabled': iconDisabled,
   };
 
   Color byName(String name) =>
@@ -200,6 +213,8 @@ class OcColors extends ThemeExtension<OcColors> {
     List<Color>? avatarShades,
     Color? voice,
     Color? recording,
+    Color? warning,
+    Color? iconDisabled,
   }) {
     return OcColors(
       rail: rail ?? this.rail,
@@ -222,6 +237,8 @@ class OcColors extends ThemeExtension<OcColors> {
       avatarShades: avatarShades ?? this.avatarShades,
       voice: voice ?? this.voice,
       recording: recording ?? this.recording,
+      warning: warning ?? this.warning,
+      iconDisabled: iconDisabled ?? this.iconDisabled,
     );
   }
 
@@ -253,6 +270,8 @@ class OcColors extends ThemeExtension<OcColors> {
       ],
       voice: mix(voice, other.voice),
       recording: mix(recording, other.recording),
+      warning: mix(warning, other.warning),
+      iconDisabled: mix(iconDisabled, other.iconDisabled),
     );
   }
 }

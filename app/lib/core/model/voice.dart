@@ -183,6 +183,61 @@ class VoiceConnectionStatus {
   String toString() => 'VoiceConnectionStatus($phase, $reason)';
 }
 
+/// One call in a [VoiceFocus]: the self flags its server is told, and
+/// whether it is in what the user hears.
+@immutable
+class VoiceFocusCall {
+  const VoiceFocusCall({
+    required this.serverKey,
+    required this.selfMute,
+    required this.selfDeaf,
+    required this.audible,
+  });
+
+  final String serverKey;
+  final bool selfMute;
+  final bool selfDeaf;
+  final bool audible;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VoiceFocusCall &&
+      other.serverKey == serverKey &&
+      other.selfMute == selfMute &&
+      other.selfDeaf == selfDeaf &&
+      other.audible == audible;
+
+  @override
+  int get hashCode => Object.hash(serverKey, selfMute, selfDeaf, audible);
+
+  @override
+  String toString() =>
+      'VoiceFocusCall($serverKey, mute: $selfMute, deaf: $selfDeaf, '
+      'audible: $audible)';
+}
+
+/// Every call this device is in, and the one call that gets the
+/// microphone ([micServer], a server key), or none.
+@immutable
+class VoiceFocus {
+  const VoiceFocus({this.calls = const [], this.micServer});
+
+  final List<VoiceFocusCall> calls;
+  final String? micServer;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VoiceFocus &&
+      other.micServer == micServer &&
+      listEquals(other.calls, calls);
+
+  @override
+  int get hashCode => Object.hash(Object.hashAll(calls), micServer);
+
+  @override
+  String toString() => 'VoiceFocus(mic: $micServer, $calls)';
+}
+
 /// A microphone or speaker the system offers.
 @immutable
 class AudioDevice {
@@ -260,8 +315,10 @@ typedef HotkeyBinding = ({HotkeyAction action, String keys});
 sealed class HotkeySupport {
   const HotkeySupport();
 
-  /// System-wide, through [HotkeysGlobal.method].
-  const factory HotkeySupport.global(String method) = HotkeysGlobal;
+  /// System-wide, through [HotkeysGlobal.method]; mouse buttons too unless
+  /// [HotkeysGlobal.mouse] says otherwise.
+  const factory HotkeySupport.global(String method, {bool mouse}) =
+      HotkeysGlobal;
 
   /// Only while Opencord is focused, because of [HotkeysFocusedOnly.reason];
   /// [HotkeysFocusedOnly.settingsUrl] opens where the user can allow them.
@@ -272,16 +329,20 @@ sealed class HotkeySupport {
 }
 
 final class HotkeysGlobal extends HotkeySupport {
-  const HotkeysGlobal(this.method);
+  const HotkeysGlobal(this.method, {this.mouse = true});
 
   final String method;
 
-  @override
-  bool operator ==(Object other) =>
-      other is HotkeysGlobal && other.method == method;
+  /// Whether mouse keybinds are bound system-wide too. Wayland's portal
+  /// takes keys only, so there the app handles the mouse while focused.
+  final bool mouse;
 
   @override
-  int get hashCode => method.hashCode;
+  bool operator ==(Object other) =>
+      other is HotkeysGlobal && other.method == method && other.mouse == mouse;
+
+  @override
+  int get hashCode => Object.hash(method, mouse);
 }
 
 final class HotkeysFocusedOnly extends HotkeySupport {

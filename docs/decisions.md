@@ -346,6 +346,11 @@ The Mac session's log is `docs/plans/macos.md` §7; this is what it decided. The
   - When a headset's microphone and speaker fall back within 2 s of each other, one notice tells of both; the second used to hide the first.
   - Switching cameras retries for up to 1 s while the camera switched from closes, so choosing the camera already on by its name (after Default) no longer fails as busy.
   - Debug builds optimize `aec3` and `nnnoiseless` like DeepFilterNet's crates: unoptimized, they took 79 % of a throttled Mac's audio thread and the call cut out.
+- **Found by running it.** A run under Xvfb crashed with `kill -SEGV` showed three things, now fixed with tests:
+  - The crash line was written, but the process didn't die: a sent signal faults nothing, so returning from the handler let the app carry on. A sent crash signal now goes to its default action.
+  - SIGTERM read as a crash.
+  - Dart names were taken for domains.
+  Reading the code back also found two more: a corrupt `update.json` would have stopped the app starting, and a clean quit followed by a few lines would have read as a crash.
 - **Checks.** `app/tool/macos/` holds the Mac's twins of the Linux checks (BlackHole, sox and `afplay` in place of PipeWire's sinks) and `serve_lan.sh` for calls across machines. Every acceptance passed, including AirPods during a call, sleep and wake, Continuity Camera, the "no double audio" test (Talker at −117.8 dBFS in the stream, the music at −12.0) and the call between the Mac, Linux and Windows. Not checked: two monitors with mixed DPI, HDR, macOS 13 and 14.0–14.1 (read only).
 
 ## D35: Windows (W0 to W8, 2026-10-13 to 2026-10-14)
@@ -355,7 +360,7 @@ The Windows session's log is `docs/plans/windows.md` §7. The test PC is an i7-1
 - **Bindings.** The `windows` crate 0.62 (cpal's). COM is multithreaded, on Opencord's own threads, never on Flutter's UI thread.
 - **Floors.** Windows 10 21H2 for voice, keybinds, camera, video and screen share; build 20348 for a share's sound, read with `RtlGetVersion` (`GetVersionExW` lies without a manifest). Below it the switch reads "Sharing sound needs Windows 11".
 - **Keybinds.** One `WH_KEYBOARD_LL` hook on its own thread; `RegisterHotKey` is not used, so Opencord never takes a key away from another app. Keys the keyboard has twice match on the extended-key flag too, so keypad 4 with Num Lock off matches nothing, as on Linux. AltGr's phantom left Ctrl is dropped by its extended flag. Printable keys follow the foreground window's layout, rebuilt every 500 ms on the hook thread. Keys typed into a window run as administrator never reach the hook (UIPI).
-- **Codec.** FFmpeg through the shared codec layer, encoders NVENC → AMF → Quick Sync → OpenH264, D3D11VA decoding on the default adapter, and the five LGPL DLLs bundled beside the exe (CI pins BtbN's asset by URL and SHA-256; the build fails without `FFMPEG_DIR`). Media Foundation is openable but left out of the list: it holds 16 pictures before the first comes out (about 533 ms). `profile=high` is set per encoder (`h264_mf` has no `profile` and refused to open). The decoder sets `err_recognition = EXPLODE | BITSTREAM` on Windows only: FFmpeg there concealed damage and never asked for a keyframe. Linux already reports it, so Linux is left as it is.
+- **Codec.** FFmpeg through the shared codec layer, encoders NVENC → AMF → Quick Sync → OpenH264, D3D11VA decoding on the default adapter, and the five LGPL DLLs bundled beside the exe (the build fails without `FFMPEG_DIR`). CI first pinned BtbN's asset by URL and SHA-256, but BtbN deletes dated builds after about two weeks; since 2026-10-31 CI builds FFmpeg itself with `app/tool/windows/build_ffmpeg.ps1`, Linux's set of codecs with Windows' hardware, cached by the scripts' hash. Media Foundation is openable but left out of the list: it holds 16 pictures before the first comes out (about 533 ms). `profile=high` is set per encoder (`h264_mf` has no `profile` and refused to open). The decoder sets `err_recognition = EXPLODE | BITSTREAM` on Windows only: FFmpeg there concealed damage and never asked for a keyframe. Linux already reports it, so Linux is left as it is.
 - **Camera.** Media Foundation's source reader with converters off; the id is the device's symbolic link. Windows' Frame Server shares cameras between apps, so "another app has the camera" doesn't happen.
 - **Screen share.** Opencord's own picker (Screens and Windows tabs; GDI thumbnails, so the picker doesn't put a capture border on every window), Windows.Graphics.Capture polled on its own thread, the CPU path for conversion (1080p30 at 14.8 % of a core in a debug build). The `Closed` event never fires without a message pump, so the window's handle is checked every 250 ms. A window's sound is its process (for UWP apps, the hosted CoreWindow's).
 - **Share sound.** WASAPI process loopback, excluding Opencord's process tree, or including one process's; the app list leaves out any `opencord` and `audiodg`. Written and unit-tested, never run: process loopback needs build 20348 and the PC is 19045.
@@ -369,7 +374,7 @@ The desktop UI plan's §17.5 never arrived, so where Phase 2 §12 says only what
 
 - **Chat in voice channels.** The server takes messages and typing in voice channels with View channel and Send messages, unless the channel's "Text chat in this channel" (§5.3) is off. The voice header's Chat button, with the unread count while closed, opens the chat as a 380 px column beside the tiles, in the member list's place. When fewer than 600 px would be left for the tiles, the chat shows on its own. The voice row shows unread messages and mentions like a text row. History from before someone joined the server counts as read, as for text channels.
 - **Video-only tiles.** "Hide non-video participants" in the header leaves camera and screen tiles; with none, the view says "No one has video on". Both choices are remembered.
-- **Voice sounds.** Ten short cues, synthesized by `examples/cue_sounds.rs` (CC0, peaking at −6 dBFS), for joining or moving, leaving, someone else coming or going, mute, deafen, and a stream starting or ending in the channel. They play on this device only, through the soundboard's preview path, so the leave sound plays after the call's engine has gone. Deafened, only one's own changes make a sound. User settings → Sounds has a switch for each of five groups, all on.
+- **Voice sounds.** Ten short cues, custom sound effects in `crates/opencord-media/sounds/cues/` (the synthesizer that first made them is gone), for joining or moving, leaving, someone else coming or going, mute, deafen, and a stream starting or ending in the channel. They play on this device only, through the soundboard's preview path, so the leave sound plays after the call's engine has gone. Deafened, they still play, others' comings and goings included: the mixer lets this device's own sounds (cues and previews) through while deafened, but not anyone's soundboard sound. User settings → Sounds has a switch for each of five groups, all on.
 - **AFK.** Someone is moved to the AFK channel (and suppressed there) once they have neither spoken nor touched their keyboard or mouse for the server's timeout. Someone streaming is never moved. The node tells the main server when someone speaks, at most every 10 s per session (`SpeakingActivity`, which gained the channel). The app reports its device's idle time once it passes a minute, every minute while away, and when input returns (`UpdateVoiceActivity`); the server checks every 5 s. Idle time comes from ext-idle-notify-v1 on Wayland (KDE, Hyprland, Sway; `wayland-client` 0.31 and `wayland-protocols` 0.32 in the Linux section), GNOME's Mutter IdleMonitor, X11's screen saver extension, macOS's `CGEventSourceSecondsSinceLastEventType` and Windows' `GetLastInputInfo`. A system that cannot say is never reported idle, so its user is never moved. On this KDE Wayland session an untouched desktop read 65.3 s idle after 65 s.
 - **Connection diagnostics.** Once a second the voice connection reports the round trip to the node (RTCP, else the ICE pair's), packet loss each way, bitrates, the voice node, and this device's camera and screen encoders. Jitter is the client's own RFC 3550 estimate over each voice it receives; str0m's ingress jitter read zero for these streams. The voice panel shows three, two or one bars (one at 300 ms or 8 % loss, two at 150 ms or 2 %), and the bars open the numbers. The node test puts 20 % loss, 50 ms each way and ±15 ms of jitter on a client: the reported loss is within 3 points of what arrived, the round trip 95–116 ms, the jitter 9–10 ms.
 - **After sleep.** A 2 s timer is compared with the wall clock, which runs on while the computer sleeps: a jump of more than 5 s sends every server connection a heartbeat that must be answered within 5 s, or it reconnects and resumes, or rejoins its voice channel. A relay test that freezes the connection like a sleeping machine has the client back, still in its channel, in about a second; without the check, not within 10 s. Voice media then recovers on its own timeouts, as the Mac and Windows sleep checks saw.
@@ -1292,3 +1297,797 @@ Windows.Graphics.Capture draws a yellow border around whatever is being captured
 - **Windows 11** (and Server 2022): the session is told `IsBorderRequired = false`. First the app asks `GraphicsCaptureAccess::RequestAccessAsync(Borderless)` once per run. The wait is capped at 2 s, so a share never hangs on it. Microsoft documents the request as prompting a packaged app; an unpackaged app like Opencord is expected to be answered without one. Either way, the share goes ahead.
 - **Windows 10** has neither the request nor the switch, so the border stays there for captures through the API. Removing it there would mean capturing screens another way (DXGI duplication), which is left open.
 - **Owed by hand:** a screen and a window shared on Windows 11 show no border, and Windows doesn't prompt.
+
+## D75: The phone apps' foundations (2026-10-26)
+
+The owner asked for Android and iOS apps in React Native, with native components, on the Rust client core with only slight changes, laid out like WhatsApp and Telegram. Design: `docs/superpowers/specs/2026-10-26-mobile-client-design.md`; plan: `docs/superpowers/plans/2026-10-26-mobile-client.md`. This is its milestone R0, Tasks 1–5, by Claude.
+
+- **A facade crate.** `crates/opencord-mobile` wraps `opencord_core::client::Client`, the client the Flutter API wraps, with UniFFI 0.31.2 for uniffi-bindgen-react-native 0.31.0-6. `opencord-core` itself is unchanged.
+  - Ids cross as decimal strings (an `i64` would be a `bigint`), times and sizes as `f64`, permissions as `ChannelAccess` flags (`ADMINISTRATOR` sets them all).
+  - Errors are `MobileError`, one variant per `CoreError` variant; a server's `ErrorCode` crosses as its snake-case name.
+  - Event and error conversions have no catch-all arm, so a new core event fails to compile until it is mapped or listed as dropped.
+- **Events are pulled.** A callback from a Rust thread would block it until JavaScript returns, so the app loops on `nextEvents(generation, 256)`. `eventsAttach` starts a new generation and wakes any call waiting under an older one with `[]`, so a JavaScript reload takes the stream over instead of waiting behind a call from a context that is gone. The wake-up is registered before the generation is read, so none is lost.
+- **Attachments as files.** `attachment_file` caches each one at `<cache>/attachments/<16 hex of the server key's SHA-256>/<id>.<o|t>`, fetched into a unique `.part` file and renamed into place. The files are plain; the phone's app sandbox and disk encryption guard them.
+- **The build.**
+  - `mobile/` is Expo SDK 58 (React Native 0.88, React 19.3, Expo Router, Gesture Handler 3.3, Reanimated 4.7) on Yarn 1 workspaces.
+  - `@opencord/core-native` is the turbo-module ubrn generates. The bindings and its glue are committed; the glue names the ABIs, so `scripts/build-core.sh` always makes it from `ubrn.config.yaml`'s targets (`arm64-v8a`, `x86_64`).
+  - **Android 8.0 (API 26) and up:** cpal's AAudio back end needs API 26, and linking at 24 fails on `-laaudio`.
+  - **A shared library on Android:** the Rust static library couldn't carry `libandroid` and AAudio to the turbo-module's CMake link, so ubrn's `useSharedLibrary` builds the facade's `cdylib`, which links them itself.
+  - **Autolinking** only sees packages the app lists, so the app depends on `@opencord/core-native`.
+  - CI gains Phone (Android), a release APK, with the bindings, types, lint, tests and licences checked, and Phone (iOS), a simulator build. Neither releases anything yet.
+- **The app's core layer.** `CoreApi` mirrors the facade; `NativeCore` is the bindings as they are; `FakeCore` is a fixed world (Night Owls connected, Rust Club reconnecting, Weekend Raid refused) that answers as the core does. Jest maps `@opencord/core-native` to the generated bindings without their native installer, so their classes and enums work in tests. Boot opens the core, then loads the identity from the keychain (`opencord.identity`) and the name from the core's settings.
+- **The store** (Zustand) applies events purely. A Ready seeds unread counts as the desktop's `_recentActivity` does: the 50 newest messages of each readable channel, 4 fetches at once, 10 s each. The server's other events wait until it ends, then apply in order; a newer Ready discards the older result. A message the seeding already had isn't counted again. Read positions (`mobile.read.<server>`) only move forward and are written at most every 2 s.
+- **Calls made on the way.** Display names are 1–32 characters, as the core checks them (the design first said 2–32). Expo's own dependency tree brings a few permissive licences outside the plan's list (BlueOak, Unlicense, Python-2.0, CC-BY data, MPL-2.0 lightningcss); `scripts/licenses.js` allows those packages by name.
+- **Tests.**
+  - The facade: ids, conversions, errors, the event pump (batches, dropped kinds, takeover, stale generations, media and server events) and the cache. Against a real server: Ready and messages with string ids, the trust step, and send, fetch, edit, delete, cached files and music through the exported calls.
+  - The app: 78 Jest tests over the event loop, boot, error sentences, FakeCore, the reducer, unread seeding, the selectors, preview text, the name catch-up and the prefs.
+  - By hand: the app starts on the `Pixel_7` emulator and shows the core's version from Rust.
+
+## D76: The phone app's shell and servers (2026-10-27)
+
+Milestone R1 of `docs/superpowers/plans/2026-10-26-mobile-client.md` gives the phone app its design system, navigation, onboarding, the Servers tab, adding a server, and the You tab. Commits: `e8bc9b7` (design system) and `1347aee` (navigation, boot and onboarding), both written by Claude; `921b2c1` (server list), `7108a0a` (adding a server and invite links) and `3936d24` (the You tab), written by Gemini.
+
+- **The design system** (`mobile/src/ui/`).
+  - The tokens equal the desktop's `OcColors` in both themes; `tokens.test.ts` compares them value for value, and `noColorLiterals.test.ts` rejects a color literal anywhere else. Only `voice` and `recording` carry a hue.
+  - The primitives (`Text`, `Icon`, `Avatar`, `ServerIcon`, `Badge`, `Row`, `Button`, `IconButton`, `PaneHeader`, `EmptyState`, `Banner`, `ToastHost`, `ProgressBar`, `SearchField`, `Divider`) are React Native views drawn with the tokens. A badge zooms in over 120 ms.
+  - The controls are the platforms' own through `@expo/ui`: SwiftUI `Slider`, `Toggle` and a segmented `Picker` on iOS; Compose `Slider`, `Switch` and `SingleChoiceSegmentedButtonRow` on Android. The Android slider draws its stops only up to 10 and rounds finer steps itself. Menus are `@react-native-menu/menu`'s `MenuView`.
+- **Boot and navigation.** `BootGate` starts the core and loads the identity from SecureStore (`opencord.identity`). A failed start shows its sentence and **Try again**. `_layout.tsx` guards the routes with `Stack.Protected`: without an identity only `/welcome` is reachable (**Create an identity**, **Import a backup**), with one the native tabs (`NativeTabs`: Servers and You), the server screen and the Add server sheet. `startApp()` starts the event loop, follows `AppState`, and retries every server that isn't connected when the app comes back.
+- **The Servers tab.**
+  - A `FlashList` of rows, latest activity first, with hairlines after the icon.
+  - Each row shows the server's icon, its name, the time of its last message (`formatTime`: the time today, "Yesterday", a weekday within six days, else the date), and a second line: the last message as `#channel · Name: text`, else "No messages yet", or the connection's state (`connectionText`: "Connecting…", "Reconnecting…", or the failure's sentence in red). The unread or "@" mentions badge and the voice glyph sit at the end of that line.
+  - Swiping right marks the server read, and swiping left offers Leave, which asks "Leave <name>? You can come back with an invite." first. A long press opens Mark as read, Retry now (only while not connected), Copy address and Leave server. Pulling down retries the servers that aren't connected. With no servers, the screen offers **Add a server**. The header has the search bar and the **+** button.
+- **Add a server** (`/add-server`, a form sheet at 0.6 of the height).
+  - The field takes an invite link or `host:port`, with **Paste**. **I own this server** opens the claim token field, and the token is sent only when it is filled in. Errors show under the field.
+  - An unknown certificate replaces the form with the trust step: "Trust this server?", its SHA-256 fingerprint in groups of four, **Trust and add** and **Cancel**. Nothing is trusted until **Trust and add**.
+  - `opencord://` and `opencords://` are registered as the app's schemes too, and `+native-intent.tsx` turns such a link into `/add-server?link=…` (`inviteRoute`).
+- **The You tab.** An inset grouped list: the avatar, name and fingerprint (a tap copies it); the display name on its own screen (`/you/name`, 1–32 characters, sent to every connected server); **Back up your identity**, which writes `opencord-identity.txt` to the cache and opens the share sheet; the theme (System, Light, Dark); the music volume (0–200 % in 5 % steps), **Mute music** and **Lower music while people talk** (`MusicListeningRows`, which the music player reuses); and the app's and the core's versions.
+- **Review** (`8a84df2`). The screens showed what the tests didn't:
+  - every row's swipe actions showed through it;
+  - on Android a long press opened the server instead of the menu (`Menu` now has an `open()` handle the row's long press calls);
+  - the You tab's cards vanished in light mode;
+  - the fingerprint wasn't monospaced;
+  - the name screen's **Save** sat under the keyboard.
+
+  The code had more:
+  - invite links never reached the app: their schemes weren't registered;
+  - an error from **Trust and add** was never shown;
+  - errors were dropped in leave, retry, copy, the clipboard read, the backup and the core version;
+  - React Native's `Pressable` was used inside Gesture Handler rows;
+  - a `query` prop existed only for a test;
+  - times froze at mount, and a time slightly ahead of the phone's clock showed as a date;
+  - volume moved in 1 % steps;
+  - the name field took 64 characters.
+- **Tests.** 132 Jest tests in 20 suites: tokens and color literals, components, boot and onboarding, `formatTime`, `connectionText`, the server list, invite links, adding a server and the trust step, and the You tab.
+
+## D77: Channels and chat on the phone (2026-10-28)
+
+Milestone R2 of `docs/superpowers/plans/2026-10-26-mobile-client.md` gives the phone app the inside of a server: the panes, the channel list, the chat, attachments and the image viewer, the composer and message actions. Commits: `1db7d28` (the server screen and its panes), written by Claude; `2c32bb9` (the channel list), `b2d8823` (messages and markdown), `28b9014` (attachments and the viewer) and `bf6cfe8` (the composer and message actions), written by Gemini; the review's fixes in `6a3b3e9`.
+
+- **The server screen** (`features/server/`). `ServerScreen` picks `PhonePanes` below 768 pt and `TabletPanes` from there.
+  - **On a phone:** the channel list starts at the full width. Choosing a channel slides the list out and the chat in. After that the list is a sidebar `min(86 % of the width, 360 pt)` wide, opened by a swipe from the left half or the header's sidebar button, over the content under `scrim` at 40 %. A custom pan gesture drives it rather than `ReanimatedDrawerLayout`, which can't start open at the full width and widen again.
+  - **Back** closes the sidebar, then returns from a channel to the list, then leaves the server.
+  - **On a tablet:** the list is a fixed 320 pt sidebar beside the content.
+- **The channel list.**
+  - Categories are uppercase captions. Unread channels have a 4 × 8 pt pill and a semibold name, mentions a count badge, and the open channel the `selected` background.
+  - Voice channels show their count (with "/limit"), their people (22 pt avatars with the speaking ring, mute and deafen glyphs) and what plays (`NowPlayingRow`).
+  - The header's menu has Mark all as read, Copy address and Leave server.
+- **The chat** (`features/chat/`).
+  - **Bubbles:** a `FlashList` of bubbles, grouped by author within five minutes. Others' are on the left in `bubbleIn`, with the avatar beside the group's last bubble and the name on its first; the user's own are on the right in `bubbleOut`. Corners are 18 pt, 6 pt on the author's side where a bubble joins its group.
+  - **Width:** a bubble is at most 78 % of the pane, which the list measures, and at most 480 pt on a tablet.
+  - **The time** sits at the end of the last line: the text keeps room for it in the bubble's colour, and the time is drawn over that room. It takes a line of its own only when the last line is full, after code, or under attachments. Pending sends show a clock, and failed ones a red outline with "Not sent. Tap to retry".
+  - **Day pills, the divider and the jump button:** day pills read "Today", "Yesterday" or the date, and a hairline divider reads "New messages". The jump-to-latest button appears when the list is scrolled up more than a screen, with the count of new messages.
+  - **Markdown:** `MarkdownText` renders the desktop's subset (`markdown.ts`, a port of `markdown.dart`): paragraphs, quotes, fenced code in JetBrains Mono on `mentionBg`, bold (semibold, as on desktop), italic, strike, inline code, links, `<@user>` mentions and `<#channel>` links. Bubble text isn't selectable: a long press opens the message's menu, whose Copy text copies.
+  - **Keyboard:** the list scrolls in keyboard-controller's `KeyboardChatScrollView` and the composer rides a `KeyboardStickyView`. Both move by the keyboard's height less the bottom inset, so the newest message stays above the composer. The list opens on its newest message and keeps to its end until the user drags.
+- **Attachments and the viewer.**
+  - **Pictures:** pictures fit within 260 × 320 pt and the bubble's room, sized before they load on a `surface` placeholder.
+  - **Other files:** a row with the kind's icon in a circle, the name, the size and the kind; a tap downloads the file and opens the share sheet.
+  - **The viewer** (`/viewer`) is black, with pinch and double-tap zoom, pan, swipe down to close, and share and close buttons that fade with a tap.
+- **The composer.**
+  - **The bar:** a `sidebar` bar with a hairline, the + menu (Photo library, Files) and a 40 pt `hover` field in Inter that grows to six lines. The send button appears only when there is text or a file; above 4,000 characters it is off, and from 3,900 a counter shows what's left.
+  - **Files and typing:** picked files are chips with remove buttons. Typing is sent at most every 8 s.
+  - **Message actions:** a long press opens Copy text, Edit and Delete ("Delete message?" "This cannot be undone."). Editing shows the "Editing message" bar, and its keyboard comes up on the text.
+  - **Tests and the fake core:** `FakeCore` refuses a message whose text is exactly "fail", so the failed state can be seen on a device.
+- **Review** (`6a3b3e9`). The screens, measured on the Pixel 7, showed:
+  - **Wrapping:** bubbles broke mid-word and cropped pictures, because the markdown block was 100 % wide inside a bubble sized by its content.
+  - **The time:** it took a line of its own under every message.
+  - **The keyboard:** it covered the newest messages, and the composer had no bar, touched the navigation bar and used the system font.
+  - **Long press:** pressing on text started a selection instead of opening the menu.
+  - **Small parts:** day pills and the typing line were in capitals, the divider was a red "NEW", the jump button had a shadow, code blocks were nearly invisible, and the voice member's ring was drawn twice and square.
+  - **Code:** `fontWeight` was set on Inter, React Native's `Pressable` was used in Gesture Handler panes, errors were dropped (attach, send, share), and a failed load left the chat silently empty.
+- **Tests.** 198 Jest tests in 33 suites. Among them:
+  - the panes, the channel list and the chat's items;
+  - the markdown port against the desktop's cases;
+  - the message list, attachments and `fitSize`, and the viewer;
+  - the composer, including the send button showing only with something to send;
+  - sending, retrying and editing;
+  - the bubble corners and the time's room at the end of the text.
+
+## D78: Sheets, menus and questions drawn in the app's style (2026-10-29)
+
+The owner tried the phone app on its first real server and found the overlays the worst of it: the Add server sheet opened with half of it blank, and in dark mode the menus and questions came up in Android's own colours. Each was measured on the Pixel 7 in both themes, against the real server, and redrawn.
+
+- **The Add server sheet** (`features/servers/AddServerForm.tsx`).
+  - **Size:** it was fixed at 60 % of the screen, with the form at its top. It now fits its content (`sheetAllowedDetents: 'fitToContents'`), so each step is as tall as what it shows and the sheet rides above the keyboard.
+  - **Colour:** it was `chat`, the colour of the screen behind it, so nothing marked where it started. It is now `elevated` (design §9.1: sheets and toasts), with 20 pt corners.
+  - **`SheetHeader`:** the title, a line under it and a close button, plus a grabber on Android, which has none of its own (iOS shows its native one).
+  - **Fields:** 52 pt wells in `chat`, outlined in `border`, `textMuted` while they have focus and `recording` with an error. Paste is a pill in the field while it's empty, and a clear button replaces it once there's text. The error shows under the field with a warning glyph, and editing the address clears it.
+  - **"I own this server":** a disclosure row in a lightly tinted panel. The claim token field opens inside it.
+- **The trust step** (`TrustStep.tsx`): a lock badge, "Trust this server?" with the address under it, and the SHA-256 fingerprint as four lines of four groups in JetBrains Mono, to read out and compare. Cancel is a plain text button under Trust and add.
+- **Menus on Android** (`ui/Menu.android.tsx`). `@react-native-menu/menu`'s PopupMenu can't take the app's colours, font or icons: it was a square grey box in the system font, without icons, with a pure red Delete. Android now draws the app's own menu, a deliberate change to the spec's "native menu" there. iOS keeps `UIMenu`, which already looks as iOS should (`Menu.ios.tsx`).
+  - **The card:** 232 pt wide, `elevated`, 14 pt corners, 48 pt rows with a 20 pt icon and Inter text, destructive rows in `recording`, over `scrim` at half strength. It grows in from the corner nearest what was pressed in 160 ms.
+  - **Placement** (`menuPlacement.ts`): below what was pressed, or above it when there's no room, on its side. The user's own bubble's menu lines up with its right edge and others' with their left; a full-width row's starts at the rows' 16 pt inset. It stays 8 pt inside the screen and the system bars.
+  - **Opening:** a long press (with the long-press haptic) or a tap opens it. A picture or file card in a bubble passes its long press on through `useMenuOpener`, and Gesture Handler rows and buttons call the ref's `open()`, since they take the touch first.
+- **Questions** (`ui/confirm*.ts`, `ui/DialogHost.android.tsx`). `Alert.alert` on Android is the old dialog: a square grey box with teal capital buttons. `confirm()` asks instead: on iOS it is still `Alert.alert`, and on Android `DialogHost` draws a card in `elevated` with 20 pt corners in the middle of the scrim: the title, the message, and Cancel beside the confirming button (`danger` when destructive). Back and a tap outside cancel. Leaving a server and deleting a message ask through it.
+- **Smaller fixes.**
+  - **Disabled buttons:** a disabled `Button` is `selected` with `textMuted` text, instead of its own colour at 45 %, which made a disabled primary a muddy grey.
+  - **`plain` buttons:** the new `plain` variant is text alone.
+  - **The tab bar:** its selected pill was Material's blue-grey (#374955). It is now `selected`, and the ripple `hover`.
+  - **Leave server's icon:** it was the voice hang-up handset; it is now `leaveServer` (`logout`, `rectangle.portrait.and.arrow.right`).
+- **Not changed.**
+  - **The navigation bar:** Android draws a contrast scrim behind the three-button navigation bar (#1A1D21 under a `#1F1F23` sheet). Expo 58's config doesn't expose `enforceNavigationBarContrast`; turning it off needs a config plugin and a rebuild.
+  - **A trusted certificate that changed:** after a server's certificate changes, the app says so and refuses, with no way to trust the new one from the sheet. Trust is kept per address.
+- **Tests.** 205 Jest tests in 35 suites, among them:
+  - the menu's placement (a header button, own and others' bubbles, a full-width row, a bubble taller than the screen's room);
+  - the Android dialog (Cancel doesn't act, confirming acts once and closes);
+  - the fingerprint's four lines;
+  - editing the address clearing its error.
+
+## D79: Voice on the phone (2026-10-29)
+
+Milestone R3 of `docs/superpowers/plans/2026-10-26-mobile-client.md` (spec §8.6, §11). Commits:
+- `d7dca91` and `bdf5ea3`: the foreground service, permissions, the audio session and two Android core fixes, by Claude;
+- `530bec7`: the voice pane, a person's sheet and the connected bar, by Gemini;
+- the review below.
+
+- **Voice that keeps going** (`modules/voice-service`, `state/actions/voice.ts`).
+  - **The service:** an Android foreground service of type `microphone|mediaPlayback`, declared in the module's own `AndroidManifest.xml`. Its notification reads "In voice: Lounge · Night Owls" and opens the app. It starts before the core joins, while the app is in the foreground, as Android 14 requires. It stops whenever this device's voice ends, however it ended. iOS's module does nothing: background audio there is the audio session's.
+  - **Permissions:** the first Join asks for the microphone through `expo-audio`, and asks again whenever it isn't granted, since Expo's `canAskAgain` stays stale after a revoke. Refused, it says "Opencord needs the microphone for voice. You can allow it in Settings." with Open Settings. `expo-image-picker`'s `microphonePermission: false` had removed `RECORD_AUDIO` from the whole app; it now names the microphone.
+  - **The audio session and focus:** media mode, not `MODE_IN_COMMUNICATION`, since cpal's streams are media streams. The service holds audio focus, after LiveKit's Android client.
+  - **Android core fixes** (`crates/opencord-mobile`): aws-lc's weak `sdallocx` bound to React Native's data symbol of that name and crashed on join (`android_alloc.rs` and `-Bsymbolic-functions`). cpal needs `ndk_context`, handed over by the module (`android_context.rs`).
+- **The voice pane** (`features/voice/VoicePane.tsx`).
+  - **Tiles:** `surface` squares at most 200 pt wide, so two columns on a phone and more on a tablet. Each has a 64 pt avatar whose `voice` ring fades in while speaking, the name, and a mute or deafen glyph. The user's own tile is first.
+  - **Not connected:** Join voice, a `voice` button with white words in both themes. It is off with "You can't join this channel" without `connect`, or "This channel is full".
+  - **Connected:** the link banner ("Connecting…", "Reconnecting…", "Can't reach the voice server. Your network may block it.", "Disconnected from voice." with Rejoin). The control bar's four 56 pt buttons are Mute, Deafen, Music and Leave; a toggle's glyph shows its state, and Leave is `recording` with a white glyph. Joining and leaving give a medium haptic.
+- **A person's sheet** (`/server/[serverKey]/member/[userId]`, `ParticipantSheet.tsx`): a `formSheet` that fits its content. The header is the avatar and the name, then Volume (0–200 %, marked at 0, 100 and 200 %) and Mute for me. The values are kept in the store (`userAudio`, by `serverKey/userId`) as they are handed to the core, so the sheet opens on what was set; like the core, they last until the app closes. The user's own sheet says "This is you."
+- **The connected bar** (`ConnectedBar.tsx`): 56 pt, the `voice` speaker, the channel and the server, or "♪ Song — Artist" while music plays, with mute and leave.
+  - **Where:** above the tab bar on Servers. On a phone's server screen, under the channel list and at the bottom of the open pane (above the composer in a chat). On a tablet, under the sidebar only. It hides beside the voice channel itself, and at the screen's bottom edge it stands on the inset.
+  - **A tap** opens the channel in place on its own server's screen, and otherwise pushes that server's screen.
+- **Review** (Claude, on the commit after `158d7c9`). The screenshots and the code showed:
+  - **Colors:** Join voice and the Leave glyph used `onAccent`, which is near-black in the dark theme. `onHue` (the light set's `onAccent`, white) is now the foreground on `voice` and `recording`, in `Button` too.
+  - **Deafen** always showed the headset-off glyph, so it looked deafened while it wasn't. The new `listen` icon is for off.
+  - **The sheet** started at 100 % and unmuted every time it opened while the core kept the earlier choice, and the name appeared twice.
+  - **The bar:** on a tablet chat there were two, one in the sidebar and one in the pane. A tap on the server's own screen pushed a second copy of that screen. Under the channel list it sat behind Android's navigation buttons.
+  - **Tablet tiles** were three columns of about 300 pt squares.
+  - **Code:** Leave's promise was dropped unreported, there were no haptics, and Join was hand-built instead of the shared `Button`.
+- **Not done:** a person's volume isn't kept across launches (the desktop keeps it in its settings). In dev builds, expo-router warns about `REMOVE_ROUTES` for `welcome` when the boot guard flips; that is older than R3.
+- **Tests.** 233 Jest tests in 39 suites. Among them:
+  - the service's lifecycle, the permission flows and the haptics;
+  - the pane's access checks and speaking rings, and the link banner's states;
+  - the tile layout, and the sheet opening on what was set;
+  - where the bar shows and what a tap opens;
+  - `Button`'s white words on the hues.
+
+## D80: Music on the phone (2026-10-29)
+
+Milestone R4 of `docs/superpowers/plans/2026-10-26-mobile-client.md` (spec §8.7). Tasks 18, 19 and 20 by Gemini: `eff95ab` (the player), `65a763f` (the queue, search and history), `0ba1f9b` (uploading songs). Redesigned by Claude after the owner asked for a premium player rather than a copy of the desktop's ("remove unnecessary components … inspire by Apple design and Material").
+
+- **The sheet** (`app/server/[serverKey]/music/[channelId].tsx`, `features/music/MusicPlayer.tsx`):
+  - a `formSheet` with detents 0.55 and 1 (`features/music/sheet.ts`), opening at half height on a phone and full when it has two columns (the owner: "open in half, then pull it up to change the queue or search … not close when he wants to scroll down"). The lists scroll with the sheet (`nestedScrollEnabled`), so scrolling back up lowers it to half and only a drag from half closes it; checked on the emulator with two hard flings back up. Search raises it with the keyboard;
+  - its own top bar (`PlayerTopBar`): a chevron that closes it, "Playing in" over the channel, and **Join** as a `voice` pill while the user isn't in that channel's voice;
+  - **one page on a phone:** what plays, the transport, the volume, then adding music (`AddBar`), the uploads, Up next and Recently played. Search takes the page over with what plays shrunk to a row (`MiniPlayer`) above it;
+  - **two columns wider than 720 pt** (measured on the sheet, not the window: an iPad's form sheet is narrower than its screen). The player column is as wide as its artwork, which shrinks to fit the height.
+- **What plays** (`NowPlaying.tsx`):
+  - on a phone the artwork (76 pt) sits beside the title so the half-height sheet holds the whole player; in two columns it is above it, up to 360 pt with 16 pt corners;
+  - the artwork settling to 86 % while paused (a CSS transition; none with reduced motion), lifted by a shadow in the light theme;
+  - title, artist, and "Added by Kai · YouTube", left-aligned, with ⋯ beside them: Copy link, Lower while people talk (ticked when on);
+  - **the position** is the app's own `Scrubber` (`ui/Scrubber.tsx`), not the platform slider: a 4 pt bar that thickens to 8 pt under the finger, drag or tap anywhere, glides between the 500 ms ticks, and steps 10 s for a screen reader. After a seek the bar holds where the finger left it until the session catches up (2 s at most).
+- **Transport** (`PlayerControls.tsx`): a 72 pt play circle; previous and next at 30 pt; shuffle and repeat at 22 pt with a dot under them when on. Repeat reads "Repeat" with its setting as the value. Without Control music, next votes to skip with the count ("1/3") on its corner. Each press gives a haptic and shrinks a little (`activeScale`).
+- **Volume** (`VolumeRow.tsx`): the speaker mutes; a `Scrubber` sets 0–200 % in 1 % steps, settling on 100 % with a tick; dragging unmutes.
+- **Lists** share `TrackRow` (64 pt; 48 pt artwork with the requester's avatar on its corner; the length, or the row's own button):
+  - **Up next** (`UpNext.tsx`): "6 songs · 26 min", text **Clear** (asks "Clear the queue?"), swipe to remove, long-press menu (Play next, Move up, Move down, Copy link, Remove). Hidden while nothing plays and nothing is queued, where the player says it already.
+  - **Search** (`MusicSearch.tsx`): the field opens with the keyboard up and Cancel; source chips (`SourceChips.tsx`); a hint before, a spinner during, "No results for “…”" or the server's reason after; a blank search asks nothing of the server. A tap adds at the end and the row's **+** becomes a tick once queued.
+  - **Recently played** (`History.tsx`): five songs, Show all for up to 50, **+** to add again; hidden while empty.
+- **Uploads** (`Uploads.tsx`, `UploadRow.tsx`): an upload button beside the search bar (`useUploadPicker`), dimmed with a toast saying what's missing when the user may not upload; rows under "Uploading" above Up next. A cancelled row can be dismissed.
+- **Artwork** (`Artwork.tsx`): one cached `useArtwork`, at 128 or 512 px, as a `file://` URI; a note on an `avatarShades` shade without one or when loading fails.
+- **Tests:** 282 Jest tests in 47 suites, among them the scrubber's tap, drag, detent, disabled tap and screen-reader steps; the player's empty state, search mode and Cancel, ⋯ ducking, nothing to add without Add to music queue; source chips re-searching; Show all; the upload button's missing-permission toast and Manage music outside the channel; the voice pane fetching the music settings.
+- **Review** (Claude, on `710dfb4`). The code and the screenshots showed:
+  - **Artwork never loaded on a real server:** the core makes only 128 and 512 px (`artwork::SIZES`), and the app asked for 40 and the drawn width, which it refuses; and the path it returns was used without `file://`. The fake world's artwork is a path to nothing, so the screenshots showed blank boxes and nobody noticed.
+  - **The music settings were never fetched:** only `MusicSettingsChanged` set them, so the voice pane's Music button would not show on a real server until an admin changed a setting. The screenshots opened the player by deep link.
+  - **The Material slider** drew stop dots and a gap for the position and volume; the four-way `Segmented` crowded the width; Upload and History were tabs holding a button and a list; a 220 pt blank square with no artwork; "Music" pressed against the sheet's edge (`SheetHeader` with no padding); rows without artwork out of line with those with it; subtitles bigger than titles; an "M" circle on every row.
+  - **Android's media glyphs were hollow:** expo-symbols draws Material Symbols' outlined face. `Icon` now uses the filled face where the SF Symbol is `.fill`, which also fills the mic and leave glyphs of the voice controls.
+  - **Toasts were invisible on sheets:** `elevated` on `elevated`. They are inverse now (`accent`, `onAccent`), with a `warning` for errors.
+  - **Android's menu** truncated titles at 232 pt; it is 280 pt, Material's widest.
+  - `eff95ab` added `LogBox.ignoreAllLogs(true)`, hiding every development warning (it hid the boot warning over its screenshots); removed.
+  - A cancelled upload row had no way to go away; "Added to the queue" toasts were replaced by the row's tick.
+- **Not done:** the player hasn't been seen on iOS, and real artwork only on the code path (the fake world has none); the scrubber's feel is checked on the emulator, not a phone.
+
+
+## D81: The phone apps' first release (2026-10-31)
+
+Milestone R5 of `docs/superpowers/plans/2026-10-26-mobile-client.md`: Task 22 (iOS, by Claude on the Mac), the Android checks after it, and Task 21 (release builds). Merged into beta through #15 (`1cd012b`) and #19.
+
+- **Two platforms, one app.** Shared code holds the behaviour. A platform-only file (`*.ios.tsx`, `*.android.tsx`) holds a look the other platform draws differently, and `features/servers/chrome.{ios,android}.ts` holds where the voice bar and the search live. A fix that belongs to one platform goes in that platform's file; a shared file changes only for a reason both platforms share.
+- **iOS 26, as Apple's own apps** (Task 22, `35a5fbf..22a25b0`):
+  - Liquid Glass: `ui/GlassSurface.ios.tsx`, and `GlassIconButton.ios.tsx` for the round buttons;
+  - native SwiftUI menus and swipe actions on the server list (`ServerList.ios.tsx`), large titles that follow the list as Settings' do, and the native headers in the app's theme;
+  - search as the tab bar's own search tab;
+  - sheets built as Apple's (`sheetLook.ios.ts`), with the screen's own corner radius;
+  - **the voice pill:** the call's own glass floats above the tab bar, or above the composer in a chat. It rises in on joining, sinks away on leaving and follows the sidebar frame by frame. Pulled up or tapped, it grows into the call, as Apple Maps' card does (`voice/CallSheet.tsx`, `callPosition.ts`), and a pull down on the call takes it back. The open call floats inset with the screen's corners (`callInset.ios.ts`);
+  - the call's sound output beside Music, with AirPods and the speaker (`modules/voice-service/ios/AudioRouteButtonView.swift`), and Deafen drawn as headphones;
+  - voice keeps going when another app plays (`voiceMixing.ios.ts`).
+- **On both platforms,** added in the same pass:
+  - the composer floats over the messages, as Telegram's. The field grows up out of a one-line slot, so the messages never move while typing; sent messages rise into the chat; scrolling down closes the keyboard (`chat/Composer.tsx`, `dock.ts`, `SendRise.tsx`);
+  - **voice messages:** hold the mic to record, slide up to lock and left to cancel; play back at 1×, 1.5× and 2× with seeking (`features/voiceMessages`, `state/actions/voiceMessages.ts`). Outside a call they take the audio session, ducking other apps, and give it back once nothing plays;
+  - **the soundboard** in voice, with search and a preview (`features/soundboard`);
+  - voice channels as a sheet, the tab bar inside a server, and voice tiles that fill the call as WhatsApp's and Discord's do (`voice/tileGrid.ts`);
+  - the Rust facade's soundboard and voice-message calls (`crates/opencord-mobile/src/api/soundboard.rs`, `voice_messages.rs`), with round-trip tests.
+- **Android, from the owner's checks** (`df19e5c`, `c327a4c`). Android's screens end above the system's navigation bar, though the window's inset still counts it:
+  - the voice bar stands right on the tab bar, with no inset under it;
+  - the composer sits 8 dp above the navigation bar and above the keyboard, whose height counts that bar (`dock.ts`: `useDockBottom`, `useDockLift`);
+  - with the sidebar out over a chat, the voice bar spans the screen's width, sliding in and out with the list;
+  - the chat keeps its height while the tab bar shows with the sidebar, its foot under the tab bar, so the messages don't move as the sidebar comes and goes (`server/PhonePanes.tsx`);
+  - the voice bar is square and edge to edge, so the call grows from its square corners (`callOriginRound`). From the chat's round pill it grows from the pill's round ends. Open, the call stands on the screen's bottom edge with only its top corners round (`callInset.ts`: `OPEN_BOTTOM_ROUND`).
+- **Release builds** (Task 21, #19):
+  - the apps take the release version; Android's version code is `major*10000000 + minor*100000 + patch*1000 + rank*100 + pre`, rank 0/1/9 for beta/canary/stable (`mobile/plugins/versionCode.ts`);
+  - the APK is signed with Opencord's key from four secrets (`plugins/withReleaseSigning.ts`, docs/releasing.md "Phone apps"); without them it's signed with the debug key and left out of the release;
+  - the release waits for both phone jobs and leaves out the simulator app. Before this, the manifest stopped on the phone jobs' files, so the first beta release after #15 couldn't publish.
+  - on the owner's word (2026-11-01), releases carry the iPhone app too: CI builds it for phones, unsigned, as `opencord-ios-unsigned.ipa`, for sideloading apps (AltStore, Sideloadly) to sign with the user's Apple ID. The simulator build is gone; a phone build checks the same code. Claude made the Android key on the owner's machine; the owner sets the secrets from it.
+- **Hand checks** (Task 23, by Claude at the owner's word, on the emulator against a fresh local server and a voicebot):
+  - passed: adding a server through the trust step with a claim token; sending, editing and deleting; a picture from the photo picker; voice both ways (the bot decoded every packet from the phone) and with the screen off; an upload from the phone playing on the server, with seek and pause; leaving a server drops its pin.
+  - **found and fixed:**
+    - On Android, a long-press menu (a Modal) moved the newest message under the composer. keyboard-controller's chat scroll view does this when its `offset` is exactly the navigation bar's height, so the messages take a point less (`useMessagesLift`).
+    - The editing card and the picked files' card covered the newest message. The list now follows the dock up when it is at its end, and again once a keyboard opening at the same time has settled.
+    - On Android, Music, the soundboard and a person's sheet opened from the call opened under it, unseen. The call is put away first (`SHEETS_ABOVE_CALL`).
+- **Review** (Claude, of the Mac's work as Android runs it): the facade's ids and tests, the recorder's use of the call's microphone permission and audio session, and the platform split hold up. Two small leftovers:
+  - `cancelRecording` and `discardDraft` let a core error through uncaught;
+  - the live waveform copies its 600-level array on every level event (about 30 a second).
+- **Not done:**
+  - the iPhone app is released only unsigned: TestFlight and the App Store need an Apple Developer account;
+  - the APK isn't released until the owner sets the signing secrets;
+  - a certificate that changed can't be trusted again from the phone. A pin left by a server added before leaving existed also blocks a new server at that address;
+  - checks owed with a desktop client and real phones: unread counts against the desktop's, pictures from the desktop, voice locked for 2 minutes on a phone, skip and the queue with several songs, the music volume with the desktop's music, and anything on an iPhone.
+
+## D82: Session logs in the desktop app (2026-10-30)
+
+(D75–D81 are the phone apps' decisions, on their own branch.)
+
+The owner asked for a log a user can export after an error and send them, so Claude can tell from it exactly what happened in that session. Screen sharing, which still fails on some Windows 10 and 11 machines, came first. Until now the core's `tracing` events went nowhere, since no subscriber was installed, and Flutter's only reached a debugger.
+
+- **Decision.** Every desktop launch writes one plain-text file in the support folder's `logs`, and the newest 10 are kept. **Settings → About → Logs** exports this session's file, exports the last one's when it ended unexpectedly, and opens the folder. docs/logs.md says how to read one. The design and plan are in docs/superpowers/specs/2026-10-30-session-logs-design.md and docs/superpowers/plans/2026-10-30-session-logs.md.
+- **How.**
+  - A `log` module in `opencord-core` installs a `tracing` subscriber.
+  - Each event becomes one line where it happens, passes through a privacy filter, and goes over a bounded channel to one writer thread. No audio or video thread waits on the disk; a full queue drops lines and counts them.
+  - Flutter starts the log before the core opens its data (`session_log_start`), writes through `appLog`, and sends uncaught errors and its key actions to it.
+- **Privacy (the owner's rule).** No passwords, logins, keys, IPs or addresses.
+  - **Aliases:** servers become `server-A`, addresses `public-ip-1` or `lan-ip-2` (the kind and port stay, which mattered in D70), users `user-1` or `you`, channels `channel-1`, other hosts `host-1`, the home folder `~`.
+  - **The filter** runs on every line, other crates' included, and also catches URLs, e-mail addresses and anything shaped like a token. A leak corpus test checks it.
+  - **The alias table** is only in memory.
+- **What's in it.**
+  - **A header:** app and core versions, track, the launcher's last run, displays, and the system with its exact build and edition.
+  - **The machine, written after start:** graphics cards with driver versions, audio devices, and capture support.
+  - **Connection and voice steps,** with times and the address reached.
+  - **Each screen share's steps:** capture method and why one was dropped (with the HRESULT), WARP fallback, encoder chosen and those that failed, first frames, then counters every 5 s on both ends and the stop's cause.
+  - **Failed core calls,** with the Dart frames that made them.
+  - **Panics** with backtraces, and native crashes as one line written without allocating.
+- **Calls made without the owner.**
+  - 20 MB per session; past it, only warnings and errors.
+  - `INFO`, with `DEBUG` for media and connection code; other crates at `WARN`.
+  - Window titles are left out and the app's name kept; device names are kept.
+  - Plain text, not JSON. Nothing uploads.
+  - Ids are aliased only where the core logs them (the filter can't tell an id from any other number), and Flutter logs none.
+  - The header holds only what's quick to read; the graphics cards and audio devices come as lines from a thread, so startup doesn't wait on DXGI or audio enumeration.
+- **Limits.**
+  - **Windows fail-fast crashes** (heap corruption `0xC0000374`, as in D72) end the process without running any handler in it. Such a session shows only as having ended unexpectedly, with no crash line. A crash dump through WER's LocalDumps would be the next step.
+  - **A clean exit** is marked by `NativeWindow.quit` and by a C `atexit` hook. On Windows the hook runs after the library's other threads are gone, so the last second of lines may be missing, though `session ended` is still written. On macOS and Linux, SIGTERM, SIGINT and SIGHUP (logging out, `kill`) write `session ended (signal N)` and are then handed on, so they don't read as crashes.
+  - **The filter's host names:** a dotted name counts as a host only when it's lowercase and ends in a country code or a common top-level domain. Otherwise Dart's `CoreError.notInitialized()` came out as `host-1()`, which the first real run showed. An uppercase or unusual host in another crate's message can still pass through.
+- **Checks.**
+  - **Rust:** 37 log tests in the core: rotation, the cap, folding, the header, a second start, an unwritable folder, a clean end followed by a few lines, the filter and its leak corpus, the panic hook, a real segfault in a child process, a normal exit in a child process, and the export.
+  - **Media:** counters, the machine facts, and a PipeWire share whose source goes away logging `cause="source closed"`.
+  - **Dart:** 4 unit and 7 widget tests.
+  - **Windows-only code** (crash filter, clock, machine facts, capture checkpoints) type-checks and lints from Linux through scratch crates. That caught one moved-value error.
+- **Owed by hand:**
+  - a share on Windows 10 and on Windows 11, with the exported log read back;
+  - a crash on Windows showing its line;
+  - the macOS log folder inside the sandbox.
+
+## D83: The app's own title bar everywhere (2026-11-01)
+
+The owner asked for the custom title bar on every platform, with the system or custom choice gone and the system title bar never drawn.
+
+- **Decision.** Every window gets the app's title bar (§3.1): GNOME-style buttons on every Linux desktop, the caption buttons on Windows, and on macOS the native traffic lights over the rail, as Discord has them. The owner made macOS the exception: its red, yellow and green buttons stay native, on the left.
+- **Gone.** The **Appearance → Window frame** setting (Auto · Custom · System), the `window-chrome` file the Linux runner read at start (D19's first point), Linux's Auto rules (KDE kept its own frame, tiling compositors got none), and the `bare` mode. `configure` no longer takes a frame; each runner sets up its own and reports `custom`. `WindowChrome.system` is left only for when there is no native window (tests, the null window).
+- **Tiling compositors** now show the header bar's buttons too. GTK reports a tiled window as tiled, so it has no margin, shadow or resize handles. A tiling X11 window manager that doesn't report tiling gets the frame only with a compositor running, since the margin needs transparency.
+- **Left over.** An old `window-chrome` file in the data folder is no longer read and does no harm. A saved `windowFrame` in the settings is ignored.
+
+## D84: Private message keys apart from the identity key (2026-11-01)
+
+- **Why.** The identity key signed every device that could read a person's private messages, and the chat's lock showed that same key's fingerprint. Whoever stole it (it can be exported to a file) could sign a device and silently get every new message. The owner asked for private message keys kept apart from it, never on a server, checked by comparing a 4×4 grid of real words; the threats named are the server owner reading chats and a stolen identity key. Design: `docs/superpowers/specs/2026-11-01-private-message-keys-design.md`; plan: `docs/superpowers/plans/2026-11-01-private-message-keys.md`. Desktop only: the phone app has no private messages yet.
+- **What changed.**
+  - **A chat key per person** (Ed25519), made on the first device, sealed in the private database, never sent to a server. It signs each device's keys over `"opencord-device-v2"`; `DeviceKeys.chat_key` names it. Servers check only that the signature matches; the identity key signs no device any more.
+  - **Your own devices** approve each other: both show 16 pairing words (`"opencord-own-words-v1"`), and They match sends the chat key in an Olm `ChatKeyShare` to the new device, which keeps it sealed until its own They match, then registers again. Servers now take a `SendPrivateMessage` addressed to oneself, delivered to one's other devices only. Copies of your messages go only to your devices with your chat key.
+  - **Other people:** one pinned chat key per contact (the most used at first contact, ties the lowest). Other keys' devices are withheld (`SendPrivateMessage.withheld`, field 5; the server takes a send when copies and withheld devices are exactly its list), their messages show as from unaccepted keys, and a banner offers Compare words or Use new keys anyway. With no trusted device left a send is refused (`KeysNotAccepted`) before anything is stored. The key replaced is remembered so its devices are never offered again.
+  - **Words:** SHA-512 of `"opencord-words-v1"` and the two chat keys in byte order; 176 bits as 16 BIP-39 English words in a 4×4 grid. They match records the two keys; the chat is verified while neither changes.
+  - **Fresh start:** server migration 0013 drops devices, one-time keys, recent sends and waiting events; the app's migration 0002 drops its device, sessions, known devices and chats and says once that old chats were removed; friends, requests, blocks and settings stay. `Ready.private_messages` is now always false and `private_messages_v2` (field 23) says whether the server relays them, so apps from before don't half-work.
+- **Calls made without the owner** (each in the plan's ledger):
+  - one chat key per person rather than per-device approvals (the approved version's words would have differed whenever servers listed different devices; §13 of the design);
+  - held devices in every chat (Q1, the recommendation, after "build it");
+  - the shield and warning use the accent and recording colours, since the app allows no other hues;
+  - "Keep new keys" lasts until the app restarts.
+- **Verified.** Common: words in either order, a pinned vector, pairing words differ, v2 signatures bind every field and refuse a v1 one. Server: a send to oneself, withheld devices, a device both sent and withheld, an identity signature refused, the migration keeping friends. Core: a stolen identity gets nothing and its messages aren't shown; approving shares the key and copies flow both ways; a share from someone else or before They match is ignored and one survives a restart; old keys keep working until new ones are accepted; sending with only held devices stores nothing; verifying, mismatch and the words on both sides. App: the dialog's 4 rows of 16 words, the lock's states, both banners, the disabled composer, the device notices and the one-time notice.
+- **Fixed after the whole-branch review.**
+  - **Pairing words** now cover each device's Curve25519 and Ed25519 keys (§9.2 changed), and approving, accepting a share and They match all hand back the keys their words were made from; anything listed differently is refused. A share keeps the keys it came from and is dropped when its sender is listed with other keys; it's taken only if the key given is the one that device was listed with.
+  - **No dead ends:** when none of their devices has the pinned key, the key replaced before is offered again; a peer with no devices listed gives "can't get private messages on this server" again, not "keys changed"; a message from a pinned device, or pinning a key, marks them reachable.
+  - **Fresh lists:** a cached device list holding a device under a key not trusted here is fetched again, so an approved device gets messages at once; "signed in on a new device" also shows for a device first seen while it was held.
+  - **The public chat key** is kept beside its lock, so contact views don't take it while holding a database connection.
+- **Owed by hand:** the scenarios in `docs/private-messages.md` (3, 3b) on two machines; Windows and macOS. The test `closed_friend_requests_give_their_error` flaked once under load: registration's privacy sync can overwrite a newer setting sent at the same moment (older than this change).
+
+## D85: The tray on every desktop, and running in the background (2026-11-01)
+
+(D83 and D84 are taken by pull requests #22 and #23 in the same batch.)
+
+- **Why.** The owner found the tray and running in the background broken everywhere:
+  - Windows and macOS had no tray at all (D21 left them unbuilt);
+  - on KDE, the tray's Mute check mark stayed checked after unmuting;
+  - a click on the icon didn't bring the window forward;
+  - closing quit the app wherever no tray showed the icon.
+- **The check mark.** The menu sent only `LayoutUpdated`. KDE's dbusmenu importer (plasma-workspace `libdbusmenuqt`) defers that, drops one after a menu refresh it asked for, and refreshes only the menu's first level. It applies a property reliably only from `ItemsPropertiesUpdated`. The menu now sends `ItemsPropertiesUpdated` for changed items, and `LayoutUpdated` only when items come, go or move.
+- **Focus.** KDE on Wayland sends an xdg-activation token through `ProvideXdgActivationToken` just before `Activate`. The tray passes it to `NativeWindow.show`, and the GTK runner hands it to `gtk_window_set_startup_id` before presenting. On Windows the runner brings the window forward itself on the click, while the click still gives the process the foreground; on macOS it activates the app.
+- **Windows and macOS trays.** The `dev.opencord/tray` channel (`ChannelTray`): the app draws the icon and lays out the menu, and the runner shows them.
+  - **Windows:** `Shell_NotifyIconW` with `NOTIFYICON_VERSION_4`, the size nearest `SM_CXSMICON` at the window's DPI, a popup menu with check and radio marks, and the icon added again when Explorer restarts.
+  - **macOS:** an `NSStatusItem` with a template image; a click opens the window and a right click shows the menu.
+  - The UI plan had the macOS menu bar icon off by default. It's on now, since the owner asked for the tray on every platform.
+- **The icon in voice**, as Discord's (the owner's ask):
+  - out of voice: the chat bubble (until there's a logo);
+  - in a voice channel: a ring;
+  - talking: a filled circle;
+  - muted or deafened: the ring with a slash (my call).
+  The unread dot stays. Each look is drawn once and reused, since talking flips it many times a second.
+- **Why closing quit on Linux even with the tray up.** The Flutter Linux embedder connects its own `delete-event` handler to the window when the view is realized. That handler asks the framework through `System.requestAppExit`, which says yes, and it ends the signal there. The runner's handler was connected after it, so it never ran: no `closeRequested` ever reached the app, and the app exited cleanly (code 0, after leaving voice). The runner now connects its handler right after creating the window (`window_channel_watch_close`), before the view, and lets Flutter's run only when it isn't intercepting, as when quitting. Checked on this KDE session through KWin's scripting: closing left the process running with no window, a tray click brought the window back active, and Quit from the tray menu exited with code 0.
+- **Closing** hides the window everywhere unless "Close button minimizes to the tray" is off; Windows now shows that switch too. With no tray it still keeps running: launching Opencord again brings the window back (D21's single instance), so it's never out of reach.
+- **The binding is listened to, not read.** A Riverpod 3 provider nobody listens to is paused, so the tray didn't follow the app. All of the tray's state now comes from one `trayStateProvider`.
+- **Checked:**
+  - Dart tests for the menu's property updates (the unmute case), the activation token, the voice states, the icon's shapes, the channel protocol, and closing with and without a tray;
+  - on this KDE Plasma 6 Wayland session, two Mute clicks sent `ItemsPropertiesUpdated` with toggle-state 1, then 0.
+- **Owed by hand:**
+  - KDE: the check mark following Mute in the real menu, and a click bringing the hidden window forward;
+  - GNOME with AppIndicator, Waybar on Hyprland;
+  - Windows 10 and 11: the icon, its menu, a click, close and come back, Explorer restarting;
+  - macOS: the menu bar icon, a right click, and dark and light menu bars.
+
+## D86: The media viewer in its own window (2026-11-02)
+
+(D83 to D85 are taken by pull requests #22 to #24 in the same batch. This one is built on #22 and #24.)
+
+- **Why.** The owner asked for the viewer in a window of its own, as Telegram Desktop's: a new, see-through window, full screen by default, with the system's own title buttons except on macOS, which keeps its real traffic lights. The overlay inside the main window wasn't that, and on Windows it showed GNOME-style buttons. Spec and plan: `docs/superpowers/specs/2026-11-02-media-viewer-window-design.md`, `docs/superpowers/plans/2026-11-02-media-viewer-window.md`.
+- **Telegram's behaviour, copied, not its code** (it's GPL):
+  - **Two modes.** Full screen covers the monitor: Windows' taskbar, or macOS's menu bar and Dock. The normal window is at least 480×360 and starts at 800×600. Maximize, green, a double click on the top 32 px, Alt+Enter and Ctrl+Enter switch between them. On Windows, Aero Snap and Win+Up turn into full screen. The mode and the normal size are kept under `ui.mediaViewer`.
+  - **Background.** `#222222` at 92 %.
+  - **Layout.** Previous and next along the sides. "Photo 3 of 7" and "sender · time" at the bottom left, and Download at the bottom right. The controls fade after 1.1 s without movement.
+  - **Closing.** In full screen, a click beside the picture closes the viewer. In the normal window it doesn't: a drag there moves the window. Esc closes in both.
+  - **Download.** It saves straight into the downloads folder, beside a file of the same name. It can't open a dialog: every save dialog attaches to the main window, which is under the viewer or hidden in the tray.
+- **One engine, a second view.** The viewer shares the running app: its providers, the repository, and video textures. `main.dart` uses `runWidget` with `AppViews`: the implicit view, and the viewer's view while it's open. Flutter 3.44's multi-window API is `@internal` and master-only, so each runner adds the view itself:
+  - **Linux:** `fl_view_new_for_engine`. Its close handler is connected before the view's, which would quit the app. The window announces it draws its own frame (`gdk_wayland_window_announce_csd`); without that, KWin added a title bar (frame 808×634 around an 800×600 client).
+  - **Windows:** `FlutterDesktopEngineCreateViewController` with `FlutterDesktopEngineForId(PlatformDispatcher.engineId)`. Both are exported by `flutter_windows.dll` but declared only in the engine's internal header, so a Flutter upgrade may move them, and CI's Windows build would say so. The window is see-through through the accent policy flutter_acrylic uses.
+  - **macOS:** `FlutterViewController(engine:)`. The engine allows a second view only in multi-view mode, and its own switch asserts once the main view exists. So the runner sets the `_multiViewEnabled` flag directly, after checking it's there. Without it, the viewer opens in the app.
+- **Fallback.** Wherever the runner has no window, the viewer is today's overlay in the main window.
+- **The close button on Windows** hovers inverted, as the main window's does. The spec said Windows' red, but the app has no hues (desktop UI plan §1).
+- **Checked:**
+  - Dart tests for the channel, the session (reused window, the system's close, the view removed before the window, the remembered mode and size), the layout, fading, the mode rules, keys, each platform's buttons and Download.
+  - On KDE Plasma 6 Wayland, `integration_test/linux/media_window_test.dart` and KWin scripting:
+    - a second window of the same process with its own taskbar entry;
+    - 1920×1080 at 0,0 full screen, over the panel;
+    - 800×600 normal, with no KWin frame;
+    - KWin's close reaching the app, which kept running;
+    - the second view gone on close.
+- **Owed by hand:**
+  - the see-through background on Linux (the screen was locked);
+  - everything on Windows and macOS: `docs/plans/check-windows.md`, `docs/plans/check-macos.md`.
+- **Later, on Windows (#39):** closing the viewer hides its window and keeps the view built, and the next open shows the same one. The embedder's only teardown, `FlutterDesktopViewControllerDestroy`, shuts down the engine the main window is still running on, so destroying the view crashed the app on every close. The view now lives as long as the process.
+
+## D87: The media viewer's player, rotate and picture-in-picture (2026-11-02)
+
+(Built on D86, pull request #25.)
+
+- **Why.** The owner's list after their first look at the viewer's window:
+  - a rotate button;
+  - the video's controls as Telegram's player;
+  - speed with the pitch kept;
+  - a full screen for the video;
+  - picture-in-picture.
+
+  The model is their screenshots of Telegram Desktop. Spec and plan: `docs/superpowers/specs/2026-11-02-media-viewer-player-design.md`, `docs/superpowers/plans/2026-11-02-media-viewer-player.md`.
+- **Rotate** is a general viewer button beside Download (owner: the same place for photos and videos), not in the player. It turns a quarter left, as Telegram's ↺, and the zoom and the click beside the picture follow the turned shape.
+- **The bar**
+  - **Box:** 480 × 70, 7 above the bottom, black at half.
+  - **First row:** the volume and play, then full screen, picture-in-picture and the speed.
+  - **Second row:** the time played, the seek bar and the time left.
+  - **Space:** a video keeps 84 clear above and below, so it's never under the bar. The bottom-left text keeps to its left or goes.
+  - **Fading:** the bar fades with the viewer's controls.
+- **Speed**
+  - 1x, 1.5x, 2x, 3x, where Telegram has its settings.
+  - **The sound:** `opencord-media`'s FFmpeg player stretches its sound with `wsola` (as voice messages do), so the pitch stays.
+  - **The clock:** it counts the media's own time at the speed, so the position and seeking stay true.
+  - **A wsola trap:** a flushed `TimeStretch` keeps its input and plays it again on the next pull, so every flush is followed by a reset.
+  - **Each video starts at 1x**, apart from voice messages' speed, which carries from message to message.
+- **Full screen**
+  - The video fills the window under the bar; Esc ends it before it closes.
+  - From a normal window the window goes full screen too. The session's `setMode(…, remember: false)` keeps that out of `ui.mediaViewer`.
+- **Picture-in-picture**
+  - **The window:** a third mode of D86's window, 320 wide with the video's shape, at the bottom right of the main window's screen, 24 in. It plays on: the viewer keeps the same `VideoPlayerView` under a `GlobalKey` as the window changes.
+  - **Remembered:** its frame is kept under `ui.mediaViewer` as `pip`, apart from the mode, which never becomes picture-in-picture.
+  - **Its controls:** volume, back, close, play and the seek bar. They sit over a drag area that also takes a double click back, so their clicks don't wait for a second one. Other media brings the viewer back.
+  - **Linux:**
+    - GTK keep-above and its size hints. Wayland ignores keep-above and the position, so there it's an ordinary small window wherever KWin puts it (owner: acceptable).
+    - KWin answers new size limits with the old size, which GTK takes, so the runner asks for the size again 100 ms later.
+    - Leaving changes no window state, so the runner reports the mode itself.
+  - **Windows:** a topmost popup, resized from its own edges with its shape kept (`WM_SIZING`).
+  - **macOS:** the floating level on every Space. The traffic lights are hidden, and `contentAspectRatio` keeps the shape.
+- **Checked:**
+  - **Dart tests:** rotate, the bar, full screen, speed, and picture-in-picture: the same player, its controls, back, close, drag, a double click, photos without it, and the remembered frame.
+  - **Rust tests:** the tempo stage (the pitch kept at 2x and 3x by zero crossings, nothing played twice across speed changes), the clock at a speed, and the 2 s fixture ending in about a second at 2x.
+  - **On KDE Plasma 6 Wayland:** `integration_test/linux/media_window_test.dart` goes 320×180 and back on the real runner.
+- **Owed by hand:**
+  - **Linux:** a real video's bar, speed and picture-in-picture, looked at, not only measured.
+  - **Windows and macOS:** everything, in `docs/plans/check-windows.md` §7 and `docs/plans/check-macos.md` §8.
+
+## D88: The reconnect bar (2026-11-02)
+
+**Decision:** a bar across the top of the desktop app, as Discord's, offers to get back into a call this device is out of without having left it. It says why and has a Reconnect button and a ×.
+
+- **When it shows:**
+  - **The app closed in a call.** The call is kept under `voice.lastCall` while this device is in it, and offered once at the next start.
+  - **Another of the user's devices took the call over.** The repository marks its `OwnVoiceChanged` as `elsewhere`: the user's own voice state, from another session, in a channel.
+  - **Getting back in was refused.** After a fresh session the core rejoins by itself; when the server says no, the core now sends `VoiceRejoinFailed` with the server's reason, before the state saying this device left.
+- **When it doesn't:** leaving, a moderator's disconnect or move, and quitting on purpose (the tray's Quit, or closing the window with **Close button minimizes to the tray** off). Quitting forgets the call.
+- **What goes:** joining any call, Reconnect succeeding, or the ×. A refused Reconnect keeps the bar and shows the server's reason in a toast.
+- **A dropped voice connection that the core is still retrying** shows in the voice panel's status, as before, not in the bar: the core never gives up on it.
+- **Reconnect** joins the call again through the voice session, so the saved per-user volumes go to the new call as with any join, and another device's call is taken back.
+- **A channel the server no longer has** shows no bar.
+- **Limits:**
+  - ⌘Q on macOS quits without forgetting the call, so the next start offers it.
+  - The stale session of an app that died may stay in the channel until the voice node drops it; Reconnect replaces it.
+- **Checks:** a core test for the refused rejoin; Dart unit tests for the offer and the repository's mapping, and widget tests for the bar and quitting.
+
+## D89: FFmpeg plays videos on macOS (2026-11-03)
+
+(For the media uploads plan's P2, steps 1 to 3; built on D87, pull request #26.)
+
+- **Why.** The media player (`opencord-media`'s `player`) is FFmpeg's, and D34 kept FFmpeg off macOS: the viewer said "This video can't play on this computer yet". Videos, voice messages' speed and picture-in-picture all need it.
+- **For playback only.** Calls keep VideoToolbox through `video/codec/macos/` (D34); nothing in a call loads FFmpeg's codecs.
+- **The build** (`app/tool/macos/build_ffmpeg.sh`):
+  - FFmpeg 9.0.2 and dav1d 1.5.4, the versions and checksums of `app/tool/build_ffmpeg.sh`, with its decoders, demuxers, parsers and bitstream filters, and no encoders or protocols;
+  - VideoToolbox decoding for H.264 and HEVC;
+  - dav1d static, inside libavcodec;
+  - universal: x86_64 and arm64 built apart (one is a cross build) and merged with `lipo`; macOS 13 and newer (D34);
+  - LGPL only: no `--enable-gpl` or `--enable-nonfree`.
+- **In the app.**
+  - The five dylibs are named `@rpath/libavcodec.63.dylib` and so on.
+  - The podspec links them from `FFMPEG_DIR`. A Runner build phase, "Bundle FFmpeg", copies them into `Contents/Frameworks`, signs each with the app's identity, and copies FFmpeg's licence to `Resources/FFMPEG-LICENSE.txt`.
+  - Building the app needs `FFMPEG_DIR`. The tests find the dylibs through an rpath: `RUSTFLAGS="-C link-arg=-Wl,-rpath,$FFMPEG_DIR/lib"`. `DYLD_LIBRARY_PATH` doesn't do: macOS drops it whenever a system binary such as `/bin/bash` or `/usr/bin/env` starts, so a script or a CI step loses it.
+- **CI.** The macOS client job builds FFmpeg with Homebrew's nasm, meson and ninja, and caches it by the script's hash, as the Linux and Windows jobs do.
+- **Checked on the Intel Mac** (macOS 15.8.1):
+  - the build takes about 6 minutes; the dylibs come to 18 MB;
+  - `cargo test -p opencord-media --test player`: 10 passed, none skipped, `the_planned_decoders_are_there` included;
+  - `otool -L` on the app's binary, the core and the dylibs shows only `@rpath` and system paths;
+  - in the app: a 75 s H.264 and AAC video plays in the viewer, seeks, runs at 1.5x and 3x on the video's own clock, and plays on in picture-in-picture.
+- **Owed:** the app on a Mac without MacPorts or Homebrew (or another user account), and on Apple silicon.
+
+## D90: Windows' clipboard images on the Win32 API (2026-11-03)
+
+**Decision:** on Windows, pasting and copying images (media uploads plan, Task 21) use the Win32 clipboard API directly, through the `windows` crate already in `opencord-core`. Linux and macOS use `arboard`.
+
+- **Why.** On Windows `arboard` brings `clipboard-win` and `error-code`, both BSL-1.0, which the plan's licence list doesn't allow. The owner chose this over widening the list. It adds no crate and no licence.
+- **Formats.** Reading prefers the registered `PNG` format, then `CF_DIBV5`, then `CF_DIB`. Writing offers both a `CF_DIBV5` and a `PNG`.
+
+## D91: Each update track takes only its own builds (2026-11-04)
+
+The owner's beta install kept downloading `0.0.1-canary.4` from October 26 after `0.0.1-beta.5` came out on November 4. The owner decided the launcher takes the track the user picked, not the highest version.
+
+- **Cause.** The beta track also took canary and stable builds, and the highest version won. SemVer sorts pre-release names alphabetically, so `canary` beats `beta`, and every release so far is 0.0.1 because there's no stable tag to count from. So one canary hid every later beta. Worse, the launcher then replaced itself with the copy inside canary.4.
+- **Now.** `release::newest` looks only at the track's own releases, and `Track::follows` is gone. A build of another track gives way to the track's newest even when it sorts higher, which moves anyone the old launcher left on canary. Within a track, updates still never go backwards.
+- **What this gives up.** A beta user no longer moves to a stable release by themselves; the next beta reaches them instead. A track with no release yet stays on what's installed, or keeps retrying on a first install.
+- **The list is now 100 releases (was 30).** A track has to find its own newest build there, so a quiet track could otherwise fall off the page behind a busy one. A track with no release in the last 100 finds nothing.
+- **Reaching existing installs.** Installed launchers still pick the highest version, so they'd take canary.4 forever and never see this fix. This commit carries `Release-As: 0.0.2`, so the next beta is `0.0.2-beta.1`, which they do take. They install it, then replace themselves with its launcher. It also means the first stable release will be 0.0.2, not 0.0.1.
+- **Checks.** Launcher unit tests cover each track picking only its own builds, a higher-sorting canary not winning for beta, a canary installed for a beta user giving way, and older builds of the same track staying. Owed by hand: an install stuck on canary.4 moving to `0.0.2-beta.1` and then staying on beta.
+
+## D92: What followed the floating UI (2026-11-06)
+
+(The plan `docs/superpowers/plans/2026-11-05-floating-ui-followups.md` and its spec; pull request #43, branch `feat/floating-ui-followups`.)
+
+**Decision:** nine changes the owner asked for once the floating UI was built.
+
+- **The right pane resizes.** A second `ShellSplitter` between main and the side slot, with everything the left one does. Each content keeps its own width, remembered under `ui.sideWidth.people`, `ui.sideWidth.music` and `ui.sideWidth.voiceChat`: defaults `264`, `340`, `380`, minimums `232`, `300`, `300`, maximum `480` or less to leave main its minimum. The pane gives way before the left column when the window shrinks. Inline layouts only.
+- **Music volume** is a row of its own under the transport: the speaker toggles mute, the slider runs 0–200 and unmutes when dragged. `MusicVolumeButton` and its popover are gone.
+- **Bubble mode is gone.** `MessageDensity` and every bubble path went; the saved `density` key is ignored. Messages are compact only, and both chats load with `ChatSkeleton`.
+- **Invisible is gone.** `SelfPresence` keeps online, idle and do not disturb; a saved Invisible opens as Online. Others can still show offline.
+- **Mouse keybinds:** the middle button, Mouse 4 and Mouse 5, with modifiers. X11 reads raw button presses; Windows installs `WH_MOUSE_LL` only while a binding uses a button (`uses_mouse`) and always passes the event on; macOS adds the other-mouse events to its tap only then. The Wayland portal can't bind buttons, so there they work only while Opencord is focused, and the Keybinds page says so. A side button bound to something no longer steps the app back or forward.
+- **Code fences.** `findFences` (`app/lib/core/fences.dart`) is the one place that knows the rules, used by the message parser and both composers' Enter (a newline inside an open fence); the phone's parser follows the same rules. Blocks are highlighted in greys by `re_highlight` 0.0.3 (MIT); an unknown language, none, or more than 20000 characters stays plain.
+- **The noise chip.** Left of Disconnect on the voice card, `Standard`, `High` or `Off`. Its popover has an on/off switch, the Standard/High switch, the line from Settings, and `MicTestPanel`.
+- **The microphone test** plays back what Opencord would send, after noise suppression, input volume and the voice gate. In a call it deafens the person until it stops (the processor sends nothing while muted or deafened, and push to talk counts as held), then restores them. Out of a call it runs on an engine of its own. It ends when its popover or the Voice settings page closes, on leaving or joining a call, or on undeafening any other way, and is never remembered. Voice settings has it too, under `Microphone test`, hearing the page's unsaved audio settings while it runs.
+- **Ping** shows in a tooltip on the voice card's signal bars, with no wait, and in the row's label for screen readers.
+- **Checks:** Rust tests for the processor and the hotkey matchers; widget tests for every part, and the review scenes in `test/support/floating_scenes.dart` scored at each breakpoint at four checkpoints.
+- **Owed by hand** (`docs/plans/check-windows-by-hand.md`, `docs/plans/check-macos.md`): mouse keybinds in another app on X11, Windows and macOS, the Wayland footer, and the test on headphones and speakers with a second person listening.
+
+## D93: Plugins, milestone 1: the runtime, the resource manager and bots (2026-11-09)
+
+(The plan `docs/superpowers/plans/2026-11-07-plugins-m1.md` and its spec `docs/superpowers/specs/2026-11-07-plugins-design.md`; branch `feat/plugins`, commits `0971a4b` to the Stage E review. For developers: `docs/plugins.md`.)
+
+**Decision:** a server admin drops a plugin's zip into Server settings → Plugins, reviews what it asks for, and runs it. Its Luau scripts run on the server and act as a bot, through the same checks as a member. Custom channels, activities, client scripts and serving plugin files to apps are later milestones.
+
+- **`opencord-plugins`** (MPL-2.0) is what the server and the developer tool share: the Luau sandbox (mlua), the package and manifest rules, signing, and the limits (`opencord_plugins::limits`).
+- **A package** is a zip of at most 2,000 files, 200 MiB unpacked and 20 MiB a file. An entry over 1 MiB may not unpack to more than 100 times its size. Bad paths and symlinks are refused with the rule broken and nothing written. A file holding a private key is refused whatever its name.
+- **Signing** is ed25519 over the package (`SIGNATURE`, with `KEY-ROTATION` to change keys). Unsigned plugins are allowed and labelled. A manifest's GitHub link is checked against `.opencord/plugin.pub` in that repository, which gives **Verified**, **GitHub publishes a different key** or **Couldn't check GitHub**.
+- **A plugin is a user and a role.** Each has a `users` row nobody can sign in as and a managed role (`Role.plugin_id`), so every existing handler and permission check works for it. The role is locked on the Roles page and left out of member role menus. Apps send `Identify.features = ["plugin_users"]` and get `Ready.plugin_users`. MANAGE_PLUGINS is permission bit 15.
+- **The runtime** gives each plugin one VM on its own thread, with memory and per-handler time limits from the config. Five failures in 10 minutes restart it, with backoff from 1 s to 60 s. The fifth break in an hour turns it off, with the reason on its page.
+- **Installing** is `POST /plugins/packages`, then a review that lasts an hour and is confirmed or discarded. An update that fails to start brings the old version back with its data.
+- **Events** reach a plugin filtered by its permissions and what its role can see. Private messages, network and storage events never do.
+- **The API:** messages, channels, roles, members, voice, the soundboard, music, `/commands`, timers, the plugin bus and config, each behind a plugin permission and counted against a member's rate limits on the plugin user. Each plugin has its own SQLite database and files. The internet is limited to the manifest's domains, private addresses are refused on every connection and redirect, and web hooks arrive at `/plugins/{id}/hooks`. Ids in Lua are decimal strings and errors are `"<CODE>: <message>"` strings. `opencord.d.luau` holds the types.
+- **Dev mode:** a dev token lasts 1 to 30 days. `PUT /plugins/dev/{id}` installs a change at once, unless the plugin isn't installed yet or the change asks for more than the installed manifest did; those wait for a review. `GET /plugins/dev/{id}/log` long-polls the log.
+- **`opencord-plugin`** (MPL-2.0) has `init`, `keygen`, `pack`, `rotate-key` and `dev`. `dev` polls the folder every 300 ms, retries every 2 s while the server is away, and accepts the server by `--fingerprint` or a certificate from the bundled root list (`webpki-roots`), not the system's store.
+- **Desktop:** the Plugins tab with its drop zone and list, the review dialog, a plugin's page (Overview, Permissions, Settings, Log, Actions) and dev tokens. Config fields are typed: switch, chips, number, password, and pickers for channels, roles and users. `ServerData.authorOf` is the one resolver for names and avatars, so a plugin's messages, typing and invites show its name and a **Plugin** label.
+- **Phone:** plugin authors only. Managing plugins stays on desktop.
+- **The example** is `examples/plugins/welcome-bot`.
+- **Tests:** the Review Focus cases are pinned (`an_endless_loop_does_not_delay_chat`, `a_plugin_that_keeps_failing_is_turned_off`, `stops_a_zip_bomb_while_reading`, `refuses_each_bad_path`, `a_refused_zip_leaves_no_files`, `a_name_resolving_to_a_private_address_is_refused`, `ipv4_mapped_loopback_is_refused`, `a_redirect_to_a_private_address_is_refused`, `each_connection_checks_the_address_again`, `a_hidden_channel_sends_the_plugin_nothing`, `off_limits_events_never_reach_a_plugin`, `an_update_that_fails_to_start_rolls_back`). `the_welcome_bot_works_end_to_end` installs the example. `definitions_match_the_api` compares names only, so shapes in `opencord.d.luau` were checked by hand.
+- **Review:** three rounds each for stages D and E. The last round broke the code under each test: the first-push retry test and the review dialog's two in-flight tests couldn't fail, and were rewritten until they did.
+- **Not run in CI when this was written:** `.github/check.sh` and `cicd.yml` listed neither `opencord-plugins` nor `opencord-plugin-cli`.
+- **Owed by hand:** installing and running a plugin on Windows and macOS, `opencord-plugin dev` there, and a plugin's message on a real phone (checked on the emulator's fake world only).
+
+## D94: Plugins, milestone 1.5: commands (2026-11-09)
+
+(The plan `docs/superpowers/plans/2026-11-09-plugins-m1-5-commands.md`, the design's §26, and the approved prototype `docs/superpowers/specs/2026-11-09-command-popup-prototype.html`; branch `feat/plugins-commands`.)
+
+**Decision:** a plugin's slash command is a function that can take its time, no command failure is silent, plugins can share names, and the `/` popup belongs to the floating UI on desktop and exists at all on the phone.
+
+- **A function per command:** `commands.register(spec, fn)`, and an option's `autocomplete = fn`. The shared `command` and `command_autocomplete` events are gone, and `opencord.on` refuses a name that isn't an event, so a typo isn't silent. A function that raises answers "{plugin} ran into an error" at once.
+- **`cmd:defer`:** the message says "{plugin} is thinking…" and the plugin has 15 minutes (`plugins.thinking_secs`). A reply edits that message with no edited mark, or replaces the private note by nonce. A reply, the time running out and the plugin stopping all start by removing the entry, so one of them wins. What was thinking when the server stopped becomes "didn't answer" at the next start.
+- **Late replies** raise `TIMEOUT: too late to reply` and log how late. The wait ends with `close` then `try_recv`, so an answer is either used or the plugin is told it wasn't.
+- **Names per source:** `Commands.plugins` is keyed by (plugin, name). With no source, Opencord's runs if it's set up here, then the only plugin; two plugins ask to pick. Settings are `plugin:<id>/<name>`; built-ins keep their plain keys.
+- **`interaction_user_id`** keeps who ran a command, which a plugin's reply can't say through its author.
+- **A share of the CPU:** 25 % of one core over 10 seconds, measured on the time Lua ran, then events wait. Plugin threads have a lower priority: `nice` 10 on Linux, utility QoS on macOS, below normal on Windows.
+- **Desktop:** one `ComposerPopup` for commands (with the rail and sticky groups), mentions, channels, emoji and an option's choices, 14 radius, 36 rows, 340 cap. The command being written has no box of its own. A name typed and sent without picking runs through the server. Messages are rows, so a thinking command is a state of the one-line result.
+- **Phone:** the attach menu has Commands. The list floats above the dock at no more than 75 % of the room (40 % left less than one row with the keyboard up), inside the dock so it rides the keyboard and adds nothing to its height. Backspace on an empty field is seen through a zero-width mark, because not every Android keyboard reports it. Phones keep their bubbles and list only the server's commands.
+- **Tests:** each of the plan's Review Focus cases is pinned (`a_restart_turns_thinking_into_no_answer`, `a_reply_after_the_message_was_deleted_logs_and_does_not_raise`, `commands_changing_while_open_keep_a_real_selection`, `no_source_prefers_a_plugin_when_the_builtin_feature_is_not_set_up`, `a_thinking_note_goes_when_the_connection_returns`, `reconnecting_clears_thinking_notes`).
+- **Not tested here:** the popup on Windows and macOS; the keyboard, back gesture and haptics on real phones; Backspace out of a command on iOS, Gboard and Samsung Keyboard; the lower thread priority on Windows and macOS.
+
+## D95: Plugins, milestone 2: custom channels on desktop (2026-11-12)
+
+(The plan `docs/superpowers/plans/2026-11-09-plugins-m2-channels.md` and the design `docs/superpowers/specs/2026-11-07-plugins-design.md`; branch `feat/plugins-channels`, pull request #50, commits `434acca` to the Stage E review. For developers: `docs/plugins.md` → "Client Scripts and Custom Channels".)
+
+**Decision:** a plugin can register channel types, and an admin creates channels of them. Opening one runs the plugin's client script in a sandbox in the app, which draws the plugin's own blocks in the main area and talks to the plugin's server script. Activities are milestone 3 and phones milestone 4.
+
+- **The channel:** `CHANNEL_KIND_PLUGIN` with `plugin_id`, `type_key` and `plugin_state` (`AVAILABLE`, `PLUGIN_STOPPED`, `TYPE_GONE`). Migration 0016 rebuilds the channels table to allow the kind. Only sessions with `Identify.features` `"plugin_channels"` are sent plugin channels. A running plugin with `create_channel_types` calls `ui.register_channel_type` (at most 20 types per plugin), and apps hear `PluginChannelTypesUpdate`.
+- **Views:** `OpenView` needs VIEW_CHANNEL in an available plugin channel, at most 4 per session, and answers `ViewOpened` with the manifest's `api`, the client entry and its files with SHA-256 hashes. `show_errors` is MANAGE_PLUGINS (a dev token needs it too). A view sends 30 events and 128 KiB a second, 64 KiB at most each; the server sends a view 60 events and 512 KiB a second. `ViewClosed` gives the reason: plugin stopped, lost access, channel deleted or unavailable. Losing access closes the view at once. Views outlive a server VM restart and the new VM hears `view_open` for each; stopping the plugin closes them. `ReportViewError` writes a client error to the plugin's log, one per view every 10 seconds.
+- **The client VM** lives in `opencord-core` (`views/`): Luau with 32 MiB, 50 ms a handler and 8 ms a frame. `init`, `render(state)` and `migrate` are the script's; `app` holds state, `app.set`, server messages (`app.on`), surroundings (`app.listen`), named modals, quick dialogs, timers, frames and device storage (1 MB). Each render is checked (20,000 blocks, 64 deep, no `NaN`, no duplicate keys) and diffed into JSON patches. Handlers are addressed by node id and event name, so a tap racing a redraw reaches the current function. An `api` above the app's shows "Update Opencord to open this".
+- **Hot reload:** `ViewScriptsUpdate` (an update or a dev push) reloads open views, carrying the state across as JSON, so functions in it are dropped.
+- **Files over HTTP:** `/plugins/{id}/assets/{*path}` (public, hashed), `/plugins/{id}/files/t/{token}` and `/plugins/{id}/files/{*path}` (plugin storage; private files need a token that lasts an hour, at most 10,000 a plugin), and `/plugins/{id}/images` for images from the manifest's domains (10 MiB and 40 megapixels at most, a 100 MiB cache, 20 fetches per member per 10 s; private addresses refused). Server scripts are never served. Apps never reach the internet themselves.
+- **Uploads from a view** are attachment rows with channel 0. A plugin with `accept_uploads` hears `file_uploaded` while the view is open, and `files.put` keeps the file. One that isn't kept is deleted after an hour.
+- **The renderer** is `app/packages/opencord_blocks`: the 35 blocks, layout, controls, lazy lists, animation, a canvas, and overlays that stay inside the plugin area.
+- **Desktop:** plugin channel rows show the type's icon and no unread marks. Unavailable ones are greyed, say why on hover and in a toast, and can't be opened from the row, the keyboard, the quick switcher, a link, a plugin's `open_channel` or back and forward. The create dialog lists the plugin types. `PluginArea` shows loading, running, error (with **Reload**, and details only to those allowed), unavailable, too old and closed. The area gets keys only after the app's own shortcuts, and leaving the channel closes the view.
+- **The example** is `examples/plugins/tickets`.
+- **Tests:** the Review Focus cases are pinned (`losing_access_closes_the_view`, `views_survive_a_restart_and_the_new_vm_hears_them`, `stopping_closes_views`, `a_dev_push_reloads_open_views_keeping_state`, `a_nan_size_is_refused_with_its_path`, `too_many_blocks_is_refused`, `an_endless_render_shows_the_error_and_the_app_goes_on`, `a_memory_bomb_stops_the_view_only`, `a_new_session_reopens_open_views_keeping_state`, `server_scripts_are_never_served`, `a_private_file_needs_its_own_token`, `a_domain_off_the_list_is_refused`, `a_name_resolving_to_a_private_address_is_refused`, `the_rebuild_keeps_channels_overwrites_and_messages`). `the_ticket_system_works_end_to_end` installs the example over the gateway, and `ticket_client_script_opens_modal_and_submits_ticket` runs its client script in the core.
+- **Review:** three rounds each for stages C, D and E. At each round the reviewer broke the code under the tests. Tests that couldn't fail were rewritten until they did, the last of them the tickets test's delivery to the support role.
+- **Not tested here:** plugin channels on Windows and macOS by hand, and a real plugin's area at the narrowest window size outside the goldens.
+
+## D96: Plugins, milestone 3: activities in voice calls (2026-11-13)
+
+(The plan `docs/superpowers/plans/2026-11-12-plugins-m3-activities.md` and the design `docs/superpowers/specs/2026-11-07-plugins-design.md` §15; branch `feat/plugins-activities`, pull request #51, commits `ae945b2` to the Stage E review. For developers: `docs/plugins.md` → "Activities".)
+
+**Decision:** a plugin registers activities; a member in a voice call starts one from the call bar, everyone who can see the channel sees its tile on the call's stage, and members in the call open the plugin's own screen in that tile. A view's place is now a plugin channel or an activity session; everything else milestone 2 built for views is reused. Phones are milestone 4: they don't send the `"activities"` feature, so they hear of no activity and no session.
+
+- **The permission:** `START_ACTIVITIES` is bit 33, part of @everyone's defaults, checked in the voice channel so an overwrite can turn it off for one call. Migration 0017 adds it to existing @everyone roles and changes nothing else.
+- **Registered activities:** `ui.register_activity(key, { name, description?, icon? })` needs `register_activities`, at most 20 per plugin, with the channel types' checks. The list lives in memory beside the channel types, with the same start, restart and stop moments, and reaches sessions with `"activities"` in `Ready.plugin_activities` and `PluginActivitiesUpdate`.
+- **Sessions:** `StartActivity` needs `"activities"` (else `NOT_FOUND`), the caller in the call ("join the call to start an activity"), `START_ACTIVITIES` there, and the plugin running with a client entry and the key ("this activity is unavailable"). An activity already running in the call answers with its session; a fifth is `PLUGIN_LIMIT` ("this call already has 4 activities"). `EndActivity` is the starter's, or needs MANAGE_CHANNELS in the channel. One function, `activities::end`, ends a session for every reason: a member (`ENDED`), `activity.finish` (`PLUGIN`), the call emptying (`CALL_EMPTY`, from `voice::announce`, so leaving, moves, lost access, a deleted channel and a dropped connection after its grace all count), the plugin stopping (`PLUGIN_STOPPED`) and a restart that no longer registers the activity (`UNAVAILABLE`). A restart that registers it again keeps the session. Sessions with `"activities"` that can see the channel hear `ActivitySessionCreate`, `…Update` (when `viewer_ids`, the people with it open, changes) and `…Delete`; gaining or losing sight of the channel sends a create or a delete.
+- **The plugin** hears `activity_start` (`{ session, starter, call }`) once per VM and `activity_end` (`{ session, reason }`) only after its start, with reasons `ended`, `plugin`, `call_empty`, `plugin_stopping` and `unavailable`. The start event carries its payload, so a session ended before the VM takes the start still starts, then ends. `activity` is a new read-only global; `activity.finish(session)` (not `end`, a Luau keyword) ends only the plugin's own session and returns whether it ran.
+- **Views:** `OpenView` with `activity_session_id` needs `"activities"`, the session, and the caller in its call ("join the call to open this activity"), and counts toward the 4 views per session. A session's end closes its views (`ACTIVITY_ENDED`, plugin reason `activity_ended`) before `activity_end` runs; leaving the call closes one's own (`LEFT_CALL`, `left_call`). A view's `place` is `{ kind = "activity", session_id, channel_id, activity }`, and `ui.views` / `ui.send_place` take `{ session_id = … }`; `{ channel_id = … }` never matches an activity's view.
+- **The client VM:** `views::Place::Activity`; the renderer sends the `call` input (`members`, `speaking`, decimal ids, at most 1,000 each, else ignored with a warning), which fills the read-only `app.call` and runs `call_members_change` (`members`, `joined`, `left`) and `speaking_change` only when its list changed. A channel's view has no `app.call`. The core opens views by place, reopens an activity's view on a new connection, and closes it with `activity_ended` when its session is gone.
+- **Desktop:** `ViewPlaceRef` (`ChannelPlace`, `ActivityPlace`, the latter equal by session id) keys `pluginViewProvider`; `PluginArea` takes a place. The dock's Activities button shows when the server has an activity and the member holds `START_ACTIVITIES` in the call's channel, and opens a picker of every registered activity (`Running` beside a running one; rows disabled at 4). Activity tiles come after every person and screen; not opened they show the starter and how many have it open, dropping the icon, then who has it open, then the starter as the tile gets shorter (the name and Open never shrink); opened, a 28 px bar (Make large / Back to grid, Close, as icon buttons below 200 px wide) over the plugin's area; and in focus mode's strip only the icon and name. The menu's End activity, for the starter or a channel manager, asks first. `openActivitiesProvider` keeps an opened view while its page is elsewhere, tells it `pause` and `resume` once per change, sends it the `call` input at most every 100 ms, and empties when the call changes.
+- **The example** is `examples/plugins/paint`: one board per session in the server script's memory (300 strokes at most), 1600 × 1000 board units at any tile size, strokes thinned to 100 points, checked by the server against a five-colour palette and sent to the session's views, the board in events of 30 for someone opening later, and Clear for anyone in the call.
+- **Tests:** the Review Focus cases are pinned (`the_call_emptying_ends_its_sessions`, `a_dropped_last_member_ends_the_session_after_the_grace`, `ending_a_session_closes_its_views_once`, `only_someone_in_the_call_opens_it`, `leaving_the_call_closes_ones_view`, `sessions_survive_a_restart_and_the_new_vm_hears_them`, `stopping_ends_sessions`, `a_restart_without_the_activity_ends_its_sessions`, `starting_twice_gives_the_running_session`, `a_fifth_activity_is_refused`, `the_upgrade_gives_everyone_start_activities_and_nothing_else`, and the widget test `an open activity survives leaving the voice page`). `crates/opencord-core/tests/views.rs` opens, reopens and closes activities against a real server. The paint example runs in `tests/plugins/paint.rs` over the gateway and its client script in `views/tests/paint.rs`.
+- **Not tested here:** two real desktops drawing in one call, and the app by hand on any OS (CI runs the tests on Linux, Windows and macOS).
+
+## D97: Plugins, milestone 4: plugin channels and activities on the phone (2026-11-14)
+
+(The plan `docs/superpowers/plans/2026-11-13-plugins-m4-phone.md` and the design `docs/superpowers/specs/2026-11-07-plugins-design.md` §11.4, §12.5, §14, §15 and §18; branch `feat/plugins-phone`, pull request #52. For developers: `docs/mobile.md` → "Plugins on the phone"; for plugin authors, `docs/plugins.md` → "On the phone".)
+
+**Decision:** the phone draws a plugin's screen with the desktop's own renderer, `opencord_blocks`, in Flutter engines embedded in the React Native app: one engine per area, at most two alive (a plugin channel and an activity). The core runs the client script as on the desktop. JavaScript carries its batches and inputs, as JSON strings it never parses, between the core and a native module that owns the engines. React Native draws everything around the area.
+
+- **The facade** (`crates/opencord-mobile`) gains view calls:
+  - `view_open` / `view_open_activity`, `view_input`, `view_close` and `view_upload`;
+  - the plugin asset and image files;
+  - `next_view_outputs`, pulled by generation like events, so a JavaScript reload takes the stream over and `view_outputs_attach` closes the views the old start left open;
+  - plugin channels, activities and activity sessions in the snapshot and its events, plus `activity_start` / `activity_end`.
+  
+  The phone sends the plugin features only when the renderer is in the build, and opens views as `platform: phone`. Until this milestone the core told every view `app.platform = "desktop"`; it now keeps the platform per client.
+- **The Flutter module** (`mobile/flutter_module`) runs `BlocksView` at a 44-point touch size (`BlocksTheme.minTouchSize`, 0 on the desktop) with the setup's theme, scale and insets, and answers the renderer's host calls through React Native. The shared Dart package `app/packages/opencord_plugin_host` holds the markdown, the icon glyphs and the fonts both apps use.
+- **Back (§11.4, §12.5):**
+  - the system back closes the top overlay: a quick dialog, then a named or in-tree modal or sheet;
+  - an open overlay that isn't dismissible keeps back;
+  - with none open, the plugin's `app.on_back` is asked: the core sends `back_handler` when one is set and answers a `back` input with exactly one `back` op;
+  - the phone waits at most 500 ms, so a plugin can never trap the viewer;
+  - iOS's swipe-back is off while the plugin could take back: a shown area holds it and the server screen turns its stack gesture off. Android's back reaches an area only while its screen is in front.
+  - On a phone, the sidebar's swipe steps aside while a plugin's screen is in front, so its horizontal drags stay the plugin's.
+- **The native module** (`mobile/modules/plugin-area`, Kotlin and Swift) has:
+  - a `FlutterEngineGroup`, with a spare engine kept warm while a server with plugins is open or the device is in a call, and dropped 60 s after;
+  - one `MethodChannel` per area that holds batches until Dart says `ready`;
+  - a transparent texture view.
+
+  An area lives from `createArea` to `destroyArea`, whatever view shows it. Its engine runs while shown, or before it was ever shown, since it must lay out to open its view; it pauses once it lost its view, or while the app is in the background, counted from the app's activities starting and stopping.
+- **JavaScript** (`mobile/src/features/plugins`):
+  - `ViewSession` and the view pump;
+  - `PluginArea`: the native view from the start, covered by React Native's own states until the plugin runs; `pause`/`resume` once per change; Android's back asked of the area first; the area padded by how much the keyboard covers it, measured on screen;
+  - the host calls with the phone's pickers, link question, clipboard, navigation and sounds;
+  - plugin channels in the list (the type's icon, never an unread dot; an unavailable one dimmed and saying why) and their pane;
+  - the call's Activities button and picker;
+  - activity tiles after the people;
+  - the opened activity over the call's stage, at most one, kept paused while no stage draws it, closed on leaving the call, its view closing or a moment after its session ends;
+  - the `call` input at most every 100 ms.
+- **The gates** (Stage A, Android emulator, `.superpowers/sdd/plugins-m4/gates.md`):
+  - G1 draws and answers;
+  - G2, the road from a press to the next frame: median 3.9 ms, 95th 6.1 ms idle; 11.7 / 34.1 ms with JavaScript kept busy;
+  - G3, a canvas at 13–24 fps, **accepted** as the emulator's software rasteriser (35–59 ms a frame); to be measured again on a phone;
+  - G4, a cold start of 75–567 ms;
+  - G5, the APK's growth: 8.9 MB on arm64 and 9.0 MB on x86_64 once native libraries are compressed (`useLegacyPackaging`; 18–19.5 MB stored);
+  - G6, two areas, +2.6 MB of memory;
+  - G7, the keyboard and back, passed on the emulator in Task 16;
+  - G8, both phones build in CI.
+- **Rulings** worth knowing (the full list, each with its cost, is in the pull request):
+  - `app.on_back` was built here because the design's milestone list names it, though the plan had missed it;
+  - the APK holds only arm64 and x86_64, the core's processor types;
+  - CI builds the iOS frameworks unsigned;
+  - a font-scale change restarts the app on Android (its `configChanges`), losing a plugin screen's state with everything else.
+- **Found only on the emulator, against a real server** (Task 16), each fixed with a test:
+  - engines left paused drew nothing;
+  - a second plugin channel never left its spinner;
+  - the keyboard covered a sheet's buttons;
+  - plugins were told they ran on a desktop;
+  - **the call's glass, a raised surface on Android, took every touch from an activity in the call.**
+- **Tests:** the Review Focus cases are pinned:
+  - `attach_closes_views_left_by_an_older_generation`;
+  - `batches before ready are held in order`;
+  - `early batches wait for the view's id`;
+  - `starting the pump destroys leftover areas before attaching`;
+  - `features follow the renderer`;
+  - `back closes the top overlay first`;
+  - `an area outlives its native view and is destroyed with its session`;
+  - `an open activity survives leaving the call's pane`;
+  - `an ended activity closes its screen and its tile goes`;
+  - `leaving the call closes the opened activity`;
+  - and, from the live checks, `the glass behind the call takes no touches` and `a_phone_view_says_phone`.
+  
+  The core's `views::back` tests pin `app.on_back`. The module's tickets goldens are drawn from batches recorded from the real core.
+- **Not tested here:**
+  - **iOS beyond compiling in CI:** no engine, back, swipe-back, keyboard, picker or activity has run on an iPhone or a simulator;
+  - real Android phones;
+  - two phones in one call;
+  - a plugin turned off and on while open;
+  - the tablet layout live;
+  - a call from another app during an activity;
+  - the app killed and reopened on a plugin channel;
+  - G3 on real hardware.
+
+## D98: Far-away members: unheard after a lost update, music that waits, and a wrong certificate that is retried (2026-11-28)
+
+(Branch `fix/voice-high-latency`. For developers: `docs/voice.md` → "Testing with far-away members".)
+
+**Decision:** this device's self mute, deafen and camera are sent until the server holds them; the channel's music plays at least 400 ms after it arrives, and its lost packets are sent again; a certificate other than the expected one is never accepted, but no longer ends the connection.
+
+- **Unheard until rejoining.** Someone sometimes wasn't heard by anyone after joining, raising their volume did nothing, and joining again fixed it. The node forwards a voice only when the server has it unmuted (`PeerState::speaks`), and the app sent each mute change once, in the background, ignoring a failure: an update refused for coming too often (10 in 10 s, which the media's token refreshes count against too) or lost with a connection that dropped, which a far, lossy link makes likelier, left the server muted while the app showed unmuted. Nothing compared them again; a join sends the flags afresh, which is why rejoining fixed it. A change during the join itself was lost the same way.
+  - Now the client sends its flags until the server's answer holds them: changes while one is on its way go together in the next; refused, it waits as long as the server asks; not connected, it tries again, from 1 s up to 15 s; refused for good (not in voice), it stops. A join whose answer has older flags sends the new ones. Sending the flags for the same channel doesn't reconnect voice.
+  - `the_server_ends_up_with_this_devices_mute_after_a_refused_update` and `an_unmute_lost_with_the_connection_reaches_the_server_once_it_is_back` failed every time before, and pass.
+
+- **Music.** Measured with the latency lab (members at 20 ms and at 150 ms with jitter, loss and delay spikes), music from a far server glitched: about 180 broken frames and 14 dropouts a minute at 2–3 % loss. Two causes:
+  - **No repair.** Music, from Lavalink or an uploaded song, has no in-band FEC, and nothing was sent again, so every lost packet was a click. The node now gives each channel's music a retransmission SSRC (`MusicStream.rtx_ssrc`), and Opus a retransmission payload type, 112, in the shared `rtc_config`; music packets are nackable. Clients and nodes that don't know about it drop what they don't understand, so old and new mix. A far listener asks up to five times for one packet before the first copy can arrive, so 3 % loss is about 15 % resent, which is str0m's own default cap: the music stream's cap is 50 %.
+  - **Too little waiting.** The jitter buffer sets its delay at the start of a talk spurt, from what it has measured so far; music is one long spurt, so it played 20 ms behind, and every later or resent packet was too late. Music now has its own profile (`jitter::MUSIC`): at least 400 ms, up to 1.5 s, at the 99th percentile. 400 ms leaves time for two resends at a 150 ms round trip; 600 ms measured no better. The music progress bar counts the delay.
+  - With both, the lab heard no broken frame of music at 3 % loss with 400 ms spikes every 5 s.
+- **Voice** keeps its profile: speech has pauses, where the delay follows the jitter. A voice with no pause, like the lab's tone, still loses its late packets between two far members; not changed here.
+- **Certificates.** A certificate other than the pinned one, or, for a server an authority vouched for, one no authority vouches for, usually means something else answered: a Wi-Fi sign-in page, a filter's block page, a proxy whose server is down. The app called it "Server identity changed", stopped, and offered only to forget the server.
+  - **Unpinned:** a certificate no authority vouches for is a connection failure, retried as any other, and logged with its fingerprint.
+  - **Pinned:** the app is told once (`FingerprintChanged`, both fingerprints), then the connection keeps trying, quietly, and connects by itself when the pinned certificate answers again. Nothing is sent before the certificate is checked, so trying again is safe.
+  - The address the server was added with failing this way no longer stops the other addresses from being tried.
+  - Desktop: the dialog says what happened, with Keep trying and Trust new certificate (for an owner who replaced it), closes when the server is back, and the chat's banner says "Can't reach server safely" with Details. The phone's connection line says it keeps trying.
+- **Logs.** Voice now logs who joins and leaves the call, the voice connection's close code, a connection attempt replaced by a newer one, and audio that keeps coming from someone the node never named (nobody hears them).
+- **Tests:** `crates/opencord-voicebot/latency-lab.sh` (the bots' `--playout` report runs every packet through the app's jitter buffer); `a_certificate_nobody_vouches_for_in_an_authority_servers_place_is_retried`, `after_a_certificate_change_the_right_certificate_connects_again_by_itself`; the dialog's widget test.
+- **The lab and the unheard bug:** the lab's joins, simultaneous joins, a member leaving and joining again, and 4 s and 12 s outages at 20 and 150 ms all worked, because the bots never change their mute; the core tests above reproduce it. The log lines stay, for anything else of the kind.
+
+## D99: Signed releases and background updates (2026-12-01)
+
+(The design `docs/superpowers/specs/2026-11-12-background-updates-design.md` and the plan `docs/superpowers/plans/2026-11-15-background-updates.md`; branch `feat/background-updates`, pull request #56, commits `eab71e3a` to the Stage E review. How it works: `docs/updater.md`. Turning signing on: `docs/releasing.md` and `docs/updater.md` → "Turning it on".)
+
+**Decision:** updates are no longer forced at start. The app opens at once, checks 15 s after it starts and then every 4 hours, downloads in the background, and offers the update with a square under the server rail. A waiting update installs at the next start anyway. Clicking the square restarts onto it behind a cover the launcher holds, and the app rejoins the call it left. Releases can be signed with Ed25519, and a launcher or app built with the public key accepts only signed releases.
+
+- **Signing (Stage 0):**
+  - CI signs `release.json` into `release.json.sig` with the `UPDATE_SIGNING_KEY` secret, which lives in the `release` environment and is open only to the release branches.
+  - `UPDATE_PUBLIC_KEY`, a repository variable, is built into the launcher and the core. The launcher's build checks its shape.
+  - Without the key, trust comes from HTTPS to github.com, as before.
+  - The key is set only once the workflow changes are on `beta`, `canary` and `main`. Otherwise a branch still on the old workflow would publish unsigned releases that its own new launchers refuse.
+- **The shared crate:** `opencord-update` holds what the launcher and the core both need:
+  - the install-folder layout and prune;
+  - `pending.json` (`FRESH_FOR`, 24 h from preparing or the app's last confirmation);
+  - the start markers `launching.json` and `started.json`;
+  - `restart.json` (`RESTART_FOR`, 2 min);
+  - `app.lock` and `prepare.lock`;
+  - the release and track rules (D91).
+
+  Every file is written whole through `.partial` and a rename.
+- **The launcher:**
+  - It starts the installed version at once, switching first to a fresh waiting update. It goes online first only for a first install, the installer, a track switch owed, or a start that crashed (`launching.json` without `started.json`).
+  - `--prepare` unpacks a download the app hands over, on every system.
+  - `--cover` holds a borderless, always-on-top window showing the app's last frame (`cover.rgba`) across the restart, until the new app writes `cover.taken`, or for 30 s at most.
+- **The core:**
+  - Checking for updates and a resumable download in ranged chunks of about 1 MiB, with the hash checked over the whole file and the signature checked with the built-in key.
+  - A voice throttle: while the user is in a call, the download starts at 256 KiB/s, halves when ping rises 30 ms over its baseline or incoming loss passes 2 %, pauses at 32 KiB/s, and grows by a quarter after 2 calm readings.
+- **The app:**
+  - The update service only checks when the app runs from an install whose launcher lists `prepare` (`OPENCORD_LAUNCHER_FEATURES`).
+  - The square is design C3 on Apple's spring presets, built in Flutter.
+  - The cover animation: the square moves to the middle and a gradient wave covers the window.
+  - The hand-off:
+    - leaves the call, noting the channel, the user's own mute (kept under a deafen) and the deafen in `restart.json`;
+    - writes `cover.rgba` in physical pixels;
+    - starts the launcher with `--after-pid` and `--cover`;
+    - exits after the launcher's `cover.shown`, or after 3 s.
+  - The next start reads a fresh `restart.json` before configuring its window and opens covered. On Windows and Linux the window shows only with its first frame; on macOS the window and its view take the cover's colour. Once its first frame is up (or after 5 s) it writes `cover.taken`, then plays "Updated to <version>" into the square's place, or brings the square back when the version didn't change.
+  - It rejoins the call once the server connects, for up to 30 s, setting mute and deafen before the join. It doesn't rejoin if the user has joined a call of their own meanwhile.
+  - Rust's `VoiceNote` gained `muted` and `deafened` with `#[serde(default)]`.
+- **Wayland** can't place windows, so the runner reports no place, the note says `"cover": false`, and the launcher shows no cover. The new app still opens covered.
+- **macOS keeps its launcher** from the disk image it was installed from, so Macs get background updates only after installing a disk image from a release that has them.
+- **Tests:**
+  - every task's tests drive the shipped entry points, and each test's comment names the change that makes it fail;
+  - mutations were run one at a time for every task and every one was caught;
+  - the hand-off's JSON and the cover's bytes are checked against the same fixtures in Dart and Rust.
+- **Checked live** on Linux under X11 (XWayland), in a throwaway install folder with the owner clicking, over 7 restarts:
+  - the cover lay exactly over the window, maximized and floating, including GTK's 14 px shadow margin;
+  - the new window opened where the old one was, with nothing jumping;
+  - the new app took the cover after its first frame;
+  - the call was rejoined;
+  - nothing of the hand-off was left behind.
+- **Not tested here, skipped by the owner for now:** Windows and macOS by hand (`docs/plans/check-windows.md` §10, `docs/plans/check-macos.md` §13), native Wayland, and signing turned on.
+
+## D100: Cisco's OpenH264 is downloaded, so there is always a video encoder (2026-12-01)
+
+(Branch `feat/openh264-download`, on top of #59.)
+
+**Decision:** on Linux and Windows the app downloads Cisco's build of OpenH264 from `ciscobinary.openh264.org` into its data folder, as Discord and Firefox do, while a switch in Settings → Voice & audio is on; it is on by default. It is the encoder tried last, after the graphics card's.
+
+- **Why.** A Windows PC whose only graphics card is an RX 580 sent black video: none of NVENC, AMF and Quick Sync opened, and there was no software encoder (#59). Every app that shares video reliably has one that always opens: Chrome and Discord have VP8 and OpenH264, OBS has x264. x264 is GPL and was ruled out (Codecs, above); OpenH264's loader was already here, but nothing fetched the library (W3 step 4 left it to the owner).
+- **Cisco's licence** (`openh264.org/BINARY_LICENSE.txt`, kept word for word in `app/assets/licenses/`) covers the H.264 patents only if:
+  - the binary is downloaded to the user's computer separately, never shipped in the app: no installer, release or image carries it;
+  - the user can enable, disable and re-enable its use: the switch. Off, encoders don't load it (`set_cisco_enabled`); the file stays, so turning it on again doesn't download it again;
+  - "OpenH264 Video Codec provided by Cisco Systems, Inc." is shown where it is switched: it is the switch's title;
+  - the licence text is where licences are shown: Settings → About → Open-source licenses.
+  Cisco's FAQ says to download it "at the time the product … is installed". The app does it at its first start with the switch on, the closest it can, as Firefox does.
+- **How.**
+  - `opencord-media` (`video/codec/openh264.rs`) knows Cisco's build for each computer (Linux and Windows, x86-64 and ARM64: URL, file name, SHA-256), unpacks a download (bzip2, pure Rust), and keeps it only if its SHA-256 is Cisco's, under a temporary name until it is whole. One already there is never replaced: Windows can't replace a loaded library. Loading it checks the hash again (`openh264`'s `from_blob_path`).
+  - `opencord_core` (`openh264.rs`) downloads it when the switch is on and the folder lacks it, through public certificate authorities only, at most 8 MB; a failure is tried again after 30 s, 2 and 10 minutes, then at the next start or turn of the switch. The session log says whether it was downloaded, already there, or why not.
+  - It lives in the app's data folder, `openh264/`, which updates leave alone.
+  - macOS has VideoToolbox, which always opens, and the phones don't use this encoder: no switch there.
+- **Before it, on Windows: Media Foundation's software encoder (2026-12-02, the owner's choice).** The RX 580 PC could not reach Cisco's server, so the download alone doesn't give every PC an encoder. Media Foundation's is part of Windows. It is tried after the graphics card's, with FFmpeg's low-delay flag, and its delay is logged (`check-windows.md` §9). OpenH264 is the backup after it.
+- **When the download fails:** a yellow warning in Settings, and in the voice panel while this device is sending video and no encoder opens. It offers another try, Cisco's address in the browser, and choosing the downloaded file, which is kept only if its SHA-256 is Cisco's.
+- **Not chosen:** VP8 (every client and the server would need a second codec); libwebrtc whole (it would replace the media path).
+- **Tests:** a download that isn't Cisco's, isn't bzip2, or is refused saves nothing; a whole copy is kept and a damaged one replaced; off, the build isn't loaded; `cisco_s_build_downloads_and_loads` (ignored: it downloads) fetched Cisco's real Linux build here, loaded it as 2.6 and didn't fetch it twice. The switch's widget test, and the licence page's. The Windows download and an encode through it are checked by hand (`check-windows.md` §9).
+
+## D101: Voice tabs: several calls, one live (2026-12-04)
+
+(The design `docs/superpowers/specs/2026-12-03-voice-tabs-design.md`, its prototype `docs/superpowers/specs/2026-12-02-voice-tabs-prototype.html` and the plan `docs/superpowers/plans/2026-12-03-voice-tabs.md`; branch `feat/voice-tabs`, pull request #61. The core's part (Tasks 3–5) is built on `feat/voice-tabs-core` and merged at Task 15; until then the real app still holds one call, and this entry gets the core's part then.)
+
+**Decision:** the desktop title row holds up to six tabs. Each tab keeps its own place, back and forward history, last text place and at most one voice call, so the user can be in calls on several servers at once. Exactly one call is live: it is heard and gets the microphone. Every other call is deafened, unless set to Hear in background, then it is heard and its members see the user muted. Camera and screen share pause with their call and resume with it, and each call keeps its own (the owner, 2026-12-04, after trying a build that moved the one camera or share between calls): turning one on in a tab leaves the other tabs' as they are. Only the live call captures the camera, one open at a time; paused shares keep their capture open, and only the live one's sound reaches the echo canceller. A share started beside another call's asks the system for its source again.
+
+- **Which call is live:** the front tab's; when the front tab has none, the call that was live most recently and still exists (`VoiceCallsState.live`, `liveOrder`). Leaving it makes the one before it live. Deafening the live call (or, with none, outside voice) silences every call (`VoiceCallsState.hears`).
+- **What each server is told** (`focusOf`): the live call its own mute and deafen; a heard call muted; every other call muted and deafened. The app sends the whole picture in one call, `OpencordRepository.setVoiceFocus(VoiceFocus)`, whenever it changes (`voiceFocusSyncProvider`, kept alive by the shell).
+- **Protocol:** `VoiceState` gains `self_video_paused = 11` and `self_stream_paused = 12`; `UpdateVoiceState` gains `self_video_paused = 6` and `self_stream_paused = 7`. The server keeps a camera's pause only while `self_video` is on, and a stream's only while the stream is live; ending a stream clears it. Older clients send neither (false). Plugins don't see them. The server still holds one voice state per person per server; this is its only change.
+- **The app:**
+  - `voiceCallsProvider` (`core/providers/voice_calls.dart`) holds every call by its tab (`OwnCall`), with the live-call rule. `voiceSessionProvider` keeps its type and is now the live call's view, so the user panel, tray, menu bar, hotkeys, dock and voice controls act on the live call as before. What asks "am I in this channel" (the voice view, the chat header, music access, the voice row's Watch) reads `voiceCallsProvider.inChannel`, so a call in another tab counts.
+  - `voiceTabsProvider` (`features/tabs/voice_tabs.dart`) holds the tabs. Switching saves the outgoing tab's `navigationProvider`, `friendsTabProvider` and `navigationHistoryProvider` and restores the incoming tab's (`NavigationNotifier.restore`, `NavigationHistory.restore`), so everything that reads navigation keeps working. A tab's text place (`TextChannelPlace`, `ConversationPlace`, `FriendsPlace`) follows text-like places opened in it; a voice channel leaves it.
+  - Joining on a server where another tab has a call moves the call to this tab (the server holds one call per person), with its flags and Hear, and a toast says so. Clicking a call another tab holds goes to that tab (`goToCall`).
+  - The tab strip (`VoiceTabStrip`): with one tab the title row is as before, the crumb at the window's centre (`TitleCrumb`'s face, extracted as `TabFace`); `+` (`NewTabButton`) sits left of a divider before Windows' and Linux's right-hand window buttons, at the right edge otherwise. Two or more tabs start after the arrows (`stripBounds`, `layoutTabs`), each on its own springs (`OcSpring.move` for places, `pop` for a birth's scale, `paneOut` for closing), with a badge per call state (`tabBadgeOf`) and a tooltip with the pause line (`pauseLineOf`). Names shrink alike, by 2 px, to 32 px and no further. When the tabs still don't fit (on Windows at the narrowest window, 940 px, six tabs need 686 px of 676), the strip scrolls sideways, as Edge's and Firefox's do (the owner, 2026-12-04): it is cut at its ends, the mouse wheel and a trackpad move it (`overflowOf`), and the front tab is always scrolled into view by as little as it takes (`scrollToShow`). A scroll the user made stays until the tabs or the front tab change.
+  - The tab menu (`showTabMenu`): Hear in background (a check that flips in place; `OcMenuToggle` gained an icon) and Close tab.
+  - Keys: Chrome's on Windows and Linux, Safari's on macOS, where the Window menu owns ⌘T, ⇧⌘T, ⌘W, ⇧⌘[ and ⇧⌘] (`tabShortcuts`). A key with nothing to do passes on (each tab action is disabled then).
+  - Sounds (`focusCue`, `EarScene`): a change with no sound of its own plays undeafen when a call starts being heard, else deafen when one stops, else unmute or mute when the microphone starts or stops reaching a call. A join or leave plays only its own sound; the live call moving between calls the user is in is neither (`CueScene.calls`).
+  - The voice card shows the live call in every tab, with "In another tab" where another tab holds it. The reconnect bar and connection info are the live call's; a background call reconnects quietly and its tab shows `sync`. A paused camera or screen share shows "Camera paused" / "Screen share paused" over the last frame dimmed to 40 % (`PausedVideoOverlay`), and the LIVE badge reads PAUSED (`LivePill(paused:)`); a stream not watched yet keeps its Watch prompt.
+  - Update restarts (D99) keep every tab, its text place and its call with mute, deafen and Hear (`TabNote`, `RestartNote.tabs`, `front`), and still write `voice` (the live call) for an older app. On the start after, the tabs come back in order and each call is rejoined on its own server, each with the 30 s wait; Hear and the front tab come back last (`VoiceRejoin.restoreTabs`).
+  - `OpencordRepository` gained `joinCall` (keeps calls on other servers), `leaveCall` and `setVoiceFocus`; `joinVoice` and `leaveVoice` keep their meaning (every call), so the phone apps don't change. `MockRepository` holds several calls. Until Task 15, `RustRepository` maps them onto the one-call core.
+- **Approaches** (spec §4): one audio engine shared by every call, with one microphone, one output and one echo canceller whose reference is everything played, so a heard background call isn't sent back out; switching is a 200 ms crossfade plus self flags. Rejected: one engine per call (each echo canceller hears only its own call, so a heard call would leak into the live one; the microphone open several times), and keeping only the live call's media connected (every switch reconnects, and Hear would need a connection anyway).
+- **Known limits** (spec §6): a first syllable can be lost after a switch, since the node forwards a voice only once the server holds the member unmuted; switching quickly sends each server only its latest flags; others see the user deafened in background calls and muted in heard ones.
+- **The owner's decisions** are spec §2's list (2026-12-02 and 2026-12-03): `+` placement, the crumb morphing into the first tab, call and text labels, mute and deafen per call, tabs after the arrows, the menu, one live call for the microphone, the card in every tab, going to the tab that holds a call, the last call staying live in a tab without one, the hearing sounds, pausing video with its call, browser tab keys, and crossfades.
+- **My calls:** six tabs at most; the last-live fallback order; leaving the last call keeps its mute and deafen for the next join (as before tabs); a background call's failed rejoin doesn't show the reconnect bar; the crumb keeps today's 56 % width limit; a paused stream not watched yet keeps its Watch prompt; `ChannelPlace` is named `TextChannelPlace` because `plugin_views.dart` already has a `ChannelPlace`.
+- **Tests:** every task's tests name the change that fails them, and each was run (the ledger at `.superpowers/sdd/voice-tabs/ledger.md`, not committed); review scenes in `app/test/showcase/voice_tabs_review_test.dart` (`OPENCORD_REVIEW`).
+- **Not done yet:** the core track (Tasks 3–5), merging it (Task 15), and the live check on two servers with mixed latency (Task 18).

@@ -21,8 +21,11 @@ getrandom.workspace = true
 hex.workspace = true
 hmac.workspace = true
 image.workspace = true
+# Plugin views (plugins plan M2): each runs its client script in Luau.
+mlua.workspace = true
 opencord-common.workspace = true
 opencord-media.workspace = true
+opencord-plugins.workspace = true
 opencord-proto.workspace = true
 opus.workspace = true
 prost.workspace = true
@@ -40,6 +43,8 @@ tokio-tungstenite.workspace = true
 tokio-util.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
+regex = "1.13.1"
 # Olm for private messages (design 2026-10-22 §10). Never write ratchet or
 # key agreement code here.
 vodozemac = "0.11.1"
@@ -47,8 +52,12 @@ webpki-roots.workspace = true
 wsola.workspace = true
 
 [dev-dependencies]
+# The updater's tests serve releases from a local server.
+axum.workspace = true
 opencord-server.workspace = true
 tempfile.workspace = true
+# The view timers' tests run on Tokio's paused clock.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
@@ -58,6 +67,17 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 irondash_run_loop.workspace = true
 irondash_texture.workspace = true
 
+# Background updates (background updates plan, Task 8), on the desktop
+# only: the phone apps update through their stores.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+ed25519-dalek.workspace = true
+opencord-update.workspace = true
+semver = "1.0.28"
+
+# The session log's clock and its crash handler (D82), on every Unix,
+# phones included.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.190"
 
 # One section per system (docs/plans/platforms.md): each session edits only
 # its own. A crate only one system needs goes here with its version, never
@@ -68,9 +88,16 @@ irondash_texture.workspace = true
 glow = "0.18.0"
 khronos-egl = { version = "6.0.0", features = ["dynamic"] }
 # Pasting and copying images (media uploads plan, Task 21), on X11 and
-# Wayland. macOS gets it in P2; on Windows it brings Boost-licensed crates.
+# Wayland. Windows does it on the Win32 API instead, because there `arboard`
+# brings Boost-licensed crates.
 arboard = { version = "3.7.0", default-features = false, features = ["image-data", "wayland-data-control"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Pasting and copying images (media uploads plan, Task 21; P2).
+arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# The session log's clock and its crash handler (D82), and the clipboard's
+# images (media uploads plan, Task 21): DataExchange is the clipboard itself
+# and Memory the blocks its formats travel in.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_SystemInformation"] }

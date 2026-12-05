@@ -58,13 +58,13 @@ class WindowChannel {
   void SetFullscreen(bool fullscreen);
   void ShowSystemMenu();
   flutter::EncodableValue Status() const;
+  flutter::EncodableValue PhysicalBounds() const;
   void SendStatus();
   void SendGeometry();
 
   HWND window_;
   HWND view_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
-  bool custom_ = true;
   bool intercept_close_ = false;
   bool fullscreen_ = false;
   bool maximize_on_show_ = false;

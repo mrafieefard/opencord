@@ -10,7 +10,6 @@ import 'package:opencord/core/format.dart';
 import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
-import 'package:opencord/core/settings/app_settings.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
 import 'package:opencord/features/chat/chat_controller.dart';
 import 'package:opencord/features/chat/chat_row_view.dart';
@@ -47,10 +46,12 @@ class MessageList extends ConsumerStatefulWidget {
     super.key,
     required this.channel,
     required this.controller,
+    this.topInset = 0.0,
   });
 
   final ChannelRef channel;
   final ChatController controller;
+  final double topInset;
 
   @override
   ConsumerState<MessageList> createState() => _MessageListState();
@@ -79,6 +80,15 @@ class _MessageListState extends ConsumerState<MessageList>
   bool _reading = false;
   SavedScroll? _restoring;
   SavedScroll? _saved;
+
+  /// Whether [_saved] says where the reader is: false until the list has
+  /// opened and been looked at, so leaving before then forgets nothing.
+  bool _tracking = false;
+
+  /// Older pages loaded to reach where the reader left off, at most
+  /// [_pagesToRestore].
+  int _pagesLoaded = 0;
+  static const _pagesToRestore = 10;
 
   final _onScreen = <Object, TrackedRowState>{};
   final _knownKeys = <Object>{};
@@ -134,7 +144,7 @@ class _MessageListState extends ConsumerState<MessageList>
   @override
   void dispose() {
     widget.controller.detach(this);
-    _memory.save(_channel, _saved);
+    if (_tracking) _memory.save(_channel, _saved);
     final activity = _activity;
     final channel = _channel.channel;
     final history = _history;
@@ -197,6 +207,23 @@ class _MessageListState extends ConsumerState<MessageList>
     return ChatScrollController();
   }
 
+  /// Whether older pages are loading to reach where the reader left off,
+  /// further back than the newest page (after a restart, say).
+  bool _reachingSaved(ChannelMessages state) {
+    final saved = _memory.read(_channel);
+    final oldest = state.messages.firstOrNull;
+    if (saved == null || oldest == null || !state.hasOlder) return false;
+    // One page past it, so the messages around it are there: grouped with
+    // the one before, it looks as it did when the reader left.
+    if (oldest.id < saved.messageId) return false;
+    if (state.loadingOlder) return true;
+    if (_pagesLoaded == _pagesToRestore) return false;
+    _pagesLoaded++;
+    // Not during this build.
+    scheduleMicrotask(_messages.loadOlder);
+    return true;
+  }
+
   // Building ---------------------------------------------------------------
 
   /// Keeps deleted messages for their fade-out (§6).
@@ -236,10 +263,10 @@ class _MessageListState extends ConsumerState<MessageList>
     final direction = Directionality.of(context);
     const spoken = 3;
     for (final message in arrived.take(spoken)) {
-      final author = data.members[message.authorId]?.displayName ?? 'Someone';
+      final author = data.authorOf(message.authorId).name;
       final text = copyableText(
         message.content,
-        user: (id) => data.members[id]?.displayName,
+        user: (id) => data.authorOf(id).name,
         channel: (id) => data.channels[id]?.name,
       );
       SemanticsService.sendAnnouncement(view, '$author: $text', direction);
@@ -284,6 +311,12 @@ class _MessageListState extends ConsumerState<MessageList>
         child: ChatSkeleton(),
       );
     }
+    if (_scroll == null && _reachingSaved(state)) {
+      return const Align(
+        alignment: Alignment.bottomCenter,
+        child: ChatSkeleton(),
+      );
+    }
     final scroll = _scroll ?? (_scroll = _open(state, data.self.id));
     final newest = state.messages.lastOrNull?.id ?? 0;
     if (_reading && !_hasLine) _lineReadId = math.max(_lineReadId, newest);
@@ -308,9 +341,6 @@ class _MessageListState extends ConsumerState<MessageList>
     final actions = _actions(data);
     final now = ref.read(clockProvider)();
     final reactions = ref.read(repositoryProvider).capabilities.reactions;
-    final compact =
-        ref.watch(appSettingsProvider.select((settings) => settings.density)) ==
-        MessageDensity.compact;
     Widget rowAt(int index) {
       final row = rows[index];
       final message = messageOf(row);
@@ -328,7 +358,6 @@ class _MessageListState extends ConsumerState<MessageList>
             channel: channel,
             now: now,
             reactions: reactions,
-            compact: compact,
             highlighted: message != null && message.id == _highlight,
           ),
         ),
@@ -346,10 +375,11 @@ class _MessageListState extends ConsumerState<MessageList>
     return Overlay.wrap(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final side = math.max(
-            OcSpace.s16,
-            (constraints.maxWidth - OcSize.messageColumn) / 2,
-          );
+          // Compact lines use the whole width, with standard side padding.
+          const side = 16.0;
+          final topPadding = widget.topInset > 0
+              ? widget.topInset
+              : OcSpace.s12;
           return Stack(
             children: [
               NotificationListener<ScrollNotification>(
@@ -360,7 +390,7 @@ class _MessageListState extends ConsumerState<MessageList>
                   anchor: 1,
                   slivers: [
                     SliverPadding(
-                      padding: EdgeInsets.fromLTRB(side, OcSpace.s8, side, 0),
+                      padding: EdgeInsets.fromLTRB(side, topPadding, side, 0),
                       sliver: SliverList.builder(
                         itemCount: split + (state.hasOlder ? 1 : 0),
                         findChildIndexCallback: (key) =>
@@ -384,7 +414,7 @@ class _MessageListState extends ConsumerState<MessageList>
                 ),
               ),
               Positioned(
-                top: OcSpace.s8,
+                top: widget.topInset > 0 ? 64.0 : OcSpace.s8,
                 left: 0,
                 right: 0,
                 child: FloatingDayPill(label: _pill),
@@ -417,16 +447,14 @@ class _MessageListState extends ConsumerState<MessageList>
     return ChatRowActions(
       message: message,
       links: MarkdownContext(
-        userName: (id) => data.members[id]?.displayName,
+        userName: (id) => data.authorOf(id).name,
         channelName: (id) => data.channels[id]?.name,
         onLink: (url) => openMessageLink(context, ref, url),
         onUser: (id) =>
             showMemberProfile(context, serverKey: _channel.server, userId: id),
         onChannel: (id) {
           if (data.channels[id] != null) {
-            ref
-                .read(navigationProvider.notifier)
-                .openChannel(_channel.server, id);
+            openChannelWithToast(context, ref, _channel.server, id);
           }
         },
       ),
@@ -500,6 +528,7 @@ class _MessageListState extends ConsumerState<MessageList>
       });
     }
     _saved = atEnd ? null : _topPosition();
+    _tracking = true;
     _memory.save(_channel, _saved);
     if (_scrolling) {
       final label = _topDayLabel();

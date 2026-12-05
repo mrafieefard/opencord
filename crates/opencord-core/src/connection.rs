@@ -49,6 +49,8 @@ const COMMAND_CAPACITY: usize = 256;
 pub(crate) struct Credentials {
     pub identity: Identity,
     pub display_name: String,
+    /// `Identify.features`.
+    pub features: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -117,6 +119,37 @@ pub(crate) async fn open(
     address: &ServerAddress,
     pinned: Option<Fingerprint>,
 ) -> Result<Opened, HandshakeError> {
+    // Registered first, so the filter replaces it in any line from here.
+    let server = crate::log::alias::server(&address.host);
+    let began = Instant::now();
+    let opened = handshake(address, pinned).await;
+    let after_ms = began.elapsed().as_millis();
+    match &opened {
+        Ok(opened) => {
+            crate::log::alias::server_facts(
+                &address.host,
+                &format!(
+                    "port {}, {}, protocol v{}",
+                    address.port,
+                    if opened.authority {
+                        "a certificate an authority vouches for"
+                    } else {
+                        "a pinned certificate"
+                    },
+                    opened.hello.protocol_version
+                ),
+            );
+            tracing::info!(%server, after_ms, "connected");
+        }
+        Err(error) => tracing::warn!(%server, after_ms, ?error, "could not connect"),
+    }
+    opened
+}
+
+async fn handshake(
+    address: &ServerAddress,
+    pinned: Option<Fingerprint>,
+) -> Result<Opened, HandshakeError> {
     let trust = TlsTrust::new(pinned);
     let tcp = timeout(
         CONNECT_TIMEOUT,
@@ -125,6 +158,10 @@ pub(crate) async fn open(
     .await
     .map_err(|_| HandshakeError::Transient("the connection timed out".to_owned()))?
     .map_err(|error| HandshakeError::Transient(error.to_string()))?;
+    // The address it reached: public or on the local network (D70).
+    if let Ok(peer) = tcp.peer_addr() {
+        tracing::debug!(peer = %crate::log::alias::address(peer.ip()), port = peer.port(), "tcp connected");
+    }
     let server_name = ServerName::try_from(address.host.clone())
         .map_err(|_| HandshakeError::Transient(format!("{} is not a valid host", address.host)))?;
     let tls = timeout(
@@ -239,6 +276,7 @@ pub(crate) async fn identify(
         protocol_version: opencord_common::PROTOCOL_VERSION,
         host,
         host_signature,
+        features: credentials.features.clone(),
     };
     let socket = &mut opened.socket;
     send_payload(socket, 0, Payload::Identify(identify)).await?;
@@ -356,6 +394,7 @@ pub(crate) struct Context {
     /// Sends waiting for their uploads' verdicts.
     pub uploads: Arc<Uploads>,
     pub private: PrivateService,
+    pub views: crate::views::client::Views,
 }
 
 /// Each server's clock against this device's, by server key.
@@ -426,9 +465,11 @@ enum Ended {
     Fatal {
         reason: FailureReason,
         message: String,
-        /// Fingerprints, as lowercase hex, when the certificate changed.
-        expected: Option<String>,
-        presented: Option<String>,
+    },
+    /// A certificate other than the pinned one answered.
+    CertificateChanged {
+        expected: Fingerprint,
+        presented: Fingerprint,
     },
 }
 
@@ -437,18 +478,18 @@ impl Ended {
         Self::Fatal {
             reason,
             message: message.to_owned(),
-            expected: None,
-            presented: None,
         }
     }
+}
 
-    fn changed_certificate(expected: Option<Fingerprint>, presented: Fingerprint) -> Self {
-        Self::Fatal {
-            reason: FailureReason::FingerprintChanged,
-            message: "the server's certificate no longer matches the trusted one".to_owned(),
-            expected: expected.as_ref().map(format_fingerprint),
-            presented: Some(format_fingerprint(&presented)),
-        }
+/// What the app hears when a certificate other than the pinned one
+/// answered. The connection goes on trying.
+fn certificate_changed(expected: Fingerprint, presented: Fingerprint) -> ConnectionState {
+    ConnectionState::Failed {
+        reason: FailureReason::FingerprintChanged,
+        message: "a certificate other than the trusted one answered; trying again".to_owned(),
+        expected_fingerprint: Some(format_fingerprint(&expected)),
+        presented_fingerprint: Some(format_fingerprint(&presented)),
     }
 }
 
@@ -473,6 +514,9 @@ struct Task {
 impl Task {
     async fn run(mut self, mut initial: Option<Established>) {
         let mut attempt = 0;
+        // The certificate the user was last told answered instead of the
+        // pinned one, while that goes on.
+        let mut reported: Option<Fingerprint> = None;
         loop {
             // The server's own wait, when it refused a sign-in for coming
             // too often: retrying sooner is refused again.
@@ -489,6 +533,7 @@ impl Task {
             let ended = match established {
                 Ok(established) => {
                     attempt = 0;
+                    reported = None;
                     self.emit_state(ConnectionState::Connected);
                     self.serve(established).await
                 }
@@ -498,28 +543,54 @@ impl Task {
                     Ended::Lost
                 }
                 Err(HandshakeError::Rejected { reason, message }) => Ended::fatal(reason, &message),
+                // Not pinned, and no authority vouches for what answered:
+                // not this server, which an authority vouched for. A Wi-Fi
+                // sign-in page, a filter's block page, or a proxy whose
+                // server is down; it goes away by itself.
                 Err(HandshakeError::Untrusted(presented)) => {
-                    Ended::changed_certificate(None, presented)
+                    tracing::warn!(
+                        server = %crate::log::alias::server(&self.context.address.host),
+                        presented = %format_fingerprint(&presented),
+                        "a certificate no authority vouches for answered; trying again"
+                    );
+                    Ended::Lost
                 }
                 Err(HandshakeError::Mismatch {
                     expected,
                     presented,
-                }) => Ended::changed_certificate(Some(expected), presented),
+                }) => Ended::CertificateChanged {
+                    expected,
+                    presented,
+                },
             };
             match ended {
                 Ended::Shutdown => return,
-                Ended::Fatal {
-                    reason,
-                    message,
+                // Never accepted, but not the end: the same is usually
+                // something in the way, and the server is back once it's
+                // gone. The user hears once, and can trust the new one if
+                // its owner really replaced it.
+                Ended::CertificateChanged {
                     expected,
                     presented,
                 } => {
+                    // The session stays: the server may resume it then.
+                    if reported != Some(presented) {
+                        reported = Some(presented);
+                        self.emit_state(certificate_changed(expected, presented));
+                    }
+                    attempt += 1;
+                    if !self.wait_to_retry(attempt).await {
+                        return;
+                    }
+                    continue;
+                }
+                Ended::Fatal { reason, message } => {
                     self.session = None;
                     self.emit_state(ConnectionState::Failed {
                         reason,
                         message,
-                        expected_fingerprint: expected,
-                        presented_fingerprint: presented,
+                        expected_fingerprint: None,
+                        presented_fingerprint: None,
                     });
                     if !self.park().await {
                         return;
@@ -571,12 +642,15 @@ impl Task {
             replayed,
         } = established;
         self.session = Some(session);
+        let fresh = ready.is_some();
         if let Some(ready) = ready {
             self.on_ready(ready);
         }
         for (seq, event) in replayed {
             self.on_event(seq, event);
         }
+        // Open plugin views hear it's back, or open again on a new session.
+        self.context.views.on_session(&self.context.key, fresh);
 
         let mut pending: HashMap<u64, Pending> = HashMap::new();
         let mut heartbeat = interval_at(Instant::now() + heartbeat_interval, heartbeat_interval);
@@ -683,6 +757,7 @@ impl Task {
         for reply in pending.into_values().filter_map(|waiting| waiting.reply) {
             let _ = reply.send(Err(CoreError::NotConnected));
         }
+        self.context.views.on_lost(&self.context.key);
         ended
     }
 
@@ -727,6 +802,9 @@ impl Task {
         ordered.extend(ips);
         let server_id = saved.as_ref().and_then(|saved| saved.server_id.clone());
         let mut last = None;
+        // The address it was added with showed the wrong certificate: the
+        // others may still reach it; if none does, this is what to tell.
+        let mut certificate = None;
         for (address, trusted) in ordered {
             let own_address = address == *own;
             let pin = if trusted { None } else { pinned };
@@ -741,7 +819,7 @@ impl Task {
                         continue;
                     }
                     if !own_address {
-                        tracing::debug!(%address, "connected through another of the server's addresses");
+                        tracing::debug!(address = %crate::log::alias::host(&address.host), "connected through another of the server's addresses");
                     }
                     self.remember_server_id(&id);
                     self.context
@@ -754,12 +832,12 @@ impl Task {
                 Err(error @ (HandshakeError::Untrusted(_) | HandshakeError::Mismatch { .. }))
                     if own_address =>
                 {
-                    return Err(error);
+                    certificate = Some(error);
                 }
                 Err(error) => last = Some(error),
             }
         }
-        Err(last.unwrap_or_else(|| {
+        Err(certificate.or(last).unwrap_or_else(|| {
             HandshakeError::Transient("the server has no address to connect to".to_owned())
         }))
     }
@@ -823,6 +901,9 @@ impl Task {
         let name = ready.server.as_ref().map(|server| server.name.clone());
         let user_id = ready.self_user.as_ref().map(|user| user.id);
         self.self_id = user_id;
+        if let Some(id) = user_id {
+            crate::log::alias::set_self(id);
+        }
         self.update_saved_server(name, user_id);
         let server_id = self
             .lock_store()
@@ -943,6 +1024,19 @@ impl Task {
                     .on_typing(&self.context.key, typing.user_id);
                 None
             }
+            // For the plugin views, not for the app.
+            proto::event::Kind::ViewMessage(message) => {
+                self.context.views.on_message(&self.context.key, message);
+                None
+            }
+            proto::event::Kind::ViewClosed(closed) => {
+                self.context.views.on_closed(&self.context.key, closed);
+                None
+            }
+            proto::event::Kind::ViewScriptsUpdate(update) => {
+                self.context.views.on_scripts(&self.context.key, update);
+                None
+            }
 
             kind => convert::event(kind, session_id),
         };
@@ -986,6 +1080,12 @@ impl Task {
     fn on_response(&mut self, waiting: Pending, result: Option<proto::response::Result>) {
         let kept = match &result {
             Some(proto::response::Result::MusicSession(session)) => self.music.keep(session),
+            // Before the answer reaches whoever asked, so what the server
+            // sends that view next is kept for it.
+            Some(proto::response::Result::ViewOpened(opened)) => {
+                self.context.views.expect(&self.context.key, opened.view_id);
+                false
+            }
             _ => false,
         };
         match (waiting.reply, result) {
@@ -1090,6 +1190,25 @@ impl Task {
                         });
                         return true;
                     }
+                    Some(Command::Shutdown) | None => return false,
+                },
+            }
+        }
+    }
+
+    /// Waits as [`Self::back_off`] does, without saying so: the user was
+    /// told why already, and is asked nothing.
+    async fn wait_to_retry(&mut self, attempt: u32) -> bool {
+        let deadline = Instant::now() + backoff_delay(attempt, jitter());
+        loop {
+            tokio::select! {
+                () = sleep_until(deadline) => return true,
+                command = self.commands.recv() => match command {
+                    Some(Command::Request { reply, .. }) => {
+                        let _ = reply.send(Err(CoreError::NotConnected));
+                    }
+                    Some(Command::RetryNow) => return true,
+                    Some(Command::Probe) => {}
                     Some(Command::Shutdown) | None => return false,
                 },
             }

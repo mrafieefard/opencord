@@ -56,9 +56,7 @@ class MemberAvatar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final hash = ref.watch(
       serverProvider(serverKey).select((state) {
-        final data = state.data;
-        return data?.members[userId]?.user.avatarHash ??
-            (data?.self.id == userId ? data?.self.avatarHash : null);
+        return state.data?.authorOf(userId).avatarHash;
       }),
     );
     return OcAvatar(
@@ -81,12 +79,16 @@ class ServerAvatar extends ConsumerWidget {
     required this.name,
     this.size = 36,
     this.borderRadius = 9,
+    this.backgroundColor,
+    this.initialsStyle,
   });
 
   final String serverKey;
   final String name;
   final double size;
   final double borderRadius;
+  final Color? backgroundColor;
+  final TextStyle? initialsStyle;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -99,6 +101,8 @@ class ServerAvatar extends ConsumerWidget {
       size: size,
       borderRadius: borderRadius,
       image: avatarImage(ref, serverKey, hash),
+      backgroundColor: backgroundColor,
+      initialsStyle: initialsStyle,
     );
   }
 }

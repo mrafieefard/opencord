@@ -11,6 +11,7 @@ import 'package:opencord/features/settings/server_settings.dart';
 import 'package:opencord/features/settings/user_settings.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/shell/shortcuts.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/window/window_providers.dart';
 import 'package:opencord/ui/widgets/key_hint.dart';
 
@@ -45,6 +46,9 @@ class MacMenuBar extends ConsumerWidget {
         ? null
         : ref.watch(serverProvider(server).select((state) => state.data));
     final voice = ref.watch(voiceSessionProvider);
+    final tabCount = ref.watch(
+      voiceTabsProvider.select((tabs) => tabs.tabs.length),
+    );
     final members = ref.watch(memberPanelProvider);
     final invite = data?.can(Permissions.createInvite) ?? false;
     final manage = data?.can(Permissions.manageChannels) ?? false;
@@ -293,10 +297,45 @@ class MacMenuBar extends ConsumerWidget {
             PlatformMenuItemGroup(
               members: [
                 item(
-                  'Close Window',
-                  () => ref.read(nativeWindowProvider).close(),
-                  _command(LogicalKeyboardKey.keyW),
+                  'New Tab',
+                  tabCount < maxTabs ? run(const NewTabIntent()) : null,
+                  _command(LogicalKeyboardKey.keyT),
                 ),
+                item(
+                  'Reopen Closed Tab',
+                  run(const ReopenTabIntent()),
+                  _command(LogicalKeyboardKey.keyT, shift: true),
+                ),
+                // With one tab, ⌘W closes the window, as browsers do.
+                tabCount > 1
+                    ? item(
+                        'Close Tab',
+                        run(const CloseTabIntent()),
+                        _command(LogicalKeyboardKey.keyW),
+                      )
+                    : item(
+                        'Close Window',
+                        () => ref.read(nativeWindowProvider).close(),
+                        _command(LogicalKeyboardKey.keyW),
+                      ),
+              ],
+            ),
+            PlatformMenuItemGroup(
+              members: [
+                item(
+                  'Show Previous Tab',
+                  tabCount > 1 ? run(const PreviousTabIntent()) : null,
+                  _command(LogicalKeyboardKey.bracketLeft, shift: true),
+                ),
+                item(
+                  'Show Next Tab',
+                  tabCount > 1 ? run(const NextTabIntent()) : null,
+                  _command(LogicalKeyboardKey.bracketRight, shift: true),
+                ),
+              ],
+            ),
+            PlatformMenuItemGroup(
+              members: [
                 const PlatformProvidedMenuItem(
                   type: PlatformProvidedMenuItemType.minimizeWindow,
                 ),

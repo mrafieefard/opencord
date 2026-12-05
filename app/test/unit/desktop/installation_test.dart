@@ -38,6 +38,40 @@ void main() {
       expect(mac.launcher, isNull);
     });
 
+    test('reads what the launcher understands from its features', () {
+      // Fails if `find` ignores OPENCORD_LAUNCHER_FEATURES or keeps empty
+      // words from extra spaces.
+      final updates = Installation.find(
+        '/home/a/.local/share/opencord/app-0.0.2/opencord/opencord',
+        {
+          'OPENCORD_LAUNCHER': '/home/a/.local/share/opencord/opencord',
+          'OPENCORD_LAUNCHER_FEATURES': ' prepare  cover ',
+        },
+      )!;
+      expect(updates.features, {'prepare', 'cover'});
+      final old = Installation.find(
+        '/home/a/.local/share/opencord/app-0.0.2/opencord/opencord',
+        {'OPENCORD_LAUNCHER': '/home/a/.local/share/opencord/opencord'},
+      )!;
+      expect(old.features, isEmpty);
+    });
+
+    test('a Mac launcher is started through its bundle', () {
+      // Fails if `launcherBundle` cuts the path anywhere but after `.app`.
+      final mac = Installation(
+        root: Directory('/x'),
+        version: '0.0.2',
+        launcher: '/Applications/Opencord.app/Contents/MacOS/opencord',
+      );
+      expect(mac.launcherBundle, '/Applications/Opencord.app');
+      final linux = Installation(
+        root: Directory('/x'),
+        version: '0.0.2',
+        launcher: '/home/a/.local/share/opencord/opencord',
+      );
+      expect(linux.launcherBundle, isNull);
+    });
+
     test('a build run from an archive or from source has none', () {
       expect(Installation.find('/home/a/opencord/opencord', {}), isNull);
       expect(Installation.find('/opt/app-/opencord/opencord', {}), isNull);

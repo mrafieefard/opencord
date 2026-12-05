@@ -1691,7 +1691,7 @@ extension CoreEventPayloadPatterns on CoreEventPayload {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEventPayload_ConnectionState value)?  connectionState,TResult Function( CoreEventPayload_Ready value)?  ready,TResult Function( CoreEventPayload_MessageCreate value)?  messageCreate,TResult Function( CoreEventPayload_MessageUpdate value)?  messageUpdate,TResult Function( CoreEventPayload_MessageDelete value)?  messageDelete,TResult Function( CoreEventPayload_ChannelCreate value)?  channelCreate,TResult Function( CoreEventPayload_ChannelUpdate value)?  channelUpdate,TResult Function( CoreEventPayload_ChannelDelete value)?  channelDelete,TResult Function( CoreEventPayload_RoleCreate value)?  roleCreate,TResult Function( CoreEventPayload_RoleUpdate value)?  roleUpdate,TResult Function( CoreEventPayload_RoleDelete value)?  roleDelete,TResult Function( CoreEventPayload_MemberJoin value)?  memberJoin,TResult Function( CoreEventPayload_MemberLeave value)?  memberLeave,TResult Function( CoreEventPayload_MemberUpdate value)?  memberUpdate,TResult Function( CoreEventPayload_PresenceUpdate value)?  presenceUpdate,TResult Function( CoreEventPayload_TypingStart value)?  typingStart,TResult Function( CoreEventPayload_ServerUpdate value)?  serverUpdate,TResult Function( CoreEventPayload_PermissionsUpdate value)?  permissionsUpdate,TResult Function( CoreEventPayload_VoiceStateUpdate value)?  voiceStateUpdate,TResult Function( CoreEventPayload_VoiceSettingsUpdate value)?  voiceSettingsUpdate,TResult Function( CoreEventPayload_StreamCreate value)?  streamCreate,TResult Function( CoreEventPayload_StreamUpdate value)?  streamUpdate,TResult Function( CoreEventPayload_StreamDelete value)?  streamDelete,TResult Function( CoreEventPayload_StreamViewersUpdate value)?  streamViewersUpdate,TResult Function( CoreEventPayload_SoundboardSoundCreate value)?  soundboardSoundCreate,TResult Function( CoreEventPayload_SoundboardSoundUpdate value)?  soundboardSoundUpdate,TResult Function( CoreEventPayload_SoundboardSoundDelete value)?  soundboardSoundDelete,TResult Function( CoreEventPayload_VoiceChannelEffect value)?  voiceChannelEffect,TResult Function( CoreEventPayload_ServerAddressesUpdate value)?  serverAddressesUpdate,TResult Function( CoreEventPayload_NetworkStatus value)?  networkStatus,TResult Function( CoreEventPayload_ServerNotice value)?  serverNotice,TResult Function( CoreEventPayload_LavalinkNodeStatus value)?  lavalinkNodeStatus,TResult Function( CoreEventPayload_LavalinkNodeRemoved value)?  lavalinkNodeRemoved,TResult Function( CoreEventPayload_LavalinkNodeEvent value)?  lavalinkNodeEvent,TResult Function( CoreEventPayload_LavalinkTestProgress value)?  lavalinkTestProgress,TResult Function( CoreEventPayload_MusicSettingsUpdate value)?  musicSettingsUpdate,TResult Function( CoreEventPayload_MusicSession value)?  musicSession,TResult Function( CoreEventPayload_MusicNowPlaying value)?  musicNowPlaying,TResult Function( CoreEventPayload_MusicNotice value)?  musicNotice,TResult Function( CoreEventPayload_CommandsUpdate value)?  commandsUpdate,TResult Function( CoreEventPayload_EphemeralMessage value)?  ephemeralMessage,TResult Function( CoreEventPayload_UploadSettingsUpdate value)?  uploadSettingsUpdate,TResult Function( CoreEventPayload_PrivateSettingsUpdate value)?  privateSettingsUpdate,TResult Function( CoreEventPayload_StorageUpdate value)?  storageUpdate,TResult Function( CoreEventPayload_StagedUploadProgress value)?  stagedUploadProgress,TResult Function( CoreEventPayload_MusicUploadProgress value)?  musicUploadProgress,TResult Function( CoreEventPayload_UploadProgress value)?  uploadProgress,TResult Function( CoreEventPayload_DownloadProgress value)?  downloadProgress,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CoreEventPayload_ConnectionState value)?  connectionState,TResult Function( CoreEventPayload_Ready value)?  ready,TResult Function( CoreEventPayload_MessageCreate value)?  messageCreate,TResult Function( CoreEventPayload_MessageUpdate value)?  messageUpdate,TResult Function( CoreEventPayload_MessageDelete value)?  messageDelete,TResult Function( CoreEventPayload_ChannelCreate value)?  channelCreate,TResult Function( CoreEventPayload_ChannelUpdate value)?  channelUpdate,TResult Function( CoreEventPayload_ChannelDelete value)?  channelDelete,TResult Function( CoreEventPayload_RoleCreate value)?  roleCreate,TResult Function( CoreEventPayload_RoleUpdate value)?  roleUpdate,TResult Function( CoreEventPayload_RoleDelete value)?  roleDelete,TResult Function( CoreEventPayload_MemberJoin value)?  memberJoin,TResult Function( CoreEventPayload_MemberLeave value)?  memberLeave,TResult Function( CoreEventPayload_MemberUpdate value)?  memberUpdate,TResult Function( CoreEventPayload_PresenceUpdate value)?  presenceUpdate,TResult Function( CoreEventPayload_TypingStart value)?  typingStart,TResult Function( CoreEventPayload_ServerUpdate value)?  serverUpdate,TResult Function( CoreEventPayload_PermissionsUpdate value)?  permissionsUpdate,TResult Function( CoreEventPayload_VoiceStateUpdate value)?  voiceStateUpdate,TResult Function( CoreEventPayload_VoiceRejoinFailed value)?  voiceRejoinFailed,TResult Function( CoreEventPayload_TalkKeyNeedsRelease value)?  talkKeyNeedsRelease,TResult Function( CoreEventPayload_VoiceSettingsUpdate value)?  voiceSettingsUpdate,TResult Function( CoreEventPayload_StreamCreate value)?  streamCreate,TResult Function( CoreEventPayload_StreamUpdate value)?  streamUpdate,TResult Function( CoreEventPayload_StreamDelete value)?  streamDelete,TResult Function( CoreEventPayload_StreamViewersUpdate value)?  streamViewersUpdate,TResult Function( CoreEventPayload_SoundboardSoundCreate value)?  soundboardSoundCreate,TResult Function( CoreEventPayload_SoundboardSoundUpdate value)?  soundboardSoundUpdate,TResult Function( CoreEventPayload_SoundboardSoundDelete value)?  soundboardSoundDelete,TResult Function( CoreEventPayload_VoiceChannelEffect value)?  voiceChannelEffect,TResult Function( CoreEventPayload_ServerAddressesUpdate value)?  serverAddressesUpdate,TResult Function( CoreEventPayload_NetworkStatus value)?  networkStatus,TResult Function( CoreEventPayload_ServerNotice value)?  serverNotice,TResult Function( CoreEventPayload_LavalinkNodeStatus value)?  lavalinkNodeStatus,TResult Function( CoreEventPayload_LavalinkNodeRemoved value)?  lavalinkNodeRemoved,TResult Function( CoreEventPayload_LavalinkNodeEvent value)?  lavalinkNodeEvent,TResult Function( CoreEventPayload_LavalinkTestProgress value)?  lavalinkTestProgress,TResult Function( CoreEventPayload_MusicSettingsUpdate value)?  musicSettingsUpdate,TResult Function( CoreEventPayload_MusicSession value)?  musicSession,TResult Function( CoreEventPayload_MusicNowPlaying value)?  musicNowPlaying,TResult Function( CoreEventPayload_MusicNotice value)?  musicNotice,TResult Function( CoreEventPayload_CommandsUpdate value)?  commandsUpdate,TResult Function( CoreEventPayload_EphemeralMessage value)?  ephemeralMessage,TResult Function( CoreEventPayload_UploadSettingsUpdate value)?  uploadSettingsUpdate,TResult Function( CoreEventPayload_PrivateSettingsUpdate value)?  privateSettingsUpdate,TResult Function( CoreEventPayload_StorageUpdate value)?  storageUpdate,TResult Function( CoreEventPayload_StagedUploadProgress value)?  stagedUploadProgress,TResult Function( CoreEventPayload_MusicUploadProgress value)?  musicUploadProgress,TResult Function( CoreEventPayload_UploadProgress value)?  uploadProgress,TResult Function( CoreEventPayload_DownloadProgress value)?  downloadProgress,TResult Function( CoreEventPayload_PluginUpdate value)?  pluginUpdate,TResult Function( CoreEventPayload_PluginRemove value)?  pluginRemove,TResult Function( CoreEventPayload_PluginReviewUpdate value)?  pluginReviewUpdate,TResult Function( CoreEventPayload_PluginReviewRemove value)?  pluginReviewRemove,TResult Function( CoreEventPayload_PluginLogAppend value)?  pluginLogAppend,TResult Function( CoreEventPayload_PluginUsersUpdate value)?  pluginUsersUpdate,TResult Function( CoreEventPayload_PluginChannelTypesUpdate value)?  pluginChannelTypesUpdate,TResult Function( CoreEventPayload_PluginActivitiesUpdate value)?  pluginActivitiesUpdate,TResult Function( CoreEventPayload_ActivitySessionCreate value)?  activitySessionCreate,TResult Function( CoreEventPayload_ActivitySessionUpdate value)?  activitySessionUpdate,TResult Function( CoreEventPayload_ActivitySessionDelete value)?  activitySessionDelete,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CoreEventPayload_ConnectionState() when connectionState != null:
@@ -1713,7 +1713,9 @@ return presenceUpdate(_that);case CoreEventPayload_TypingStart() when typingStar
 return typingStart(_that);case CoreEventPayload_ServerUpdate() when serverUpdate != null:
 return serverUpdate(_that);case CoreEventPayload_PermissionsUpdate() when permissionsUpdate != null:
 return permissionsUpdate(_that);case CoreEventPayload_VoiceStateUpdate() when voiceStateUpdate != null:
-return voiceStateUpdate(_that);case CoreEventPayload_VoiceSettingsUpdate() when voiceSettingsUpdate != null:
+return voiceStateUpdate(_that);case CoreEventPayload_VoiceRejoinFailed() when voiceRejoinFailed != null:
+return voiceRejoinFailed(_that);case CoreEventPayload_TalkKeyNeedsRelease() when talkKeyNeedsRelease != null:
+return talkKeyNeedsRelease(_that);case CoreEventPayload_VoiceSettingsUpdate() when voiceSettingsUpdate != null:
 return voiceSettingsUpdate(_that);case CoreEventPayload_StreamCreate() when streamCreate != null:
 return streamCreate(_that);case CoreEventPayload_StreamUpdate() when streamUpdate != null:
 return streamUpdate(_that);case CoreEventPayload_StreamDelete() when streamDelete != null:
@@ -1742,7 +1744,18 @@ return storageUpdate(_that);case CoreEventPayload_StagedUploadProgress() when st
 return stagedUploadProgress(_that);case CoreEventPayload_MusicUploadProgress() when musicUploadProgress != null:
 return musicUploadProgress(_that);case CoreEventPayload_UploadProgress() when uploadProgress != null:
 return uploadProgress(_that);case CoreEventPayload_DownloadProgress() when downloadProgress != null:
-return downloadProgress(_that);case _:
+return downloadProgress(_that);case CoreEventPayload_PluginUpdate() when pluginUpdate != null:
+return pluginUpdate(_that);case CoreEventPayload_PluginRemove() when pluginRemove != null:
+return pluginRemove(_that);case CoreEventPayload_PluginReviewUpdate() when pluginReviewUpdate != null:
+return pluginReviewUpdate(_that);case CoreEventPayload_PluginReviewRemove() when pluginReviewRemove != null:
+return pluginReviewRemove(_that);case CoreEventPayload_PluginLogAppend() when pluginLogAppend != null:
+return pluginLogAppend(_that);case CoreEventPayload_PluginUsersUpdate() when pluginUsersUpdate != null:
+return pluginUsersUpdate(_that);case CoreEventPayload_PluginChannelTypesUpdate() when pluginChannelTypesUpdate != null:
+return pluginChannelTypesUpdate(_that);case CoreEventPayload_PluginActivitiesUpdate() when pluginActivitiesUpdate != null:
+return pluginActivitiesUpdate(_that);case CoreEventPayload_ActivitySessionCreate() when activitySessionCreate != null:
+return activitySessionCreate(_that);case CoreEventPayload_ActivitySessionUpdate() when activitySessionUpdate != null:
+return activitySessionUpdate(_that);case CoreEventPayload_ActivitySessionDelete() when activitySessionDelete != null:
+return activitySessionDelete(_that);case _:
   return orElse();
 
 }
@@ -1760,7 +1773,7 @@ return downloadProgress(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEventPayload_ConnectionState value)  connectionState,required TResult Function( CoreEventPayload_Ready value)  ready,required TResult Function( CoreEventPayload_MessageCreate value)  messageCreate,required TResult Function( CoreEventPayload_MessageUpdate value)  messageUpdate,required TResult Function( CoreEventPayload_MessageDelete value)  messageDelete,required TResult Function( CoreEventPayload_ChannelCreate value)  channelCreate,required TResult Function( CoreEventPayload_ChannelUpdate value)  channelUpdate,required TResult Function( CoreEventPayload_ChannelDelete value)  channelDelete,required TResult Function( CoreEventPayload_RoleCreate value)  roleCreate,required TResult Function( CoreEventPayload_RoleUpdate value)  roleUpdate,required TResult Function( CoreEventPayload_RoleDelete value)  roleDelete,required TResult Function( CoreEventPayload_MemberJoin value)  memberJoin,required TResult Function( CoreEventPayload_MemberLeave value)  memberLeave,required TResult Function( CoreEventPayload_MemberUpdate value)  memberUpdate,required TResult Function( CoreEventPayload_PresenceUpdate value)  presenceUpdate,required TResult Function( CoreEventPayload_TypingStart value)  typingStart,required TResult Function( CoreEventPayload_ServerUpdate value)  serverUpdate,required TResult Function( CoreEventPayload_PermissionsUpdate value)  permissionsUpdate,required TResult Function( CoreEventPayload_VoiceStateUpdate value)  voiceStateUpdate,required TResult Function( CoreEventPayload_VoiceSettingsUpdate value)  voiceSettingsUpdate,required TResult Function( CoreEventPayload_StreamCreate value)  streamCreate,required TResult Function( CoreEventPayload_StreamUpdate value)  streamUpdate,required TResult Function( CoreEventPayload_StreamDelete value)  streamDelete,required TResult Function( CoreEventPayload_StreamViewersUpdate value)  streamViewersUpdate,required TResult Function( CoreEventPayload_SoundboardSoundCreate value)  soundboardSoundCreate,required TResult Function( CoreEventPayload_SoundboardSoundUpdate value)  soundboardSoundUpdate,required TResult Function( CoreEventPayload_SoundboardSoundDelete value)  soundboardSoundDelete,required TResult Function( CoreEventPayload_VoiceChannelEffect value)  voiceChannelEffect,required TResult Function( CoreEventPayload_ServerAddressesUpdate value)  serverAddressesUpdate,required TResult Function( CoreEventPayload_NetworkStatus value)  networkStatus,required TResult Function( CoreEventPayload_ServerNotice value)  serverNotice,required TResult Function( CoreEventPayload_LavalinkNodeStatus value)  lavalinkNodeStatus,required TResult Function( CoreEventPayload_LavalinkNodeRemoved value)  lavalinkNodeRemoved,required TResult Function( CoreEventPayload_LavalinkNodeEvent value)  lavalinkNodeEvent,required TResult Function( CoreEventPayload_LavalinkTestProgress value)  lavalinkTestProgress,required TResult Function( CoreEventPayload_MusicSettingsUpdate value)  musicSettingsUpdate,required TResult Function( CoreEventPayload_MusicSession value)  musicSession,required TResult Function( CoreEventPayload_MusicNowPlaying value)  musicNowPlaying,required TResult Function( CoreEventPayload_MusicNotice value)  musicNotice,required TResult Function( CoreEventPayload_CommandsUpdate value)  commandsUpdate,required TResult Function( CoreEventPayload_EphemeralMessage value)  ephemeralMessage,required TResult Function( CoreEventPayload_UploadSettingsUpdate value)  uploadSettingsUpdate,required TResult Function( CoreEventPayload_PrivateSettingsUpdate value)  privateSettingsUpdate,required TResult Function( CoreEventPayload_StorageUpdate value)  storageUpdate,required TResult Function( CoreEventPayload_StagedUploadProgress value)  stagedUploadProgress,required TResult Function( CoreEventPayload_MusicUploadProgress value)  musicUploadProgress,required TResult Function( CoreEventPayload_UploadProgress value)  uploadProgress,required TResult Function( CoreEventPayload_DownloadProgress value)  downloadProgress,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CoreEventPayload_ConnectionState value)  connectionState,required TResult Function( CoreEventPayload_Ready value)  ready,required TResult Function( CoreEventPayload_MessageCreate value)  messageCreate,required TResult Function( CoreEventPayload_MessageUpdate value)  messageUpdate,required TResult Function( CoreEventPayload_MessageDelete value)  messageDelete,required TResult Function( CoreEventPayload_ChannelCreate value)  channelCreate,required TResult Function( CoreEventPayload_ChannelUpdate value)  channelUpdate,required TResult Function( CoreEventPayload_ChannelDelete value)  channelDelete,required TResult Function( CoreEventPayload_RoleCreate value)  roleCreate,required TResult Function( CoreEventPayload_RoleUpdate value)  roleUpdate,required TResult Function( CoreEventPayload_RoleDelete value)  roleDelete,required TResult Function( CoreEventPayload_MemberJoin value)  memberJoin,required TResult Function( CoreEventPayload_MemberLeave value)  memberLeave,required TResult Function( CoreEventPayload_MemberUpdate value)  memberUpdate,required TResult Function( CoreEventPayload_PresenceUpdate value)  presenceUpdate,required TResult Function( CoreEventPayload_TypingStart value)  typingStart,required TResult Function( CoreEventPayload_ServerUpdate value)  serverUpdate,required TResult Function( CoreEventPayload_PermissionsUpdate value)  permissionsUpdate,required TResult Function( CoreEventPayload_VoiceStateUpdate value)  voiceStateUpdate,required TResult Function( CoreEventPayload_VoiceRejoinFailed value)  voiceRejoinFailed,required TResult Function( CoreEventPayload_TalkKeyNeedsRelease value)  talkKeyNeedsRelease,required TResult Function( CoreEventPayload_VoiceSettingsUpdate value)  voiceSettingsUpdate,required TResult Function( CoreEventPayload_StreamCreate value)  streamCreate,required TResult Function( CoreEventPayload_StreamUpdate value)  streamUpdate,required TResult Function( CoreEventPayload_StreamDelete value)  streamDelete,required TResult Function( CoreEventPayload_StreamViewersUpdate value)  streamViewersUpdate,required TResult Function( CoreEventPayload_SoundboardSoundCreate value)  soundboardSoundCreate,required TResult Function( CoreEventPayload_SoundboardSoundUpdate value)  soundboardSoundUpdate,required TResult Function( CoreEventPayload_SoundboardSoundDelete value)  soundboardSoundDelete,required TResult Function( CoreEventPayload_VoiceChannelEffect value)  voiceChannelEffect,required TResult Function( CoreEventPayload_ServerAddressesUpdate value)  serverAddressesUpdate,required TResult Function( CoreEventPayload_NetworkStatus value)  networkStatus,required TResult Function( CoreEventPayload_ServerNotice value)  serverNotice,required TResult Function( CoreEventPayload_LavalinkNodeStatus value)  lavalinkNodeStatus,required TResult Function( CoreEventPayload_LavalinkNodeRemoved value)  lavalinkNodeRemoved,required TResult Function( CoreEventPayload_LavalinkNodeEvent value)  lavalinkNodeEvent,required TResult Function( CoreEventPayload_LavalinkTestProgress value)  lavalinkTestProgress,required TResult Function( CoreEventPayload_MusicSettingsUpdate value)  musicSettingsUpdate,required TResult Function( CoreEventPayload_MusicSession value)  musicSession,required TResult Function( CoreEventPayload_MusicNowPlaying value)  musicNowPlaying,required TResult Function( CoreEventPayload_MusicNotice value)  musicNotice,required TResult Function( CoreEventPayload_CommandsUpdate value)  commandsUpdate,required TResult Function( CoreEventPayload_EphemeralMessage value)  ephemeralMessage,required TResult Function( CoreEventPayload_UploadSettingsUpdate value)  uploadSettingsUpdate,required TResult Function( CoreEventPayload_PrivateSettingsUpdate value)  privateSettingsUpdate,required TResult Function( CoreEventPayload_StorageUpdate value)  storageUpdate,required TResult Function( CoreEventPayload_StagedUploadProgress value)  stagedUploadProgress,required TResult Function( CoreEventPayload_MusicUploadProgress value)  musicUploadProgress,required TResult Function( CoreEventPayload_UploadProgress value)  uploadProgress,required TResult Function( CoreEventPayload_DownloadProgress value)  downloadProgress,required TResult Function( CoreEventPayload_PluginUpdate value)  pluginUpdate,required TResult Function( CoreEventPayload_PluginRemove value)  pluginRemove,required TResult Function( CoreEventPayload_PluginReviewUpdate value)  pluginReviewUpdate,required TResult Function( CoreEventPayload_PluginReviewRemove value)  pluginReviewRemove,required TResult Function( CoreEventPayload_PluginLogAppend value)  pluginLogAppend,required TResult Function( CoreEventPayload_PluginUsersUpdate value)  pluginUsersUpdate,required TResult Function( CoreEventPayload_PluginChannelTypesUpdate value)  pluginChannelTypesUpdate,required TResult Function( CoreEventPayload_PluginActivitiesUpdate value)  pluginActivitiesUpdate,required TResult Function( CoreEventPayload_ActivitySessionCreate value)  activitySessionCreate,required TResult Function( CoreEventPayload_ActivitySessionUpdate value)  activitySessionUpdate,required TResult Function( CoreEventPayload_ActivitySessionDelete value)  activitySessionDelete,}){
 final _that = this;
 switch (_that) {
 case CoreEventPayload_ConnectionState():
@@ -1782,7 +1795,9 @@ return presenceUpdate(_that);case CoreEventPayload_TypingStart():
 return typingStart(_that);case CoreEventPayload_ServerUpdate():
 return serverUpdate(_that);case CoreEventPayload_PermissionsUpdate():
 return permissionsUpdate(_that);case CoreEventPayload_VoiceStateUpdate():
-return voiceStateUpdate(_that);case CoreEventPayload_VoiceSettingsUpdate():
+return voiceStateUpdate(_that);case CoreEventPayload_VoiceRejoinFailed():
+return voiceRejoinFailed(_that);case CoreEventPayload_TalkKeyNeedsRelease():
+return talkKeyNeedsRelease(_that);case CoreEventPayload_VoiceSettingsUpdate():
 return voiceSettingsUpdate(_that);case CoreEventPayload_StreamCreate():
 return streamCreate(_that);case CoreEventPayload_StreamUpdate():
 return streamUpdate(_that);case CoreEventPayload_StreamDelete():
@@ -1811,7 +1826,18 @@ return storageUpdate(_that);case CoreEventPayload_StagedUploadProgress():
 return stagedUploadProgress(_that);case CoreEventPayload_MusicUploadProgress():
 return musicUploadProgress(_that);case CoreEventPayload_UploadProgress():
 return uploadProgress(_that);case CoreEventPayload_DownloadProgress():
-return downloadProgress(_that);}
+return downloadProgress(_that);case CoreEventPayload_PluginUpdate():
+return pluginUpdate(_that);case CoreEventPayload_PluginRemove():
+return pluginRemove(_that);case CoreEventPayload_PluginReviewUpdate():
+return pluginReviewUpdate(_that);case CoreEventPayload_PluginReviewRemove():
+return pluginReviewRemove(_that);case CoreEventPayload_PluginLogAppend():
+return pluginLogAppend(_that);case CoreEventPayload_PluginUsersUpdate():
+return pluginUsersUpdate(_that);case CoreEventPayload_PluginChannelTypesUpdate():
+return pluginChannelTypesUpdate(_that);case CoreEventPayload_PluginActivitiesUpdate():
+return pluginActivitiesUpdate(_that);case CoreEventPayload_ActivitySessionCreate():
+return activitySessionCreate(_that);case CoreEventPayload_ActivitySessionUpdate():
+return activitySessionUpdate(_that);case CoreEventPayload_ActivitySessionDelete():
+return activitySessionDelete(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -1825,7 +1851,7 @@ return downloadProgress(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEventPayload_ConnectionState value)?  connectionState,TResult? Function( CoreEventPayload_Ready value)?  ready,TResult? Function( CoreEventPayload_MessageCreate value)?  messageCreate,TResult? Function( CoreEventPayload_MessageUpdate value)?  messageUpdate,TResult? Function( CoreEventPayload_MessageDelete value)?  messageDelete,TResult? Function( CoreEventPayload_ChannelCreate value)?  channelCreate,TResult? Function( CoreEventPayload_ChannelUpdate value)?  channelUpdate,TResult? Function( CoreEventPayload_ChannelDelete value)?  channelDelete,TResult? Function( CoreEventPayload_RoleCreate value)?  roleCreate,TResult? Function( CoreEventPayload_RoleUpdate value)?  roleUpdate,TResult? Function( CoreEventPayload_RoleDelete value)?  roleDelete,TResult? Function( CoreEventPayload_MemberJoin value)?  memberJoin,TResult? Function( CoreEventPayload_MemberLeave value)?  memberLeave,TResult? Function( CoreEventPayload_MemberUpdate value)?  memberUpdate,TResult? Function( CoreEventPayload_PresenceUpdate value)?  presenceUpdate,TResult? Function( CoreEventPayload_TypingStart value)?  typingStart,TResult? Function( CoreEventPayload_ServerUpdate value)?  serverUpdate,TResult? Function( CoreEventPayload_PermissionsUpdate value)?  permissionsUpdate,TResult? Function( CoreEventPayload_VoiceStateUpdate value)?  voiceStateUpdate,TResult? Function( CoreEventPayload_VoiceSettingsUpdate value)?  voiceSettingsUpdate,TResult? Function( CoreEventPayload_StreamCreate value)?  streamCreate,TResult? Function( CoreEventPayload_StreamUpdate value)?  streamUpdate,TResult? Function( CoreEventPayload_StreamDelete value)?  streamDelete,TResult? Function( CoreEventPayload_StreamViewersUpdate value)?  streamViewersUpdate,TResult? Function( CoreEventPayload_SoundboardSoundCreate value)?  soundboardSoundCreate,TResult? Function( CoreEventPayload_SoundboardSoundUpdate value)?  soundboardSoundUpdate,TResult? Function( CoreEventPayload_SoundboardSoundDelete value)?  soundboardSoundDelete,TResult? Function( CoreEventPayload_VoiceChannelEffect value)?  voiceChannelEffect,TResult? Function( CoreEventPayload_ServerAddressesUpdate value)?  serverAddressesUpdate,TResult? Function( CoreEventPayload_NetworkStatus value)?  networkStatus,TResult? Function( CoreEventPayload_ServerNotice value)?  serverNotice,TResult? Function( CoreEventPayload_LavalinkNodeStatus value)?  lavalinkNodeStatus,TResult? Function( CoreEventPayload_LavalinkNodeRemoved value)?  lavalinkNodeRemoved,TResult? Function( CoreEventPayload_LavalinkNodeEvent value)?  lavalinkNodeEvent,TResult? Function( CoreEventPayload_LavalinkTestProgress value)?  lavalinkTestProgress,TResult? Function( CoreEventPayload_MusicSettingsUpdate value)?  musicSettingsUpdate,TResult? Function( CoreEventPayload_MusicSession value)?  musicSession,TResult? Function( CoreEventPayload_MusicNowPlaying value)?  musicNowPlaying,TResult? Function( CoreEventPayload_MusicNotice value)?  musicNotice,TResult? Function( CoreEventPayload_CommandsUpdate value)?  commandsUpdate,TResult? Function( CoreEventPayload_EphemeralMessage value)?  ephemeralMessage,TResult? Function( CoreEventPayload_UploadSettingsUpdate value)?  uploadSettingsUpdate,TResult? Function( CoreEventPayload_PrivateSettingsUpdate value)?  privateSettingsUpdate,TResult? Function( CoreEventPayload_StorageUpdate value)?  storageUpdate,TResult? Function( CoreEventPayload_StagedUploadProgress value)?  stagedUploadProgress,TResult? Function( CoreEventPayload_MusicUploadProgress value)?  musicUploadProgress,TResult? Function( CoreEventPayload_UploadProgress value)?  uploadProgress,TResult? Function( CoreEventPayload_DownloadProgress value)?  downloadProgress,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CoreEventPayload_ConnectionState value)?  connectionState,TResult? Function( CoreEventPayload_Ready value)?  ready,TResult? Function( CoreEventPayload_MessageCreate value)?  messageCreate,TResult? Function( CoreEventPayload_MessageUpdate value)?  messageUpdate,TResult? Function( CoreEventPayload_MessageDelete value)?  messageDelete,TResult? Function( CoreEventPayload_ChannelCreate value)?  channelCreate,TResult? Function( CoreEventPayload_ChannelUpdate value)?  channelUpdate,TResult? Function( CoreEventPayload_ChannelDelete value)?  channelDelete,TResult? Function( CoreEventPayload_RoleCreate value)?  roleCreate,TResult? Function( CoreEventPayload_RoleUpdate value)?  roleUpdate,TResult? Function( CoreEventPayload_RoleDelete value)?  roleDelete,TResult? Function( CoreEventPayload_MemberJoin value)?  memberJoin,TResult? Function( CoreEventPayload_MemberLeave value)?  memberLeave,TResult? Function( CoreEventPayload_MemberUpdate value)?  memberUpdate,TResult? Function( CoreEventPayload_PresenceUpdate value)?  presenceUpdate,TResult? Function( CoreEventPayload_TypingStart value)?  typingStart,TResult? Function( CoreEventPayload_ServerUpdate value)?  serverUpdate,TResult? Function( CoreEventPayload_PermissionsUpdate value)?  permissionsUpdate,TResult? Function( CoreEventPayload_VoiceStateUpdate value)?  voiceStateUpdate,TResult? Function( CoreEventPayload_VoiceRejoinFailed value)?  voiceRejoinFailed,TResult? Function( CoreEventPayload_TalkKeyNeedsRelease value)?  talkKeyNeedsRelease,TResult? Function( CoreEventPayload_VoiceSettingsUpdate value)?  voiceSettingsUpdate,TResult? Function( CoreEventPayload_StreamCreate value)?  streamCreate,TResult? Function( CoreEventPayload_StreamUpdate value)?  streamUpdate,TResult? Function( CoreEventPayload_StreamDelete value)?  streamDelete,TResult? Function( CoreEventPayload_StreamViewersUpdate value)?  streamViewersUpdate,TResult? Function( CoreEventPayload_SoundboardSoundCreate value)?  soundboardSoundCreate,TResult? Function( CoreEventPayload_SoundboardSoundUpdate value)?  soundboardSoundUpdate,TResult? Function( CoreEventPayload_SoundboardSoundDelete value)?  soundboardSoundDelete,TResult? Function( CoreEventPayload_VoiceChannelEffect value)?  voiceChannelEffect,TResult? Function( CoreEventPayload_ServerAddressesUpdate value)?  serverAddressesUpdate,TResult? Function( CoreEventPayload_NetworkStatus value)?  networkStatus,TResult? Function( CoreEventPayload_ServerNotice value)?  serverNotice,TResult? Function( CoreEventPayload_LavalinkNodeStatus value)?  lavalinkNodeStatus,TResult? Function( CoreEventPayload_LavalinkNodeRemoved value)?  lavalinkNodeRemoved,TResult? Function( CoreEventPayload_LavalinkNodeEvent value)?  lavalinkNodeEvent,TResult? Function( CoreEventPayload_LavalinkTestProgress value)?  lavalinkTestProgress,TResult? Function( CoreEventPayload_MusicSettingsUpdate value)?  musicSettingsUpdate,TResult? Function( CoreEventPayload_MusicSession value)?  musicSession,TResult? Function( CoreEventPayload_MusicNowPlaying value)?  musicNowPlaying,TResult? Function( CoreEventPayload_MusicNotice value)?  musicNotice,TResult? Function( CoreEventPayload_CommandsUpdate value)?  commandsUpdate,TResult? Function( CoreEventPayload_EphemeralMessage value)?  ephemeralMessage,TResult? Function( CoreEventPayload_UploadSettingsUpdate value)?  uploadSettingsUpdate,TResult? Function( CoreEventPayload_PrivateSettingsUpdate value)?  privateSettingsUpdate,TResult? Function( CoreEventPayload_StorageUpdate value)?  storageUpdate,TResult? Function( CoreEventPayload_StagedUploadProgress value)?  stagedUploadProgress,TResult? Function( CoreEventPayload_MusicUploadProgress value)?  musicUploadProgress,TResult? Function( CoreEventPayload_UploadProgress value)?  uploadProgress,TResult? Function( CoreEventPayload_DownloadProgress value)?  downloadProgress,TResult? Function( CoreEventPayload_PluginUpdate value)?  pluginUpdate,TResult? Function( CoreEventPayload_PluginRemove value)?  pluginRemove,TResult? Function( CoreEventPayload_PluginReviewUpdate value)?  pluginReviewUpdate,TResult? Function( CoreEventPayload_PluginReviewRemove value)?  pluginReviewRemove,TResult? Function( CoreEventPayload_PluginLogAppend value)?  pluginLogAppend,TResult? Function( CoreEventPayload_PluginUsersUpdate value)?  pluginUsersUpdate,TResult? Function( CoreEventPayload_PluginChannelTypesUpdate value)?  pluginChannelTypesUpdate,TResult? Function( CoreEventPayload_PluginActivitiesUpdate value)?  pluginActivitiesUpdate,TResult? Function( CoreEventPayload_ActivitySessionCreate value)?  activitySessionCreate,TResult? Function( CoreEventPayload_ActivitySessionUpdate value)?  activitySessionUpdate,TResult? Function( CoreEventPayload_ActivitySessionDelete value)?  activitySessionDelete,}){
 final _that = this;
 switch (_that) {
 case CoreEventPayload_ConnectionState() when connectionState != null:
@@ -1847,7 +1873,9 @@ return presenceUpdate(_that);case CoreEventPayload_TypingStart() when typingStar
 return typingStart(_that);case CoreEventPayload_ServerUpdate() when serverUpdate != null:
 return serverUpdate(_that);case CoreEventPayload_PermissionsUpdate() when permissionsUpdate != null:
 return permissionsUpdate(_that);case CoreEventPayload_VoiceStateUpdate() when voiceStateUpdate != null:
-return voiceStateUpdate(_that);case CoreEventPayload_VoiceSettingsUpdate() when voiceSettingsUpdate != null:
+return voiceStateUpdate(_that);case CoreEventPayload_VoiceRejoinFailed() when voiceRejoinFailed != null:
+return voiceRejoinFailed(_that);case CoreEventPayload_TalkKeyNeedsRelease() when talkKeyNeedsRelease != null:
+return talkKeyNeedsRelease(_that);case CoreEventPayload_VoiceSettingsUpdate() when voiceSettingsUpdate != null:
 return voiceSettingsUpdate(_that);case CoreEventPayload_StreamCreate() when streamCreate != null:
 return streamCreate(_that);case CoreEventPayload_StreamUpdate() when streamUpdate != null:
 return streamUpdate(_that);case CoreEventPayload_StreamDelete() when streamDelete != null:
@@ -1876,7 +1904,18 @@ return storageUpdate(_that);case CoreEventPayload_StagedUploadProgress() when st
 return stagedUploadProgress(_that);case CoreEventPayload_MusicUploadProgress() when musicUploadProgress != null:
 return musicUploadProgress(_that);case CoreEventPayload_UploadProgress() when uploadProgress != null:
 return uploadProgress(_that);case CoreEventPayload_DownloadProgress() when downloadProgress != null:
-return downloadProgress(_that);case _:
+return downloadProgress(_that);case CoreEventPayload_PluginUpdate() when pluginUpdate != null:
+return pluginUpdate(_that);case CoreEventPayload_PluginRemove() when pluginRemove != null:
+return pluginRemove(_that);case CoreEventPayload_PluginReviewUpdate() when pluginReviewUpdate != null:
+return pluginReviewUpdate(_that);case CoreEventPayload_PluginReviewRemove() when pluginReviewRemove != null:
+return pluginReviewRemove(_that);case CoreEventPayload_PluginLogAppend() when pluginLogAppend != null:
+return pluginLogAppend(_that);case CoreEventPayload_PluginUsersUpdate() when pluginUsersUpdate != null:
+return pluginUsersUpdate(_that);case CoreEventPayload_PluginChannelTypesUpdate() when pluginChannelTypesUpdate != null:
+return pluginChannelTypesUpdate(_that);case CoreEventPayload_PluginActivitiesUpdate() when pluginActivitiesUpdate != null:
+return pluginActivitiesUpdate(_that);case CoreEventPayload_ActivitySessionCreate() when activitySessionCreate != null:
+return activitySessionCreate(_that);case CoreEventPayload_ActivitySessionUpdate() when activitySessionUpdate != null:
+return activitySessionUpdate(_that);case CoreEventPayload_ActivitySessionDelete() when activitySessionDelete != null:
+return activitySessionDelete(_that);case _:
   return null;
 
 }
@@ -1893,7 +1932,7 @@ return downloadProgress(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( ConnectionState field0)?  connectionState,TResult Function( ReadySnapshot field0)?  ready,TResult Function( Message field0)?  messageCreate,TResult Function( Message field0)?  messageUpdate,TResult Function( PlatformInt64 channelId,  PlatformInt64 messageId)?  messageDelete,TResult Function( Channel field0)?  channelCreate,TResult Function( Channel field0)?  channelUpdate,TResult Function( PlatformInt64 channelId)?  channelDelete,TResult Function( Role field0)?  roleCreate,TResult Function( Role field0)?  roleUpdate,TResult Function( PlatformInt64 roleId)?  roleDelete,TResult Function( Member field0)?  memberJoin,TResult Function( PlatformInt64 userId)?  memberLeave,TResult Function( Member field0)?  memberUpdate,TResult Function( Presence field0)?  presenceUpdate,TResult Function( PlatformInt64 channelId,  PlatformInt64 userId)?  typingStart,TResult Function( ServerInfo field0)?  serverUpdate,TResult Function( PlatformInt64 serverPermissions,  List<ChannelPermissions> channelPermissions)?  permissionsUpdate,TResult Function( VoiceState field0)?  voiceStateUpdate,TResult Function( VoiceSettings field0)?  voiceSettingsUpdate,TResult Function( ScreenStream field0)?  streamCreate,TResult Function( ScreenStream field0)?  streamUpdate,TResult Function( String streamKey,  PlatformInt64 channelId)?  streamDelete,TResult Function( String streamKey,  Int64List viewerIds)?  streamViewersUpdate,TResult Function( SoundboardSound field0)?  soundboardSoundCreate,TResult Function( SoundboardSound field0)?  soundboardSoundUpdate,TResult Function( PlatformInt64 soundId)?  soundboardSoundDelete,TResult Function( SoundEffect field0)?  voiceChannelEffect,TResult Function( ServerAddresses field0)?  serverAddressesUpdate,TResult Function( NetworkInfo field0)?  networkStatus,TResult Function( ServerNotice field0)?  serverNotice,TResult Function( LavalinkNode node,  int channelsPlaying)?  lavalinkNodeStatus,TResult Function( PlatformInt64 nodeId,  int channelsPlaying)?  lavalinkNodeRemoved,TResult Function( LavalinkNodeEvent field0)?  lavalinkNodeEvent,TResult Function( LavalinkTestProgress field0)?  lavalinkTestProgress,TResult Function( MusicSettings field0)?  musicSettingsUpdate,TResult Function( MusicSession field0)?  musicSession,TResult Function( MusicNowPlaying field0)?  musicNowPlaying,TResult Function( MusicNotice field0)?  musicNotice,TResult Function( CommandList field0)?  commandsUpdate,TResult Function( EphemeralMessage field0)?  ephemeralMessage,TResult Function( UploadSettings field0)?  uploadSettingsUpdate,TResult Function( PrivateSettings field0)?  privateSettingsUpdate,TResult Function( StorageInfo field0)?  storageUpdate,TResult Function( PlatformInt64 channelId,  String stagedId,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  stagedUploadProgress,TResult Function( PlatformInt64 channelId,  String uploadId,  String filename,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  musicUploadProgress,TResult Function( PlatformInt64 channelId,  String nonce,  int fileIndex,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  uploadProgress,TResult Function( PlatformInt64 attachmentId,  BigInt receivedBytes,  BigInt totalBytes,  bool done,  String? error)?  downloadProgress,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( ConnectionState field0)?  connectionState,TResult Function( ReadySnapshot field0)?  ready,TResult Function( Message field0)?  messageCreate,TResult Function( Message field0)?  messageUpdate,TResult Function( PlatformInt64 channelId,  PlatformInt64 messageId)?  messageDelete,TResult Function( Channel field0)?  channelCreate,TResult Function( Channel field0)?  channelUpdate,TResult Function( PlatformInt64 channelId)?  channelDelete,TResult Function( Role field0)?  roleCreate,TResult Function( Role field0)?  roleUpdate,TResult Function( PlatformInt64 roleId)?  roleDelete,TResult Function( Member field0)?  memberJoin,TResult Function( PlatformInt64 userId)?  memberLeave,TResult Function( Member field0)?  memberUpdate,TResult Function( Presence field0)?  presenceUpdate,TResult Function( PlatformInt64 channelId,  PlatformInt64 userId)?  typingStart,TResult Function( ServerInfo field0)?  serverUpdate,TResult Function( PlatformInt64 serverPermissions,  List<ChannelPermissions> channelPermissions)?  permissionsUpdate,TResult Function( VoiceState field0)?  voiceStateUpdate,TResult Function( PlatformInt64 channelId,  String message)?  voiceRejoinFailed,TResult Function( PlatformInt64 channelId)?  talkKeyNeedsRelease,TResult Function( VoiceSettings field0)?  voiceSettingsUpdate,TResult Function( ScreenStream field0)?  streamCreate,TResult Function( ScreenStream field0)?  streamUpdate,TResult Function( String streamKey,  PlatformInt64 channelId)?  streamDelete,TResult Function( String streamKey,  Int64List viewerIds)?  streamViewersUpdate,TResult Function( SoundboardSound field0)?  soundboardSoundCreate,TResult Function( SoundboardSound field0)?  soundboardSoundUpdate,TResult Function( PlatformInt64 soundId)?  soundboardSoundDelete,TResult Function( SoundEffect field0)?  voiceChannelEffect,TResult Function( ServerAddresses field0)?  serverAddressesUpdate,TResult Function( NetworkInfo field0)?  networkStatus,TResult Function( ServerNotice field0)?  serverNotice,TResult Function( LavalinkNode node,  int channelsPlaying)?  lavalinkNodeStatus,TResult Function( PlatformInt64 nodeId,  int channelsPlaying)?  lavalinkNodeRemoved,TResult Function( LavalinkNodeEvent field0)?  lavalinkNodeEvent,TResult Function( LavalinkTestProgress field0)?  lavalinkTestProgress,TResult Function( MusicSettings field0)?  musicSettingsUpdate,TResult Function( MusicSession field0)?  musicSession,TResult Function( MusicNowPlaying field0)?  musicNowPlaying,TResult Function( MusicNotice field0)?  musicNotice,TResult Function( CommandList field0)?  commandsUpdate,TResult Function( EphemeralMessage field0)?  ephemeralMessage,TResult Function( UploadSettings field0)?  uploadSettingsUpdate,TResult Function( PrivateSettings field0)?  privateSettingsUpdate,TResult Function( StorageInfo field0)?  storageUpdate,TResult Function( PlatformInt64 channelId,  String stagedId,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  stagedUploadProgress,TResult Function( PlatformInt64 channelId,  String uploadId,  String filename,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  musicUploadProgress,TResult Function( PlatformInt64 channelId,  String nonce,  int fileIndex,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  uploadProgress,TResult Function( PlatformInt64 attachmentId,  BigInt receivedBytes,  BigInt totalBytes,  bool done,  String? error)?  downloadProgress,TResult Function( Plugin field0)?  pluginUpdate,TResult Function( String pluginId)?  pluginRemove,TResult Function( PluginReview field0)?  pluginReviewUpdate,TResult Function( String reviewId)?  pluginReviewRemove,TResult Function( String pluginId,  List<PluginLogLine> lines)?  pluginLogAppend,TResult Function( List<PluginUser> field0)?  pluginUsersUpdate,TResult Function( List<PluginChannelType> field0)?  pluginChannelTypesUpdate,TResult Function( List<PluginActivity> field0)?  pluginActivitiesUpdate,TResult Function( ActivitySession field0)?  activitySessionCreate,TResult Function( ActivitySession field0)?  activitySessionUpdate,TResult Function( PlatformInt64 sessionId,  PlatformInt64 channelId,  ActivityEndReason reason)?  activitySessionDelete,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CoreEventPayload_ConnectionState() when connectionState != null:
 return connectionState(_that.field0);case CoreEventPayload_Ready() when ready != null:
@@ -1914,7 +1953,9 @@ return presenceUpdate(_that.field0);case CoreEventPayload_TypingStart() when typ
 return typingStart(_that.channelId,_that.userId);case CoreEventPayload_ServerUpdate() when serverUpdate != null:
 return serverUpdate(_that.field0);case CoreEventPayload_PermissionsUpdate() when permissionsUpdate != null:
 return permissionsUpdate(_that.serverPermissions,_that.channelPermissions);case CoreEventPayload_VoiceStateUpdate() when voiceStateUpdate != null:
-return voiceStateUpdate(_that.field0);case CoreEventPayload_VoiceSettingsUpdate() when voiceSettingsUpdate != null:
+return voiceStateUpdate(_that.field0);case CoreEventPayload_VoiceRejoinFailed() when voiceRejoinFailed != null:
+return voiceRejoinFailed(_that.channelId,_that.message);case CoreEventPayload_TalkKeyNeedsRelease() when talkKeyNeedsRelease != null:
+return talkKeyNeedsRelease(_that.channelId);case CoreEventPayload_VoiceSettingsUpdate() when voiceSettingsUpdate != null:
 return voiceSettingsUpdate(_that.field0);case CoreEventPayload_StreamCreate() when streamCreate != null:
 return streamCreate(_that.field0);case CoreEventPayload_StreamUpdate() when streamUpdate != null:
 return streamUpdate(_that.field0);case CoreEventPayload_StreamDelete() when streamDelete != null:
@@ -1943,7 +1984,18 @@ return storageUpdate(_that.field0);case CoreEventPayload_StagedUploadProgress() 
 return stagedUploadProgress(_that.channelId,_that.stagedId,_that.sentBytes,_that.totalBytes,_that.phase);case CoreEventPayload_MusicUploadProgress() when musicUploadProgress != null:
 return musicUploadProgress(_that.channelId,_that.uploadId,_that.filename,_that.sentBytes,_that.totalBytes,_that.phase);case CoreEventPayload_UploadProgress() when uploadProgress != null:
 return uploadProgress(_that.channelId,_that.nonce,_that.fileIndex,_that.sentBytes,_that.totalBytes,_that.phase);case CoreEventPayload_DownloadProgress() when downloadProgress != null:
-return downloadProgress(_that.attachmentId,_that.receivedBytes,_that.totalBytes,_that.done,_that.error);case _:
+return downloadProgress(_that.attachmentId,_that.receivedBytes,_that.totalBytes,_that.done,_that.error);case CoreEventPayload_PluginUpdate() when pluginUpdate != null:
+return pluginUpdate(_that.field0);case CoreEventPayload_PluginRemove() when pluginRemove != null:
+return pluginRemove(_that.pluginId);case CoreEventPayload_PluginReviewUpdate() when pluginReviewUpdate != null:
+return pluginReviewUpdate(_that.field0);case CoreEventPayload_PluginReviewRemove() when pluginReviewRemove != null:
+return pluginReviewRemove(_that.reviewId);case CoreEventPayload_PluginLogAppend() when pluginLogAppend != null:
+return pluginLogAppend(_that.pluginId,_that.lines);case CoreEventPayload_PluginUsersUpdate() when pluginUsersUpdate != null:
+return pluginUsersUpdate(_that.field0);case CoreEventPayload_PluginChannelTypesUpdate() when pluginChannelTypesUpdate != null:
+return pluginChannelTypesUpdate(_that.field0);case CoreEventPayload_PluginActivitiesUpdate() when pluginActivitiesUpdate != null:
+return pluginActivitiesUpdate(_that.field0);case CoreEventPayload_ActivitySessionCreate() when activitySessionCreate != null:
+return activitySessionCreate(_that.field0);case CoreEventPayload_ActivitySessionUpdate() when activitySessionUpdate != null:
+return activitySessionUpdate(_that.field0);case CoreEventPayload_ActivitySessionDelete() when activitySessionDelete != null:
+return activitySessionDelete(_that.sessionId,_that.channelId,_that.reason);case _:
   return orElse();
 
 }
@@ -1961,7 +2013,7 @@ return downloadProgress(_that.attachmentId,_that.receivedBytes,_that.totalBytes,
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( ConnectionState field0)  connectionState,required TResult Function( ReadySnapshot field0)  ready,required TResult Function( Message field0)  messageCreate,required TResult Function( Message field0)  messageUpdate,required TResult Function( PlatformInt64 channelId,  PlatformInt64 messageId)  messageDelete,required TResult Function( Channel field0)  channelCreate,required TResult Function( Channel field0)  channelUpdate,required TResult Function( PlatformInt64 channelId)  channelDelete,required TResult Function( Role field0)  roleCreate,required TResult Function( Role field0)  roleUpdate,required TResult Function( PlatformInt64 roleId)  roleDelete,required TResult Function( Member field0)  memberJoin,required TResult Function( PlatformInt64 userId)  memberLeave,required TResult Function( Member field0)  memberUpdate,required TResult Function( Presence field0)  presenceUpdate,required TResult Function( PlatformInt64 channelId,  PlatformInt64 userId)  typingStart,required TResult Function( ServerInfo field0)  serverUpdate,required TResult Function( PlatformInt64 serverPermissions,  List<ChannelPermissions> channelPermissions)  permissionsUpdate,required TResult Function( VoiceState field0)  voiceStateUpdate,required TResult Function( VoiceSettings field0)  voiceSettingsUpdate,required TResult Function( ScreenStream field0)  streamCreate,required TResult Function( ScreenStream field0)  streamUpdate,required TResult Function( String streamKey,  PlatformInt64 channelId)  streamDelete,required TResult Function( String streamKey,  Int64List viewerIds)  streamViewersUpdate,required TResult Function( SoundboardSound field0)  soundboardSoundCreate,required TResult Function( SoundboardSound field0)  soundboardSoundUpdate,required TResult Function( PlatformInt64 soundId)  soundboardSoundDelete,required TResult Function( SoundEffect field0)  voiceChannelEffect,required TResult Function( ServerAddresses field0)  serverAddressesUpdate,required TResult Function( NetworkInfo field0)  networkStatus,required TResult Function( ServerNotice field0)  serverNotice,required TResult Function( LavalinkNode node,  int channelsPlaying)  lavalinkNodeStatus,required TResult Function( PlatformInt64 nodeId,  int channelsPlaying)  lavalinkNodeRemoved,required TResult Function( LavalinkNodeEvent field0)  lavalinkNodeEvent,required TResult Function( LavalinkTestProgress field0)  lavalinkTestProgress,required TResult Function( MusicSettings field0)  musicSettingsUpdate,required TResult Function( MusicSession field0)  musicSession,required TResult Function( MusicNowPlaying field0)  musicNowPlaying,required TResult Function( MusicNotice field0)  musicNotice,required TResult Function( CommandList field0)  commandsUpdate,required TResult Function( EphemeralMessage field0)  ephemeralMessage,required TResult Function( UploadSettings field0)  uploadSettingsUpdate,required TResult Function( PrivateSettings field0)  privateSettingsUpdate,required TResult Function( StorageInfo field0)  storageUpdate,required TResult Function( PlatformInt64 channelId,  String stagedId,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)  stagedUploadProgress,required TResult Function( PlatformInt64 channelId,  String uploadId,  String filename,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)  musicUploadProgress,required TResult Function( PlatformInt64 channelId,  String nonce,  int fileIndex,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)  uploadProgress,required TResult Function( PlatformInt64 attachmentId,  BigInt receivedBytes,  BigInt totalBytes,  bool done,  String? error)  downloadProgress,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( ConnectionState field0)  connectionState,required TResult Function( ReadySnapshot field0)  ready,required TResult Function( Message field0)  messageCreate,required TResult Function( Message field0)  messageUpdate,required TResult Function( PlatformInt64 channelId,  PlatformInt64 messageId)  messageDelete,required TResult Function( Channel field0)  channelCreate,required TResult Function( Channel field0)  channelUpdate,required TResult Function( PlatformInt64 channelId)  channelDelete,required TResult Function( Role field0)  roleCreate,required TResult Function( Role field0)  roleUpdate,required TResult Function( PlatformInt64 roleId)  roleDelete,required TResult Function( Member field0)  memberJoin,required TResult Function( PlatformInt64 userId)  memberLeave,required TResult Function( Member field0)  memberUpdate,required TResult Function( Presence field0)  presenceUpdate,required TResult Function( PlatformInt64 channelId,  PlatformInt64 userId)  typingStart,required TResult Function( ServerInfo field0)  serverUpdate,required TResult Function( PlatformInt64 serverPermissions,  List<ChannelPermissions> channelPermissions)  permissionsUpdate,required TResult Function( VoiceState field0)  voiceStateUpdate,required TResult Function( PlatformInt64 channelId,  String message)  voiceRejoinFailed,required TResult Function( PlatformInt64 channelId)  talkKeyNeedsRelease,required TResult Function( VoiceSettings field0)  voiceSettingsUpdate,required TResult Function( ScreenStream field0)  streamCreate,required TResult Function( ScreenStream field0)  streamUpdate,required TResult Function( String streamKey,  PlatformInt64 channelId)  streamDelete,required TResult Function( String streamKey,  Int64List viewerIds)  streamViewersUpdate,required TResult Function( SoundboardSound field0)  soundboardSoundCreate,required TResult Function( SoundboardSound field0)  soundboardSoundUpdate,required TResult Function( PlatformInt64 soundId)  soundboardSoundDelete,required TResult Function( SoundEffect field0)  voiceChannelEffect,required TResult Function( ServerAddresses field0)  serverAddressesUpdate,required TResult Function( NetworkInfo field0)  networkStatus,required TResult Function( ServerNotice field0)  serverNotice,required TResult Function( LavalinkNode node,  int channelsPlaying)  lavalinkNodeStatus,required TResult Function( PlatformInt64 nodeId,  int channelsPlaying)  lavalinkNodeRemoved,required TResult Function( LavalinkNodeEvent field0)  lavalinkNodeEvent,required TResult Function( LavalinkTestProgress field0)  lavalinkTestProgress,required TResult Function( MusicSettings field0)  musicSettingsUpdate,required TResult Function( MusicSession field0)  musicSession,required TResult Function( MusicNowPlaying field0)  musicNowPlaying,required TResult Function( MusicNotice field0)  musicNotice,required TResult Function( CommandList field0)  commandsUpdate,required TResult Function( EphemeralMessage field0)  ephemeralMessage,required TResult Function( UploadSettings field0)  uploadSettingsUpdate,required TResult Function( PrivateSettings field0)  privateSettingsUpdate,required TResult Function( StorageInfo field0)  storageUpdate,required TResult Function( PlatformInt64 channelId,  String stagedId,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)  stagedUploadProgress,required TResult Function( PlatformInt64 channelId,  String uploadId,  String filename,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)  musicUploadProgress,required TResult Function( PlatformInt64 channelId,  String nonce,  int fileIndex,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)  uploadProgress,required TResult Function( PlatformInt64 attachmentId,  BigInt receivedBytes,  BigInt totalBytes,  bool done,  String? error)  downloadProgress,required TResult Function( Plugin field0)  pluginUpdate,required TResult Function( String pluginId)  pluginRemove,required TResult Function( PluginReview field0)  pluginReviewUpdate,required TResult Function( String reviewId)  pluginReviewRemove,required TResult Function( String pluginId,  List<PluginLogLine> lines)  pluginLogAppend,required TResult Function( List<PluginUser> field0)  pluginUsersUpdate,required TResult Function( List<PluginChannelType> field0)  pluginChannelTypesUpdate,required TResult Function( List<PluginActivity> field0)  pluginActivitiesUpdate,required TResult Function( ActivitySession field0)  activitySessionCreate,required TResult Function( ActivitySession field0)  activitySessionUpdate,required TResult Function( PlatformInt64 sessionId,  PlatformInt64 channelId,  ActivityEndReason reason)  activitySessionDelete,}) {final _that = this;
 switch (_that) {
 case CoreEventPayload_ConnectionState():
 return connectionState(_that.field0);case CoreEventPayload_Ready():
@@ -1982,7 +2034,9 @@ return presenceUpdate(_that.field0);case CoreEventPayload_TypingStart():
 return typingStart(_that.channelId,_that.userId);case CoreEventPayload_ServerUpdate():
 return serverUpdate(_that.field0);case CoreEventPayload_PermissionsUpdate():
 return permissionsUpdate(_that.serverPermissions,_that.channelPermissions);case CoreEventPayload_VoiceStateUpdate():
-return voiceStateUpdate(_that.field0);case CoreEventPayload_VoiceSettingsUpdate():
+return voiceStateUpdate(_that.field0);case CoreEventPayload_VoiceRejoinFailed():
+return voiceRejoinFailed(_that.channelId,_that.message);case CoreEventPayload_TalkKeyNeedsRelease():
+return talkKeyNeedsRelease(_that.channelId);case CoreEventPayload_VoiceSettingsUpdate():
 return voiceSettingsUpdate(_that.field0);case CoreEventPayload_StreamCreate():
 return streamCreate(_that.field0);case CoreEventPayload_StreamUpdate():
 return streamUpdate(_that.field0);case CoreEventPayload_StreamDelete():
@@ -2011,7 +2065,18 @@ return storageUpdate(_that.field0);case CoreEventPayload_StagedUploadProgress():
 return stagedUploadProgress(_that.channelId,_that.stagedId,_that.sentBytes,_that.totalBytes,_that.phase);case CoreEventPayload_MusicUploadProgress():
 return musicUploadProgress(_that.channelId,_that.uploadId,_that.filename,_that.sentBytes,_that.totalBytes,_that.phase);case CoreEventPayload_UploadProgress():
 return uploadProgress(_that.channelId,_that.nonce,_that.fileIndex,_that.sentBytes,_that.totalBytes,_that.phase);case CoreEventPayload_DownloadProgress():
-return downloadProgress(_that.attachmentId,_that.receivedBytes,_that.totalBytes,_that.done,_that.error);}
+return downloadProgress(_that.attachmentId,_that.receivedBytes,_that.totalBytes,_that.done,_that.error);case CoreEventPayload_PluginUpdate():
+return pluginUpdate(_that.field0);case CoreEventPayload_PluginRemove():
+return pluginRemove(_that.pluginId);case CoreEventPayload_PluginReviewUpdate():
+return pluginReviewUpdate(_that.field0);case CoreEventPayload_PluginReviewRemove():
+return pluginReviewRemove(_that.reviewId);case CoreEventPayload_PluginLogAppend():
+return pluginLogAppend(_that.pluginId,_that.lines);case CoreEventPayload_PluginUsersUpdate():
+return pluginUsersUpdate(_that.field0);case CoreEventPayload_PluginChannelTypesUpdate():
+return pluginChannelTypesUpdate(_that.field0);case CoreEventPayload_PluginActivitiesUpdate():
+return pluginActivitiesUpdate(_that.field0);case CoreEventPayload_ActivitySessionCreate():
+return activitySessionCreate(_that.field0);case CoreEventPayload_ActivitySessionUpdate():
+return activitySessionUpdate(_that.field0);case CoreEventPayload_ActivitySessionDelete():
+return activitySessionDelete(_that.sessionId,_that.channelId,_that.reason);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -2025,7 +2090,7 @@ return downloadProgress(_that.attachmentId,_that.receivedBytes,_that.totalBytes,
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( ConnectionState field0)?  connectionState,TResult? Function( ReadySnapshot field0)?  ready,TResult? Function( Message field0)?  messageCreate,TResult? Function( Message field0)?  messageUpdate,TResult? Function( PlatformInt64 channelId,  PlatformInt64 messageId)?  messageDelete,TResult? Function( Channel field0)?  channelCreate,TResult? Function( Channel field0)?  channelUpdate,TResult? Function( PlatformInt64 channelId)?  channelDelete,TResult? Function( Role field0)?  roleCreate,TResult? Function( Role field0)?  roleUpdate,TResult? Function( PlatformInt64 roleId)?  roleDelete,TResult? Function( Member field0)?  memberJoin,TResult? Function( PlatformInt64 userId)?  memberLeave,TResult? Function( Member field0)?  memberUpdate,TResult? Function( Presence field0)?  presenceUpdate,TResult? Function( PlatformInt64 channelId,  PlatformInt64 userId)?  typingStart,TResult? Function( ServerInfo field0)?  serverUpdate,TResult? Function( PlatformInt64 serverPermissions,  List<ChannelPermissions> channelPermissions)?  permissionsUpdate,TResult? Function( VoiceState field0)?  voiceStateUpdate,TResult? Function( VoiceSettings field0)?  voiceSettingsUpdate,TResult? Function( ScreenStream field0)?  streamCreate,TResult? Function( ScreenStream field0)?  streamUpdate,TResult? Function( String streamKey,  PlatformInt64 channelId)?  streamDelete,TResult? Function( String streamKey,  Int64List viewerIds)?  streamViewersUpdate,TResult? Function( SoundboardSound field0)?  soundboardSoundCreate,TResult? Function( SoundboardSound field0)?  soundboardSoundUpdate,TResult? Function( PlatformInt64 soundId)?  soundboardSoundDelete,TResult? Function( SoundEffect field0)?  voiceChannelEffect,TResult? Function( ServerAddresses field0)?  serverAddressesUpdate,TResult? Function( NetworkInfo field0)?  networkStatus,TResult? Function( ServerNotice field0)?  serverNotice,TResult? Function( LavalinkNode node,  int channelsPlaying)?  lavalinkNodeStatus,TResult? Function( PlatformInt64 nodeId,  int channelsPlaying)?  lavalinkNodeRemoved,TResult? Function( LavalinkNodeEvent field0)?  lavalinkNodeEvent,TResult? Function( LavalinkTestProgress field0)?  lavalinkTestProgress,TResult? Function( MusicSettings field0)?  musicSettingsUpdate,TResult? Function( MusicSession field0)?  musicSession,TResult? Function( MusicNowPlaying field0)?  musicNowPlaying,TResult? Function( MusicNotice field0)?  musicNotice,TResult? Function( CommandList field0)?  commandsUpdate,TResult? Function( EphemeralMessage field0)?  ephemeralMessage,TResult? Function( UploadSettings field0)?  uploadSettingsUpdate,TResult? Function( PrivateSettings field0)?  privateSettingsUpdate,TResult? Function( StorageInfo field0)?  storageUpdate,TResult? Function( PlatformInt64 channelId,  String stagedId,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  stagedUploadProgress,TResult? Function( PlatformInt64 channelId,  String uploadId,  String filename,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  musicUploadProgress,TResult? Function( PlatformInt64 channelId,  String nonce,  int fileIndex,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  uploadProgress,TResult? Function( PlatformInt64 attachmentId,  BigInt receivedBytes,  BigInt totalBytes,  bool done,  String? error)?  downloadProgress,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( ConnectionState field0)?  connectionState,TResult? Function( ReadySnapshot field0)?  ready,TResult? Function( Message field0)?  messageCreate,TResult? Function( Message field0)?  messageUpdate,TResult? Function( PlatformInt64 channelId,  PlatformInt64 messageId)?  messageDelete,TResult? Function( Channel field0)?  channelCreate,TResult? Function( Channel field0)?  channelUpdate,TResult? Function( PlatformInt64 channelId)?  channelDelete,TResult? Function( Role field0)?  roleCreate,TResult? Function( Role field0)?  roleUpdate,TResult? Function( PlatformInt64 roleId)?  roleDelete,TResult? Function( Member field0)?  memberJoin,TResult? Function( PlatformInt64 userId)?  memberLeave,TResult? Function( Member field0)?  memberUpdate,TResult? Function( Presence field0)?  presenceUpdate,TResult? Function( PlatformInt64 channelId,  PlatformInt64 userId)?  typingStart,TResult? Function( ServerInfo field0)?  serverUpdate,TResult? Function( PlatformInt64 serverPermissions,  List<ChannelPermissions> channelPermissions)?  permissionsUpdate,TResult? Function( VoiceState field0)?  voiceStateUpdate,TResult? Function( PlatformInt64 channelId,  String message)?  voiceRejoinFailed,TResult? Function( PlatformInt64 channelId)?  talkKeyNeedsRelease,TResult? Function( VoiceSettings field0)?  voiceSettingsUpdate,TResult? Function( ScreenStream field0)?  streamCreate,TResult? Function( ScreenStream field0)?  streamUpdate,TResult? Function( String streamKey,  PlatformInt64 channelId)?  streamDelete,TResult? Function( String streamKey,  Int64List viewerIds)?  streamViewersUpdate,TResult? Function( SoundboardSound field0)?  soundboardSoundCreate,TResult? Function( SoundboardSound field0)?  soundboardSoundUpdate,TResult? Function( PlatformInt64 soundId)?  soundboardSoundDelete,TResult? Function( SoundEffect field0)?  voiceChannelEffect,TResult? Function( ServerAddresses field0)?  serverAddressesUpdate,TResult? Function( NetworkInfo field0)?  networkStatus,TResult? Function( ServerNotice field0)?  serverNotice,TResult? Function( LavalinkNode node,  int channelsPlaying)?  lavalinkNodeStatus,TResult? Function( PlatformInt64 nodeId,  int channelsPlaying)?  lavalinkNodeRemoved,TResult? Function( LavalinkNodeEvent field0)?  lavalinkNodeEvent,TResult? Function( LavalinkTestProgress field0)?  lavalinkTestProgress,TResult? Function( MusicSettings field0)?  musicSettingsUpdate,TResult? Function( MusicSession field0)?  musicSession,TResult? Function( MusicNowPlaying field0)?  musicNowPlaying,TResult? Function( MusicNotice field0)?  musicNotice,TResult? Function( CommandList field0)?  commandsUpdate,TResult? Function( EphemeralMessage field0)?  ephemeralMessage,TResult? Function( UploadSettings field0)?  uploadSettingsUpdate,TResult? Function( PrivateSettings field0)?  privateSettingsUpdate,TResult? Function( StorageInfo field0)?  storageUpdate,TResult? Function( PlatformInt64 channelId,  String stagedId,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  stagedUploadProgress,TResult? Function( PlatformInt64 channelId,  String uploadId,  String filename,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  musicUploadProgress,TResult? Function( PlatformInt64 channelId,  String nonce,  int fileIndex,  BigInt sentBytes,  BigInt totalBytes,  UploadPhase phase)?  uploadProgress,TResult? Function( PlatformInt64 attachmentId,  BigInt receivedBytes,  BigInt totalBytes,  bool done,  String? error)?  downloadProgress,TResult? Function( Plugin field0)?  pluginUpdate,TResult? Function( String pluginId)?  pluginRemove,TResult? Function( PluginReview field0)?  pluginReviewUpdate,TResult? Function( String reviewId)?  pluginReviewRemove,TResult? Function( String pluginId,  List<PluginLogLine> lines)?  pluginLogAppend,TResult? Function( List<PluginUser> field0)?  pluginUsersUpdate,TResult? Function( List<PluginChannelType> field0)?  pluginChannelTypesUpdate,TResult? Function( List<PluginActivity> field0)?  pluginActivitiesUpdate,TResult? Function( ActivitySession field0)?  activitySessionCreate,TResult? Function( ActivitySession field0)?  activitySessionUpdate,TResult? Function( PlatformInt64 sessionId,  PlatformInt64 channelId,  ActivityEndReason reason)?  activitySessionDelete,}) {final _that = this;
 switch (_that) {
 case CoreEventPayload_ConnectionState() when connectionState != null:
 return connectionState(_that.field0);case CoreEventPayload_Ready() when ready != null:
@@ -2046,7 +2111,9 @@ return presenceUpdate(_that.field0);case CoreEventPayload_TypingStart() when typ
 return typingStart(_that.channelId,_that.userId);case CoreEventPayload_ServerUpdate() when serverUpdate != null:
 return serverUpdate(_that.field0);case CoreEventPayload_PermissionsUpdate() when permissionsUpdate != null:
 return permissionsUpdate(_that.serverPermissions,_that.channelPermissions);case CoreEventPayload_VoiceStateUpdate() when voiceStateUpdate != null:
-return voiceStateUpdate(_that.field0);case CoreEventPayload_VoiceSettingsUpdate() when voiceSettingsUpdate != null:
+return voiceStateUpdate(_that.field0);case CoreEventPayload_VoiceRejoinFailed() when voiceRejoinFailed != null:
+return voiceRejoinFailed(_that.channelId,_that.message);case CoreEventPayload_TalkKeyNeedsRelease() when talkKeyNeedsRelease != null:
+return talkKeyNeedsRelease(_that.channelId);case CoreEventPayload_VoiceSettingsUpdate() when voiceSettingsUpdate != null:
 return voiceSettingsUpdate(_that.field0);case CoreEventPayload_StreamCreate() when streamCreate != null:
 return streamCreate(_that.field0);case CoreEventPayload_StreamUpdate() when streamUpdate != null:
 return streamUpdate(_that.field0);case CoreEventPayload_StreamDelete() when streamDelete != null:
@@ -2075,7 +2142,18 @@ return storageUpdate(_that.field0);case CoreEventPayload_StagedUploadProgress() 
 return stagedUploadProgress(_that.channelId,_that.stagedId,_that.sentBytes,_that.totalBytes,_that.phase);case CoreEventPayload_MusicUploadProgress() when musicUploadProgress != null:
 return musicUploadProgress(_that.channelId,_that.uploadId,_that.filename,_that.sentBytes,_that.totalBytes,_that.phase);case CoreEventPayload_UploadProgress() when uploadProgress != null:
 return uploadProgress(_that.channelId,_that.nonce,_that.fileIndex,_that.sentBytes,_that.totalBytes,_that.phase);case CoreEventPayload_DownloadProgress() when downloadProgress != null:
-return downloadProgress(_that.attachmentId,_that.receivedBytes,_that.totalBytes,_that.done,_that.error);case _:
+return downloadProgress(_that.attachmentId,_that.receivedBytes,_that.totalBytes,_that.done,_that.error);case CoreEventPayload_PluginUpdate() when pluginUpdate != null:
+return pluginUpdate(_that.field0);case CoreEventPayload_PluginRemove() when pluginRemove != null:
+return pluginRemove(_that.pluginId);case CoreEventPayload_PluginReviewUpdate() when pluginReviewUpdate != null:
+return pluginReviewUpdate(_that.field0);case CoreEventPayload_PluginReviewRemove() when pluginReviewRemove != null:
+return pluginReviewRemove(_that.reviewId);case CoreEventPayload_PluginLogAppend() when pluginLogAppend != null:
+return pluginLogAppend(_that.pluginId,_that.lines);case CoreEventPayload_PluginUsersUpdate() when pluginUsersUpdate != null:
+return pluginUsersUpdate(_that.field0);case CoreEventPayload_PluginChannelTypesUpdate() when pluginChannelTypesUpdate != null:
+return pluginChannelTypesUpdate(_that.field0);case CoreEventPayload_PluginActivitiesUpdate() when pluginActivitiesUpdate != null:
+return pluginActivitiesUpdate(_that.field0);case CoreEventPayload_ActivitySessionCreate() when activitySessionCreate != null:
+return activitySessionCreate(_that.field0);case CoreEventPayload_ActivitySessionUpdate() when activitySessionUpdate != null:
+return activitySessionUpdate(_that.field0);case CoreEventPayload_ActivitySessionDelete() when activitySessionDelete != null:
+return activitySessionDelete(_that.sessionId,_that.channelId,_that.reason);case _:
   return null;
 
 }
@@ -3352,6 +3430,140 @@ class _$CoreEventPayload_VoiceStateUpdateCopyWithImpl<$Res>
   return _then(CoreEventPayload_VoiceStateUpdate(
 null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
 as VoiceState,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_VoiceRejoinFailed extends CoreEventPayload {
+  const CoreEventPayload_VoiceRejoinFailed({required this.channelId, required this.message}): super._();
+  
+
+ final  PlatformInt64 channelId;
+ final  String message;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_VoiceRejoinFailedCopyWith<CoreEventPayload_VoiceRejoinFailed> get copyWith => _$CoreEventPayload_VoiceRejoinFailedCopyWithImpl<CoreEventPayload_VoiceRejoinFailed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_VoiceRejoinFailed&&(identical(other.channelId, channelId) || other.channelId == channelId)&&(identical(other.message, message) || other.message == message));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,channelId,message);
+
+@override
+String toString() {
+  return 'CoreEventPayload.voiceRejoinFailed(channelId: $channelId, message: $message)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_VoiceRejoinFailedCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_VoiceRejoinFailedCopyWith(CoreEventPayload_VoiceRejoinFailed value, $Res Function(CoreEventPayload_VoiceRejoinFailed) _then) = _$CoreEventPayload_VoiceRejoinFailedCopyWithImpl;
+@useResult
+$Res call({
+ PlatformInt64 channelId, String message
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_VoiceRejoinFailedCopyWithImpl<$Res>
+    implements $CoreEventPayload_VoiceRejoinFailedCopyWith<$Res> {
+  _$CoreEventPayload_VoiceRejoinFailedCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_VoiceRejoinFailed _self;
+  final $Res Function(CoreEventPayload_VoiceRejoinFailed) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? channelId = null,Object? message = null,}) {
+  return _then(CoreEventPayload_VoiceRejoinFailed(
+channelId: null == channelId ? _self.channelId : channelId // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_TalkKeyNeedsRelease extends CoreEventPayload {
+  const CoreEventPayload_TalkKeyNeedsRelease({required this.channelId}): super._();
+  
+
+ final  PlatformInt64 channelId;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_TalkKeyNeedsReleaseCopyWith<CoreEventPayload_TalkKeyNeedsRelease> get copyWith => _$CoreEventPayload_TalkKeyNeedsReleaseCopyWithImpl<CoreEventPayload_TalkKeyNeedsRelease>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_TalkKeyNeedsRelease&&(identical(other.channelId, channelId) || other.channelId == channelId));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,channelId);
+
+@override
+String toString() {
+  return 'CoreEventPayload.talkKeyNeedsRelease(channelId: $channelId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_TalkKeyNeedsReleaseCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_TalkKeyNeedsReleaseCopyWith(CoreEventPayload_TalkKeyNeedsRelease value, $Res Function(CoreEventPayload_TalkKeyNeedsRelease) _then) = _$CoreEventPayload_TalkKeyNeedsReleaseCopyWithImpl;
+@useResult
+$Res call({
+ PlatformInt64 channelId
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_TalkKeyNeedsReleaseCopyWithImpl<$Res>
+    implements $CoreEventPayload_TalkKeyNeedsReleaseCopyWith<$Res> {
+  _$CoreEventPayload_TalkKeyNeedsReleaseCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_TalkKeyNeedsRelease _self;
+  final $Res Function(CoreEventPayload_TalkKeyNeedsRelease) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? channelId = null,}) {
+  return _then(CoreEventPayload_TalkKeyNeedsRelease(
+channelId: null == channelId ? _self.channelId : channelId // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,
   ));
 }
 
@@ -5345,6 +5557,762 @@ as String?,
 }
 
 /// @nodoc
+
+
+class CoreEventPayload_PluginUpdate extends CoreEventPayload {
+  const CoreEventPayload_PluginUpdate(this.field0): super._();
+  
+
+ final  Plugin field0;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_PluginUpdateCopyWith<CoreEventPayload_PluginUpdate> get copyWith => _$CoreEventPayload_PluginUpdateCopyWithImpl<CoreEventPayload_PluginUpdate>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_PluginUpdate&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,field0);
+
+@override
+String toString() {
+  return 'CoreEventPayload.pluginUpdate(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_PluginUpdateCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_PluginUpdateCopyWith(CoreEventPayload_PluginUpdate value, $Res Function(CoreEventPayload_PluginUpdate) _then) = _$CoreEventPayload_PluginUpdateCopyWithImpl;
+@useResult
+$Res call({
+ Plugin field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_PluginUpdateCopyWithImpl<$Res>
+    implements $CoreEventPayload_PluginUpdateCopyWith<$Res> {
+  _$CoreEventPayload_PluginUpdateCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_PluginUpdate _self;
+  final $Res Function(CoreEventPayload_PluginUpdate) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(CoreEventPayload_PluginUpdate(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as Plugin,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_PluginRemove extends CoreEventPayload {
+  const CoreEventPayload_PluginRemove({required this.pluginId}): super._();
+  
+
+ final  String pluginId;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_PluginRemoveCopyWith<CoreEventPayload_PluginRemove> get copyWith => _$CoreEventPayload_PluginRemoveCopyWithImpl<CoreEventPayload_PluginRemove>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_PluginRemove&&(identical(other.pluginId, pluginId) || other.pluginId == pluginId));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,pluginId);
+
+@override
+String toString() {
+  return 'CoreEventPayload.pluginRemove(pluginId: $pluginId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_PluginRemoveCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_PluginRemoveCopyWith(CoreEventPayload_PluginRemove value, $Res Function(CoreEventPayload_PluginRemove) _then) = _$CoreEventPayload_PluginRemoveCopyWithImpl;
+@useResult
+$Res call({
+ String pluginId
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_PluginRemoveCopyWithImpl<$Res>
+    implements $CoreEventPayload_PluginRemoveCopyWith<$Res> {
+  _$CoreEventPayload_PluginRemoveCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_PluginRemove _self;
+  final $Res Function(CoreEventPayload_PluginRemove) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? pluginId = null,}) {
+  return _then(CoreEventPayload_PluginRemove(
+pluginId: null == pluginId ? _self.pluginId : pluginId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_PluginReviewUpdate extends CoreEventPayload {
+  const CoreEventPayload_PluginReviewUpdate(this.field0): super._();
+  
+
+ final  PluginReview field0;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_PluginReviewUpdateCopyWith<CoreEventPayload_PluginReviewUpdate> get copyWith => _$CoreEventPayload_PluginReviewUpdateCopyWithImpl<CoreEventPayload_PluginReviewUpdate>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_PluginReviewUpdate&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,field0);
+
+@override
+String toString() {
+  return 'CoreEventPayload.pluginReviewUpdate(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_PluginReviewUpdateCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_PluginReviewUpdateCopyWith(CoreEventPayload_PluginReviewUpdate value, $Res Function(CoreEventPayload_PluginReviewUpdate) _then) = _$CoreEventPayload_PluginReviewUpdateCopyWithImpl;
+@useResult
+$Res call({
+ PluginReview field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_PluginReviewUpdateCopyWithImpl<$Res>
+    implements $CoreEventPayload_PluginReviewUpdateCopyWith<$Res> {
+  _$CoreEventPayload_PluginReviewUpdateCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_PluginReviewUpdate _self;
+  final $Res Function(CoreEventPayload_PluginReviewUpdate) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(CoreEventPayload_PluginReviewUpdate(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as PluginReview,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_PluginReviewRemove extends CoreEventPayload {
+  const CoreEventPayload_PluginReviewRemove({required this.reviewId}): super._();
+  
+
+ final  String reviewId;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_PluginReviewRemoveCopyWith<CoreEventPayload_PluginReviewRemove> get copyWith => _$CoreEventPayload_PluginReviewRemoveCopyWithImpl<CoreEventPayload_PluginReviewRemove>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_PluginReviewRemove&&(identical(other.reviewId, reviewId) || other.reviewId == reviewId));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,reviewId);
+
+@override
+String toString() {
+  return 'CoreEventPayload.pluginReviewRemove(reviewId: $reviewId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_PluginReviewRemoveCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_PluginReviewRemoveCopyWith(CoreEventPayload_PluginReviewRemove value, $Res Function(CoreEventPayload_PluginReviewRemove) _then) = _$CoreEventPayload_PluginReviewRemoveCopyWithImpl;
+@useResult
+$Res call({
+ String reviewId
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_PluginReviewRemoveCopyWithImpl<$Res>
+    implements $CoreEventPayload_PluginReviewRemoveCopyWith<$Res> {
+  _$CoreEventPayload_PluginReviewRemoveCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_PluginReviewRemove _self;
+  final $Res Function(CoreEventPayload_PluginReviewRemove) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reviewId = null,}) {
+  return _then(CoreEventPayload_PluginReviewRemove(
+reviewId: null == reviewId ? _self.reviewId : reviewId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_PluginLogAppend extends CoreEventPayload {
+  const CoreEventPayload_PluginLogAppend({required this.pluginId, required final  List<PluginLogLine> lines}): _lines = lines,super._();
+  
+
+ final  String pluginId;
+ final  List<PluginLogLine> _lines;
+ List<PluginLogLine> get lines {
+  if (_lines is EqualUnmodifiableListView) return _lines;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_lines);
+}
+
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_PluginLogAppendCopyWith<CoreEventPayload_PluginLogAppend> get copyWith => _$CoreEventPayload_PluginLogAppendCopyWithImpl<CoreEventPayload_PluginLogAppend>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_PluginLogAppend&&(identical(other.pluginId, pluginId) || other.pluginId == pluginId)&&const DeepCollectionEquality().equals(other._lines, _lines));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,pluginId,const DeepCollectionEquality().hash(_lines));
+
+@override
+String toString() {
+  return 'CoreEventPayload.pluginLogAppend(pluginId: $pluginId, lines: $lines)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_PluginLogAppendCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_PluginLogAppendCopyWith(CoreEventPayload_PluginLogAppend value, $Res Function(CoreEventPayload_PluginLogAppend) _then) = _$CoreEventPayload_PluginLogAppendCopyWithImpl;
+@useResult
+$Res call({
+ String pluginId, List<PluginLogLine> lines
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_PluginLogAppendCopyWithImpl<$Res>
+    implements $CoreEventPayload_PluginLogAppendCopyWith<$Res> {
+  _$CoreEventPayload_PluginLogAppendCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_PluginLogAppend _self;
+  final $Res Function(CoreEventPayload_PluginLogAppend) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? pluginId = null,Object? lines = null,}) {
+  return _then(CoreEventPayload_PluginLogAppend(
+pluginId: null == pluginId ? _self.pluginId : pluginId // ignore: cast_nullable_to_non_nullable
+as String,lines: null == lines ? _self._lines : lines // ignore: cast_nullable_to_non_nullable
+as List<PluginLogLine>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_PluginUsersUpdate extends CoreEventPayload {
+  const CoreEventPayload_PluginUsersUpdate(final  List<PluginUser> field0): _field0 = field0,super._();
+  
+
+ final  List<PluginUser> _field0;
+ List<PluginUser> get field0 {
+  if (_field0 is EqualUnmodifiableListView) return _field0;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_field0);
+}
+
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_PluginUsersUpdateCopyWith<CoreEventPayload_PluginUsersUpdate> get copyWith => _$CoreEventPayload_PluginUsersUpdateCopyWithImpl<CoreEventPayload_PluginUsersUpdate>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_PluginUsersUpdate&&const DeepCollectionEquality().equals(other._field0, _field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_field0));
+
+@override
+String toString() {
+  return 'CoreEventPayload.pluginUsersUpdate(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_PluginUsersUpdateCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_PluginUsersUpdateCopyWith(CoreEventPayload_PluginUsersUpdate value, $Res Function(CoreEventPayload_PluginUsersUpdate) _then) = _$CoreEventPayload_PluginUsersUpdateCopyWithImpl;
+@useResult
+$Res call({
+ List<PluginUser> field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_PluginUsersUpdateCopyWithImpl<$Res>
+    implements $CoreEventPayload_PluginUsersUpdateCopyWith<$Res> {
+  _$CoreEventPayload_PluginUsersUpdateCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_PluginUsersUpdate _self;
+  final $Res Function(CoreEventPayload_PluginUsersUpdate) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(CoreEventPayload_PluginUsersUpdate(
+null == field0 ? _self._field0 : field0 // ignore: cast_nullable_to_non_nullable
+as List<PluginUser>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_PluginChannelTypesUpdate extends CoreEventPayload {
+  const CoreEventPayload_PluginChannelTypesUpdate(final  List<PluginChannelType> field0): _field0 = field0,super._();
+  
+
+ final  List<PluginChannelType> _field0;
+ List<PluginChannelType> get field0 {
+  if (_field0 is EqualUnmodifiableListView) return _field0;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_field0);
+}
+
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_PluginChannelTypesUpdateCopyWith<CoreEventPayload_PluginChannelTypesUpdate> get copyWith => _$CoreEventPayload_PluginChannelTypesUpdateCopyWithImpl<CoreEventPayload_PluginChannelTypesUpdate>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_PluginChannelTypesUpdate&&const DeepCollectionEquality().equals(other._field0, _field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_field0));
+
+@override
+String toString() {
+  return 'CoreEventPayload.pluginChannelTypesUpdate(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_PluginChannelTypesUpdateCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_PluginChannelTypesUpdateCopyWith(CoreEventPayload_PluginChannelTypesUpdate value, $Res Function(CoreEventPayload_PluginChannelTypesUpdate) _then) = _$CoreEventPayload_PluginChannelTypesUpdateCopyWithImpl;
+@useResult
+$Res call({
+ List<PluginChannelType> field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_PluginChannelTypesUpdateCopyWithImpl<$Res>
+    implements $CoreEventPayload_PluginChannelTypesUpdateCopyWith<$Res> {
+  _$CoreEventPayload_PluginChannelTypesUpdateCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_PluginChannelTypesUpdate _self;
+  final $Res Function(CoreEventPayload_PluginChannelTypesUpdate) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(CoreEventPayload_PluginChannelTypesUpdate(
+null == field0 ? _self._field0 : field0 // ignore: cast_nullable_to_non_nullable
+as List<PluginChannelType>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_PluginActivitiesUpdate extends CoreEventPayload {
+  const CoreEventPayload_PluginActivitiesUpdate(final  List<PluginActivity> field0): _field0 = field0,super._();
+  
+
+ final  List<PluginActivity> _field0;
+ List<PluginActivity> get field0 {
+  if (_field0 is EqualUnmodifiableListView) return _field0;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_field0);
+}
+
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_PluginActivitiesUpdateCopyWith<CoreEventPayload_PluginActivitiesUpdate> get copyWith => _$CoreEventPayload_PluginActivitiesUpdateCopyWithImpl<CoreEventPayload_PluginActivitiesUpdate>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_PluginActivitiesUpdate&&const DeepCollectionEquality().equals(other._field0, _field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_field0));
+
+@override
+String toString() {
+  return 'CoreEventPayload.pluginActivitiesUpdate(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_PluginActivitiesUpdateCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_PluginActivitiesUpdateCopyWith(CoreEventPayload_PluginActivitiesUpdate value, $Res Function(CoreEventPayload_PluginActivitiesUpdate) _then) = _$CoreEventPayload_PluginActivitiesUpdateCopyWithImpl;
+@useResult
+$Res call({
+ List<PluginActivity> field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_PluginActivitiesUpdateCopyWithImpl<$Res>
+    implements $CoreEventPayload_PluginActivitiesUpdateCopyWith<$Res> {
+  _$CoreEventPayload_PluginActivitiesUpdateCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_PluginActivitiesUpdate _self;
+  final $Res Function(CoreEventPayload_PluginActivitiesUpdate) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(CoreEventPayload_PluginActivitiesUpdate(
+null == field0 ? _self._field0 : field0 // ignore: cast_nullable_to_non_nullable
+as List<PluginActivity>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_ActivitySessionCreate extends CoreEventPayload {
+  const CoreEventPayload_ActivitySessionCreate(this.field0): super._();
+  
+
+ final  ActivitySession field0;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_ActivitySessionCreateCopyWith<CoreEventPayload_ActivitySessionCreate> get copyWith => _$CoreEventPayload_ActivitySessionCreateCopyWithImpl<CoreEventPayload_ActivitySessionCreate>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_ActivitySessionCreate&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,field0);
+
+@override
+String toString() {
+  return 'CoreEventPayload.activitySessionCreate(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_ActivitySessionCreateCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_ActivitySessionCreateCopyWith(CoreEventPayload_ActivitySessionCreate value, $Res Function(CoreEventPayload_ActivitySessionCreate) _then) = _$CoreEventPayload_ActivitySessionCreateCopyWithImpl;
+@useResult
+$Res call({
+ ActivitySession field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_ActivitySessionCreateCopyWithImpl<$Res>
+    implements $CoreEventPayload_ActivitySessionCreateCopyWith<$Res> {
+  _$CoreEventPayload_ActivitySessionCreateCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_ActivitySessionCreate _self;
+  final $Res Function(CoreEventPayload_ActivitySessionCreate) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(CoreEventPayload_ActivitySessionCreate(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as ActivitySession,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_ActivitySessionUpdate extends CoreEventPayload {
+  const CoreEventPayload_ActivitySessionUpdate(this.field0): super._();
+  
+
+ final  ActivitySession field0;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_ActivitySessionUpdateCopyWith<CoreEventPayload_ActivitySessionUpdate> get copyWith => _$CoreEventPayload_ActivitySessionUpdateCopyWithImpl<CoreEventPayload_ActivitySessionUpdate>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_ActivitySessionUpdate&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,field0);
+
+@override
+String toString() {
+  return 'CoreEventPayload.activitySessionUpdate(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_ActivitySessionUpdateCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_ActivitySessionUpdateCopyWith(CoreEventPayload_ActivitySessionUpdate value, $Res Function(CoreEventPayload_ActivitySessionUpdate) _then) = _$CoreEventPayload_ActivitySessionUpdateCopyWithImpl;
+@useResult
+$Res call({
+ ActivitySession field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_ActivitySessionUpdateCopyWithImpl<$Res>
+    implements $CoreEventPayload_ActivitySessionUpdateCopyWith<$Res> {
+  _$CoreEventPayload_ActivitySessionUpdateCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_ActivitySessionUpdate _self;
+  final $Res Function(CoreEventPayload_ActivitySessionUpdate) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(CoreEventPayload_ActivitySessionUpdate(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as ActivitySession,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CoreEventPayload_ActivitySessionDelete extends CoreEventPayload {
+  const CoreEventPayload_ActivitySessionDelete({required this.sessionId, required this.channelId, required this.reason}): super._();
+  
+
+ final  PlatformInt64 sessionId;
+ final  PlatformInt64 channelId;
+ final  ActivityEndReason reason;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CoreEventPayload_ActivitySessionDeleteCopyWith<CoreEventPayload_ActivitySessionDelete> get copyWith => _$CoreEventPayload_ActivitySessionDeleteCopyWithImpl<CoreEventPayload_ActivitySessionDelete>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CoreEventPayload_ActivitySessionDelete&&(identical(other.sessionId, sessionId) || other.sessionId == sessionId)&&(identical(other.channelId, channelId) || other.channelId == channelId)&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,sessionId,channelId,reason);
+
+@override
+String toString() {
+  return 'CoreEventPayload.activitySessionDelete(sessionId: $sessionId, channelId: $channelId, reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CoreEventPayload_ActivitySessionDeleteCopyWith<$Res> implements $CoreEventPayloadCopyWith<$Res> {
+  factory $CoreEventPayload_ActivitySessionDeleteCopyWith(CoreEventPayload_ActivitySessionDelete value, $Res Function(CoreEventPayload_ActivitySessionDelete) _then) = _$CoreEventPayload_ActivitySessionDeleteCopyWithImpl;
+@useResult
+$Res call({
+ PlatformInt64 sessionId, PlatformInt64 channelId, ActivityEndReason reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$CoreEventPayload_ActivitySessionDeleteCopyWithImpl<$Res>
+    implements $CoreEventPayload_ActivitySessionDeleteCopyWith<$Res> {
+  _$CoreEventPayload_ActivitySessionDeleteCopyWithImpl(this._self, this._then);
+
+  final CoreEventPayload_ActivitySessionDelete _self;
+  final $Res Function(CoreEventPayload_ActivitySessionDelete) _then;
+
+/// Create a copy of CoreEventPayload
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? sessionId = null,Object? channelId = null,Object? reason = null,}) {
+  return _then(CoreEventPayload_ActivitySessionDelete(
+sessionId: null == sessionId ? _self.sessionId : sessionId // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,channelId: null == channelId ? _self.channelId : channelId // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as ActivityEndReason,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$HotkeySupport {
 
 
@@ -5452,10 +6420,10 @@ return focusedOnly(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String method)?  global,TResult Function( String reason,  String? settingsUrl)?  focusedOnly,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String method,  bool mouse)?  global,TResult Function( String reason,  String? settingsUrl)?  focusedOnly,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case HotkeySupport_Global() when global != null:
-return global(_that.method);case HotkeySupport_FocusedOnly() when focusedOnly != null:
+return global(_that.method,_that.mouse);case HotkeySupport_FocusedOnly() when focusedOnly != null:
 return focusedOnly(_that.reason,_that.settingsUrl);case _:
   return orElse();
 
@@ -5474,10 +6442,10 @@ return focusedOnly(_that.reason,_that.settingsUrl);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String method)  global,required TResult Function( String reason,  String? settingsUrl)  focusedOnly,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String method,  bool mouse)  global,required TResult Function( String reason,  String? settingsUrl)  focusedOnly,}) {final _that = this;
 switch (_that) {
 case HotkeySupport_Global():
-return global(_that.method);case HotkeySupport_FocusedOnly():
+return global(_that.method,_that.mouse);case HotkeySupport_FocusedOnly():
 return focusedOnly(_that.reason,_that.settingsUrl);}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -5492,10 +6460,10 @@ return focusedOnly(_that.reason,_that.settingsUrl);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String method)?  global,TResult? Function( String reason,  String? settingsUrl)?  focusedOnly,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String method,  bool mouse)?  global,TResult? Function( String reason,  String? settingsUrl)?  focusedOnly,}) {final _that = this;
 switch (_that) {
 case HotkeySupport_Global() when global != null:
-return global(_that.method);case HotkeySupport_FocusedOnly() when focusedOnly != null:
+return global(_that.method,_that.mouse);case HotkeySupport_FocusedOnly() when focusedOnly != null:
 return focusedOnly(_that.reason,_that.settingsUrl);case _:
   return null;
 
@@ -5508,10 +6476,11 @@ return focusedOnly(_that.reason,_that.settingsUrl);case _:
 
 
 class HotkeySupport_Global extends HotkeySupport {
-  const HotkeySupport_Global({required this.method}): super._();
+  const HotkeySupport_Global({required this.method, required this.mouse}): super._();
   
 
  final  String method;
+ final  bool mouse;
 
 /// Create a copy of HotkeySupport
 /// with the given fields replaced by the non-null parameter values.
@@ -5523,16 +6492,16 @@ $HotkeySupport_GlobalCopyWith<HotkeySupport_Global> get copyWith => _$HotkeySupp
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is HotkeySupport_Global&&(identical(other.method, method) || other.method == method));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is HotkeySupport_Global&&(identical(other.method, method) || other.method == method)&&(identical(other.mouse, mouse) || other.mouse == mouse));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,method);
+int get hashCode => Object.hash(runtimeType,method,mouse);
 
 @override
 String toString() {
-  return 'HotkeySupport.global(method: $method)';
+  return 'HotkeySupport.global(method: $method, mouse: $mouse)';
 }
 
 
@@ -5543,7 +6512,7 @@ abstract mixin class $HotkeySupport_GlobalCopyWith<$Res> implements $HotkeySuppo
   factory $HotkeySupport_GlobalCopyWith(HotkeySupport_Global value, $Res Function(HotkeySupport_Global) _then) = _$HotkeySupport_GlobalCopyWithImpl;
 @useResult
 $Res call({
- String method
+ String method, bool mouse
 });
 
 
@@ -5560,10 +6529,11 @@ class _$HotkeySupport_GlobalCopyWithImpl<$Res>
 
 /// Create a copy of HotkeySupport
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? method = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? method = null,Object? mouse = null,}) {
   return _then(HotkeySupport_Global(
 method: null == method ? _self.method : method // ignore: cast_nullable_to_non_nullable
-as String,
+as String,mouse: null == mouse ? _self.mouse : mouse // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 
@@ -5682,7 +6652,7 @@ extension MediaEventPatterns on MediaEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( MediaEvent_ConnectionState value)?  connectionState,TResult Function( MediaEvent_DeviceFellBack value)?  deviceFellBack,TResult Function( MediaEvent_DeviceFailed value)?  deviceFailed,TResult Function( MediaEvent_DevicesChanged value)?  devicesChanged,TResult Function( MediaEvent_Speaking value)?  speaking,TResult Function( MediaEvent_InputLevel value)?  inputLevel,TResult Function( MediaEvent_SpeakingWhileMuted value)?  speakingWhileMuted,TResult Function( MediaEvent_NoiseSuppressionFellBack value)?  noiseSuppressionFellBack,TResult Function( MediaEvent_HotkeyPressed value)?  hotkeyPressed,TResult Function( MediaEvent_VideoTrackAdded value)?  videoTrackAdded,TResult Function( MediaEvent_VideoTrackRemoved value)?  videoTrackRemoved,TResult Function( MediaEvent_CameraStopped value)?  cameraStopped,TResult Function( MediaEvent_ScreenShareStopped value)?  screenShareStopped,TResult Function( MediaEvent_ConnectionStats value)?  connectionStats,TResult Function( MediaEvent_VoiceRecordLevel value)?  voiceRecordLevel,TResult Function( MediaEvent_VoiceRecordStopped value)?  voiceRecordStopped,TResult Function( MediaEvent_PlaybackUpdate value)?  playbackUpdate,TResult Function( MediaEvent_PlaybackEnded value)?  playbackEnded,TResult Function( MediaEvent_PlaybackFailed value)?  playbackFailed,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( MediaEvent_ConnectionState value)?  connectionState,TResult Function( MediaEvent_DeviceFellBack value)?  deviceFellBack,TResult Function( MediaEvent_DeviceFailed value)?  deviceFailed,TResult Function( MediaEvent_DevicesChanged value)?  devicesChanged,TResult Function( MediaEvent_Speaking value)?  speaking,TResult Function( MediaEvent_InputLevel value)?  inputLevel,TResult Function( MediaEvent_SpeakingWhileMuted value)?  speakingWhileMuted,TResult Function( MediaEvent_NoiseSuppressionFellBack value)?  noiseSuppressionFellBack,TResult Function( MediaEvent_HotkeyPressed value)?  hotkeyPressed,TResult Function( MediaEvent_VideoTrackAdded value)?  videoTrackAdded,TResult Function( MediaEvent_VideoTrackRemoved value)?  videoTrackRemoved,TResult Function( MediaEvent_VideoSizeChanged value)?  videoSizeChanged,TResult Function( MediaEvent_CameraStopped value)?  cameraStopped,TResult Function( MediaEvent_ScreenShareStopped value)?  screenShareStopped,TResult Function( MediaEvent_ConnectionStats value)?  connectionStats,TResult Function( MediaEvent_VoiceRecordLevel value)?  voiceRecordLevel,TResult Function( MediaEvent_VoiceRecordStopped value)?  voiceRecordStopped,TResult Function( MediaEvent_PlaybackUpdate value)?  playbackUpdate,TResult Function( MediaEvent_PlaybackEnded value)?  playbackEnded,TResult Function( MediaEvent_PlaybackFailed value)?  playbackFailed,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case MediaEvent_ConnectionState() when connectionState != null:
@@ -5696,7 +6666,8 @@ return speakingWhileMuted(_that);case MediaEvent_NoiseSuppressionFellBack() when
 return noiseSuppressionFellBack(_that);case MediaEvent_HotkeyPressed() when hotkeyPressed != null:
 return hotkeyPressed(_that);case MediaEvent_VideoTrackAdded() when videoTrackAdded != null:
 return videoTrackAdded(_that);case MediaEvent_VideoTrackRemoved() when videoTrackRemoved != null:
-return videoTrackRemoved(_that);case MediaEvent_CameraStopped() when cameraStopped != null:
+return videoTrackRemoved(_that);case MediaEvent_VideoSizeChanged() when videoSizeChanged != null:
+return videoSizeChanged(_that);case MediaEvent_CameraStopped() when cameraStopped != null:
 return cameraStopped(_that);case MediaEvent_ScreenShareStopped() when screenShareStopped != null:
 return screenShareStopped(_that);case MediaEvent_ConnectionStats() when connectionStats != null:
 return connectionStats(_that);case MediaEvent_VoiceRecordLevel() when voiceRecordLevel != null:
@@ -5722,7 +6693,7 @@ return playbackFailed(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( MediaEvent_ConnectionState value)  connectionState,required TResult Function( MediaEvent_DeviceFellBack value)  deviceFellBack,required TResult Function( MediaEvent_DeviceFailed value)  deviceFailed,required TResult Function( MediaEvent_DevicesChanged value)  devicesChanged,required TResult Function( MediaEvent_Speaking value)  speaking,required TResult Function( MediaEvent_InputLevel value)  inputLevel,required TResult Function( MediaEvent_SpeakingWhileMuted value)  speakingWhileMuted,required TResult Function( MediaEvent_NoiseSuppressionFellBack value)  noiseSuppressionFellBack,required TResult Function( MediaEvent_HotkeyPressed value)  hotkeyPressed,required TResult Function( MediaEvent_VideoTrackAdded value)  videoTrackAdded,required TResult Function( MediaEvent_VideoTrackRemoved value)  videoTrackRemoved,required TResult Function( MediaEvent_CameraStopped value)  cameraStopped,required TResult Function( MediaEvent_ScreenShareStopped value)  screenShareStopped,required TResult Function( MediaEvent_ConnectionStats value)  connectionStats,required TResult Function( MediaEvent_VoiceRecordLevel value)  voiceRecordLevel,required TResult Function( MediaEvent_VoiceRecordStopped value)  voiceRecordStopped,required TResult Function( MediaEvent_PlaybackUpdate value)  playbackUpdate,required TResult Function( MediaEvent_PlaybackEnded value)  playbackEnded,required TResult Function( MediaEvent_PlaybackFailed value)  playbackFailed,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( MediaEvent_ConnectionState value)  connectionState,required TResult Function( MediaEvent_DeviceFellBack value)  deviceFellBack,required TResult Function( MediaEvent_DeviceFailed value)  deviceFailed,required TResult Function( MediaEvent_DevicesChanged value)  devicesChanged,required TResult Function( MediaEvent_Speaking value)  speaking,required TResult Function( MediaEvent_InputLevel value)  inputLevel,required TResult Function( MediaEvent_SpeakingWhileMuted value)  speakingWhileMuted,required TResult Function( MediaEvent_NoiseSuppressionFellBack value)  noiseSuppressionFellBack,required TResult Function( MediaEvent_HotkeyPressed value)  hotkeyPressed,required TResult Function( MediaEvent_VideoTrackAdded value)  videoTrackAdded,required TResult Function( MediaEvent_VideoTrackRemoved value)  videoTrackRemoved,required TResult Function( MediaEvent_VideoSizeChanged value)  videoSizeChanged,required TResult Function( MediaEvent_CameraStopped value)  cameraStopped,required TResult Function( MediaEvent_ScreenShareStopped value)  screenShareStopped,required TResult Function( MediaEvent_ConnectionStats value)  connectionStats,required TResult Function( MediaEvent_VoiceRecordLevel value)  voiceRecordLevel,required TResult Function( MediaEvent_VoiceRecordStopped value)  voiceRecordStopped,required TResult Function( MediaEvent_PlaybackUpdate value)  playbackUpdate,required TResult Function( MediaEvent_PlaybackEnded value)  playbackEnded,required TResult Function( MediaEvent_PlaybackFailed value)  playbackFailed,}){
 final _that = this;
 switch (_that) {
 case MediaEvent_ConnectionState():
@@ -5736,7 +6707,8 @@ return speakingWhileMuted(_that);case MediaEvent_NoiseSuppressionFellBack():
 return noiseSuppressionFellBack(_that);case MediaEvent_HotkeyPressed():
 return hotkeyPressed(_that);case MediaEvent_VideoTrackAdded():
 return videoTrackAdded(_that);case MediaEvent_VideoTrackRemoved():
-return videoTrackRemoved(_that);case MediaEvent_CameraStopped():
+return videoTrackRemoved(_that);case MediaEvent_VideoSizeChanged():
+return videoSizeChanged(_that);case MediaEvent_CameraStopped():
 return cameraStopped(_that);case MediaEvent_ScreenShareStopped():
 return screenShareStopped(_that);case MediaEvent_ConnectionStats():
 return connectionStats(_that);case MediaEvent_VoiceRecordLevel():
@@ -5758,7 +6730,7 @@ return playbackFailed(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( MediaEvent_ConnectionState value)?  connectionState,TResult? Function( MediaEvent_DeviceFellBack value)?  deviceFellBack,TResult? Function( MediaEvent_DeviceFailed value)?  deviceFailed,TResult? Function( MediaEvent_DevicesChanged value)?  devicesChanged,TResult? Function( MediaEvent_Speaking value)?  speaking,TResult? Function( MediaEvent_InputLevel value)?  inputLevel,TResult? Function( MediaEvent_SpeakingWhileMuted value)?  speakingWhileMuted,TResult? Function( MediaEvent_NoiseSuppressionFellBack value)?  noiseSuppressionFellBack,TResult? Function( MediaEvent_HotkeyPressed value)?  hotkeyPressed,TResult? Function( MediaEvent_VideoTrackAdded value)?  videoTrackAdded,TResult? Function( MediaEvent_VideoTrackRemoved value)?  videoTrackRemoved,TResult? Function( MediaEvent_CameraStopped value)?  cameraStopped,TResult? Function( MediaEvent_ScreenShareStopped value)?  screenShareStopped,TResult? Function( MediaEvent_ConnectionStats value)?  connectionStats,TResult? Function( MediaEvent_VoiceRecordLevel value)?  voiceRecordLevel,TResult? Function( MediaEvent_VoiceRecordStopped value)?  voiceRecordStopped,TResult? Function( MediaEvent_PlaybackUpdate value)?  playbackUpdate,TResult? Function( MediaEvent_PlaybackEnded value)?  playbackEnded,TResult? Function( MediaEvent_PlaybackFailed value)?  playbackFailed,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( MediaEvent_ConnectionState value)?  connectionState,TResult? Function( MediaEvent_DeviceFellBack value)?  deviceFellBack,TResult? Function( MediaEvent_DeviceFailed value)?  deviceFailed,TResult? Function( MediaEvent_DevicesChanged value)?  devicesChanged,TResult? Function( MediaEvent_Speaking value)?  speaking,TResult? Function( MediaEvent_InputLevel value)?  inputLevel,TResult? Function( MediaEvent_SpeakingWhileMuted value)?  speakingWhileMuted,TResult? Function( MediaEvent_NoiseSuppressionFellBack value)?  noiseSuppressionFellBack,TResult? Function( MediaEvent_HotkeyPressed value)?  hotkeyPressed,TResult? Function( MediaEvent_VideoTrackAdded value)?  videoTrackAdded,TResult? Function( MediaEvent_VideoTrackRemoved value)?  videoTrackRemoved,TResult? Function( MediaEvent_VideoSizeChanged value)?  videoSizeChanged,TResult? Function( MediaEvent_CameraStopped value)?  cameraStopped,TResult? Function( MediaEvent_ScreenShareStopped value)?  screenShareStopped,TResult? Function( MediaEvent_ConnectionStats value)?  connectionStats,TResult? Function( MediaEvent_VoiceRecordLevel value)?  voiceRecordLevel,TResult? Function( MediaEvent_VoiceRecordStopped value)?  voiceRecordStopped,TResult? Function( MediaEvent_PlaybackUpdate value)?  playbackUpdate,TResult? Function( MediaEvent_PlaybackEnded value)?  playbackEnded,TResult? Function( MediaEvent_PlaybackFailed value)?  playbackFailed,}){
 final _that = this;
 switch (_that) {
 case MediaEvent_ConnectionState() when connectionState != null:
@@ -5772,7 +6744,8 @@ return speakingWhileMuted(_that);case MediaEvent_NoiseSuppressionFellBack() when
 return noiseSuppressionFellBack(_that);case MediaEvent_HotkeyPressed() when hotkeyPressed != null:
 return hotkeyPressed(_that);case MediaEvent_VideoTrackAdded() when videoTrackAdded != null:
 return videoTrackAdded(_that);case MediaEvent_VideoTrackRemoved() when videoTrackRemoved != null:
-return videoTrackRemoved(_that);case MediaEvent_CameraStopped() when cameraStopped != null:
+return videoTrackRemoved(_that);case MediaEvent_VideoSizeChanged() when videoSizeChanged != null:
+return videoSizeChanged(_that);case MediaEvent_CameraStopped() when cameraStopped != null:
 return cameraStopped(_that);case MediaEvent_ScreenShareStopped() when screenShareStopped != null:
 return screenShareStopped(_that);case MediaEvent_ConnectionStats() when connectionStats != null:
 return connectionStats(_that);case MediaEvent_VoiceRecordLevel() when voiceRecordLevel != null:
@@ -5797,7 +6770,7 @@ return playbackFailed(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String serverKey,  PlatformInt64 channelId,  VoiceConnectionState state)?  connectionState,TResult Function( bool output,  String device)?  deviceFellBack,TResult Function( bool output,  String message)?  deviceFailed,TResult Function( AudioDevices field0)?  devicesChanged,TResult Function( String serverKey,  PlatformInt64 channelId,  List<SpeakingChange> changes)?  speaking,TResult Function( double dbfs)?  inputLevel,TResult Function()?  speakingWhileMuted,TResult Function()?  noiseSuppressionFellBack,TResult Function( HotkeyAction action)?  hotkeyPressed,TResult Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId,  VideoTrackKind kind,  PlatformInt64? textureId,  int width,  int height)?  videoTrackAdded,TResult Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId)?  videoTrackRemoved,TResult Function( String message)?  cameraStopped,TResult Function( String message)?  screenShareStopped,TResult Function( String serverKey,  PlatformInt64 channelId,  VoiceStats stats)?  connectionStats,TResult Function( double level)?  voiceRecordLevel,TResult Function( VoiceStopReason reason)?  voiceRecordStopped,TResult Function( PlaybackItem item,  int positionMs,  int durationMs,  bool playing,  bool buffering)?  playbackUpdate,TResult Function( PlaybackItem item)?  playbackEnded,TResult Function( PlaybackItem item,  String message)?  playbackFailed,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String serverKey,  PlatformInt64 channelId,  VoiceConnectionState state)?  connectionState,TResult Function( bool output,  String device)?  deviceFellBack,TResult Function( bool output,  String message)?  deviceFailed,TResult Function( AudioDevices field0)?  devicesChanged,TResult Function( String serverKey,  PlatformInt64 channelId,  List<SpeakingChange> changes)?  speaking,TResult Function( double dbfs)?  inputLevel,TResult Function()?  speakingWhileMuted,TResult Function()?  noiseSuppressionFellBack,TResult Function( HotkeyAction action)?  hotkeyPressed,TResult Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId,  VideoTrackKind kind,  PlatformInt64? textureId,  int width,  int height)?  videoTrackAdded,TResult Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId)?  videoTrackRemoved,TResult Function( String trackId,  int width,  int height)?  videoSizeChanged,TResult Function( String serverKey,  String message)?  cameraStopped,TResult Function( String serverKey,  String message)?  screenShareStopped,TResult Function( String serverKey,  PlatformInt64 channelId,  VoiceStats stats)?  connectionStats,TResult Function( double level)?  voiceRecordLevel,TResult Function( VoiceStopReason reason)?  voiceRecordStopped,TResult Function( PlaybackItem item,  int positionMs,  int durationMs,  bool playing,  bool buffering)?  playbackUpdate,TResult Function( PlaybackItem item)?  playbackEnded,TResult Function( PlaybackItem item,  String message)?  playbackFailed,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case MediaEvent_ConnectionState() when connectionState != null:
 return connectionState(_that.serverKey,_that.channelId,_that.state);case MediaEvent_DeviceFellBack() when deviceFellBack != null:
@@ -5810,9 +6783,10 @@ return speakingWhileMuted();case MediaEvent_NoiseSuppressionFellBack() when nois
 return noiseSuppressionFellBack();case MediaEvent_HotkeyPressed() when hotkeyPressed != null:
 return hotkeyPressed(_that.action);case MediaEvent_VideoTrackAdded() when videoTrackAdded != null:
 return videoTrackAdded(_that.serverKey,_that.channelId,_that.userId,_that.trackId,_that.kind,_that.textureId,_that.width,_that.height);case MediaEvent_VideoTrackRemoved() when videoTrackRemoved != null:
-return videoTrackRemoved(_that.serverKey,_that.channelId,_that.userId,_that.trackId);case MediaEvent_CameraStopped() when cameraStopped != null:
-return cameraStopped(_that.message);case MediaEvent_ScreenShareStopped() when screenShareStopped != null:
-return screenShareStopped(_that.message);case MediaEvent_ConnectionStats() when connectionStats != null:
+return videoTrackRemoved(_that.serverKey,_that.channelId,_that.userId,_that.trackId);case MediaEvent_VideoSizeChanged() when videoSizeChanged != null:
+return videoSizeChanged(_that.trackId,_that.width,_that.height);case MediaEvent_CameraStopped() when cameraStopped != null:
+return cameraStopped(_that.serverKey,_that.message);case MediaEvent_ScreenShareStopped() when screenShareStopped != null:
+return screenShareStopped(_that.serverKey,_that.message);case MediaEvent_ConnectionStats() when connectionStats != null:
 return connectionStats(_that.serverKey,_that.channelId,_that.stats);case MediaEvent_VoiceRecordLevel() when voiceRecordLevel != null:
 return voiceRecordLevel(_that.level);case MediaEvent_VoiceRecordStopped() when voiceRecordStopped != null:
 return voiceRecordStopped(_that.reason);case MediaEvent_PlaybackUpdate() when playbackUpdate != null:
@@ -5836,7 +6810,7 @@ return playbackFailed(_that.item,_that.message);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String serverKey,  PlatformInt64 channelId,  VoiceConnectionState state)  connectionState,required TResult Function( bool output,  String device)  deviceFellBack,required TResult Function( bool output,  String message)  deviceFailed,required TResult Function( AudioDevices field0)  devicesChanged,required TResult Function( String serverKey,  PlatformInt64 channelId,  List<SpeakingChange> changes)  speaking,required TResult Function( double dbfs)  inputLevel,required TResult Function()  speakingWhileMuted,required TResult Function()  noiseSuppressionFellBack,required TResult Function( HotkeyAction action)  hotkeyPressed,required TResult Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId,  VideoTrackKind kind,  PlatformInt64? textureId,  int width,  int height)  videoTrackAdded,required TResult Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId)  videoTrackRemoved,required TResult Function( String message)  cameraStopped,required TResult Function( String message)  screenShareStopped,required TResult Function( String serverKey,  PlatformInt64 channelId,  VoiceStats stats)  connectionStats,required TResult Function( double level)  voiceRecordLevel,required TResult Function( VoiceStopReason reason)  voiceRecordStopped,required TResult Function( PlaybackItem item,  int positionMs,  int durationMs,  bool playing,  bool buffering)  playbackUpdate,required TResult Function( PlaybackItem item)  playbackEnded,required TResult Function( PlaybackItem item,  String message)  playbackFailed,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String serverKey,  PlatformInt64 channelId,  VoiceConnectionState state)  connectionState,required TResult Function( bool output,  String device)  deviceFellBack,required TResult Function( bool output,  String message)  deviceFailed,required TResult Function( AudioDevices field0)  devicesChanged,required TResult Function( String serverKey,  PlatformInt64 channelId,  List<SpeakingChange> changes)  speaking,required TResult Function( double dbfs)  inputLevel,required TResult Function()  speakingWhileMuted,required TResult Function()  noiseSuppressionFellBack,required TResult Function( HotkeyAction action)  hotkeyPressed,required TResult Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId,  VideoTrackKind kind,  PlatformInt64? textureId,  int width,  int height)  videoTrackAdded,required TResult Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId)  videoTrackRemoved,required TResult Function( String trackId,  int width,  int height)  videoSizeChanged,required TResult Function( String serverKey,  String message)  cameraStopped,required TResult Function( String serverKey,  String message)  screenShareStopped,required TResult Function( String serverKey,  PlatformInt64 channelId,  VoiceStats stats)  connectionStats,required TResult Function( double level)  voiceRecordLevel,required TResult Function( VoiceStopReason reason)  voiceRecordStopped,required TResult Function( PlaybackItem item,  int positionMs,  int durationMs,  bool playing,  bool buffering)  playbackUpdate,required TResult Function( PlaybackItem item)  playbackEnded,required TResult Function( PlaybackItem item,  String message)  playbackFailed,}) {final _that = this;
 switch (_that) {
 case MediaEvent_ConnectionState():
 return connectionState(_that.serverKey,_that.channelId,_that.state);case MediaEvent_DeviceFellBack():
@@ -5849,9 +6823,10 @@ return speakingWhileMuted();case MediaEvent_NoiseSuppressionFellBack():
 return noiseSuppressionFellBack();case MediaEvent_HotkeyPressed():
 return hotkeyPressed(_that.action);case MediaEvent_VideoTrackAdded():
 return videoTrackAdded(_that.serverKey,_that.channelId,_that.userId,_that.trackId,_that.kind,_that.textureId,_that.width,_that.height);case MediaEvent_VideoTrackRemoved():
-return videoTrackRemoved(_that.serverKey,_that.channelId,_that.userId,_that.trackId);case MediaEvent_CameraStopped():
-return cameraStopped(_that.message);case MediaEvent_ScreenShareStopped():
-return screenShareStopped(_that.message);case MediaEvent_ConnectionStats():
+return videoTrackRemoved(_that.serverKey,_that.channelId,_that.userId,_that.trackId);case MediaEvent_VideoSizeChanged():
+return videoSizeChanged(_that.trackId,_that.width,_that.height);case MediaEvent_CameraStopped():
+return cameraStopped(_that.serverKey,_that.message);case MediaEvent_ScreenShareStopped():
+return screenShareStopped(_that.serverKey,_that.message);case MediaEvent_ConnectionStats():
 return connectionStats(_that.serverKey,_that.channelId,_that.stats);case MediaEvent_VoiceRecordLevel():
 return voiceRecordLevel(_that.level);case MediaEvent_VoiceRecordStopped():
 return voiceRecordStopped(_that.reason);case MediaEvent_PlaybackUpdate():
@@ -5871,7 +6846,7 @@ return playbackFailed(_that.item,_that.message);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String serverKey,  PlatformInt64 channelId,  VoiceConnectionState state)?  connectionState,TResult? Function( bool output,  String device)?  deviceFellBack,TResult? Function( bool output,  String message)?  deviceFailed,TResult? Function( AudioDevices field0)?  devicesChanged,TResult? Function( String serverKey,  PlatformInt64 channelId,  List<SpeakingChange> changes)?  speaking,TResult? Function( double dbfs)?  inputLevel,TResult? Function()?  speakingWhileMuted,TResult? Function()?  noiseSuppressionFellBack,TResult? Function( HotkeyAction action)?  hotkeyPressed,TResult? Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId,  VideoTrackKind kind,  PlatformInt64? textureId,  int width,  int height)?  videoTrackAdded,TResult? Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId)?  videoTrackRemoved,TResult? Function( String message)?  cameraStopped,TResult? Function( String message)?  screenShareStopped,TResult? Function( String serverKey,  PlatformInt64 channelId,  VoiceStats stats)?  connectionStats,TResult? Function( double level)?  voiceRecordLevel,TResult? Function( VoiceStopReason reason)?  voiceRecordStopped,TResult? Function( PlaybackItem item,  int positionMs,  int durationMs,  bool playing,  bool buffering)?  playbackUpdate,TResult? Function( PlaybackItem item)?  playbackEnded,TResult? Function( PlaybackItem item,  String message)?  playbackFailed,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String serverKey,  PlatformInt64 channelId,  VoiceConnectionState state)?  connectionState,TResult? Function( bool output,  String device)?  deviceFellBack,TResult? Function( bool output,  String message)?  deviceFailed,TResult? Function( AudioDevices field0)?  devicesChanged,TResult? Function( String serverKey,  PlatformInt64 channelId,  List<SpeakingChange> changes)?  speaking,TResult? Function( double dbfs)?  inputLevel,TResult? Function()?  speakingWhileMuted,TResult? Function()?  noiseSuppressionFellBack,TResult? Function( HotkeyAction action)?  hotkeyPressed,TResult? Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId,  VideoTrackKind kind,  PlatformInt64? textureId,  int width,  int height)?  videoTrackAdded,TResult? Function( String serverKey,  PlatformInt64 channelId,  PlatformInt64 userId,  String trackId)?  videoTrackRemoved,TResult? Function( String trackId,  int width,  int height)?  videoSizeChanged,TResult? Function( String serverKey,  String message)?  cameraStopped,TResult? Function( String serverKey,  String message)?  screenShareStopped,TResult? Function( String serverKey,  PlatformInt64 channelId,  VoiceStats stats)?  connectionStats,TResult? Function( double level)?  voiceRecordLevel,TResult? Function( VoiceStopReason reason)?  voiceRecordStopped,TResult? Function( PlaybackItem item,  int positionMs,  int durationMs,  bool playing,  bool buffering)?  playbackUpdate,TResult? Function( PlaybackItem item)?  playbackEnded,TResult? Function( PlaybackItem item,  String message)?  playbackFailed,}) {final _that = this;
 switch (_that) {
 case MediaEvent_ConnectionState() when connectionState != null:
 return connectionState(_that.serverKey,_that.channelId,_that.state);case MediaEvent_DeviceFellBack() when deviceFellBack != null:
@@ -5884,9 +6859,10 @@ return speakingWhileMuted();case MediaEvent_NoiseSuppressionFellBack() when nois
 return noiseSuppressionFellBack();case MediaEvent_HotkeyPressed() when hotkeyPressed != null:
 return hotkeyPressed(_that.action);case MediaEvent_VideoTrackAdded() when videoTrackAdded != null:
 return videoTrackAdded(_that.serverKey,_that.channelId,_that.userId,_that.trackId,_that.kind,_that.textureId,_that.width,_that.height);case MediaEvent_VideoTrackRemoved() when videoTrackRemoved != null:
-return videoTrackRemoved(_that.serverKey,_that.channelId,_that.userId,_that.trackId);case MediaEvent_CameraStopped() when cameraStopped != null:
-return cameraStopped(_that.message);case MediaEvent_ScreenShareStopped() when screenShareStopped != null:
-return screenShareStopped(_that.message);case MediaEvent_ConnectionStats() when connectionStats != null:
+return videoTrackRemoved(_that.serverKey,_that.channelId,_that.userId,_that.trackId);case MediaEvent_VideoSizeChanged() when videoSizeChanged != null:
+return videoSizeChanged(_that.trackId,_that.width,_that.height);case MediaEvent_CameraStopped() when cameraStopped != null:
+return cameraStopped(_that.serverKey,_that.message);case MediaEvent_ScreenShareStopped() when screenShareStopped != null:
+return screenShareStopped(_that.serverKey,_that.message);case MediaEvent_ConnectionStats() when connectionStats != null:
 return connectionStats(_that.serverKey,_that.channelId,_that.stats);case MediaEvent_VoiceRecordLevel() when voiceRecordLevel != null:
 return voiceRecordLevel(_that.level);case MediaEvent_VoiceRecordStopped() when voiceRecordStopped != null:
 return voiceRecordStopped(_that.reason);case MediaEvent_PlaybackUpdate() when playbackUpdate != null:
@@ -6609,10 +7585,81 @@ as String,
 /// @nodoc
 
 
-class MediaEvent_CameraStopped extends MediaEvent {
-  const MediaEvent_CameraStopped({required this.message}): super._();
+class MediaEvent_VideoSizeChanged extends MediaEvent {
+  const MediaEvent_VideoSizeChanged({required this.trackId, required this.width, required this.height}): super._();
   
 
+ final  String trackId;
+ final  int width;
+ final  int height;
+
+/// Create a copy of MediaEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$MediaEvent_VideoSizeChangedCopyWith<MediaEvent_VideoSizeChanged> get copyWith => _$MediaEvent_VideoSizeChangedCopyWithImpl<MediaEvent_VideoSizeChanged>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is MediaEvent_VideoSizeChanged&&(identical(other.trackId, trackId) || other.trackId == trackId)&&(identical(other.width, width) || other.width == width)&&(identical(other.height, height) || other.height == height));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,trackId,width,height);
+
+@override
+String toString() {
+  return 'MediaEvent.videoSizeChanged(trackId: $trackId, width: $width, height: $height)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $MediaEvent_VideoSizeChangedCopyWith<$Res> implements $MediaEventCopyWith<$Res> {
+  factory $MediaEvent_VideoSizeChangedCopyWith(MediaEvent_VideoSizeChanged value, $Res Function(MediaEvent_VideoSizeChanged) _then) = _$MediaEvent_VideoSizeChangedCopyWithImpl;
+@useResult
+$Res call({
+ String trackId, int width, int height
+});
+
+
+
+
+}
+/// @nodoc
+class _$MediaEvent_VideoSizeChangedCopyWithImpl<$Res>
+    implements $MediaEvent_VideoSizeChangedCopyWith<$Res> {
+  _$MediaEvent_VideoSizeChangedCopyWithImpl(this._self, this._then);
+
+  final MediaEvent_VideoSizeChanged _self;
+  final $Res Function(MediaEvent_VideoSizeChanged) _then;
+
+/// Create a copy of MediaEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? trackId = null,Object? width = null,Object? height = null,}) {
+  return _then(MediaEvent_VideoSizeChanged(
+trackId: null == trackId ? _self.trackId : trackId // ignore: cast_nullable_to_non_nullable
+as String,width: null == width ? _self.width : width // ignore: cast_nullable_to_non_nullable
+as int,height: null == height ? _self.height : height // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class MediaEvent_CameraStopped extends MediaEvent {
+  const MediaEvent_CameraStopped({required this.serverKey, required this.message}): super._();
+  
+
+ final  String serverKey;
  final  String message;
 
 /// Create a copy of MediaEvent
@@ -6625,16 +7672,16 @@ $MediaEvent_CameraStoppedCopyWith<MediaEvent_CameraStopped> get copyWith => _$Me
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is MediaEvent_CameraStopped&&(identical(other.message, message) || other.message == message));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is MediaEvent_CameraStopped&&(identical(other.serverKey, serverKey) || other.serverKey == serverKey)&&(identical(other.message, message) || other.message == message));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,message);
+int get hashCode => Object.hash(runtimeType,serverKey,message);
 
 @override
 String toString() {
-  return 'MediaEvent.cameraStopped(message: $message)';
+  return 'MediaEvent.cameraStopped(serverKey: $serverKey, message: $message)';
 }
 
 
@@ -6645,7 +7692,7 @@ abstract mixin class $MediaEvent_CameraStoppedCopyWith<$Res> implements $MediaEv
   factory $MediaEvent_CameraStoppedCopyWith(MediaEvent_CameraStopped value, $Res Function(MediaEvent_CameraStopped) _then) = _$MediaEvent_CameraStoppedCopyWithImpl;
 @useResult
 $Res call({
- String message
+ String serverKey, String message
 });
 
 
@@ -6662,9 +7709,10 @@ class _$MediaEvent_CameraStoppedCopyWithImpl<$Res>
 
 /// Create a copy of MediaEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? message = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? serverKey = null,Object? message = null,}) {
   return _then(MediaEvent_CameraStopped(
-message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+serverKey: null == serverKey ? _self.serverKey : serverKey // ignore: cast_nullable_to_non_nullable
+as String,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }
@@ -6676,9 +7724,10 @@ as String,
 
 
 class MediaEvent_ScreenShareStopped extends MediaEvent {
-  const MediaEvent_ScreenShareStopped({required this.message}): super._();
+  const MediaEvent_ScreenShareStopped({required this.serverKey, required this.message}): super._();
   
 
+ final  String serverKey;
  final  String message;
 
 /// Create a copy of MediaEvent
@@ -6691,16 +7740,16 @@ $MediaEvent_ScreenShareStoppedCopyWith<MediaEvent_ScreenShareStopped> get copyWi
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is MediaEvent_ScreenShareStopped&&(identical(other.message, message) || other.message == message));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is MediaEvent_ScreenShareStopped&&(identical(other.serverKey, serverKey) || other.serverKey == serverKey)&&(identical(other.message, message) || other.message == message));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,message);
+int get hashCode => Object.hash(runtimeType,serverKey,message);
 
 @override
 String toString() {
-  return 'MediaEvent.screenShareStopped(message: $message)';
+  return 'MediaEvent.screenShareStopped(serverKey: $serverKey, message: $message)';
 }
 
 
@@ -6711,7 +7760,7 @@ abstract mixin class $MediaEvent_ScreenShareStoppedCopyWith<$Res> implements $Me
   factory $MediaEvent_ScreenShareStoppedCopyWith(MediaEvent_ScreenShareStopped value, $Res Function(MediaEvent_ScreenShareStopped) _then) = _$MediaEvent_ScreenShareStoppedCopyWithImpl;
 @useResult
 $Res call({
- String message
+ String serverKey, String message
 });
 
 
@@ -6728,9 +7777,10 @@ class _$MediaEvent_ScreenShareStoppedCopyWithImpl<$Res>
 
 /// Create a copy of MediaEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? message = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? serverKey = null,Object? message = null,}) {
   return _then(MediaEvent_ScreenShareStopped(
-message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+serverKey: null == serverKey ? _self.serverKey : serverKey // ignore: cast_nullable_to_non_nullable
+as String,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }
@@ -7513,10 +8563,11 @@ extension PrivateEventPatterns on PrivateEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PrivateEvent_ContactChanged value)?  contactChanged,TResult Function( PrivateEvent_ContactRemoved value)?  contactRemoved,TResult Function( PrivateEvent_MessageAdded value)?  messageAdded,TResult Function( PrivateEvent_MessageChanged value)?  messageChanged,TResult Function( PrivateEvent_MessageDeleted value)?  messageDeleted,TResult Function( PrivateEvent_Typing value)?  typing,TResult Function( PrivateEvent_FriendRequestReceived value)?  friendRequestReceived,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PrivateEvent_OwnDevicesChanged value)?  ownDevicesChanged,TResult Function( PrivateEvent_ContactChanged value)?  contactChanged,TResult Function( PrivateEvent_ContactRemoved value)?  contactRemoved,TResult Function( PrivateEvent_MessageAdded value)?  messageAdded,TResult Function( PrivateEvent_MessageChanged value)?  messageChanged,TResult Function( PrivateEvent_MessageDeleted value)?  messageDeleted,TResult Function( PrivateEvent_Typing value)?  typing,TResult Function( PrivateEvent_FriendRequestReceived value)?  friendRequestReceived,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
-case PrivateEvent_ContactChanged() when contactChanged != null:
+case PrivateEvent_OwnDevicesChanged() when ownDevicesChanged != null:
+return ownDevicesChanged(_that);case PrivateEvent_ContactChanged() when contactChanged != null:
 return contactChanged(_that);case PrivateEvent_ContactRemoved() when contactRemoved != null:
 return contactRemoved(_that);case PrivateEvent_MessageAdded() when messageAdded != null:
 return messageAdded(_that);case PrivateEvent_MessageChanged() when messageChanged != null:
@@ -7541,10 +8592,11 @@ return friendRequestReceived(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PrivateEvent_ContactChanged value)  contactChanged,required TResult Function( PrivateEvent_ContactRemoved value)  contactRemoved,required TResult Function( PrivateEvent_MessageAdded value)  messageAdded,required TResult Function( PrivateEvent_MessageChanged value)  messageChanged,required TResult Function( PrivateEvent_MessageDeleted value)  messageDeleted,required TResult Function( PrivateEvent_Typing value)  typing,required TResult Function( PrivateEvent_FriendRequestReceived value)  friendRequestReceived,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PrivateEvent_OwnDevicesChanged value)  ownDevicesChanged,required TResult Function( PrivateEvent_ContactChanged value)  contactChanged,required TResult Function( PrivateEvent_ContactRemoved value)  contactRemoved,required TResult Function( PrivateEvent_MessageAdded value)  messageAdded,required TResult Function( PrivateEvent_MessageChanged value)  messageChanged,required TResult Function( PrivateEvent_MessageDeleted value)  messageDeleted,required TResult Function( PrivateEvent_Typing value)  typing,required TResult Function( PrivateEvent_FriendRequestReceived value)  friendRequestReceived,}){
 final _that = this;
 switch (_that) {
-case PrivateEvent_ContactChanged():
+case PrivateEvent_OwnDevicesChanged():
+return ownDevicesChanged(_that);case PrivateEvent_ContactChanged():
 return contactChanged(_that);case PrivateEvent_ContactRemoved():
 return contactRemoved(_that);case PrivateEvent_MessageAdded():
 return messageAdded(_that);case PrivateEvent_MessageChanged():
@@ -7565,10 +8617,11 @@ return friendRequestReceived(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PrivateEvent_ContactChanged value)?  contactChanged,TResult? Function( PrivateEvent_ContactRemoved value)?  contactRemoved,TResult? Function( PrivateEvent_MessageAdded value)?  messageAdded,TResult? Function( PrivateEvent_MessageChanged value)?  messageChanged,TResult? Function( PrivateEvent_MessageDeleted value)?  messageDeleted,TResult? Function( PrivateEvent_Typing value)?  typing,TResult? Function( PrivateEvent_FriendRequestReceived value)?  friendRequestReceived,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PrivateEvent_OwnDevicesChanged value)?  ownDevicesChanged,TResult? Function( PrivateEvent_ContactChanged value)?  contactChanged,TResult? Function( PrivateEvent_ContactRemoved value)?  contactRemoved,TResult? Function( PrivateEvent_MessageAdded value)?  messageAdded,TResult? Function( PrivateEvent_MessageChanged value)?  messageChanged,TResult? Function( PrivateEvent_MessageDeleted value)?  messageDeleted,TResult? Function( PrivateEvent_Typing value)?  typing,TResult? Function( PrivateEvent_FriendRequestReceived value)?  friendRequestReceived,}){
 final _that = this;
 switch (_that) {
-case PrivateEvent_ContactChanged() when contactChanged != null:
+case PrivateEvent_OwnDevicesChanged() when ownDevicesChanged != null:
+return ownDevicesChanged(_that);case PrivateEvent_ContactChanged() when contactChanged != null:
 return contactChanged(_that);case PrivateEvent_ContactRemoved() when contactRemoved != null:
 return contactRemoved(_that);case PrivateEvent_MessageAdded() when messageAdded != null:
 return messageAdded(_that);case PrivateEvent_MessageChanged() when messageChanged != null:
@@ -7592,9 +8645,10 @@ return friendRequestReceived(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( PrivateContact field0)?  contactChanged,TResult Function( String peer)?  contactRemoved,TResult Function( PrivateMessage field0)?  messageAdded,TResult Function( PrivateMessage field0)?  messageChanged,TResult Function( String peer,  String messageId)?  messageDeleted,TResult Function( String peer)?  typing,TResult Function( String peer,  bool spam)?  friendRequestReceived,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<OwnDevice> devices,  bool hasChats)?  ownDevicesChanged,TResult Function( PrivateContact field0)?  contactChanged,TResult Function( String peer)?  contactRemoved,TResult Function( PrivateMessage field0)?  messageAdded,TResult Function( PrivateMessage field0)?  messageChanged,TResult Function( String peer,  String messageId)?  messageDeleted,TResult Function( String peer)?  typing,TResult Function( String peer,  bool spam)?  friendRequestReceived,required TResult orElse(),}) {final _that = this;
 switch (_that) {
-case PrivateEvent_ContactChanged() when contactChanged != null:
+case PrivateEvent_OwnDevicesChanged() when ownDevicesChanged != null:
+return ownDevicesChanged(_that.devices,_that.hasChats);case PrivateEvent_ContactChanged() when contactChanged != null:
 return contactChanged(_that.field0);case PrivateEvent_ContactRemoved() when contactRemoved != null:
 return contactRemoved(_that.peer);case PrivateEvent_MessageAdded() when messageAdded != null:
 return messageAdded(_that.field0);case PrivateEvent_MessageChanged() when messageChanged != null:
@@ -7619,9 +8673,10 @@ return friendRequestReceived(_that.peer,_that.spam);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( PrivateContact field0)  contactChanged,required TResult Function( String peer)  contactRemoved,required TResult Function( PrivateMessage field0)  messageAdded,required TResult Function( PrivateMessage field0)  messageChanged,required TResult Function( String peer,  String messageId)  messageDeleted,required TResult Function( String peer)  typing,required TResult Function( String peer,  bool spam)  friendRequestReceived,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<OwnDevice> devices,  bool hasChats)  ownDevicesChanged,required TResult Function( PrivateContact field0)  contactChanged,required TResult Function( String peer)  contactRemoved,required TResult Function( PrivateMessage field0)  messageAdded,required TResult Function( PrivateMessage field0)  messageChanged,required TResult Function( String peer,  String messageId)  messageDeleted,required TResult Function( String peer)  typing,required TResult Function( String peer,  bool spam)  friendRequestReceived,}) {final _that = this;
 switch (_that) {
-case PrivateEvent_ContactChanged():
+case PrivateEvent_OwnDevicesChanged():
+return ownDevicesChanged(_that.devices,_that.hasChats);case PrivateEvent_ContactChanged():
 return contactChanged(_that.field0);case PrivateEvent_ContactRemoved():
 return contactRemoved(_that.peer);case PrivateEvent_MessageAdded():
 return messageAdded(_that.field0);case PrivateEvent_MessageChanged():
@@ -7642,9 +8697,10 @@ return friendRequestReceived(_that.peer,_that.spam);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( PrivateContact field0)?  contactChanged,TResult? Function( String peer)?  contactRemoved,TResult? Function( PrivateMessage field0)?  messageAdded,TResult? Function( PrivateMessage field0)?  messageChanged,TResult? Function( String peer,  String messageId)?  messageDeleted,TResult? Function( String peer)?  typing,TResult? Function( String peer,  bool spam)?  friendRequestReceived,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<OwnDevice> devices,  bool hasChats)?  ownDevicesChanged,TResult? Function( PrivateContact field0)?  contactChanged,TResult? Function( String peer)?  contactRemoved,TResult? Function( PrivateMessage field0)?  messageAdded,TResult? Function( PrivateMessage field0)?  messageChanged,TResult? Function( String peer,  String messageId)?  messageDeleted,TResult? Function( String peer)?  typing,TResult? Function( String peer,  bool spam)?  friendRequestReceived,}) {final _that = this;
 switch (_that) {
-case PrivateEvent_ContactChanged() when contactChanged != null:
+case PrivateEvent_OwnDevicesChanged() when ownDevicesChanged != null:
+return ownDevicesChanged(_that.devices,_that.hasChats);case PrivateEvent_ContactChanged() when contactChanged != null:
 return contactChanged(_that.field0);case PrivateEvent_ContactRemoved() when contactRemoved != null:
 return contactRemoved(_that.peer);case PrivateEvent_MessageAdded() when messageAdded != null:
 return messageAdded(_that.field0);case PrivateEvent_MessageChanged() when messageChanged != null:
@@ -7656,6 +8712,80 @@ return friendRequestReceived(_that.peer,_that.spam);case _:
 
 }
 }
+
+}
+
+/// @nodoc
+
+
+class PrivateEvent_OwnDevicesChanged extends PrivateEvent {
+  const PrivateEvent_OwnDevicesChanged({required final  List<OwnDevice> devices, required this.hasChats}): _devices = devices,super._();
+  
+
+ final  List<OwnDevice> _devices;
+ List<OwnDevice> get devices {
+  if (_devices is EqualUnmodifiableListView) return _devices;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_devices);
+}
+
+ final  bool hasChats;
+
+/// Create a copy of PrivateEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PrivateEvent_OwnDevicesChangedCopyWith<PrivateEvent_OwnDevicesChanged> get copyWith => _$PrivateEvent_OwnDevicesChangedCopyWithImpl<PrivateEvent_OwnDevicesChanged>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PrivateEvent_OwnDevicesChanged&&const DeepCollectionEquality().equals(other._devices, _devices)&&(identical(other.hasChats, hasChats) || other.hasChats == hasChats));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(_devices),hasChats);
+
+@override
+String toString() {
+  return 'PrivateEvent.ownDevicesChanged(devices: $devices, hasChats: $hasChats)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PrivateEvent_OwnDevicesChangedCopyWith<$Res> implements $PrivateEventCopyWith<$Res> {
+  factory $PrivateEvent_OwnDevicesChangedCopyWith(PrivateEvent_OwnDevicesChanged value, $Res Function(PrivateEvent_OwnDevicesChanged) _then) = _$PrivateEvent_OwnDevicesChangedCopyWithImpl;
+@useResult
+$Res call({
+ List<OwnDevice> devices, bool hasChats
+});
+
+
+
+
+}
+/// @nodoc
+class _$PrivateEvent_OwnDevicesChangedCopyWithImpl<$Res>
+    implements $PrivateEvent_OwnDevicesChangedCopyWith<$Res> {
+  _$PrivateEvent_OwnDevicesChangedCopyWithImpl(this._self, this._then);
+
+  final PrivateEvent_OwnDevicesChanged _self;
+  final $Res Function(PrivateEvent_OwnDevicesChanged) _then;
+
+/// Create a copy of PrivateEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? devices = null,Object? hasChats = null,}) {
+  return _then(PrivateEvent_OwnDevicesChanged(
+devices: null == devices ? _self._devices : devices // ignore: cast_nullable_to_non_nullable
+as List<OwnDevice>,hasChats: null == hasChats ? _self.hasChats : hasChats // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
 
 }
 

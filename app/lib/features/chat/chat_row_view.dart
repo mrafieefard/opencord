@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:opencord/core/model/author.dart';
 import 'package:opencord/features/members/member_avatar.dart';
 import 'package:opencord/core/format.dart';
 import 'package:opencord/core/model/channel.dart';
@@ -14,7 +15,6 @@ import 'package:opencord/features/chat/compact_message.dart';
 import 'package:opencord/features/chat/markdown_view.dart';
 import 'package:opencord/features/chat/message_actions.dart';
 import 'package:opencord/features/chat/message_item.dart';
-import 'package:opencord/features/chat/message_line.dart';
 import 'package:opencord/features/chat/message_rows.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -33,19 +33,12 @@ class ChatLookups {
 
   Message? message(int id) => _byId[id];
 
-  String name(int userId) =>
-      data.members[userId]?.displayName ??
-      (userId == data.self.id ? data.self.displayName : 'Unknown user');
+  Author authorOf(int userId) => data.authorOf(userId);
+
+  String name(int userId) => authorOf(userId).name;
 
   /// The author's highest role, never @everyone.
-  String? role(int userId) {
-    final member = data.members[userId];
-    if (member == null) return null;
-    final role = data.highestRole(member);
-    return role == null || role.id == data.info.everyoneRoleId
-        ? null
-        : role.name;
-  }
+  String? role(int userId) => authorOf(userId).role;
 
   String? channelName(int id) => data.channels[id]?.name;
 
@@ -63,7 +56,7 @@ class ChatLookups {
       author: name(original.authorId),
       text: previewText(
         messageSummary(original),
-        user: (id) => data.members[id]?.displayName,
+        user: (id) => data.authorOf(id).name,
         channel: channelName,
       ),
     );
@@ -123,7 +116,6 @@ class ChatRowView extends StatelessWidget {
     required this.now,
     this.highlighted = false,
     this.reactions = true,
-    this.compact = false,
   });
 
   final ChatRow row;
@@ -137,9 +129,6 @@ class ChatRowView extends StatelessWidget {
   /// them).
   final bool reactions;
 
-  /// Compact density (§8.1): lines instead of bubbles.
-  final bool compact;
-
   @override
   Widget build(BuildContext context) {
     final row = this.row;
@@ -150,11 +139,11 @@ class ChatRowView extends StatelessWidget {
         child: CenterPill(text: dayLabel(day, now)),
       ),
       UnreadRow() => const Padding(
-        padding: EdgeInsets.only(top: OcSpace.s16, bottom: OcSpace.s4),
+        padding: EdgeInsets.only(top: 12, bottom: 6),
         child: UnreadLine(),
       ),
       SystemRow(:final message) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: OcSpace.s8),
+        padding: const EdgeInsets.only(top: 6),
         child: CenterPill(
           text: systemText(
             message.systemEvent!,
@@ -165,7 +154,8 @@ class ChatRowView extends StatelessWidget {
       ),
       CommandRow(:final message) => CommandResultLine(
         message: message,
-        author: lookups.name(message.authorId),
+        author: lookups.name(message.commandUserId ?? message.authorId),
+        plugin: lookups.name(message.authorId),
         links: actions.links,
       ),
       EphemeralRow(:final note) => EphemeralLine(
@@ -179,7 +169,7 @@ class ChatRowView extends StatelessWidget {
 
   Widget _message(MessageRow row) {
     final message = row.message;
-    final author = lookups.name(message.authorId);
+    final author = lookups.authorOf(message.authorId);
     final onReaction = reactions
         ? (String emoji) => actions.onReaction(message, emoji)
         : null;
@@ -187,56 +177,28 @@ class ChatRowView extends StatelessWidget {
         ? null
         : () => actions.onJumpTo(message.replyToId!);
     Widget avatar() => Hoverable(
-      onTap: () => actions.onProfile(message.authorId),
-      semanticLabel: '$author, profile',
+      onTap: author.isPlugin ? null : () => actions.onProfile(message.authorId),
+      semanticLabel: '${author.name}, profile',
       focusRadius: BorderRadius.circular(OcSize.messageAvatar / 2),
       builder: (context, state) => MemberAvatar(
         serverKey: actions.message.channel.server,
         userId: message.authorId,
-        name: author,
+        name: author.name,
       ),
     );
-    if (compact) {
-      return MessageItem(
-        message: message,
-        own: row.own,
-        first: row.first,
-        actions: actions.message,
-        compact: true,
-        builder: (onSelectionChanged) => CompactMessage(
-          message: message,
-          serverKey: actions.message.channel.server,
-          first: row.first,
-          author: author,
-          avatar: row.first ? avatar() : null,
-          role: row.first ? lookups.role(message.authorId) : null,
-          reply: lookups.reply(message),
-          mentionsMe: row.mentionsMe,
-          highlighted: highlighted,
-          links: actions.links,
-          reactionNames: lookups.reactors,
-          onReaction: onReaction,
-          onReplyTap: onReplyTap,
-          onRetry: () => actions.onRetry(message),
-          onSelectionChanged: onSelectionChanged,
-          onAuthorTap: () => actions.onProfile(message.authorId),
-        ),
-      );
-    }
     return MessageItem(
       message: message,
       own: row.own,
       first: row.first,
       actions: actions.message,
-      avatar: row.showAvatar ? avatar() : null,
-      builder: (onSelectionChanged) => MessageBubble(
+      builder: (onSelectionChanged) => CompactMessage(
         message: message,
         serverKey: actions.message.channel.server,
-        own: row.own,
         first: row.first,
-        last: row.last,
-        author: author,
-        role: row.showAuthor ? lookups.role(message.authorId) : null,
+        author: author.name,
+        isPlugin: author.isPlugin,
+        avatar: row.first ? avatar() : null,
+        role: row.first ? author.role : null,
         reply: lookups.reply(message),
         mentionsMe: row.mentionsMe,
         highlighted: highlighted,
@@ -249,7 +211,9 @@ class ChatRowView extends StatelessWidget {
             ? () => actions.onCancelSend?.call(message)
             : null,
         onSelectionChanged: onSelectionChanged,
-        onAuthorTap: () => actions.onProfile(message.authorId),
+        onAuthorTap: author.isPlugin
+            ? null
+            : () => actions.onProfile(message.authorId),
       ),
     );
   }
@@ -268,34 +232,72 @@ class ChatSkeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.oc;
     return ExcludeSemantics(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < rows; i++)
-            MessageLine(
-              own: i % 3 == 2,
-              first: true,
-              avatar: i % 3 == 2
-                  ? null
-                  : DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: colors.hover,
-                        shape: BoxShape.circle,
+      child: SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        reverse: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: OcSpace.s16,
+            vertical: OcSpace.s8,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < rows; i++) ...[
+                if (i > 0 && i % 3 == 0) const SizedBox(height: OcSpace.s12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3.0),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: OcSize.messageAvatar,
+                        child: i % 3 == 0
+                            ? DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: colors.hover,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const SizedBox.square(
+                                  dimension: OcSize.messageAvatar,
+                                ),
+                              )
+                            : null,
                       ),
-                      child: const SizedBox.square(
-                        dimension: OcSize.messageAvatar,
+                      const SizedBox(width: OcSpace.s12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (i % 3 == 0) ...[
+                              Container(
+                                width: 80,
+                                height: 12,
+                                margin: const EdgeInsets.only(bottom: 6),
+                                decoration: BoxDecoration(
+                                  color: colors.hover,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                            ],
+                            Container(
+                              width: _widths[i % _widths.length],
+                              height: 14,
+                              decoration: BoxDecoration(
+                                color: colors.hover,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-              bubble: Container(
-                width: _widths[i % _widths.length],
-                height: i.isEven ? 40 : 58,
-                decoration: BoxDecoration(
-                  color: colors.hover,
-                  borderRadius: BorderRadius.circular(OcRadius.bubble),
+                    ],
+                  ),
                 ),
-              ),
-            ),
-        ],
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

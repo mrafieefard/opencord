@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,6 +16,7 @@ import 'package:opencord/core/model/misc.dart';
 import 'package:opencord/core/model/server.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/model/voice.dart';
+import 'package:opencord/core/providers/activity_sessions.dart';
 import 'package:opencord/core/providers/activity_state.dart';
 import 'package:opencord/core/providers/channel_audience.dart';
 import 'package:opencord/core/providers/lavalink_state.dart';
@@ -25,6 +27,7 @@ import 'package:opencord/core/providers/music_state.dart';
 import 'package:opencord/core/providers/network_state.dart';
 import 'package:opencord/core/providers/pins_state.dart';
 import 'package:opencord/core/providers/playback_state.dart';
+import 'package:opencord/core/providers/plugins_state.dart';
 import 'package:opencord/core/providers/presence_state.dart';
 import 'package:opencord/core/providers/private_state.dart';
 import 'package:opencord/core/providers/server_state.dart';
@@ -32,10 +35,13 @@ import 'package:opencord/core/providers/sound_state.dart';
 import 'package:opencord/core/providers/stream_state.dart';
 import 'package:opencord/core/providers/typing_state.dart';
 import 'package:opencord/core/providers/user_audio.dart';
+import 'package:opencord/core/providers/voice_calls.dart';
+import 'package:opencord/core/providers/voice_reconnect.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
 
+export 'package:opencord/core/providers/activity_sessions.dart';
 export 'package:opencord/core/providers/activity_state.dart';
 export 'package:opencord/core/providers/channel_audience.dart';
 export 'package:opencord/core/providers/lavalink_state.dart';
@@ -46,6 +52,8 @@ export 'package:opencord/core/providers/music_state.dart';
 export 'package:opencord/core/providers/network_state.dart';
 export 'package:opencord/core/providers/pins_state.dart';
 export 'package:opencord/core/providers/playback_state.dart';
+export 'package:opencord/core/providers/plugin_views.dart';
+export 'package:opencord/core/providers/plugins_state.dart';
 export 'package:opencord/core/providers/presence_state.dart';
 export 'package:opencord/core/providers/private_state.dart';
 export 'package:opencord/core/providers/server_state.dart';
@@ -53,6 +61,8 @@ export 'package:opencord/core/providers/sound_state.dart';
 export 'package:opencord/core/providers/stream_state.dart';
 export 'package:opencord/core/providers/typing_state.dart';
 export 'package:opencord/core/providers/user_audio.dart';
+export 'package:opencord/core/providers/voice_calls.dart';
+export 'package:opencord/core/providers/voice_focus_sync.dart';
 
 /// A channel on a server: the key of per-channel providers.
 typedef ChannelRef = ({String server, int channel});
@@ -99,7 +109,13 @@ final eventPumpProvider = Provider<void>((ref) {
   }, fireImmediately: true);
   final inApp = _InAppHotkeys(ref);
   HardwareKeyboard.instance.addHandler(inApp.handle);
-  ref.onDispose(() => HardwareKeyboard.instance.removeHandler(inApp.handle));
+  GestureBinding.instance.pointerRouter.addGlobalRoute(inApp.handlePointer);
+  ref.onDispose(() {
+    HardwareKeyboard.instance.removeHandler(inApp.handle);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(
+      inApp.handlePointer,
+    );
+  });
 });
 
 /// Binds the hotkeys again as they are: after the user allowed global
@@ -143,6 +159,9 @@ class _InAppHotkeys {
   /// The bindings down, by action.
   final _down = <HotkeyAction, Set<HotkeyBinding>>{};
 
+  /// The last buttons mask seen for each active pointer.
+  final _pointerButtons = <int, int>{};
+
   bool handle(KeyEvent event) {
     if (ref.read(hotkeySupportProvider) is! HotkeysFocusedOnly ||
         ref.read(recordingKeybindProvider)) {
@@ -164,6 +183,88 @@ class _InAppHotkeys {
       }
     }
     return false;
+  }
+
+  void handlePointer(PointerEvent event) {
+    if (ref.read(recordingKeybindProvider)) return;
+
+    final support = ref.read(hotkeySupportProvider);
+    final handleMouse = switch (support) {
+      HotkeysFocusedOnly() => true,
+      HotkeysGlobal(:final mouse) => !mouse,
+      _ => false,
+    };
+    if (!handleMouse) {
+      _pointerButtons.clear();
+      return;
+    }
+
+    if (event is PointerCancelEvent) {
+      _pointerButtons.remove(event.pointer);
+      _releaseMouseBindings();
+      return;
+    }
+
+    final last = _pointerButtons[event.pointer] ?? 0;
+    final current = event.buttons;
+    _pointerButtons[event.pointer] = current;
+
+    if (event is PointerUpEvent || current == 0) {
+      _pointerButtons.remove(event.pointer);
+    }
+
+    final changed = current ^ last;
+    if (changed == 0) return;
+
+    final downMask = changed & current;
+    final upMask = changed & last;
+
+    for (final button in MouseButton.values) {
+      if (downMask & button.mask != 0) {
+        _onButtonDown(button);
+      }
+      if (upMask & button.mask != 0) {
+        _onButtonUp(button);
+      }
+    }
+  }
+
+  void _onButtonDown(MouseButton button) {
+    for (final binding in ref.read(keybindsProvider).bound) {
+      final accelerator = Accelerator.parse(binding.keys);
+      if (accelerator == null || accelerator.button != button) continue;
+      if (accelerator.modifiersHeld(HardwareKeyboard.instance)) {
+        final down = _down.putIfAbsent(binding.action, () => {});
+        final first = down.isEmpty;
+        if (down.add(binding) && first) _act(binding.action, pressed: true);
+      }
+    }
+  }
+
+  void _onButtonUp(MouseButton button) {
+    for (final binding in ref.read(keybindsProvider).bound) {
+      final accelerator = Accelerator.parse(binding.keys);
+      if (accelerator == null || accelerator.button != button) continue;
+      final down = _down[binding.action];
+      if (down != null && down.remove(binding) && down.isEmpty) {
+        _act(binding.action, pressed: false);
+      }
+    }
+  }
+
+  void _releaseMouseBindings() {
+    for (final entry in _down.entries.toList()) {
+      final action = entry.key;
+      final set = entry.value;
+      final mouseBindings = set
+          .where((b) => Accelerator.parse(b.keys)?.button != null)
+          .toList();
+      for (final binding in mouseBindings) {
+        if (set.remove(binding) && set.isEmpty) {
+          _act(action, pressed: false);
+        }
+      }
+    }
   }
 
   void _act(HotkeyAction action, {required bool pressed}) {
@@ -290,18 +391,26 @@ void _route(Ref ref, RepoEvent event) {
     case VideoTrackAdded() || VideoTrackRemoved():
       ref.read(videoFeedsProvider.notifier).apply(event);
       return;
-    case OwnCameraChanged(:final feed):
-      ref.read(videoFeedsProvider.notifier).setOwn(feed);
-      ref.read(voiceSessionProvider.notifier).cameraChanged(on: feed != null);
+    case VideoSizeChanged(:final trackId, :final width, :final height):
+      ref.read(videoFeedsProvider.notifier).resized(trackId, width, height);
+      return;
+    case OwnCameraChanged(:final serverKey, :final feed):
+      ref.read(videoFeedsProvider.notifier).setOwn(serverKey, feed);
+      ref
+          .read(voiceCallsProvider.notifier)
+          .cameraChanged(serverKey, on: feed != null);
       return;
     case CameraStopped():
       ref.read(audioNoticeProvider.notifier).show('Your camera stopped.');
       return;
-    case OwnScreenShareChanged(:final share):
-      ref.read(ownScreenShareProvider.notifier).set(share);
+    case OwnScreenShareChanged(:final serverKey, :final share):
+      if (share == null) {
+        ref.read(ownStreamViewersProvider.notifier).ended(serverKey);
+      }
+      ref.read(ownScreenShareProvider.notifier).set(serverKey, share);
       ref
-          .read(voiceSessionProvider.notifier)
-          .screenShareChanged(on: share != null);
+          .read(voiceCallsProvider.notifier)
+          .screenShareChanged(serverKey, on: share != null);
       return;
     case ScreenShareStopped(:final message):
       ref.read(audioNoticeProvider.notifier).show(message);
@@ -360,6 +469,14 @@ void _route(Ref ref, RepoEvent event) {
       return;
     case PrivateStateChanged():
       ref.read(privateContactsProvider.notifier).onStateChanged();
+      if (ref.exists(ownDevicesProvider)) {
+        ref.read(ownDevicesProvider.notifier).reload();
+      }
+      return;
+    case OwnDevicesChanged(:final devices, :final hasChats):
+      ref
+          .read(ownDevicesProvider.notifier)
+          .onChanged(devices, hasChats: hasChats);
       return;
     case PrivateMessageAdded(:final message):
       final conversation = privateConversationProvider(message.peer);
@@ -385,6 +502,16 @@ void _route(Ref ref, RepoEvent event) {
       return;
     case FriendRequestArrived():
       return;
+    case TalkKeyNeedsRelease(:final serverKey, :final channelId):
+      final name = ref
+          .read(serverProvider(serverKey))
+          .data
+          ?.channels[channelId]
+          ?.name;
+      ref
+          .read(audioNoticeProvider.notifier)
+          .show('Let go and press again to talk in ${name ?? 'this call'}.');
+      return;
     default:
       break;
   }
@@ -395,7 +522,10 @@ void _route(Ref ref, RepoEvent event) {
   ref.read(typingProvider(key).notifier).apply(event);
   ref.read(voiceProvider(key).notifier).apply(event);
   ref.read(streamsProvider(key).notifier).apply(event);
+  ref.read(activitySessionsProvider(key).notifier).apply(event);
   ref.read(soundsProvider(key).notifier).apply(event);
+  ref.read(pluginsProvider(key).notifier).apply(event);
+  ref.read(pluginReviewsProvider(key).notifier).apply(event);
   switch (event) {
     case SoundPlayed(:final play):
       ref.read(soundPlaysProvider(key).notifier).played(play);
@@ -408,7 +538,10 @@ void _route(Ref ref, RepoEvent event) {
     case UploadProgressEvent(:final channelId):
       _toChannel(ref, key, channelId, event);
     case OwnVoiceChanged():
-      ref.read(voiceSessionProvider.notifier).apply(event);
+      ref.read(voiceReconnectProvider.notifier).ownVoiceChanged(event);
+      ref.read(voiceCallsProvider.notifier).apply(event);
+    case VoiceRejoinFailed():
+      ref.read(voiceReconnectProvider.notifier).rejoinFailed(event);
     case VoiceConnectionChanged():
       ref.read(voiceConnectionProvider.notifier).apply(event);
     case PlaybackUpdate() || PlaybackEnded() || PlaybackFailed():
@@ -731,6 +864,28 @@ class VoiceSession {
 
   bool get connected => channelId != null;
 
+  @override
+  bool operator ==(Object other) =>
+      other is VoiceSession &&
+      other.serverKey == serverKey &&
+      other.channelId == channelId &&
+      other.muted == muted &&
+      other.deafened == deafened &&
+      other.camera == camera &&
+      other.screensharing == screensharing &&
+      other.mutedBeforeDeafen == mutedBeforeDeafen;
+
+  @override
+  int get hashCode => Object.hash(
+    serverKey,
+    channelId,
+    muted,
+    deafened,
+    camera,
+    screensharing,
+    mutedBeforeDeafen,
+  );
+
   VoiceSession copyWith({
     String? Function()? serverKey,
     int? Function()? channelId,
@@ -750,103 +905,80 @@ class VoiceSession {
   );
 }
 
+/// The live call (voice tabs spec §3.5) as the one voice session the app
+/// talks in; outside voice's flags when there is none.
 class VoiceSessionNotifier extends Notifier<VoiceSession> {
   @override
-  VoiceSession build() => const VoiceSession();
+  VoiceSession build() {
+    // Followed at once, not on a rebuild: listeners (the mic test) tell
+    // their own changes apart by when they hear them.
+    ref.listen(voiceCallsProvider, (_, calls) {
+      final next = _project(calls);
+      if (next != state) state = next;
+    });
+    return _project(ref.read(voiceCallsProvider));
+  }
+
+  static VoiceSession _project(VoiceCallsState calls) {
+    final live = calls.live;
+    if (live == null) {
+      return VoiceSession(
+        muted: calls.muted,
+        deafened: calls.deafened,
+        mutedBeforeDeafen: calls.mutedBeforeDeafen,
+      );
+    }
+    return VoiceSession(
+      serverKey: live.serverKey,
+      channelId: live.channelId,
+      muted: live.muted,
+      deafened: live.deafened,
+      camera: live.camera,
+      screensharing: live.screensharing,
+      mutedBeforeDeafen: live.mutedBeforeDeafen,
+    );
+  }
 
   OpencordRepository get _repository => ref.read(repositoryProvider);
 
-  /// Joins [channelId]; already in it on this device, nothing changes, so
-  /// the call, camera and screen share carry on.
-  Future<void> join(String serverKey, int channelId) async {
-    if (state.serverKey == serverKey && state.channelId == channelId) return;
-    await _repository.joinVoice(serverKey, channelId);
-    state = state.copyWith(
-      serverKey: () => serverKey,
-      channelId: () => channelId,
-      camera: false,
-      screensharing: false,
-    );
-    await _push();
-  }
+  VoiceCallsNotifier get _calls => ref.read(voiceCallsProvider.notifier);
 
+  /// Joins [channelId] from the front tab; already in it on this device,
+  /// nothing changes, so the call, camera and screen share carry on.
+  /// Returns whether a call moved here from another tab.
+  Future<bool> join(String serverKey, int channelId) =>
+      _calls.join(ref.read(voiceCallsProvider).frontTab, serverKey, channelId);
+
+  /// Leaves the live call.
   Future<void> leave() async {
-    await _repository.leaveVoice();
-    _left();
+    final live = ref.read(voiceCallsProvider).live;
+    if (live == null) return;
+    await _calls.leave(live.tabId);
   }
 
-  void _left() => state = state.copyWith(
-    serverKey: () => null,
-    channelId: () => null,
-    camera: false,
-    screensharing: false,
-  );
+  /// Mute and deafen as an update restart left them, before rejoining: the
+  /// core keeps them for the next join, which then starts with them.
+  /// [muted] is the user's own mute, under a deafen when [deafened].
+  Future<void> restoreSelf({required bool muted, required bool deafened}) =>
+      _calls.restoreSelf(muted: muted, deafened: deafened);
 
-  /// The server moved this device, or it is no longer in voice there.
-  void apply(OwnVoiceChanged event) {
-    switch (event.channelId) {
-      case null when state.serverKey == event.serverKey:
-        _left();
-      case null:
-        break;
-      case final channelId:
-        state = state.copyWith(
-          serverKey: () => event.serverKey,
-          channelId: () => channelId,
-        );
-    }
-  }
+  Future<void> toggleMute() => _calls.toggleMute();
 
-  Future<void> toggleMute() async {
-    if (state.deafened) {
-      // Unmuting while deafened also undeafens, like Discord.
-      state = state.copyWith(muted: false, deafened: false);
-    } else {
-      state = state.copyWith(muted: !state.muted);
-    }
-    await _push();
-  }
+  Future<void> toggleDeafen() => _calls.toggleDeafen();
 
-  Future<void> toggleDeafen() async {
-    state = state.deafened
-        ? state.copyWith(deafened: false, muted: state.mutedBeforeDeafen)
-        : state.copyWith(
-            deafened: true,
-            mutedBeforeDeafen: state.muted,
-            muted: true,
-          );
-    await _push();
-  }
-
-  /// Turns the camera on or off; if it cannot start, it stays off and
-  /// the [RepoException] says why.
+  /// Turns the live call's camera on or off; if it cannot start, it stays
+  /// off and the [RepoException] says why.
   Future<void> toggleCamera() async {
+    if (ref.read(voiceCallsProvider).live == null) return;
     final on = !state.camera;
-    state = state.copyWith(camera: on);
+    _calls.setLiveVideo(camera: on);
     try {
-      await _push();
+      await _repository.setVoiceSelf(camera: on);
     } on RepoException {
-      state = state.copyWith(camera: !on);
+      _calls.setLiveVideo(camera: !on);
       rethrow;
     }
   }
-
-  /// The camera went on or off by itself (stopped, or left with voice).
-  void cameraChanged({required bool on}) {
-    if (state.camera != on) state = state.copyWith(camera: on);
-  }
-
-  /// This device's screen share went live or ended (§9).
-  void screenShareChanged({required bool on}) {
-    if (state.screensharing != on) state = state.copyWith(screensharing: on);
-  }
-
-  Future<void> _push() => _repository.setVoiceSelf(
-    muted: state.muted,
-    deafened: state.deafened,
-    camera: state.camera,
-    screensharing: state.screensharing,
-  );
 }
 
 final voiceSessionProvider =
@@ -854,8 +986,8 @@ final voiceSessionProvider =
       VoiceSessionNotifier.new,
     );
 
-/// Video in the voice channel this device is in (Phase 2 V5, V6): others'
-/// cameras and screens by user, and this device's own camera.
+/// Video in the live call's channel (Phase 2 V5, V6): others' cameras and
+/// screens by user, and this device's own camera.
 @immutable
 class VideoFeeds {
   const VideoFeeds({
@@ -874,57 +1006,111 @@ class VideoFeeds {
 }
 
 class VideoFeedsNotifier extends Notifier<VideoFeeds> {
+  /// Others' video in every call, the live one or not: a track is announced
+  /// once, when it appears, so it is kept through a tab switch.
+  final _others =
+      <
+        (String, int),
+        ({Map<int, VideoFeed> cameras, Map<int, VideoFeed> screens})
+      >{};
+
+  /// This device's camera preview, by the server of the call it is in.
+  final _own = <String, VideoFeed>{};
+
+  var _calls = <(String, int)>{};
+  (String?, int?) _live = (null, null);
+
   @override
   VideoFeeds build() {
-    // A new channel brings its own cameras; this device's stays as it is.
-    ref.watch(
+    final calls = {
+      for (final call in ref.watch(voiceCallsProvider).byTab.values)
+        (call.serverKey, call.channelId),
+    };
+    // A call left, or moved to another channel, takes its video with it.
+    _calls.difference(calls).forEach(_others.remove);
+    _calls = calls;
+    _live = ref.watch(
       voiceSessionProvider.select(
         (voice) => (voice.serverKey, voice.channelId),
       ),
     );
-    return VideoFeeds(own: stateOrNull?.own);
+    return _view();
+  }
+
+  /// The live call's video, with this device's camera if it is on that
+  /// call's server.
+  VideoFeeds _view() {
+    final (server, channel) = _live;
+    if (server == null || channel == null) return const VideoFeeds();
+    final others = _others[(server, channel)];
+    return VideoFeeds(
+      cameras: others?.cameras ?? const {},
+      screens: others?.screens ?? const {},
+      own: _own[server],
+    );
   }
 
   void apply(RepoEvent event) {
-    final voice = ref.read(voiceSessionProvider);
     switch (event) {
-      case VideoTrackAdded(:final serverKey, :final channelId, :final userId)
-          when serverKey == voice.serverKey && channelId == voice.channelId:
-        state = event.screen
-            ? VideoFeeds(
-                cameras: state.cameras,
-                screens: {...state.screens, userId: event.feed},
-                own: state.own,
-              )
-            : VideoFeeds(
-                cameras: {...state.cameras, userId: event.feed},
-                screens: state.screens,
-                own: state.own,
-              );
+      case VideoTrackAdded(:final serverKey, :final channelId, :final userId):
+        final before = _others[(serverKey, channelId)];
+        _others[(serverKey, channelId)] = (
+          cameras: {...?before?.cameras, if (!event.screen) userId: event.feed},
+          screens: {...?before?.screens, if (event.screen) userId: event.feed},
+        );
       case VideoTrackRemoved(:final userId, :final trackId):
-        bool keep(VideoFeed? feed) => feed?.trackId != trackId;
-        if (keep(state.cameras[userId]) && keep(state.screens[userId])) return;
-        state = VideoFeeds(
-          cameras: {
-            for (final MapEntry(:key, :value) in state.cameras.entries)
-              if (key != userId || keep(value)) key: value,
-          },
-          screens: {
-            for (final MapEntry(:key, :value) in state.screens.entries)
-              if (key != userId || keep(value)) key: value,
-          },
-          own: state.own,
+        Map<int, VideoFeed> without(Map<int, VideoFeed> feeds) => {
+          for (final MapEntry(:key, :value) in feeds.entries)
+            if (key != userId || value.trackId != trackId) key: value,
+        };
+        _others.updateAll(
+          (_, call) =>
+              (cameras: without(call.cameras), screens: without(call.screens)),
         );
       default:
-        break;
+        return;
     }
+    state = _view();
   }
 
-  void setOwn(VideoFeed? feed) => state = VideoFeeds(
-    cameras: state.cameras,
-    screens: state.screens,
-    own: feed,
-  );
+  /// What a track draws has changed shape: the tile keeps the video's
+  /// shape, not the one the track was added with (§7.11).
+  void resized(String trackId, int width, int height) {
+    if (width <= 0 || height <= 0) return;
+    var changed = false;
+    VideoFeed sized(VideoFeed feed) {
+      if (feed.trackId != trackId) return feed;
+      if (feed.width == width && feed.height == height) return feed;
+      changed = true;
+      return VideoFeed(
+        trackId: feed.trackId,
+        textureId: feed.textureId,
+        width: width,
+        height: height,
+        mirrored: feed.mirrored,
+      );
+    }
+
+    Map<int, VideoFeed> all(Map<int, VideoFeed> feeds) => {
+      for (final MapEntry(:key, :value) in feeds.entries) key: sized(value),
+    };
+    _others.updateAll(
+      (_, call) => (cameras: all(call.cameras), screens: all(call.screens)),
+    );
+    _own.updateAll((_, feed) => sized(feed));
+    if (changed) state = _view();
+  }
+
+  /// This device's camera preview in [serverKey]'s call; null once the
+  /// camera is off there.
+  void setOwn(String serverKey, VideoFeed? feed) {
+    if (feed == null) {
+      _own.remove(serverKey);
+    } else {
+      _own[serverKey] = feed;
+    }
+    state = _view();
+  }
 }
 
 final videoFeedsProvider = NotifierProvider<VideoFeedsNotifier, VideoFeeds>(
@@ -934,10 +1120,28 @@ final videoFeedsProvider = NotifierProvider<VideoFeedsNotifier, VideoFeeds>(
 /// The tiles showing video and their sizes; the repository hears each
 /// change, so only what is visible is received and decoded (plan §7.11).
 class VideoWantsNotifier extends Notifier<List<VideoWant>> {
+  /// What each view on screen asks for, the newest view last: it counts.
+  /// A tab switch brings the new view before the old one is gone, so the
+  /// old one leaving must not take the new one's video with it.
+  final _views = <Object, List<VideoWant>>{};
+
   @override
   List<VideoWant> build() => const [];
 
-  void set(List<VideoWant> wants) {
+  /// [view] shows these tiles now.
+  void set(Object view, List<VideoWant> wants) {
+    _views[view] = wants;
+    _apply();
+  }
+
+  /// [view] is gone.
+  void remove(Object view) {
+    _views.remove(view);
+    _apply();
+  }
+
+  void _apply() {
+    final wants = _views.values.lastOrNull ?? const <VideoWant>[];
     if (listEquals(wants, state)) return;
     state = List.unmodifiable(wants);
     ref.read(repositoryProvider).setVideoWants(state);
@@ -970,6 +1174,14 @@ class VoiceConnectionNotifier extends Notifier<VoiceConnectionStatus?> {
 
   void apply(VoiceConnectionChanged event) {
     _latest[(event.serverKey, event.channelId)] = event.status;
+    // Every call's tab shows its own reconnecting; only the live call's
+    // shows here, in the reconnect bar and the connection info.
+    ref
+        .read(voiceCallsProvider.notifier)
+        .connectionChanged(
+          event.serverKey,
+          event.status.phase != VoiceConnectionPhase.connected,
+        );
     final session = ref.read(voiceSessionProvider);
     if (session.serverKey == event.serverKey &&
         session.channelId == event.channelId) {

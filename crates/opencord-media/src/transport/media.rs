@@ -36,6 +36,8 @@ use crate::video::priorities::{Planner, Sending, TrackPlan};
 /// 1150-byte datagram target, for the RTP header, its extensions, SRTP's
 /// tag and a retransmission's sequence number.
 const MAX_VIDEO_PAYLOAD: usize = 1080;
+/// Five seconds of 20 ms audio packets.
+const UNKNOWN_AUDIO_TOLD_AFTER: u32 = 250;
 /// Where the uplink estimate starts.
 const INITIAL_UPLINK: u64 = 1_000_000;
 /// A stream still waiting for a keyframe asks again this often.
@@ -83,6 +85,9 @@ pub(super) struct Media {
     screen_next_seq: u64,
     screen_timestamp_base: u32,
     users_by_ssrc: HashMap<u32, i64>,
+    /// Packets from audio sources nobody in the call sends on: a moment of
+    /// it is someone joining; seconds of it, someone nobody hears.
+    unknown_ssrcs: HashMap<u32, u32>,
     /// Whose screen share sound arrives on each SSRC.
     streams_by_ssrc: HashMap<u32, i64>,
     /// The channel's music, while it has a stream (Phase 3 plan §18.4).
@@ -272,6 +277,13 @@ impl Media {
             .copied()
             .ok_or_else(|| TransportError::Connect(format!("{host} has no address")))?;
         let (socket, local_address) = connected_socket(remote_address).await?;
+        // Addresses become aliases in the session log (D82).
+        tracing::info!(
+            remote = %remote_address,
+            local = %local_address,
+            from = if candidate.ip.is_empty() { "the gateway's host" } else { "the node's candidate" },
+            "voice media connecting"
+        );
 
         let now = Instant::now();
         let local = IceCreds::new();
@@ -310,7 +322,7 @@ impl Media {
                 }
             }
             if let Some(music) = ready.music.filter(|music| music.active) {
-                hear(&mut api, music.ssrc);
+                hear_music(&mut api, music.ssrc, music.rtx_ssrc);
             }
             api.start_dtls(true)
                 .map_err(|error| TransportError::Connect(error.to_string()))?;
@@ -329,6 +341,7 @@ impl Media {
             screen_audio_ssrc: ready.screen_audio_ssrc,
             screen_next_seq: u64::from(u16::from_ne_bytes(random::<2>())),
             screen_timestamp_base: u32::from_ne_bytes(random::<4>()),
+            unknown_ssrcs: HashMap::new(),
             users_by_ssrc: ready
                 .participants
                 .iter()
@@ -380,6 +393,7 @@ impl Media {
     /// (when watched) on `screen_ssrc`.
     pub fn hear(&mut self, user_id: i64, ssrc: u32, screen_ssrc: u32) {
         self.users_by_ssrc.insert(ssrc, user_id);
+        self.unknown_ssrcs.remove(&ssrc);
         let mut api = self.rtc.direct_api();
         hear(&mut api, ssrc);
         if screen_ssrc != 0 {
@@ -388,8 +402,10 @@ impl Media {
         }
     }
 
-    /// The channel's music stream started, or ended.
-    pub fn set_music(&mut self, ssrc: Option<u32>) {
+    /// The channel's music stream started, on an SSRC and the one its lost
+    /// packets come again on (0 for none), or ended.
+    pub fn set_music(&mut self, stream: Option<(u32, u32)>) {
+        let ssrc = stream.map(|(ssrc, _)| ssrc);
         if self.music_ssrc == ssrc {
             return;
         }
@@ -398,8 +414,8 @@ impl Media {
             api.remove_media(receive_mid(old).as_str().into());
             self.stats.jitter.remove(&old);
         }
-        if let Some(new) = ssrc {
-            hear(&mut api, new);
+        if let Some((new, rtx)) = stream {
+            hear_music(&mut api, new, rtx);
         }
         self.music_ssrc = ssrc;
     }
@@ -915,11 +931,13 @@ impl Media {
                 }
                 Ok(Output::Transmit(transmit)) => self.transmit(&transmit.contents),
                 Ok(Output::Event(Event::Connected)) => {
+                    tracing::info!("voice media connected");
                     let _ = events.send(VoiceEvent::MediaConnected);
                 }
                 Ok(Output::Event(Event::IceConnectionStateChange(
                     IceConnectionState::Disconnected,
                 ))) => {
+                    tracing::warn!("voice media disconnected");
                     let _ = events.send(VoiceEvent::MediaDisconnected);
                 }
                 Ok(Output::Event(Event::RtpPacket(packet))) => self.on_rtp(packet, events),
@@ -944,7 +962,7 @@ impl Media {
                 }
                 Ok(Output::Event(_)) => {}
                 Err(error) => {
-                    tracing::debug!(%error, "the media connection failed");
+                    tracing::warn!(%error, "the media connection failed");
                     let _ = events.send(VoiceEvent::MediaDisconnected);
                     self.timeout = Instant::now() + Duration::from_secs(3600);
                     return false;
@@ -1010,7 +1028,17 @@ impl Media {
             Some(user_id) => (*user_id, false),
             None => match self.streams_by_ssrc.get(&ssrc) {
                 Some(user_id) => (*user_id, true),
-                None => return,
+                None => {
+                    let packets = self.unknown_ssrcs.entry(ssrc).or_default();
+                    *packets += 1;
+                    if *packets == UNKNOWN_AUDIO_TOLD_AFTER {
+                        tracing::warn!(
+                            ssrc,
+                            "audio for 5 s from someone the node never named here: nobody hears them"
+                        );
+                    }
+                    return;
+                }
             },
         };
         self.stats
@@ -1213,4 +1241,13 @@ fn hear(api: &mut str0m::change::DirectApi<'_>, ssrc: u32) {
     let mid = receive_mid(ssrc);
     api.declare_media(mid.as_str().into(), MediaKind::Audio);
     api.expect_stream_rx(Ssrc::from(ssrc), None, mid.as_str().into(), None);
+}
+
+/// The channel's music, with its lost packets asked for again when the
+/// node resends them (`rtx` is not 0).
+fn hear_music(api: &mut str0m::change::DirectApi<'_>, ssrc: u32, rtx: u32) {
+    let mid = receive_mid(ssrc);
+    api.declare_media(mid.as_str().into(), MediaKind::Audio);
+    let rtx = (rtx != 0).then(|| Ssrc::from(rtx));
+    api.expect_stream_rx(Ssrc::from(ssrc), rtx, mid.as_str().into(), None);
 }

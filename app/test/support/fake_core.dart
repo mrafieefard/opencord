@@ -10,6 +10,13 @@ class FakeCoreApi extends Fake implements CoreApi {
   final events = StreamController<core.CoreEvent>.broadcast();
   final media = StreamController<core.MediaEvent>.broadcast();
   final privateEvents = StreamController<core.PrivateEvent>.broadcast();
+  final viewOutputs = StreamController<core.ViewOutput>.broadcast();
+
+  void emitViewOutput(core.ViewOutput output) => viewOutputs.add(output);
+  Future<String> Function(String serverKey, int channelId, String contextJson)?
+  viewOpenHandler;
+  final closedViews = <String>{};
+  final viewInputs = <({String viewId, String json})>[];
 
   /// What audioDevices answers.
   var devices = const core.AudioDevices(inputs: [], outputs: []);
@@ -24,8 +31,14 @@ class FakeCoreApi extends Fake implements CoreApi {
   List<core.HotkeyBinding>? hotkeys;
   core.HotkeySupport hotkeySupport = const core.HotkeySupport.global(
     method: 'test',
+    mouse: true,
   );
   final calls = <String>[];
+
+  /// What setPluginFeatures was last sent, and what it held when the
+  /// identity loaded (which connects).
+  List<String>? pluginFeatures;
+  List<String>? featuresAtLoad;
   var servers = <core.Server>[];
   var identityInfo = const core.IdentityInfo(
     publicKeyHex: 'abcd',
@@ -61,7 +74,10 @@ class FakeCoreApi extends Fake implements CoreApi {
   @override
   Stream<core.PrivateEvent> privateEventStream() => privateEvents.stream;
 
-  var privateOpened = const core.PrivateOpened(startedFresh: false);
+  var privateOpened = const core.PrivateOpened(
+    startedFresh: false,
+    keysReset: false,
+  );
 
   @override
   Future<core.PrivateOpened> privateOpen(Uint8List key) async => privateOpened;
@@ -210,6 +226,9 @@ class FakeCoreApi extends Fake implements CoreApi {
   @override
   void cameraStop() => calls.add('cameraStop');
 
+  @override
+  void cameraChoose(String? deviceId) => calls.add('cameraChoose:$deviceId');
+
   /// What screenShareStart answers, or throws.
   core.ScreenShareStarted screen = const core.ScreenShareStarted(
     streamKey: 'stream:5:1',
@@ -313,8 +332,12 @@ class FakeCoreApi extends Fake implements CoreApi {
   }
 
   @override
+  void setPluginFeatures(List<String> features) => pluginFeatures = features;
+
+  @override
   core.IdentityInfo identityLoad(List<int> secret, String displayName) {
     calls.add('identityLoad:$displayName');
+    featuresAtLoad = pluginFeatures;
     return identityCheck(secret, displayName);
   }
 
@@ -378,6 +401,7 @@ class FakeCoreApi extends Fake implements CoreApi {
   ) async {
     if (sendError case final error?) throw error;
     return core.Message(
+      commandState: core.CommandRunState.answered,
       id: 900,
       channelId: channelId,
       authorId: 1,
@@ -457,6 +481,31 @@ class FakeCoreApi extends Fake implements CoreApi {
   Future<void> voiceLeave() async => calls.add('voiceLeave');
 
   @override
+  Future<core.VoiceState> voiceJoinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  }) async {
+    calls.add('voiceJoinCall:$serverKey:$channelId:$muted:$deafened');
+    if (joinError case final error?) throw error;
+    return voiceState(1, channelId, selfMute: muted);
+  }
+
+  @override
+  Future<void> voiceLeaveCall(String serverKey) async =>
+      calls.add('voiceLeaveCall:$serverKey');
+
+  /// Every focus voiceSetFocus was sent, in order.
+  final focuses = <core.VoiceFocus>[];
+
+  @override
+  void voiceSetFocus(core.VoiceFocus focus) {
+    calls.add('voiceSetFocus:${focus.micServer}');
+    focuses.add(focus);
+  }
+
+  @override
   void voiceSetSelfMute(bool muted) => calls.add('selfMute:$muted');
 
   @override
@@ -520,6 +569,133 @@ class FakeCoreApi extends Fake implements CoreApi {
     String serverKey,
     core.PresenceStatus status,
   ) async => calls.add('presence:$serverKey:${status.name}');
+
+  @override
+  Stream<core.ViewOutput> viewOutputStream() => viewOutputs.stream;
+
+  @override
+  Future<String> viewOpen({
+    required String serverKey,
+    required int channelId,
+    required String contextJson,
+  }) async {
+    calls.add('viewOpen:$serverKey:$channelId');
+    if (viewOpenHandler != null) {
+      return viewOpenHandler!(serverKey, channelId, contextJson);
+    }
+    return 'view_$channelId';
+  }
+
+  /// What startActivity answers, and what the three activity calls throw
+  /// when set.
+  core.ActivitySession? startedSession;
+  core.CoreError? activityError;
+
+  @override
+  Future<core.ActivitySession> startActivity({
+    required String serverKey,
+    required int channelId,
+    required String pluginId,
+    required String activityKey,
+  }) async {
+    calls.add('startActivity:$serverKey:$channelId:$pluginId:$activityKey');
+    if (activityError case final error?) throw error;
+    return startedSession!;
+  }
+
+  @override
+  Future<void> endActivity({
+    required String serverKey,
+    required int sessionId,
+  }) async {
+    calls.add('endActivity:$serverKey:$sessionId');
+    if (activityError case final error?) throw error;
+  }
+
+  @override
+  Future<String> viewOpenActivity({
+    required String serverKey,
+    required int sessionId,
+    required int channelId,
+    required String activityKey,
+    required String contextJson,
+  }) async {
+    calls.add(
+      'viewOpenActivity:$serverKey:$sessionId:$channelId:$activityKey:'
+      '$contextJson',
+    );
+    if (activityError case final error?) throw error;
+    return 'activity_view_$sessionId';
+  }
+
+  @override
+  void viewInput({required String viewId, required String json}) {
+    viewInputs.add((viewId: viewId, json: json));
+    calls.add('viewInput:$viewId:$json');
+  }
+
+  @override
+  Future<void> viewClose({required String viewId}) async {
+    closedViews.add(viewId);
+    calls.add('viewClose:$viewId');
+  }
+
+  @override
+  Future<String> pluginAssetFile({
+    required String serverKey,
+    required String pluginId,
+    required String path,
+    required String sha256,
+  }) async {
+    calls.add('pluginAssetFile:$serverKey:$pluginId:$path:$sha256');
+    return 'assets/$path';
+  }
+
+  @override
+  Future<String> pluginImageFile({
+    required String serverKey,
+    required String pluginId,
+    required String sourceJson,
+  }) async {
+    calls.add('pluginImageFile:$serverKey:$pluginId');
+    return 'images/image.png';
+  }
+
+  @override
+  Future<void> viewUpload({
+    required String viewId,
+    required BigInt nodeId,
+    required String path,
+  }) async {
+    calls.add('viewUpload:$viewId:$nodeId:$path');
+  }
+
+  @override
+  Future<core.Channel> createPluginChannel({
+    required String serverKey,
+    required String pluginId,
+    required String typeKey,
+    required String name,
+    String? topic,
+    int? parentId,
+  }) async {
+    calls.add('createPluginChannel:$serverKey:$pluginId:$typeKey:$name');
+    return core.Channel(
+      id: 9999,
+      kind: core.ChannelKind.plugin,
+      name: name,
+      topic: topic,
+      parentId: parentId,
+      position: 0,
+      overwrites: const [],
+      bitrate: 64000,
+      userLimit: 0,
+      textInVoice: true,
+      pluginId: pluginId,
+      typeKey: typeKey,
+      pluginState: core.PluginChannelState.available,
+    );
+  }
 }
 
 /// The server's default voice settings, as the core reports them.
@@ -564,4 +740,6 @@ core.VoiceState voiceState(
   suppress: suppress,
   selfVideo: false,
   selfStream: false,
+  selfVideoPaused: false,
+  selfStreamPaused: false,
 );

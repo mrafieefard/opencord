@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:clock/clock.dart';
@@ -42,6 +43,10 @@ const _replies = [
   'I had the same thought this morning.',
 ];
 
+/// A mock plugin view script taking input JSON and returning batch JSON.
+typedef MockViewScript = String? Function(String inputJson);
+typedef MockViewFactory = MockViewScript Function(String viewId);
+
 /// The repository of plan §11: three servers with realistic content and a
 /// little simulated life, plus debug triggers for edge states. Everything
 /// lives in memory.
@@ -63,6 +68,7 @@ class MockRepository implements OpencordRepository {
       emit: _emit,
       simulateLife: simulateLife,
     );
+    _initMockViews();
   }
 
   static final _seededIdentity = LocalIdentity(
@@ -78,13 +84,23 @@ class MockRepository implements OpencordRepository {
   final bool simulateLife;
 
   late MockWorld _world;
+  MockWorld get world => _world;
   late final MockPrivateWorld _privateWorld;
 
   MockPrivateWorld get privateWorld => _privateWorld;
 
+  RepoException? createChannelError;
+  final List<String> closedViews = [];
+
   void emit(RepoEvent event) => _emit(event);
   RepoException? _privateUnavailable;
   var _privateStartedFresh = false;
+  var _privateKeysReset = false;
+
+  void debugSetPrivateKeysReset(bool value) {
+    _privateKeysReset = value;
+    _emit(const PrivateStateChanged());
+  }
 
   void debugSetPrivateUnavailable(RepoException? error) {
     _privateUnavailable = error;
@@ -104,7 +120,26 @@ class MockRepository implements OpencordRepository {
   Timer? _musicTick;
   final _music = <String, MockMusic>{};
   final _nowPlaying = <(String, int), MusicNowPlaying?>{};
-  ({String server, int channel})? _voice;
+
+  /// This device's calls: each one's voice channel, by server key, in the
+  /// order they were joined.
+  final _calls = <String, int>{};
+
+  /// What the app last set; null until it sets one, and again after
+  /// [joinVoice], as in the core.
+  VoiceFocus? _focus;
+
+  /// The call with the microphone: the focus's, or without a focus the
+  /// call joined last (the one call, as before tabs).
+  ({String server, int channel})? get _voice {
+    final focus = _focus;
+    final server = focus == null ? _calls.keys.lastOrNull : focus.micServer;
+    final channel = _calls[server];
+    if (server == null || channel == null) return null;
+    return (server: server, channel: channel);
+  }
+
+  /// The user's own flags outside voice, and the call with the microphone.
   var _selfVoice = const VoiceParticipant(userId: 0);
   LocalIdentity? _identity;
   RepoException? _identityUnavailable;
@@ -112,6 +147,86 @@ class MockRepository implements OpencordRepository {
   final _activeSends = <String, bool>{};
   final _activeDownloads = <int, bool>{};
   Uint8List? _clipboardImage;
+  int _nextViewId = 0;
+  final _viewOutputsController = StreamController<ViewOutput>.broadcast();
+  final _activeViews = <String>{};
+  final _unclaimedOutputs = <String, List<ViewOutput>>{};
+  final _mockViewFactories = <String, MockViewFactory>{};
+  final _activeMockViews = <String, MockViewScript>{};
+
+  /// The last seq each open view sent.
+  final _viewSeqs = <String, int>{};
+
+  /// The session each open activity view shows, by view id.
+  final _activityViews = <String, ({String server, int session})>{};
+
+  void _initMockViews() {
+    _mockViewFactories['counter'] = _defaultCounterMockView;
+    _mockViewFactories['support-tickets'] = _defaultCounterMockView;
+  }
+
+  static MockViewScript _defaultCounterMockView(String viewId) {
+    var count = 0;
+    var seq = 1;
+    return (inputJson) {
+      if (inputJson.contains('"kind":"init"') ||
+          inputJson.contains('"kind":"context"') ||
+          inputJson == '{}') {
+        return jsonEncode({
+          'view': viewId,
+          'seq': seq,
+          'ops': [
+            {
+              'op': 'create',
+              'id': 2,
+              'block': 'text',
+              'props': {'text': 'Count: $count'},
+              'events': <String>[],
+              'children': <int>[],
+            },
+            {
+              'op': 'create',
+              'id': 3,
+              'block': 'button',
+              'props': {'text': 'Count'},
+              'events': ['press'],
+              'children': <int>[],
+            },
+            {
+              'op': 'create',
+              'id': 1,
+              'block': 'column',
+              'props': <String, Object?>{},
+              'events': <String>[],
+              'children': [2, 3],
+            },
+            {'op': 'roots', 'main': 1, 'modals': <Object?>[]},
+          ],
+        });
+      }
+      if (!inputJson.contains('"event":"press"')) {
+        return null;
+      }
+      count++;
+      seq++;
+      return jsonEncode({
+        'view': viewId,
+        'seq': seq,
+        'ops': [
+          {
+            'op': 'props',
+            'id': 2,
+            'set': {'text': 'Count: $count'},
+            'unset': <String>[],
+          },
+        ],
+      });
+    };
+  }
+
+  void registerMockView(String pluginId, MockViewFactory factory) {
+    _mockViewFactories[pluginId] = factory;
+  }
 
   /// Everything by default; Phase 1's set to see the app as it will be
   /// on the Rust core.
@@ -155,6 +270,9 @@ class MockRepository implements OpencordRepository {
   Future<void> _latency([int base = 120]) =>
       Future<void>.delayed(Duration(milliseconds: base + _random.nextInt(180)));
 
+  /// A server's state, for tests that change it directly.
+  MockServer mockServer(String key) => _server(key);
+
   MockServer _server(String key) =>
       _world.servers.where((server) => server.key == key).firstOrNull ??
       (throw const RepoException(
@@ -180,6 +298,12 @@ class MockRepository implements OpencordRepository {
     _musicTick?.cancel();
     _speaking?.cancel();
     _levels?.cancel();
+    _viewOutputsController.close();
+    _activeViews.clear();
+    _unclaimedOutputs.clear();
+    _activeMockViews.clear();
+    _viewSeqs.clear();
+    _activityViews.clear();
     _events.close();
   }
 
@@ -350,6 +474,10 @@ class MockRepository implements OpencordRepository {
       ),
     );
   }
+
+  /// A channel's messages as the server holds them, oldest first.
+  List<Message> debugMessages(String serverKey, int channelId) =>
+      List.unmodifiable(_server(serverKey).messages[channelId] ?? const []);
 
   /// A message from someone other than the current user.
   void debugPostAs(
@@ -541,7 +669,7 @@ class MockRepository implements OpencordRepository {
   Future<void> removeServer(String serverKey) async {
     final server = _server(serverKey);
     _retryTimers.remove(serverKey)?.cancel();
-    if (_voice?.server == serverKey) _leaveVoiceNow();
+    _leaveCallNow(serverKey);
     _world.servers.remove(server);
     _emit(const ServersChanged());
   }
@@ -842,6 +970,7 @@ class MockRepository implements OpencordRepository {
     bool private = false,
   }) async {
     final server = _server(serverKey);
+    if (createChannelError != null) throw createChannelError!;
     _require(server, Permissions.manageChannels);
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
@@ -1427,8 +1556,11 @@ class MockRepository implements OpencordRepository {
   Future<String> avatarPath(String serverKey, String hash) async =>
       'mock-avatars/$hash.png';
 
+  SelfPresence lastPresence = SelfPresence.online;
+
   @override
   Future<void> updatePresence(SelfPresence presence) async {
+    lastPresence = presence;
     for (final server in _world.servers) {
       server.presences[server.selfId] = presence.shown;
       _emit(
@@ -1962,7 +2094,7 @@ class MockRepository implements OpencordRepository {
       );
     }
     final held = server.selfChannelPermissions[channelId] ?? Permissions.none;
-    final connected = _voice == (server: server.key, channel: channelId);
+    final connected = _calls[server.key] == channelId;
     if (!connected && !held.has(Permissions.musicManage)) {
       throw const RepoException(
         RepoErrorKind.forbidden,
@@ -2323,6 +2455,10 @@ class MockRepository implements OpencordRepository {
   /// Commands the mock ran, by name, for tests.
   final List<String> commandsRun = [];
 
+  /// Each run's source and each autocomplete's, for tests.
+  final List<String> commandSources = [];
+  final List<String> autocompleteSources = [];
+
   @override
   Future<CommandOutcome> executeCommand(
     String serverKey,
@@ -2330,14 +2466,21 @@ class MockRepository implements OpencordRepository {
     String name,
     Map<String, String> options, {
     required String nonce,
+    String source = '',
   }) async {
     final server = _server(serverKey);
     _require(server, Permissions.sendMessages, channelId);
-    final spec = server.availableCommands.find(name);
+    final available = server.availableCommands;
+    final spec = available.find(name, source: source);
     if (spec == null) {
+      final twoPlugins =
+          source.isEmpty &&
+          available.commands.where((each) => each.matches(name)).length > 1;
       throw RepoException(
         RepoErrorKind.notFound,
-        '/$name isn\'t a command here',
+        twoPlugins
+            ? 'Two commands are called /$name. Pick one from the list.'
+            : '/$name isn\'t a command here',
       );
     }
     if (!spec.allowedIn(channelId)) {
@@ -2347,10 +2490,25 @@ class MockRepository implements OpencordRepository {
       );
     }
     commandsRun.add(spec.name);
-    final voice = _voice;
-    final reply = voice == null || voice.server != serverKey
+    commandSources.add(source);
+    if (spec.pluginId != null) {
+      _emit(
+        EphemeralMessageReceived(
+          serverKey,
+          EphemeralNote(
+            channelId: channelId,
+            nonce: nonce,
+            content: 'Done',
+            at: _clock(),
+          ),
+        ),
+      );
+      return (messageId: null, ephemeral: true);
+    }
+    final voice = _calls[serverKey];
+    final reply = voice == null
         ? (false, 'Join a voice channel to use music commands')
-        : await _runMusicCommand(server, voice.channel, spec.name, options);
+        : await _runMusicCommand(server, voice, spec.name, options);
     final (public, text) = reply;
     if (public && server.commands.resultsPublic) {
       final now = _clock();
@@ -2439,14 +2597,18 @@ class MockRepository implements OpencordRepository {
     int channelId,
     String name,
     String option,
-    String value,
-  ) async {
+    String value, {
+    String source = '',
+  }) async {
+    autocompleteSources.add(source);
+    if (source.isNotEmpty) {
+      return [CommandChoice(name: 'From plugin', value: value)];
+    }
     final server = _server(serverKey);
-    final voice = _voice;
     if (name != 'play' ||
         option != 'query' ||
         value.trim().length < 2 ||
-        voice == null) {
+        !_calls.containsKey(serverKey)) {
       return const [];
     }
     final found = _musicOf(server).search(value, server.music.defaultSource);
@@ -2475,6 +2637,7 @@ class MockRepository implements OpencordRepository {
   Future<CommandList> updateCommandSettings(
     String serverKey, {
     String name = '',
+    String source = '',
     bool? enabled,
     List<int>? channelIds,
     bool? resultsPublic,
@@ -2485,7 +2648,7 @@ class MockRepository implements OpencordRepository {
     server.commands = CommandList(
       commands: [
         for (final spec in server.commands.commands)
-          spec.name == name
+          spec.name == name && spec.source == source
               ? spec.copyWith(enabled: enabled, channelIds: channelIds)
               : spec,
       ],
@@ -3402,9 +3565,9 @@ class MockRepository implements OpencordRepository {
 
   // Voice -------------------------------------------------------------------------
 
-  @override
-  Future<void> joinVoice(String serverKey, int channelId) async {
-    final server = _server(serverKey);
+  /// The voice channel [channelId] on [server], if this user may join it
+  /// now: connect permission and room.
+  List<VoiceParticipant> _joinable(MockServer server, int channelId) {
     final participants =
         server.voice[channelId] ??
         (throw const RepoException(
@@ -3428,18 +3591,100 @@ class MockRepository implements OpencordRepository {
         'that voice channel is full',
       );
     }
+    return participants;
+  }
+
+  @override
+  Future<void> joinVoice(String serverKey, int channelId) async {
+    final server = _server(serverKey);
+    final participants = _joinable(server, channelId);
     _leaveVoiceNow();
+    // As the core: joining this way returns to the one call's own focus.
+    _focus = null;
     _selfVoice = VoiceParticipant(
       userId: server.selfId,
       muted: _selfVoice.muted,
       deafened: _selfVoice.deafened,
     );
-    participants.add(_selfVoice);
-    _voice = (server: serverKey, channel: channelId);
+    _addSelf(server, channelId, participants, _selfVoice);
+  }
+
+  @override
+  Future<void> joinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  }) async {
+    final server = _server(serverKey);
+    final participants = _joinable(server, channelId);
+    final from = _calls[serverKey];
+    final joining = VoiceParticipant(
+      userId: server.selfId,
+      muted: muted,
+      deafened: deafened,
+    );
+    if (from == null) {
+      return _addSelf(server, channelId, participants, joining);
+    }
+    if (from == channelId) {
+      return _updateSelf((
+        server: serverKey,
+        channel: channelId,
+      ), (self) => self.copyWith(muted: muted, deafened: deafened));
+    }
+    // The server holds one call per person: this one moves, keeping its
+    // camera; a move ends the stream.
+    _endScreenShare(serverKey);
+    final old = server.voice[from]!;
+    final index = old.indexWhere((p) => p.userId == server.selfId);
+    final before = index == -1 ? joining : old.removeAt(index);
+    participants.add(
+      before.copyWith(
+        muted: muted,
+        deafened: deafened,
+        screensharing: false,
+        screenPaused: false,
+      ),
+    );
+    _calls[serverKey] = channelId;
+    _emit(VoiceChanged(serverKey, from, List.of(old)));
     _emit(VoiceChanged(serverKey, channelId, List.of(participants)));
     _emit(VoiceConnectionChanged(serverKey, channelId, _connected));
-    if (!simulateLife) return;
+    _leftCall(server, from, server.selfId);
+  }
+
+  void _addSelf(
+    MockServer server,
+    int channelId,
+    List<VoiceParticipant> participants,
+    VoiceParticipant self,
+  ) {
+    participants.add(self);
+    // Last in the map: the call joined last.
+    _calls
+      ..remove(server.key)
+      ..[server.key] = channelId;
+    _emit(VoiceChanged(server.key, channelId, List.of(participants)));
+    _emit(VoiceConnectionChanged(server.key, channelId, _connected));
+    _startSpeaking();
+  }
+
+  /// Others in the call with the microphone speak now and then, and so
+  /// does the user, unless muted there. Calls without it stay quiet.
+  void _startSpeaking() {
+    if (!simulateLife || _speaking != null) return;
     _speaking = Timer.periodic(const Duration(milliseconds: 650), (_) {
+      final call = _voice;
+      if (call == null) return;
+      final server = _world.servers
+          .where((s) => s.key == call.server)
+          .firstOrNull;
+      final participants = server?.voice[call.channel];
+      if (server == null || participants == null) return;
+      final self = participants
+          .where((p) => p.userId == server.selfId)
+          .firstOrNull;
       final speakers = <int>{
         for (final participant in participants)
           if (!participant.muted &&
@@ -3447,43 +3692,136 @@ class MockRepository implements OpencordRepository {
               participant.userId != server.selfId &&
               _random.nextDouble() < 0.45)
             participant.userId,
-        if (!_selfVoice.muted &&
-            !_selfVoice.deafened &&
+        if (self != null &&
+            !self.muted &&
+            !self.deafened &&
             _random.nextDouble() < 0.25)
           server.selfId,
       };
-      _emit(SpeakingChanged(serverKey, speakers));
+      _emit(SpeakingChanged(call.server, speakers));
     });
   }
 
-  void _leaveVoiceNow() {
-    _speaking?.cancel();
-    _speaking = null;
-    if (_screen case final share?) {
-      _screen = null;
-      _emit(const OwnScreenShareChanged(null));
-      if (_voice case final session?) {
-        _emit(StreamEnded(session.server, share.key, session.channel));
-      }
-    }
-    watched.clear();
-    final session = _voice;
-    _voice = null;
-    if (session == null) return;
-    final server = _world.servers
-        .where((s) => s.key == session.server)
+  /// The user's own entry in [call], changed by [change], announced.
+  void _updateSelf(
+    ({String server, int channel}) call,
+    VoiceParticipant Function(VoiceParticipant) change,
+  ) {
+    final server = _server(call.server);
+    final participants = server.voice[call.channel]!;
+    final index = participants.indexWhere((p) => p.userId == server.selfId);
+    if (index != -1) participants[index] = change(participants[index]);
+    _emit(VoiceChanged(call.server, call.channel, List.of(participants)));
+  }
+
+  /// The user's own entry in the call on [serverKey], if there is one.
+  VoiceParticipant? _selfOn(String serverKey) {
+    final channel = _calls[serverKey];
+    final server = _world.servers.where((s) => s.key == serverKey).firstOrNull;
+    if (channel == null || server == null) return null;
+    return server.voice[channel]
+        ?.where((p) => p.userId == server.selfId)
         .firstOrNull;
-    final participants = server?.voice[session.channel];
+  }
+
+  void _endScreenShare(String serverKey) {
+    final live = _screens.remove(serverKey);
+    if (live == null) return;
+    _emit(OwnScreenShareChanged(serverKey, null));
+    _emit(StreamEnded(serverKey, live.share.key, live.call.channel));
+  }
+
+  /// Leaves the call on [serverKey], if there is one.
+  void _leaveCallNow(String serverKey) {
+    _endScreenShare(serverKey);
+    final channel = _calls.remove(serverKey);
+    if (_calls.isEmpty) {
+      _speaking?.cancel();
+      _speaking = null;
+    }
+    if (channel == null) return;
+    watched.removeWhere((key) => key.startsWith('stream:$channel:'));
+    final server = _world.servers.where((s) => s.key == serverKey).firstOrNull;
+    final participants = server?.voice[channel];
     if (server == null || participants == null) return;
     participants.removeWhere(
       (participant) => participant.userId == server.selfId,
     );
-    _emit(VoiceChanged(session.server, session.channel, List.of(participants)));
-    _emit(SpeakingChanged(session.server, const {}));
+    _emit(VoiceChanged(serverKey, channel, List.of(participants)));
+    _emit(SpeakingChanged(serverKey, const {}));
+    _leftCall(server, channel, server.selfId);
+  }
+
+  void _leaveVoiceNow() {
+    watched.clear();
+    for (final serverKey in _calls.keys.toList()) {
+      _leaveCallNow(serverKey);
+    }
   }
 
   @override
   Future<void> leaveVoice() async => _leaveVoiceNow();
+
+  @override
+  Future<void> leaveCall(String serverKey) async => _leaveCallNow(serverKey);
+
+  @override
+  void setVoiceFocus(VoiceFocus focus) {
+    final before = _voice;
+    _focus = focus;
+    for (final call in focus.calls) {
+      final channel = _calls[call.serverKey];
+      final self = _selfOn(call.serverKey);
+      if (channel == null || self == null) continue;
+      final mic = call.serverKey == focus.micServer;
+      // Camera and screen share pause in every call but the mic's, and
+      // carry on there.
+      final next = self.copyWith(
+        muted: call.selfMute,
+        deafened: call.selfDeaf,
+        cameraPaused: self.camera && !mic,
+        screenPaused: self.screensharing && !mic,
+      );
+      if (mic) {
+        _selfVoice = _selfVoice.copyWith(
+          muted: call.selfMute,
+          deafened: call.selfDeaf,
+        );
+      }
+      if (next == self) continue;
+      _updateSelf((server: call.serverKey, channel: channel), (_) => next);
+    }
+    if (before != null && before.server != focus.micServer) {
+      _emit(SpeakingChanged(before.server, const {}));
+    }
+  }
+
+  /// As the core would when the camera stops by itself (unplugged,
+  /// failed): it goes off in its call.
+  void debugCameraStopped(String message) {
+    final serverKey = _calls.keys
+        .where((key) => _selfOn(key)?.camera ?? false)
+        .firstOrNull;
+    final channel = _calls[serverKey];
+    if (serverKey == null || channel == null) return;
+    _updateSelf((
+      server: serverKey,
+      channel: channel,
+    ), (self) => self.copyWith(camera: false, cameraPaused: false));
+    if (_voice?.server == serverKey) {
+      _selfVoice = _selfVoice.copyWith(camera: false);
+    }
+    _emit(OwnCameraChanged(serverKey, null));
+    _emit(CameraStopped(serverKey, message));
+  }
+
+  /// As the core would when the microphone moved while the push-to-talk
+  /// key was held: the call with the microphone waits for a fresh press.
+  void debugTalkKeyNeedsRelease() {
+    final call = _voice;
+    if (call == null) return;
+    _emit(TalkKeyNeedsRelease(call.server, call.channel));
+  }
 
   /// The voice channel [userId] is in and their place in it.
   (int, List<VoiceParticipant>, int) _inVoice(MockServer server, int userId) {
@@ -3508,7 +3846,9 @@ class MockRepository implements OpencordRepository {
     final (channel, participants, index) = _inVoice(server, userId);
     _require(server, needed, channel);
     participants[index] = change(participants[index]);
-    if (userId == server.selfId) _selfVoice = participants[index];
+    if (userId == server.selfId && _voice?.server == serverKey) {
+      _selfVoice = participants[index];
+    }
     _emit(VoiceChanged(serverKey, channel, List.of(participants)));
   }
 
@@ -3551,11 +3891,12 @@ class MockRepository implements OpencordRepository {
     if (from == channelId) return;
     destination.add(participants.removeAt(index));
     if (userId == server.selfId) {
-      _voice = (server: serverKey, channel: channelId);
+      _calls[serverKey] = channelId;
       _emit(VoiceConnectionChanged(serverKey, channelId, _connected));
     }
     _emit(VoiceChanged(serverKey, from, List.of(participants)));
     _emit(VoiceChanged(serverKey, channelId, List.of(destination)));
+    _leftCall(server, from, userId);
   }
 
   @override
@@ -3563,9 +3904,10 @@ class MockRepository implements OpencordRepository {
     final server = _server(serverKey);
     final (channel, participants, index) = _inVoice(server, userId);
     _require(server, Permissions.moveMembers, channel);
-    if (userId == server.selfId) return _leaveVoiceNow();
+    if (userId == server.selfId) return _leaveCallNow(serverKey);
     participants.removeAt(index);
     _emit(VoiceChanged(serverKey, channel, List.of(participants)));
+    _leftCall(server, channel, userId);
   }
 
   /// What the system's picker chooses, for tests.
@@ -3593,9 +3935,11 @@ class MockRepository implements OpencordRepository {
 
   @override
   void setScreenShareAudioFrom(String? app) {
-    if (_screen case final share?) {
-      _screen = share.copyWith(audioFrom: () => app);
-      _emit(OwnScreenShareChanged(_screen));
+    final live = _screens[_voice?.server];
+    if (live != null) {
+      final next = live.share.copyWith(audioFrom: () => app);
+      _screens[live.call.server] = (call: live.call, share: next);
+      _emit(OwnScreenShareChanged(live.call.server, next));
     }
   }
 
@@ -3640,7 +3984,9 @@ class MockRepository implements OpencordRepository {
   /// The streams this device watches, for tests.
   final watched = <String>{};
 
-  OwnScreenShare? _screen;
+  /// This device's screen share in each call that has one, by server.
+  final _screens =
+      <String, ({({String server, int channel}) call, OwnScreenShare share})>{};
 
   /// The sources the share dialog lists where Opencord picks, for tests;
   /// the id last asked to share.
@@ -3691,11 +4037,11 @@ class MockRepository implements OpencordRepository {
       hasAudio: audio,
     );
     _emit(
-      _screen == null
-          ? StreamStarted(session.server, stream)
-          : StreamChanged(session.server, stream),
+      _screens.containsKey(session.server)
+          ? StreamChanged(session.server, stream)
+          : StreamStarted(session.server, stream),
     );
-    _screen = OwnScreenShare(
+    final share = OwnScreenShare(
       key: key,
       source: debugShareSource,
       quality: quality,
@@ -3703,14 +4049,15 @@ class MockRepository implements OpencordRepository {
       audioFrom: debugShareSource == StreamSource.window
           ? debugShareSound
           : null,
-      preview: const VideoFeed(
-        trackId: 'mock-screen',
+      preview: VideoFeed(
+        trackId: 'mock-screen-${session.channel}',
         textureId: null,
         width: 1920,
         height: 1080,
       ),
     );
-    _emit(OwnScreenShareChanged(_screen));
+    _screens[session.server] = (call: session, share: share);
+    _emit(OwnScreenShareChanged(session.server, share));
   }
 
   @override
@@ -3718,15 +4065,17 @@ class MockRepository implements OpencordRepository {
     ScreenShareQuality quality, {
     bool audio = true,
   }) async {
-    final (session, share) = (_voice, _screen);
-    if (session == null || share == null) return;
-    _screen = share.copyWith(quality: quality, audio: audio);
+    final live = _screens[_voice?.server];
+    if (live == null) return;
+    final (:call, :share) = live;
+    final next = share.copyWith(quality: quality, audio: audio);
+    _screens[call.server] = (call: call, share: next);
     _emit(
       StreamChanged(
-        session.server,
+        call.server,
         LiveStream(
           key: share.key,
-          channelId: session.channel,
+          channelId: call.channel,
           userId: _selfVoice.userId,
           resolution: quality.resolution,
           fps: quality.fps,
@@ -3734,18 +4083,19 @@ class MockRepository implements OpencordRepository {
         ),
       ),
     );
-    _emit(OwnScreenShareChanged(_screen));
+    _emit(OwnScreenShareChanged(call.server, next));
   }
 
   @override
   Future<void> stopScreenShare() async {
-    final (session, share) = (_voice, _screen);
-    _screen = null;
-    if (share == null) return;
-    _emit(const OwnScreenShareChanged(null));
-    if (session == null) return;
-    _emit(StreamEnded(session.server, share.key, session.channel));
-    await setVoiceSelf(screensharing: false);
+    final session = _voice;
+    if (session == null || !_screens.containsKey(session.server)) return;
+    _endScreenShare(session.server);
+    _selfVoice = _selfVoice.copyWith(screensharing: false);
+    _updateSelf(
+      session,
+      (self) => self.copyWith(screensharing: false, screenPaused: false),
+    );
   }
 
   /// The mock paints its screens; watching is only kept, for tests.
@@ -3764,19 +4114,46 @@ class MockRepository implements OpencordRepository {
     final session = _voice;
     if (session == null) return;
     if (channelId == null) {
-      _leaveVoiceNow();
+      _leaveCallNow(session.server);
       _emit(OwnVoiceChanged(session.server, null));
       return;
     }
     final server = _server(session.server);
-    final from = server.voice[session.channel]!
-      ..removeWhere((participant) => participant.userId == server.selfId);
-    final to = server.voice[channelId]!..add(_selfVoice);
-    _voice = (server: session.server, channel: channelId);
+    final from = server.voice[session.channel]!;
+    final index = from.indexWhere((p) => p.userId == server.selfId);
+    final self = index == -1 ? _selfVoice : from.removeAt(index);
+    final to = server.voice[channelId]!..add(self);
+    _calls[session.server] = channelId;
     _emit(VoiceChanged(session.server, session.channel, List.of(from)));
     _emit(VoiceChanged(session.server, channelId, List.of(to)));
     _emit(OwnVoiceChanged(session.server, channelId));
     _emit(VoiceConnectionChanged(session.server, channelId, _connected));
+    _leftCall(server, session.channel, server.selfId);
+  }
+
+  /// The call on [serverKey], or with none named the mic's.
+  ({String server, int channel})? _callOn(String? serverKey) {
+    if (serverKey == null) return _voice;
+    final channel = _calls[serverKey];
+    return channel == null ? null : (server: serverKey, channel: channel);
+  }
+
+  /// As another of the user's devices would: takes the call over.
+  void debugVoiceElsewhere() {
+    final session = _voice;
+    if (session == null) return;
+    _leaveCallNow(session.server);
+    _emit(OwnVoiceChanged(session.server, null, elsewhere: true));
+  }
+
+  /// As the core would when getting back into the call (or the call on
+  /// [serverKey]) after a fresh session is refused, for [message].
+  void debugRejoinRefused(String message, {String? serverKey}) {
+    final session = _callOn(serverKey);
+    if (session == null) return;
+    _leaveCallNow(session.server);
+    _emit(VoiceRejoinFailed(session.server, session.channel, message));
+    _emit(OwnVoiceChanged(session.server, null));
   }
 
   static const _connected = VoiceConnectionStatus(
@@ -3784,9 +4161,9 @@ class MockRepository implements OpencordRepository {
   );
 
   /// As voice media would report: the connection of the current voice
-  /// session is now [status].
-  void debugVoiceConnection(VoiceConnectionStatus status) {
-    final session = _voice;
+  /// session (or the call on [serverKey]) is now [status].
+  void debugVoiceConnection(VoiceConnectionStatus status, {String? serverKey}) {
+    final session = _callOn(serverKey);
     if (session == null) return;
     _emit(VoiceConnectionChanged(session.server, session.channel, status));
   }
@@ -3869,8 +4246,15 @@ class MockRepository implements OpencordRepository {
   void debugNoiseSuppressionFellBack() =>
       _emit(const NoiseSuppressionFellBack());
 
+  /// Set to make the next microphone tests fail to start, as when the
+  /// microphone can't open.
+  RepoException? micTestError;
+
   @override
-  Future<void> setMicTest(bool on) async => micTest = on;
+  Future<void> setMicTest(bool on) async {
+    if (micTestError case final error? when on) throw error;
+    micTest = on;
+  }
 
   /// The mock is a fast computer.
   @override
@@ -3928,7 +4312,7 @@ class MockRepository implements OpencordRepository {
     ({String serverKey, Sound sound})? from,
   }) async {
     final server = _server(serverKey);
-    if (_voice != (server: serverKey, channel: channelId)) {
+    if (_calls[serverKey] != channelId) {
       throw const RepoException(
         RepoErrorKind.conflict,
         'you are not in a voice channel',
@@ -3941,7 +4325,7 @@ class MockRepository implements OpencordRepository {
         'the soundboard is turned off on this server',
       );
     }
-    if (_selfVoice.deafened) {
+    if (_selfOn(serverKey)?.deafened ?? false) {
       throw const RepoException(
         RepoErrorKind.forbidden,
         "sounds can't be played while deafened",
@@ -4144,12 +4528,17 @@ class MockRepository implements OpencordRepository {
     );
     final session = _voice;
     if (session == null) return;
-    final participants = _server(session.server).voice[session.channel]!;
-    final index = participants.indexWhere(
-      (participant) => participant.userId == _selfVoice.userId,
+    _updateSelf(
+      session,
+      (self) => self.copyWith(
+        muted: muted,
+        deafened: deafened,
+        camera: camera,
+        screensharing: screensharing,
+        cameraPaused: camera == false ? false : null,
+        screenPaused: screensharing == false ? false : null,
+      ),
     );
-    if (index != -1) participants[index] = _selfVoice;
-    _emit(VoiceChanged(session.server, session.channel, List.of(participants)));
   }
 
   @override
@@ -5041,6 +5430,14 @@ class MockRepository implements OpencordRepository {
     if (_media != null) lastMediaVolume = (volume, muted);
   }
 
+  /// Every speed asked for, in order.
+  final mediaSpeeds = <double>[];
+
+  @override
+  void mediaSetSpeed(double speed) {
+    if (_media != null) mediaSpeeds.add(speed);
+  }
+
   @override
   void mediaClose() {
     if (_media == null) return;
@@ -5066,6 +5463,14 @@ class MockRepository implements OpencordRepository {
   }
 
   @override
+  bool get privateKeysReset => _privateKeysReset;
+
+  @override
+  void acknowledgePrivateKeysReset() {
+    _privateKeysReset = false;
+  }
+
+  @override
   Future<List<PrivateContact>> privateContacts() =>
       _privateWorld.privateContacts();
 
@@ -5074,7 +5479,12 @@ class MockRepository implements OpencordRepository {
     String peer, {
     String? before,
     int limit = 50,
-  }) => _privateWorld.privateMessages(peer, before: before, limit: limit);
+  }) async {
+    if (debugHistoryDelay > Duration.zero) {
+      await Future<void>.delayed(debugHistoryDelay);
+    }
+    return _privateWorld.privateMessages(peer, before: before, limit: limit);
+  }
 
   @override
   Future<PrivateMessage> sendPrivateMessage(String peer, String content) =>
@@ -5187,6 +5597,627 @@ class MockRepository implements OpencordRepository {
   @override
   Future<void> hideConversation(String peer) =>
       _privateWorld.hideConversation(peer);
+
+  @override
+  Future<KeyWords> privateWords(String peer, {bool newKeys = false}) =>
+      _privateWorld.privateWords(peer, newKeys: newKeys);
+
+  @override
+  Future<void> verifyPrivate(
+    String peer, {
+    required bool matched,
+    required String keys,
+    bool newKeys = false,
+  }) => _privateWorld.verifyPrivate(
+    peer,
+    matched: matched,
+    keys: keys,
+    newKeys: newKeys,
+  );
+
+  @override
+  Future<void> acceptNewPrivateKeys(String peer) =>
+      _privateWorld.acceptNewPrivateKeys(peer);
+
+  @override
+  Future<({List<OwnDevice> devices, bool hasChats})> ownDevices() =>
+      _privateWorld.listOwnDevices();
+
+  @override
+  Future<KeyWords> pairingWords(String deviceId) =>
+      _privateWorld.pairingWords(deviceId);
+
+  @override
+  Future<void> approveOwnDevice(String deviceId, {required String keys}) =>
+      _privateWorld.approveOwnDevice(deviceId, keys: keys);
+
+  @override
+  Future<void> acceptKeysFrom(
+    String deviceId, {
+    required bool matched,
+    required String keys,
+  }) => _privateWorld.acceptKeysFrom(deviceId, matched: matched, keys: keys);
+
+  @override
+  Future<void> rejectOwnDevice(String deviceId) =>
+      _privateWorld.rejectOwnDevice(deviceId);
+
+  @override
+  Future<PluginReview> uploadPluginPackage(
+    String serverKey,
+    Uint8List bytes,
+  ) async {
+    final server = _server(serverKey);
+    final id = 'plugin-${server.plugins.length + 1}';
+    final plugin = Plugin(
+      id: id,
+      name: 'Uploaded Plugin',
+      version: '0.1.0',
+      author: 'Author',
+      description: 'Uploaded plugin package',
+      userId: 9900 + server.plugins.length,
+      roleId: 90 + server.plugins.length,
+      installedAt: _clock(),
+      updatedAt: _clock(),
+      signature: PluginSignature.unsigned,
+    );
+    final review = PluginReview(
+      reviewId: 'rev-${server.pluginReviews.length + 1}',
+      plugin: plugin,
+      expiresAt: _clock().add(const Duration(hours: 1)),
+    );
+    server.pluginReviews[review.reviewId] = review;
+    _emit(PluginReviewUpdated(serverKey, review));
+    return review;
+  }
+
+  @override
+  Future<List<Plugin>> fetchPlugins(String serverKey) async {
+    final server = _server(serverKey);
+    return server.plugins.values.toList();
+  }
+
+  @override
+  Future<List<PluginReview>> fetchPluginReviews(String serverKey) async {
+    final server = _server(serverKey);
+    return server.pluginReviews.values.toList();
+  }
+
+  @override
+  Future<Plugin> confirmPluginReview(
+    String serverKey,
+    String reviewId,
+    List<String> granted,
+    List<PluginConfigValue> config,
+    bool acceptLicense,
+  ) async {
+    final server = _server(serverKey);
+    final review = server.pluginReviews.remove(reviewId);
+    if (review == null) {
+      throw RepoException(RepoErrorKind.notFound, 'not found: $reviewId');
+    }
+    final plugin = review.plugin.copyWith(
+      state: PluginState.running,
+      config: config,
+    );
+    server.plugins[plugin.id] = plugin;
+    server.pluginUsers[plugin.userId] = PluginUser(
+      userId: plugin.userId,
+      pluginId: plugin.id,
+      name: plugin.name,
+    );
+    _emit(PluginReviewRemoved(serverKey, reviewId));
+    _emit(PluginUpdated(serverKey, plugin));
+    _emit(PluginUsersUpdated(serverKey, server.pluginUsers.values.toList()));
+    return plugin;
+  }
+
+  @override
+  Future<void> discardPluginReview(String serverKey, String reviewId) async {
+    final server = _server(serverKey);
+    if (server.pluginReviews.remove(reviewId) != null) {
+      _emit(PluginReviewRemoved(serverKey, reviewId));
+    }
+  }
+
+  @override
+  Future<Plugin> setPluginPermissions(
+    String serverKey,
+    String pluginId,
+    List<String> granted,
+  ) async {
+    final server = _server(serverKey);
+    final plugin = server.plugins[pluginId];
+    if (plugin == null) {
+      throw RepoException(
+        RepoErrorKind.notFound,
+        'plugin not found: $pluginId',
+      );
+    }
+    final updated = plugin.copyWith(
+      permissions: [
+        for (final p in plugin.permissions)
+          PluginPermissionGrant(
+            name: p.name,
+            granted: granted.contains(p.name),
+            grantable: p.grantable,
+          ),
+      ],
+    );
+    server.plugins[pluginId] = updated;
+    _emit(PluginUpdated(serverKey, updated));
+    return updated;
+  }
+
+  @override
+  Future<Plugin> setPluginConfig(
+    String serverKey,
+    String pluginId,
+    List<PluginConfigValue> config,
+  ) async {
+    final server = _server(serverKey);
+    final plugin = server.plugins[pluginId];
+    if (plugin == null) {
+      throw RepoException(
+        RepoErrorKind.notFound,
+        'plugin not found: $pluginId',
+      );
+    }
+    final updated = plugin.copyWith(config: config);
+    server.plugins[pluginId] = updated;
+    _emit(PluginUpdated(serverKey, updated));
+    return updated;
+  }
+
+  @override
+  Future<Plugin> setPluginRunning(
+    String serverKey,
+    String pluginId,
+    bool running,
+  ) async {
+    final server = _server(serverKey);
+    final plugin = server.plugins[pluginId];
+    if (plugin == null) {
+      throw RepoException(
+        RepoErrorKind.notFound,
+        'plugin not found: $pluginId',
+      );
+    }
+    final updated = plugin.copyWith(
+      state: running ? PluginState.running : PluginState.stopped,
+    );
+    server.plugins[pluginId] = updated;
+    _emit(PluginUpdated(serverKey, updated));
+    return updated;
+  }
+
+  @override
+  Future<Plugin> restartPlugin(String serverKey, String pluginId) async {
+    final server = _server(serverKey);
+    final plugin = server.plugins[pluginId];
+    if (plugin == null) {
+      throw RepoException(
+        RepoErrorKind.notFound,
+        'plugin not found: $pluginId',
+      );
+    }
+    final updated = plugin.copyWith(state: PluginState.running);
+    server.plugins[pluginId] = updated;
+    _emit(PluginUpdated(serverKey, updated));
+    return updated;
+  }
+
+  @override
+  Future<void> uninstallPlugin(
+    String serverKey,
+    String pluginId, {
+    required bool deleteData,
+  }) async {
+    final server = _server(serverKey);
+    final removed = server.plugins.remove(pluginId);
+    if (removed != null) {
+      server.pluginUsers.remove(removed.userId);
+      _emit(PluginRemoved(serverKey, pluginId));
+      _emit(PluginUsersUpdated(serverKey, server.pluginUsers.values.toList()));
+    }
+  }
+
+  @override
+  Future<List<PluginLogLine>> fetchPluginLog(
+    String serverKey,
+    String pluginId, {
+    int? before,
+    int limit = 200,
+  }) async {
+    final server = _server(serverKey);
+    final logs = server.pluginLogs[pluginId] ?? const [];
+    return logs.take(limit).toList();
+  }
+
+  @override
+  Future<void> watchPluginLog(
+    String serverKey,
+    String pluginId, {
+    required bool watch,
+  }) async {}
+
+  @override
+  Future<CreatedPluginDevToken> createPluginDevToken(
+    String serverKey,
+    String pluginId, {
+    int days = 7,
+  }) async {
+    final server = _server(serverKey);
+    final token = PluginDevToken(
+      id: server.pluginDevTokens.length + 1,
+      pluginId: pluginId,
+      createdBy: server.selfId,
+      createdAt: _clock(),
+      expiresAt: _clock().add(Duration(days: days)),
+    );
+    server.pluginDevTokens.add(token);
+    return CreatedPluginDevToken(
+      token: token,
+      secret: 'ocdev_mocksecret1234567890',
+      serverFingerprint: server.fingerprint,
+    );
+  }
+
+  @override
+  Future<void> revokePluginDevToken(String serverKey, int tokenId) async {
+    final server = _server(serverKey);
+    server.pluginDevTokens.removeWhere((t) => t.id == tokenId);
+  }
+
+  @override
+  Future<List<PluginDevToken>> fetchPluginDevTokens(String serverKey) async {
+    final server = _server(serverKey);
+    return server.pluginDevTokens.toList();
+  }
+
+  // Plugin views and custom channels -----------------------------------------
+
+  @override
+  Stream<ViewOutput> get viewOutputs => _viewOutputsController.stream;
+
+  @override
+  Future<String> openView(
+    String serverKey,
+    int channelId,
+    String contextJson,
+  ) async {
+    final server = _server(serverKey);
+    final channel = server.channels[channelId];
+    return _openMockView(channel?.pluginId ?? 'counter');
+  }
+
+  /// Starts [pluginId]'s mock script for a new view. Its first batch goes
+  /// out in a microtask, once the caller holds the id and could listen.
+  String _openMockView(String pluginId) {
+    final viewId = 'mock_view_${++_nextViewId}';
+    final factory = _mockViewFactories[pluginId] ?? _defaultCounterMockView;
+    final script = factory(viewId);
+    _activeMockViews[viewId] = script;
+
+    final initialBatch = script('{"kind":"init"}');
+    if (initialBatch != null) {
+      _noteSeq(viewId, initialBatch);
+      _unclaimedOutputs
+          .putIfAbsent(viewId, () => [])
+          .add(ViewOutput(viewId: viewId, json: initialBatch));
+    }
+
+    _activeViews.add(viewId);
+    final unconsumed = _unclaimedOutputs.remove(viewId);
+    if (unconsumed != null && unconsumed.isNotEmpty) {
+      scheduleMicrotask(() {
+        if (_activeViews.contains(viewId) && !_viewOutputsController.isClosed) {
+          for (final output in unconsumed) {
+            _viewOutputsController.add(output);
+          }
+        }
+      });
+    }
+    return viewId;
+  }
+
+  @override
+  void viewInput(String viewId, String json) {
+    final script = _activeMockViews[viewId];
+    if (script != null) {
+      final batch = script(json);
+      if (batch != null && !_viewOutputsController.isClosed) {
+        _noteSeq(viewId, batch);
+        _viewOutputsController.add(ViewOutput(viewId: viewId, json: batch));
+      }
+    }
+  }
+
+  @override
+  Future<void> closeView(String viewId) async {
+    closedViews.add(viewId);
+    _activeViews.remove(viewId);
+    _unclaimedOutputs.remove(viewId);
+    _activeMockViews.remove(viewId);
+    _viewSeqs.remove(viewId);
+    if (_activityViews.remove(viewId) case final place?) {
+      final server = _world.servers
+          .where((server) => server.key == place.server)
+          .firstOrNull;
+      if (server != null) {
+        _setViewer(server, place.session, viewing: false);
+      }
+    }
+  }
+
+  /// Remembers the seq of a batch [viewId] sent, so a `closed` batch can
+  /// come after it.
+  void _noteSeq(String viewId, String batch) {
+    try {
+      if (jsonDecode(batch) case {'seq': final int seq}) {
+        _viewSeqs[viewId] = seq;
+      }
+    } on FormatException {
+      // A script that sends a broken batch on purpose, for the renderer's
+      // error state: the renderer refuses it, so no seq to come after.
+    }
+  }
+
+  /// As the core does when the server closes a view: one last batch with
+  /// the `closed` op, then nothing more from its script. The app still
+  /// calls [closeView] when it lets the view go.
+  void _closeViewWith(String viewId, String reason) {
+    _activityViews.remove(viewId);
+    if (_activeMockViews.remove(viewId) == null) return;
+    final seq = (_viewSeqs.remove(viewId) ?? 0) + 1;
+    if (_viewOutputsController.isClosed) return;
+    _viewOutputsController.add(
+      ViewOutput(
+        viewId: viewId,
+        json: jsonEncode({
+          'view': viewId,
+          'seq': seq,
+          'ops': [
+            {'op': 'closed', 'reason': reason},
+          ],
+        }),
+      ),
+    );
+  }
+
+  // Activities (plugins M3) --------------------------------------------------
+
+  @override
+  Future<ActivitySession> startActivity(
+    String serverKey,
+    int channelId,
+    String pluginId,
+    String activityKey,
+  ) async {
+    final server = _server(serverKey);
+    if (_calls[serverKey] != channelId) {
+      throw const RepoException(
+        RepoErrorKind.invalidArgument,
+        'join the call to start an activity',
+      );
+    }
+    _require(server, Permissions.startActivities, channelId);
+    final registered =
+        server.pluginActivities
+            .where(
+              (known) =>
+                  known.pluginId == pluginId &&
+                  known.activityKey == activityKey,
+            )
+            .firstOrNull ??
+        (throw const RepoException(
+          RepoErrorKind.pluginUnavailable,
+          'this activity is unavailable',
+        ));
+    final inThisCall = [
+      for (final other in server.activitySessions.values)
+        if (other.channelId == channelId) other,
+    ];
+    final running = inThisCall
+        .where(
+          (other) =>
+              other.pluginId == pluginId && other.activityKey == activityKey,
+        )
+        .firstOrNull;
+    if (running != null) return running;
+    if (inThisCall.length >= activitySessionsPerCall) {
+      throw const RepoException(
+        RepoErrorKind.pluginLimit,
+        'this call already has $activitySessionsPerCall activities',
+      );
+    }
+    final started = ActivitySession(
+      id: _world.ids.at(_clock()),
+      channelId: channelId,
+      pluginId: pluginId,
+      activityKey: activityKey,
+      name: registered.name,
+      icon: registered.icon,
+      pluginName: registered.pluginName,
+      starterId: server.selfId,
+      startedAt: _clock(),
+    );
+    server.activitySessions[started.id] = started;
+    _emit(ActivitySessionStarted(serverKey, started));
+    return started;
+  }
+
+  @override
+  Future<void> endActivity(String serverKey, int sessionId) async {
+    final server = _server(serverKey);
+    final session = server.activitySessions[sessionId];
+    if (session == null ||
+        !server.selfChannelPermissions.containsKey(session.channelId)) {
+      throw const RepoException(
+        RepoErrorKind.notFound,
+        'activity session not found',
+      );
+    }
+    final manages = server.selfChannelPermissions[session.channelId]!.has(
+      Permissions.manageChannels,
+    );
+    // Its last viewer may end it too: no one else has it open.
+    final lastViewer =
+        session.viewerIds.length == 1 &&
+        session.viewerIds.single == server.selfId;
+    if (session.starterId != server.selfId && !manages && !lastViewer) {
+      throw const RepoException(
+        RepoErrorKind.forbidden,
+        'only its starter, someone who manages the channel or the last one '
+        'with it open ends an activity',
+      );
+    }
+    _endActivitySession(server, sessionId, ActivityEndReason.ended);
+  }
+
+  @override
+  Future<String> openActivityView(
+    String serverKey,
+    ActivitySession session,
+    String contextJson,
+  ) async {
+    final server = _server(serverKey);
+    final running =
+        server.activitySessions[session.id] ??
+        (throw const RepoException(
+          RepoErrorKind.notFound,
+          'activity session not found',
+        ));
+    if (_calls[serverKey] != running.channelId) {
+      throw const RepoException(
+        RepoErrorKind.forbidden,
+        'join the call to open this activity',
+      );
+    }
+    final viewId = _openMockView(running.pluginId);
+    _activityViews[viewId] = (server: serverKey, session: running.id);
+    _setViewer(server, running.id, viewing: true);
+    return viewId;
+  }
+
+  /// Adds the current user to a session's viewers, or takes them off, and
+  /// tells everyone when that changed it.
+  void _setViewer(MockServer server, int sessionId, {required bool viewing}) {
+    final session = server.activitySessions[sessionId];
+    if (session == null) return;
+    final viewers = {...session.viewerIds};
+    final changed = viewing
+        ? viewers.add(server.selfId)
+        : viewers.remove(server.selfId);
+    if (!changed) return;
+    final updated = session.copyWith(
+      viewerIds: List.unmodifiable(viewers.toList()..sort()),
+    );
+    server.activitySessions[sessionId] = updated;
+    _emit(ActivitySessionChanged(server.key, updated));
+  }
+
+  /// Ends a session: its views here close with `activity_ended`, and
+  /// everyone hears why it ended.
+  void _endActivitySession(
+    MockServer server,
+    int sessionId,
+    ActivityEndReason reason,
+  ) {
+    final session = server.activitySessions.remove(sessionId);
+    if (session == null) return;
+    for (final MapEntry(key: viewId, value: place) in [
+      ..._activityViews.entries,
+    ]) {
+      if (place.server == server.key && place.session == sessionId) {
+        _closeViewWith(viewId, 'activity_ended');
+      }
+    }
+    _emit(
+      ActivitySessionEnded(server.key, sessionId, session.channelId, reason),
+    );
+  }
+
+  /// Someone left [channelId]'s call: the current user's activity views
+  /// there close with `left_call`, and a call left empty ends its
+  /// sessions, as the server does.
+  void _leftCall(MockServer server, int channelId, int userId) {
+    if (userId == server.selfId) {
+      for (final MapEntry(key: viewId, value: place) in [
+        ..._activityViews.entries,
+      ]) {
+        if (place.server == server.key &&
+            server.activitySessions[place.session]?.channelId == channelId) {
+          _closeViewWith(viewId, 'left_call');
+          _setViewer(server, place.session, viewing: false);
+        }
+      }
+    }
+    if (server.voice[channelId]?.isEmpty ?? true) {
+      for (final sessionId in [
+        for (final session in server.activitySessions.values)
+          if (session.channelId == channelId) session.id,
+      ]) {
+        _endActivitySession(server, sessionId, ActivityEndReason.callEmpty);
+      }
+    }
+  }
+
+  String Function(String serverKey, String pluginId, String path)?
+  onPluginAssetFile;
+  final List<(String, int, String)> uploadedViews = [];
+
+  @override
+  Future<String> pluginAssetFile(
+    String serverKey,
+    String pluginId,
+    String path,
+    String sha256,
+  ) async =>
+      onPluginAssetFile?.call(serverKey, pluginId, path) ?? 'assets/$path';
+
+  @override
+  Future<String?> pluginImageFile(
+    String serverKey,
+    String pluginId,
+    Map<String, Object?> source,
+  ) async => null;
+
+  @override
+  Future<void> viewUpload(String viewId, int nodeId, String path) async {
+    uploadedViews.add((viewId, nodeId, path));
+  }
+
+  @override
+  Future<Channel> createPluginChannel(
+    String serverKey, {
+    required String pluginId,
+    required String typeKey,
+    required String name,
+    String? topic,
+    int? parentId,
+  }) async {
+    final server = _server(serverKey);
+    if (createChannelError != null) throw createChannelError!;
+    final id = _world.ids.at(_clock());
+    final position = server.channels.values
+        .where((c) => c.parentId == parentId && !c.isCategory)
+        .length;
+    final channel = Channel(
+      id: id,
+      kind: ChannelKind.plugin,
+      name: name,
+      topic: topic,
+      parentId: parentId,
+      position: position,
+      pluginId: pluginId,
+      typeKey: typeKey,
+      pluginState: PluginChannelState.available,
+    );
+    server.channels[id] = channel;
+    _emit(ChannelUpserted(serverKey, channel));
+    return channel;
+  }
 }
 
 /// [domain] with some fields changed.

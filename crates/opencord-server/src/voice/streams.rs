@@ -254,6 +254,7 @@ pub fn reconcile(state: &AppState) {
 }
 
 /// Sets the voice state's `self_stream` and announces it, if it changed.
+/// A stream that ends takes its pause with it.
 pub fn set_streaming(state: &AppState, user_id: i64, streaming: bool) {
     let shown = {
         let mut voice = state.voice();
@@ -265,6 +266,7 @@ pub fn set_streaming(state: &AppState, user_id: i64, streaming: bool) {
         }
         let updated = VoiceState {
             self_stream: streaming,
+            self_stream_paused: streaming && current.self_stream_paused,
             ..current
         };
         let shown = voice.to_proto(&updated);

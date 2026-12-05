@@ -39,6 +39,7 @@ class Installation {
     required this.root,
     required this.version,
     required this.launcher,
+    this.features = const {},
   });
 
   /// The install folder, holding `update.json`.
@@ -51,11 +52,27 @@ class Installation {
   /// app was started some other way (on macOS, from a link).
   final String? launcher;
 
+  /// What the launcher understands, from `OPENCORD_LAUNCHER_FEATURES`: a
+  /// launcher that lists `prepare` unpacks updates the app downloads. An
+  /// old launcher lists nothing.
+  final Set<String> features;
+
+  /// The macOS bundle around [launcher], which is started through Launch
+  /// Services so it doesn't run inside this app's sandbox; null elsewhere.
+  String? get launcherBundle {
+    final launcher = this.launcher;
+    if (launcher == null) return null;
+    const macOSBundle = '.app/Contents/MacOS/';
+    final inBundle = launcher.indexOf(macOSBundle);
+    if (inBundle < 0) return null;
+    return launcher.substring(0, inBundle + '.app'.length);
+  }
+
   File get _settings =>
       File('${root.path}${Platform.pathSeparator}update.json');
 
   /// Finds the install around [executable]. [environment] carries what the
-  /// launcher passed: `OPENCORD_LAUNCHER`.
+  /// launcher passed: `OPENCORD_LAUNCHER` and `OPENCORD_LAUNCHER_FEATURES`.
   static Installation? find(
     String executable,
     Map<String, String> environment, {
@@ -71,10 +88,15 @@ class Installation {
     final rootParts = parts.sublist(0, parts.length - depth);
     final root = rootParts.join(Platform.pathSeparator);
     final launcher = environment['OPENCORD_LAUNCHER'];
+    final features = environment['OPENCORD_LAUNCHER_FEATURES'] ?? '';
     return Installation(
       root: Directory(root.isEmpty ? Platform.pathSeparator : root),
       version: versionDir.substring(4),
       launcher: launcher == null || launcher.isEmpty ? null : launcher,
+      features: {
+        for (final feature in features.split(' '))
+          if (feature.isNotEmpty) feature,
+      },
     );
   }
 
@@ -111,28 +133,30 @@ class Installation {
   /// Quits, having the launcher start the app again once this one is gone,
   /// with whatever update is waiting.
   Future<void> restart() async {
-    final launcher = this.launcher;
     if (launcher == null) return;
-    const macOSBundle = '.app/Contents/MacOS/';
-    final inBundle = launcher.indexOf(macOSBundle);
-    if (inBundle >= 0) {
-      // Through Launch Services, so the launcher doesn't run inside this
-      // app's sandbox.
-      final bundle = launcher.substring(0, inBundle + '.app'.length);
+    await startLauncher(['--after-pid', '$pid']);
+    exit(0);
+  }
+
+  /// Starts the launcher with [args] without waiting for it: on macOS
+  /// through Launch Services (`open -n`), so it runs outside this app's
+  /// sandbox and in front. Throws [ProcessException] when it can't start.
+  Future<void> startLauncher(List<String> args) async {
+    final launcher = this.launcher;
+    if (launcher == null) {
+      throw ProcessException('launcher', args, 'the app has no launcher');
+    }
+    final bundle = launcherBundle;
+    if (bundle != null) {
       await Process.start('/usr/bin/open', [
         '-n',
         bundle,
         '--args',
-        '--after-pid',
-        '$pid',
+        ...args,
       ], mode: ProcessStartMode.detached);
     } else {
-      await Process.start(launcher, [
-        '--after-pid',
-        '$pid',
-      ], mode: ProcessStartMode.detached);
+      await Process.start(launcher, args, mode: ProcessStartMode.detached);
     }
-    exit(0);
   }
 }
 

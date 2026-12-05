@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT device_id, curve25519, ed25519, signature, chat_key, fallback_key,\n                fallback_signature\n         FROM private_devices WHERE user_id = $1 AND device_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "name": "device_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "private_devices",
+            "name": "device_id"
+          }
+        }
+      },
+      {
+        "name": "curve25519",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "private_devices",
+            "name": "curve25519"
+          }
+        }
+      },
+      {
+        "name": "ed25519",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "private_devices",
+            "name": "ed25519"
+          }
+        }
+      },
+      {
+        "name": "signature",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "private_devices",
+            "name": "signature"
+          }
+        }
+      },
+      {
+        "name": "chat_key",
+        "ordinal": 4,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "private_devices",
+            "name": "chat_key"
+          }
+        }
+      },
+      {
+        "name": "fallback_key",
+        "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "private_devices",
+            "name": "fallback_key"
+          }
+        }
+      },
+      {
+        "name": "fallback_signature",
+        "ordinal": 6,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "private_devices",
+            "name": "fallback_signature"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6679679dd0948524b89c7b2ea6b68aed42bb50a9befb63ff691246e8d632bac9"
+}

@@ -1,36 +1,68 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:opencord/core/hotkeys.dart';
+
+import 'package:opencord/core/model/channel_kind.dart';
 import 'package:opencord/core/settings/voice_view_prefs.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/providers/voice_cues.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/channels/channel_sidebar.dart';
+import 'package:opencord/features/channels/user_panel.dart';
+import 'package:opencord/features/channels/voice_panel.dart';
+import 'package:opencord/features/chat/attachment_drop.dart';
 import 'package:opencord/features/chat/chat_area.dart';
+import 'package:opencord/features/chat/chat_controller.dart';
+import 'package:opencord/features/chat/composer.dart';
 import 'package:opencord/features/dialogs/identity_changed_dialog.dart';
 import 'package:opencord/features/home/home_main.dart';
 import 'package:opencord/features/home/home_sidebar.dart';
+import 'package:opencord/features/home/private_chat.dart';
 import 'package:opencord/features/members/member_panel.dart';
 import 'package:opencord/features/music/music_access.dart';
 import 'package:opencord/features/music/music_panel.dart';
 import 'package:opencord/features/servers/server_rail.dart';
 import 'package:opencord/features/shell/debug_menu.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/features/tabs/new_tab_button.dart';
+import 'package:opencord/features/tabs/tab_menu.dart';
+import 'package:opencord/features/tabs/tab_strip.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
+import 'package:opencord/features/shell/navigation_history.dart';
+import 'package:opencord/features/shell/pane_button.dart';
+import 'package:opencord/features/shell/pane_switch.dart';
+import 'package:opencord/features/shell/shell_drawer.dart';
+import 'package:opencord/features/shell/shell_keys.dart';
+import 'package:opencord/features/updates/update_square.dart';
 import 'package:opencord/features/shell/shell_layout.dart';
+import 'package:opencord/features/shell/shell_splitter.dart';
 import 'package:opencord/features/shell/shortcuts.dart';
+import 'package:opencord/features/shell/side_slot.dart';
 import 'package:opencord/features/shell/window_title.dart';
 import 'package:opencord/features/settings/user_settings.dart';
 import 'package:opencord/features/soundboard/soundboard_picker.dart';
 import 'package:opencord/features/switcher/quick_switcher.dart';
+import 'package:opencord/features/window/app_title_bar.dart';
 import 'package:opencord/features/window/window_providers.dart';
+import 'package:opencord/features/voice/voice_chat_slot.dart';
+import 'package:opencord/features/voice/voice_dock.dart';
 import 'package:opencord/features/voice/voice_focus.dart';
+import 'package:opencord/features/voice/voice_reconnect_bar.dart';
 import 'package:opencord/features/links/app_links.dart';
 import 'package:opencord/features/shell/mac_menu_bar.dart';
+import 'package:opencord/ui/motion/oc_spring.dart';
+import 'package:opencord/ui/motion/spring_value.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
+import 'package:opencord/ui/widgets/notched_float.dart';
+import 'package:opencord/ui/widgets/oc_float.dart';
 import 'package:opencord/ui/widgets/toast.dart';
 
 /// The desktop window: rail, channel sidebar, main column and member panel
@@ -38,19 +70,40 @@ import 'package:opencord/ui/widgets/toast.dart';
 class DesktopShell extends ConsumerStatefulWidget {
   const DesktopShell({super.key});
 
-  static const railKey = Key('shell-rail');
-  static const sidebarKey = Key('shell-sidebar');
-  static const mainKey = Key('shell-main');
-  static const membersKey = Key('shell-members');
+  static const railKey = ShellKeys.rail;
+  static const sidebarKey = ShellKeys.left;
+  static const mainKey = ShellKeys.main;
+  static const membersKey = ShellKeys.panel;
 
   @override
   ConsumerState<DesktopShell> createState() => _DesktopShellState();
 }
 
-class _DesktopShellState extends ConsumerState<DesktopShell> {
+class _DesktopShellState extends ConsumerState<DesktopShell>
+    with TickerProviderStateMixin {
   bool _sidebarDrawer = false;
   bool _membersDrawer = false;
+
+  /// [_membersDrawer] is on its way out: the page's notch is already opening.
+  bool _membersDrawerClosing = false;
+  final _sidebarDrawerKey = GlobalKey<ShellDrawerState>();
+  final _membersDrawerKey = GlobalKey<ShellDrawerState>();
   ShellLayout _layout = ShellLayout.wide;
+
+  /// The left column's width, springing to its clamped target.
+  late final AnimationController _sidebarWidthController =
+      AnimationController.unbounded(vsync: this);
+  double? _lastClampedTarget;
+  final _leftDrag = _SplitterDrag();
+
+  /// The right pane's springs are its slot's own.
+  final _sideDrag = _SplitterDrag();
+
+  @override
+  void dispose() {
+    _sidebarWidthController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -84,11 +137,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     }, fireImmediately: true);
     // Voice sounds play while the shell is up (Phase 2 §12).
     ref.listenManual(voiceCuesProvider, (_, _) {});
-    // The Music buttons open the overlay where the panel is one (§19.2).
+    // The core hears which call is live and each call's flags (voice tabs).
+    ref.listenManual(voiceFocusSyncProvider, (_, _) {});
+    ref.listenManual(voiceTabsProvider, (_, _) {});
+    // Whatever asks for Music opens the pane too (§5.9), `/music` for one.
     ref.listenManual(rightPanelModeProvider, (_, mode) {
-      if (mode == RightPanelMode.music && !_layout.membersInline && mounted) {
-        setState(() => _membersDrawer = true);
-      }
+      if (mode == RightPanelMode.music && mounted) _openRightPanel();
+    });
+    // Going anywhere shuts the drawers, as the prototype's `go` does.
+    ref.listenManual(navigationProvider, (_, _) {
+      _sidebarDrawerKey.currentState?.close();
+      _membersDrawerKey.currentState?.close();
     });
     ref.listenManual(audioNoticeProvider, (_, notice) {
       if (notice != null && mounted) {
@@ -124,21 +183,28 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     ref.read(nativeWindowProvider).setFullscreen(!fullscreen);
   }
 
-  void _selectMusic() => _showRightPanel(RightPanelMode.music);
-
   void _selectMembers() => _showRightPanel(RightPanelMode.people);
 
-  /// Opens the right-side panel on [mode]. A voice channel's chat holds
-  /// that place while it is open, so it closes.
+  /// Opens the right-side panel on [mode].
   void _showRightPanel(RightPanelMode mode) {
     ref.read(rightPanelModeProvider.notifier).set(mode);
+    _openRightPanel();
+  }
+
+  /// A voice channel's chat holds the panel's place while it is open, so it
+  /// closes. A drawer on its way out turns back.
+  void _openRightPanel() {
     if (_layout.membersInline) {
       if (ref.read(voiceChatShownProvider)) {
         ref.read(voiceViewPrefsProvider.notifier).toggleChat();
       }
       ref.read(memberPanelProvider.notifier).open();
     } else {
-      setState(() => _membersDrawer = true);
+      _membersDrawerKey.currentState?.reopen();
+      setState(() {
+        _membersDrawer = true;
+        _membersDrawerClosing = false;
+      });
     }
   }
 
@@ -146,39 +212,29 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (_layout.membersInline) {
       ref.read(memberPanelProvider.notifier).close();
     } else {
-      setState(() => _membersDrawer = false);
+      _membersDrawerKey.currentState?.close();
     }
   }
 
-  /// The users list, or the music panel in its place (§19.2), 340 px wide
-  /// after one 120 ms resize.
-  Widget _rightPanel({
-    required bool music,
-    required VoidCallback onClose,
-    bool isOverlay = false,
-    bool trailingControls = false,
-  }) {
+  /// The users list, or the music panel in its place (§5.13). What's under
+  /// the new one's header fades in, and the old one goes at once.
+  Widget _rightPanel({required bool music}) {
     final channel = ref.read(musicChannelProvider);
-    return AnimatedContainer(
-      key: DesktopShell.membersKey,
-      duration: OcMotion.of(context).panel,
-      curve: OcMotion.curve,
-      width: music ? OcSize.musicPanelWidth : OcSize.memberPanelWidth,
+    return AnimatedSwitcher(
+      duration: OcMotion.of(context).fade,
+      switchInCurve: OcMotion.curve,
+      layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
+      transitionBuilder: (child, animation) =>
+          PaneSwapFade(opacity: animation, child: child),
       child: music && channel != null
           ? MusicPanel(
+              key: const ValueKey('music'),
               channel: channel,
-              onClose: onClose,
-              isOverlay: isOverlay,
-              onSelectMembers: _selectMembers,
-              onSelectMusic: _selectMusic,
-              trailingControls: trailingControls,
+              onClose: _closeRightPanel,
             )
           : MemberPanel(
-              onClose: onClose,
-              isOverlay: isOverlay,
-              onSelectMembers: _selectMembers,
-              onSelectMusic: _selectMusic,
-              trailingControls: trailingControls,
+              key: const ValueKey('people'),
+              onClose: _closeRightPanel,
             ),
     );
   }
@@ -188,7 +244,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         ? ref.read(memberPanelProvider) &&
               ref.read(serverListProvider).isNotEmpty &&
               !ref.read(voiceChatShownProvider)
-        : _membersDrawer;
+        : _membersDrawer && !_membersDrawerClosing;
     final mode = ref.read(rightPanelModeProvider);
     if (panelOpen && mode == RightPanelMode.people) {
       _closeRightPanel();
@@ -212,6 +268,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         ? neighborWhere(order, current, delta, (id) => activity.of(id).unread)
         : neighbor(order, current, delta);
     if (next != null) {
+      final nextChannel = channels[next];
+      if (nextChannel != null && !canOpen(context, nextChannel)) return;
       ref.read(navigationProvider.notifier).openChannel(server, next);
     }
   }
@@ -273,7 +331,48 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     FullscreenIntent: CallbackAction<FullscreenIntent>(
       onInvoke: (_) => _toggleFullscreen(),
     ),
+    ..._tabActions(),
+    BackIntent: CallbackAction<BackIntent>(
+      onInvoke: (_) => ref.read(navigationHistoryProvider.notifier).back(),
+    ),
+    ForwardIntent: CallbackAction<ForwardIntent>(
+      onInvoke: (_) => ref.read(navigationHistoryProvider.notifier).forward(),
+    ),
   };
+
+  /// The tab keys (voice tabs §3.10). Each is off when it has nothing to
+  /// do, so the key goes on to whatever else wants it.
+  Map<Type, Action<Intent>> _tabActions() {
+    VoiceTabsNotifier tabs() => ref.read(voiceTabsProvider.notifier);
+    int count() => ref.read(voiceTabsProvider).tabs.length;
+    return {
+      NewTabIntent: _TabAction<NewTabIntent>(
+        (_) => count() < maxTabs,
+        (_) => tabs().add(),
+      ),
+      CloseTabIntent: _TabAction<CloseTabIntent>(
+        (_) => count() > 1,
+        (_) => tabs().close(ref.read(voiceTabsProvider).front),
+      ),
+      ReopenTabIntent: _TabAction<ReopenTabIntent>(
+        (_) => tabs().canReopen,
+        (_) => tabs().reopenClosed(),
+      ),
+      NextTabIntent: _TabAction<NextTabIntent>(
+        (_) => count() > 1,
+        (_) => tabs().next(),
+      ),
+      PreviousTabIntent: _TabAction<PreviousTabIntent>(
+        (_) => count() > 1,
+        (_) => tabs().previous(),
+      ),
+      TabAtIntent: _TabAction<TabAtIntent>(
+        (intent) =>
+            count() > 1 && (intent.index == 8 || intent.index < count()),
+        (intent) => tabs().activateIndex(intent.index),
+      ),
+    };
+  }
 
   /// From the keyboard there is no button to open it from: it opens above
   /// the window's bottom middle.
@@ -294,33 +393,131 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     );
   }
 
+  /// The splitter after the left column, [width] wide now (§5.7).
+  Widget _leftSplitter({
+    required double width,
+    required double min,
+    required double max,
+  }) {
+    final saved = ref.read(sidebarWidthProvider.notifier);
+    return Positioned(
+      left:
+          OcFloats.gap +
+          OcFloats.rail +
+          OcFloats.gap +
+          width +
+          (OcFloats.gap - ShellSplitter.hitWidth) / 2,
+      top: 0,
+      bottom: OcFloats.gap,
+      child: ShellSplitter(
+        label: 'Resize the channel list',
+        gapKey: ShellKeys.splitter,
+        currentWidth: width,
+        minWidth: min,
+        maxWidth: max,
+        isDragging: _leftDrag.active,
+        onDragStart: () {
+          _sidebarWidthController.stop();
+          setState(() => _leftDrag.start(width.clamp(min, max)));
+        },
+        onDragDelta: (delta) => setState(() {
+          _leftDrag.move(delta, min, max);
+          _sidebarWidthController.value = _leftDrag.width;
+        }),
+        onDragEnd: () {
+          if (!_leftDrag.active) return;
+          final dragged = _leftDrag.width;
+          var moved = false;
+          setState(() {
+            moved = _leftDrag.end();
+            // A click changes nothing: a spring it stopped carries on.
+            _lastClampedTarget = moved
+                ? dragged
+                : _sidebarWidthController.value;
+          });
+          if (moved) saved.save(dragged);
+        },
+        onReset: saved.reset,
+        onStep: (delta) {
+          final next = (width + delta).clamp(min, max);
+          _sidebarWidthController.value = next;
+          _lastClampedTarget = next;
+          saved.save(next);
+          setState(() {});
+        },
+      ),
+    );
+  }
+
+  /// The splitter before the right pane, at its resting edge while its slot
+  /// is open (follow-ups §2). The pane's own springs settle it.
+  Widget _sideSplitter({
+    required SideContent side,
+    required double width,
+    required double min,
+    required double max,
+  }) {
+    final saved = ref.read(sideWidthProvider(side).notifier);
+    return Positioned(
+      right: OcFloats.gap + width + (OcFloats.gap - ShellSplitter.hitWidth) / 2,
+      top: 0,
+      bottom: OcFloats.gap,
+      child: ShellSplitter(
+        label: 'Resize the right pane',
+        gapKey: ShellKeys.sideSplitter,
+        growsLeft: true,
+        currentWidth: width,
+        minWidth: min,
+        maxWidth: max,
+        isDragging: _sideDrag.active,
+        onDragStart: () => setState(() => _sideDrag.start(width)),
+        onDragDelta: (delta) => setState(() => _sideDrag.move(delta, min, max)),
+        onDragEnd: () {
+          if (!_sideDrag.active) return;
+          final dragged = _sideDrag.width;
+          var moved = false;
+          setState(() => moved = _sideDrag.end());
+          if (moved) saved.save(dragged);
+        },
+        onReset: saved.reset,
+        onStep: (delta) => saved.save((width + delta).clamp(min, max)),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
-    final homeShown = ref.watch(homeShownProvider);
-    final panelOpen =
-        !homeShown &&
-        (_layout.membersInline
-            ? ref.watch(memberPanelProvider) &&
-                  ref.watch(
-                    serverListProvider.select((servers) => servers.isNotEmpty),
-                  ) &&
-                  !ref.watch(voiceChatShownProvider)
-            : _membersDrawer);
+    final serverView =
+        !ref.watch(homeShownProvider) &&
+        ref.watch(serverListProvider.select((servers) => servers.isNotEmpty));
+    final paneWanted =
+        ref.watch(memberPanelProvider) && !ref.watch(voiceChatShownProvider);
+
+    final server = ref.watch(currentServerProvider);
+    final channelId = ref.watch(currentChannelProvider);
+    final channel = server == null
+        ? null
+        : ref.watch(
+            serverProvider(
+              server,
+            ).select((state) => state.data?.channels[channelId]),
+          );
+    final open = server == null || channel == null
+        ? null
+        : (server: server, channel: channel.id);
+    final isVoice =
+        !ref.watch(homeShownProvider) &&
+        channel != null &&
+        channel.kind == ChannelKind.voice;
 
     // The voice channel open, or else the one this device is in: the
     // now-playing card opens its music from a text channel too (§19.3).
     final musicChannel = ref.watch(musicChannelProvider);
-    final musicOffered =
-        musicChannel != null && ref.watch(musicOfferedProvider(musicChannel));
-    final mode = ref.watch(rightPanelModeProvider);
-
     final musicShown =
-        panelOpen && musicOffered && mode == RightPanelMode.music;
-    final membersActive =
-        panelOpen && (!musicOffered || mode == RightPanelMode.people);
-    final musicActive =
-        panelOpen && musicOffered && mode == RightPanelMode.music;
+        musicChannel != null &&
+        ref.watch(musicOfferedProvider(musicChannel)) &&
+        ref.watch(rightPanelModeProvider) == RightPanelMode.music;
 
     // Text fields (the composer, searches) need Material underneath.
     return Material(
@@ -333,93 +530,328 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         child: Actions(
           actions: _actions(),
           child: MacMenuBar(
-            child: Focus(
-              autofocus: true,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final layout = ShellLayout.forWidth(constraints.maxWidth);
-                  _layout = layout;
-                  final border = VerticalDivider(
-                    width: 1,
-                    thickness: 1,
-                    color: colors.border,
-                  );
-                  final membersInline = layout.membersInline && panelOpen;
-                  return Stack(
+            child: Listener(
+              onPointerDown: (event) {
+                if (ref.read(recordingKeybindProvider)) return;
+                if (event.buttons & kBackMouseButton != 0) {
+                  if (!_isBound(ref, MouseButton.back)) {
+                    ref.read(navigationHistoryProvider.notifier).back();
+                  }
+                } else if (event.buttons & kForwardMouseButton != 0) {
+                  if (!_isBound(ref, MouseButton.forward)) {
+                    ref.read(navigationHistoryProvider.notifier).forward();
+                  }
+                }
+              },
+              child: Focus(
+                autofocus: true,
+                child: ColoredBox(
+                  color: colors.rail,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const SizedBox(
-                            key: DesktopShell.railKey,
-                            width: OcSize.railWidth,
-                            child: ServerRail(),
-                          ),
-                          border,
-                          if (layout.sidebarInline) ...[
-                            SizedBox(
-                              key: DesktopShell.sidebarKey,
-                              width: layout.sidebarWidth,
-                              child: homeShown
-                                  ? const HomeSidebar(leadingControls: true)
-                                  : const ChannelSidebar(leadingControls: true),
-                            ),
-                            border,
-                          ],
-                          Expanded(
-                            key: DesktopShell.mainKey,
-                            child: homeShown
-                                ? const HomeMain()
-                                : ChatArea(
-                                    membersShown: membersActive,
-                                    onToggleMembers: _selectMembers,
-                                    musicShown: musicActive,
-                                    onSelectMusic: _selectMusic,
-                                    onOpenSidebar: layout.sidebarInline
-                                        ? null
-                                        : () => setState(
-                                            () => _sidebarDrawer = true,
-                                          ),
-                                    leadingControls: !layout.sidebarInline,
-                                    trailingControls: !membersInline,
-                                  ),
-                          ),
-                          if (membersInline) ...[
-                            border,
-                            _rightPanel(
-                              music: musicShown,
-                              onClose: _closeRightPanel,
-                              trailingControls: true,
-                            ),
-                          ],
-                        ],
+                      AppTitleBar(
+                        leading: const HistoryArrows(),
+                        strip: (bounds) => VoiceTabStrip(
+                          bounds: bounds,
+                          onMenu: (context, ref, tabId, at) =>
+                              showTabMenu(context, ref, tabId, at: at),
+                        ),
+                        plus: const NewTabButton(),
                       ),
-                      if (!layout.sidebarInline && _sidebarDrawer)
-                        _Drawer(
-                          fromRight: false,
-                          inset: OcSize.railWidth + 1,
-                          onClose: () => setState(() => _sidebarDrawer = false),
-                          child: SizedBox(
-                            key: DesktopShell.sidebarKey,
-                            width: layout.sidebarWidth,
-                            child: homeShown
-                                ? const HomeSidebar()
-                                : const ChannelSidebar(),
-                          ),
+                      const VoiceReconnectBar(),
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final layout = ShellLayout.forWidth(
+                              constraints.maxWidth,
+                            );
+                            _layout = layout;
+                            final window = constraints.maxWidth;
+                            final defaultWidth = layout.sidebarWidth;
+                            final savedWidth = ref.watch(sidebarWidthProvider);
+                            final targetWidth = savedWidth ?? defaultWidth;
+
+                            // Decided by the chat's default width, so
+                            // dragging it never flips it to the full page.
+                            final hasRoomForBoth =
+                                (window -
+                                    (OcFloats.gap +
+                                        OcFloats.rail +
+                                        OcFloats.gap +
+                                        (layout.sidebarInline
+                                            ? targetWidth
+                                            : 0) +
+                                        OcFloats.gap +
+                                        OcFloats.gap) -
+                                    OcFloats.voiceChat -
+                                    OcFloats.gap) >=
+                                OcFloats.voiceStageMin;
+                            final voiceChat = ref.watch(voiceChatShownProvider);
+                            final voiceChatInSlot =
+                                isVoice && voiceChat && hasRoomForBoth;
+                            final voiceChatAlone =
+                                isVoice && voiceChat && !hasRoomForBoth;
+
+                            final side = voiceChatInSlot
+                                ? SideContent.voiceChat
+                                : (musicShown
+                                      ? SideContent.music
+                                      : SideContent.people);
+
+                            final paneOpen = layout.membersInline
+                                ? (paneWanted || voiceChatInSlot)
+                                : _membersDrawer && !_membersDrawerClosing;
+                            final slotOpen =
+                                layout.membersInline &&
+                                (paneWanted || voiceChatInSlot) &&
+                                serverView;
+
+                            // The pane gives way first, down to its minimum,
+                            // then the left column (follow-ups §2).
+                            final sideMin = side.minWidth;
+                            final sideMax = math.max(
+                              sideMin,
+                              math.min(
+                                OcFloats.sideMax,
+                                window -
+                                    OcFloats.rail -
+                                    4 * OcFloats.gap -
+                                    (layout.sidebarInline
+                                        ? targetWidth.clamp(
+                                            OcFloats.leftMin,
+                                            OcFloats.leftMax,
+                                          )
+                                        : 0) -
+                                    side.mainMin,
+                              ),
+                            );
+                            final sideTarget =
+                                ref.watch(sideWidthProvider(side)) ??
+                                side.defaultWidth;
+                            // A drawer is at its default width.
+                            final paneWidth = !layout.membersInline
+                                ? side.defaultWidth
+                                : _sideDrag.active
+                                ? _sideDrag.width
+                                : sideTarget.clamp(sideMin, sideMax);
+
+                            final minWidth = OcFloats.leftMin;
+                            final maxWidth = math.max(
+                              minWidth,
+                              math.min(
+                                OcFloats.leftMax,
+                                window -
+                                    OcFloats.rail -
+                                    4 * OcFloats.gap -
+                                    (slotOpen ? paneWidth : 0) -
+                                    OcFloats.mainMin,
+                              ),
+                            );
+                            final clampedTarget = targetWidth.clamp(
+                              minWidth,
+                              maxWidth,
+                            );
+
+                            if (!_leftDrag.active) {
+                              if (_lastClampedTarget == null) {
+                                _sidebarWidthController.value = clampedTarget;
+                                _lastClampedTarget = clampedTarget;
+                              } else if (_lastClampedTarget != clampedTarget) {
+                                _lastClampedTarget = clampedTarget;
+                                if (MediaQuery.disableAnimationsOf(context)) {
+                                  _sidebarWidthController.value = clampedTarget;
+                                } else {
+                                  _sidebarWidthController.animateWith(
+                                    OcSpring.pane.simulation(
+                                      _sidebarWidthController.value,
+                                      clampedTarget,
+                                      _sidebarWidthController.velocity,
+                                    ),
+                                  );
+                                }
+                              }
+                            }
+
+                            return AnimatedBuilder(
+                              animation: _sidebarWidthController,
+                              builder: (context, _) {
+                                final currentSidebarWidth = _leftDrag.active
+                                    ? _leftDrag.width
+                                    : _sidebarWidthController.value;
+
+                                return SpringValue.listenable(
+                                  target: paneOpen ? 0 : OcFloats.notch,
+                                  spring: OcSpring.pane,
+                                  falling: OcSpring.paneOut,
+                                  fallingDelay: OcMotion.notchDelay,
+                                  builder: (context, notch, _) => ShellMetrics(
+                                    mainInner: ShellMetrics.mainInnerFor(
+                                      window: constraints.maxWidth,
+                                      left: layout.sidebarInline
+                                          ? currentSidebarWidth
+                                          : 0,
+                                      side: slotOpen ? paneWidth : 0,
+                                    ),
+                                    // Only a server's page has a notch, and it
+                                    // goes and comes with the page.
+                                    notch: serverView
+                                        ? notch
+                                        : const AlwaysStoppedAnimation(0.0),
+                                    layout: layout,
+                                    child: Stack(
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            OcFloats.gap,
+                                            0,
+                                            OcFloats.gap,
+                                            OcFloats.gap,
+                                          ),
+                                          child: Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              // The rail gives the update
+                                              // square its room while an
+                                              // update waits.
+                                              const SizedBox(
+                                                width: OcSize.railWidth,
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment
+                                                          .stretch,
+                                                  children: [
+                                                    Expanded(
+                                                      child: OcFloat(
+                                                        key: ShellKeys.rail,
+                                                        child: ServerRail(),
+                                                      ),
+                                                    ),
+                                                    UpdateSquare(),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (layout.sidebarInline) ...[
+                                                const SizedBox(
+                                                  width: OcFloats.gap,
+                                                ),
+                                                SizedBox(
+                                                  key: ShellKeys.left,
+                                                  width: currentSidebarWidth,
+                                                  child: const _LeftColumn(),
+                                                ),
+                                              ],
+                                              const SizedBox(
+                                                width: OcFloats.gap,
+                                              ),
+                                              Expanded(
+                                                child: _MainColumn(
+                                                  layout: layout,
+                                                  paneOpen: paneOpen,
+                                                  onOpenPane: _openRightPanel,
+                                                  voiceChatAlone:
+                                                      voiceChatAlone,
+                                                  onOpenSidebar:
+                                                      layout.sidebarInline
+                                                      ? null
+                                                      : () => setState(
+                                                          () => _sidebarDrawer =
+                                                              true,
+                                                        ),
+                                                ),
+                                              ),
+                                              if (layout.membersInline)
+                                                SideSlot(
+                                                  open: slotOpen,
+                                                  width: paneWidth,
+                                                  float: !voiceChatInSlot,
+                                                  // A click alone moves
+                                                  // nothing, nor stops a
+                                                  // spring.
+                                                  immediate:
+                                                      _sideDrag.active &&
+                                                      _sideDrag.moved,
+                                                  child:
+                                                      voiceChatInSlot &&
+                                                          open != null
+                                                      ? VoiceChatSlot(
+                                                          channel: open,
+                                                          onClose: () => ref
+                                                              .read(
+                                                                voiceViewPrefsProvider
+                                                                    .notifier,
+                                                              )
+                                                              .toggleChat(),
+                                                        )
+                                                      : _rightPanel(
+                                                          music: musicShown,
+                                                        ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                        // Over the floats, so their hit areas
+                                        // can reach 4 into each.
+                                        if (layout.sidebarInline)
+                                          _leftSplitter(
+                                            width: currentSidebarWidth,
+                                            min: minWidth,
+                                            max: maxWidth,
+                                          ),
+                                        if (slotOpen)
+                                          _sideSplitter(
+                                            side: side,
+                                            width: paneWidth,
+                                            min: sideMin,
+                                            max: sideMax,
+                                          ),
+                                        if (!layout.sidebarInline &&
+                                            _sidebarDrawer)
+                                          ShellDrawer(
+                                            key: _sidebarDrawerKey,
+                                            fromRight: false,
+                                            inset:
+                                                OcFloats.gap * 2 +
+                                                OcFloats.rail,
+                                            width: layout.leftDrawerWidth(
+                                              constraints.maxWidth,
+                                            ),
+                                            onClose: () => setState(
+                                              () => _sidebarDrawer = false,
+                                            ),
+                                            child: const _LeftColumn(),
+                                          ),
+                                        if (!layout.membersInline &&
+                                            _membersDrawer)
+                                          ShellDrawer(
+                                            key: _membersDrawerKey,
+                                            fromRight: true,
+                                            width: paneWidth,
+                                            onClosing: () => setState(
+                                              () =>
+                                                  _membersDrawerClosing = true,
+                                            ),
+                                            onClose: () => setState(() {
+                                              _membersDrawer = false;
+                                              _membersDrawerClosing = false;
+                                            }),
+                                            child: _rightPanel(
+                                              music: musicShown,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            );
+                          },
                         ),
-                      if (!layout.membersInline && _membersDrawer)
-                        _Drawer(
-                          fromRight: true,
-                          onClose: _closeRightPanel,
-                          child: _rightPanel(
-                            music: musicShown,
-                            onClose: _closeRightPanel,
-                            isOverlay: true,
-                          ),
-                        ),
+                      ),
                     ],
-                  );
-                },
+                  ),
+                ),
               ),
             ),
           ),
@@ -429,108 +861,311 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   }
 }
 
-/// A panel over the layout with a scrim behind it. Escape or a click on
-/// the scrim closes it.
-class _Drawer extends StatefulWidget {
-  const _Drawer({
-    required this.fromRight,
-    required this.onClose,
-    required this.child,
-    this.inset = 0,
-  });
+/// A splitter's drag (§5.7): the width its column shows meanwhile, and where
+/// the pointer has the edge, limits aside. Past a limit the column waits for
+/// the pointer to come back.
+class _SplitterDrag {
+  bool active = false;
 
-  final bool fromRight;
-  final VoidCallback onClose;
-  final Widget child;
+  /// Whether the pointer has moved since it went down: a click moves nothing.
+  bool moved = false;
+  double width = 0;
+  double _pointer = 0;
 
-  /// Space left uncovered on the opening side (the rail stays usable).
-  final double inset;
+  void start(double from) {
+    active = true;
+    moved = false;
+    width = from;
+    _pointer = from;
+  }
 
-  @override
-  State<_Drawer> createState() => _DrawerState();
+  /// The column [delta] wider, kept within [min] and [max].
+  void move(double delta, double min, double max) {
+    moved = true;
+    _pointer += delta;
+    width = _pointer.clamp(min, max);
+  }
+
+  /// Ends the drag, and says whether it moved anything.
+  bool end() {
+    final wasMoved = moved;
+    active = false;
+    moved = false;
+    return wasMoved;
+  }
 }
 
-class _DrawerState extends State<_Drawer> {
-  final _scope = FocusScopeNode(debugLabel: 'drawer');
+/// The left column: head slot, channels float, voice panel and user panel (§2).
+class _LeftColumn extends ConsumerWidget {
+  const _LeftColumn();
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _scope.requestFocus();
-    });
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = context.oc;
+    final homeShown = ref.watch(homeShownProvider);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (homeShown) const HomeHead() else const ServerHead(),
+        const SizedBox(height: OcFloats.gap),
+        Expanded(
+          child: OcFloat(
+            key: ShellKeys.channels,
+            color: colors.sidebar,
+            child: homeShown ? const HomeSidebar() : const ChannelSidebar(),
+          ),
+        ),
+        const _VoiceCardSlot(),
+        const SizedBox(height: OcFloats.gap),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: OcFloats.bottom),
+          child: const OcFloat(key: ShellKeys.me, child: UserPanel()),
+        ),
+      ],
+    );
   }
+}
+
+/// The animated slot for the voice connected card (§5.5).
+///
+/// Springs into view on [OcSpring.pane] and leaves on [OcSpring.paneOut].
+/// Keeps showing the last channel name while leaving so nothing jumps.
+class _VoiceCardSlot extends ConsumerStatefulWidget {
+  const _VoiceCardSlot();
 
   @override
-  void dispose() {
-    _scope.dispose();
-    super.dispose();
-  }
+  ConsumerState<_VoiceCardSlot> createState() => _VoiceCardSlotState();
+}
+
+class _VoiceCardSlotState extends ConsumerState<_VoiceCardSlot> {
+  String? _lastServer;
+  int? _lastChannel;
 
   @override
   Widget build(BuildContext context) {
+    final voice = ref.watch(voiceSessionProvider);
+    final inVoice = voice.serverKey != null && voice.channelId != null;
+    if (inVoice) {
+      _lastServer = voice.serverKey;
+      _lastChannel = voice.channelId;
+    }
+
     final colors = context.oc;
-    final motion = OcMotion.of(context);
-    final fromRight = widget.fromRight;
-    final onClose = widget.onClose;
-    return Positioned.fill(
-      left: fromRight ? 0 : widget.inset,
-      child: Shortcuts(
-        shortcuts: const {
-          SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
-        },
-        child: Actions(
-          actions: {
-            DismissIntent: CallbackAction<DismissIntent>(
-              onInvoke: (_) => onClose(),
+
+    return SpringValue(
+      target: inVoice ? 1.0 : 0.0,
+      spring: OcSpring.pane,
+      falling: OcSpring.paneOut,
+      builder: (context, factor, child) {
+        if ((factor <= 0.0001 && !inVoice) ||
+            _lastServer == null ||
+            _lastChannel == null) {
+          return const SizedBox.shrink();
+        }
+        final shown = factor.clamp(0.0, 1.0);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(height: OcFloats.gap * shown),
+            ClipRRect(
+              key: ShellKeys.vcard,
+              // At rest nothing is cut, and the float keeps its shadow.
+              clipBehavior: shown < 1 ? Clip.antiAlias : Clip.none,
+              borderRadius: BorderRadius.circular(OcFloats.radius),
+              child: Align(
+                alignment: Alignment.topCenter,
+                heightFactor: shown,
+                child: OcFloat(
+                  color: colors.sidebar,
+                  child: VoiceConnectedPanel(
+                    serverKey: inVoice ? voice.serverKey : _lastServer,
+                    channelId: inVoice ? voice.channelId : _lastChannel,
+                    inVoice: inVoice,
+                  ),
+                ),
+              ),
             ),
-          },
-          child: FocusScope(
-            node: _scope,
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// The main column: main float with notch, and composer float underneath (§2).
+class _MainColumn extends ConsumerWidget {
+  const _MainColumn({
+    required this.layout,
+    required this.paneOpen,
+    required this.onOpenPane,
+    required this.onOpenSidebar,
+    this.voiceChatAlone = false,
+  });
+
+  final ShellLayout layout;
+  final bool paneOpen;
+  final VoidCallback onOpenPane;
+  final VoidCallback? onOpenSidebar;
+  final bool voiceChatAlone;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = context.oc;
+    final homeShown = ref.watch(homeShownProvider);
+    final currentPeer = ref.watch(currentPeerProvider);
+    // Here, above the main float and the composer float: a provider that
+    // first refreshes in one of them can't tell the other during the build.
+    if (currentPeer != null) {
+      ref.watch(contactNameProvider(currentPeer));
+      ref.watch(sharedServersProvider(currentPeer));
+    }
+
+    final server = ref.watch(currentServerProvider);
+    final channelId = ref.watch(currentChannelProvider);
+    final channel = server == null
+        ? null
+        : ref.watch(
+            serverProvider(
+              server,
+            ).select((state) => state.data?.channels[channelId]),
+          );
+    final open = server == null || channel == null
+        ? null
+        : (server: server, channel: channel.id);
+    final noServers = ref.watch(
+      serverListProvider.select((servers) => servers.isEmpty),
+    );
+
+    final bool isChat;
+    final bool isVoice;
+    if (homeShown) {
+      isChat = currentPeer != null;
+      isVoice = false;
+    } else {
+      isChat = !noServers && open != null && channel!.kind.isTextLike;
+      isVoice =
+          !noServers && open != null && channel!.kind == ChannelKind.voice;
+    }
+
+    final hasComposer = isChat || (isVoice && voiceChatAlone);
+
+    Widget mainContent;
+    Widget? composerContent;
+
+    if (homeShown) {
+      mainContent = HomeMain(
+        onOpenSidebar: onOpenSidebar,
+        includeComposer: false,
+      );
+      if (currentPeer != null) {
+        composerContent = PrivateChatBottomBar(
+          key: ValueKey(('private-composer', currentPeer)),
+          peer: currentPeer,
+        );
+      }
+    } else {
+      mainContent = ChatArea(
+        onOpenSidebar: onOpenSidebar,
+        includeComposer: false,
+        voiceChatAlone: voiceChatAlone,
+      );
+      if (hasComposer && open != null) {
+        composerContent = Composer(
+          key: ValueKey(('composer', open)),
+          channel: open,
+          controller: ref.read(chatControllerProvider),
+        );
+      }
+    }
+
+    final isChannelChat = !homeShown && isChat;
+    final notch = ShellMetrics.maybeOf(context)!.notch;
+    return AttachmentDropZone(
+      channel: isChannelChat ? open : null,
+      radius: OcFloats.radius,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: GestureDetector(
-                    onTap: onClose,
-                    child: ColoredBox(
-                      color: colors.scrim.withValues(
-                        alpha: colors.scrim.a * 0.6,
-                      ),
-                    ),
-                  ),
-                ),
-                Align(
-                  alignment: fromRight
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 1, end: 0),
-                    duration: motion.morph,
-                    curve: OcMotion.curve,
-                    builder: (context, offset, child) => FractionalTranslation(
-                      translation: Offset(fromRight ? offset : -offset, 0),
-                      child: child,
-                    ),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: Border(
-                          left: fromRight
-                              ? BorderSide(color: colors.border)
-                              : BorderSide.none,
-                          right: fromRight
-                              ? BorderSide.none
-                              : BorderSide(color: colors.border),
+                  child: (isVoice && !voiceChatAlone)
+                      ? VoiceDockActivityScope(
+                          child: NotchedFloat(
+                            key: ShellKeys.main,
+                            notch: notch,
+                            color: colors.chat,
+                            child: mainContent,
+                          ),
+                        )
+                      : NotchedFloat(
+                          key: ShellKeys.main,
+                          notch: notch,
+                          color: colors.chat,
+                          child: mainContent,
                         ),
-                      ),
-                      child: widget.child,
+                ),
+                if (!homeShown && !noServers)
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: PaneButton(
+                      notch: notch,
+                      open: paneOpen,
+                      onOpen: onOpenPane,
                     ),
                   ),
-                ),
               ],
             ),
           ),
-        ),
+          if (hasComposer && composerContent != null) ...[
+            const SizedBox(height: OcFloats.gap),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: OcFloats.bottom),
+              child: OcFloat(
+                key: ShellKeys.composer,
+                color: colors.sidebar,
+                child: composerContent,
+              ),
+            ),
+          ],
+        ],
       ),
     );
+  }
+}
+
+/// Whether [button] is bound to a keybind whose modifiers are currently held.
+bool _isBound(WidgetRef ref, MouseButton button) {
+  final bound = ref.read(keybindsProvider).bound;
+  final keyboard = HardwareKeyboard.instance;
+  for (final binding in bound) {
+    final accelerator = Accelerator.parse(binding.keys);
+    if (accelerator != null && accelerator.button == button) {
+      if (accelerator.modifiersHeld(keyboard)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/// A tab key's action: enabled only when it has something to do.
+class _TabAction<T extends Intent> extends Action<T> {
+  _TabAction(this._enabled, this._run);
+
+  final bool Function(T intent) _enabled;
+  final void Function(T intent) _run;
+
+  @override
+  bool isEnabled(T intent) => _enabled(intent);
+
+  @override
+  Object? invoke(T intent) {
+    _run(intent);
+    return null;
   }
 }

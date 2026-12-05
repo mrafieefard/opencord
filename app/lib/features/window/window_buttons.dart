@@ -15,12 +15,17 @@ enum ButtonSide { left, right }
 /// GNOME-style window buttons (§3.1): round 24 px buttons in the header,
 /// in the order and on the side the user's button layout says.
 class LinuxWindowButtons extends ConsumerWidget {
-  const LinuxWindowButtons({super.key, required this.side});
+  const LinuxWindowButtons({
+    super.key,
+    required this.side,
+    this.extent = defaultExtent,
+  });
 
   final ButtonSide side;
+  final double extent;
 
   /// The hit area of one button; the round button itself is 24 px.
-  static const double extent = 36;
+  static const double defaultExtent = 36;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -35,12 +40,13 @@ class LinuxWindowButtons extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final button in buttons)
-          _GnomeButton(
+          GnomeWindowButton(
+            extent: extent,
             glyph: switch (button) {
-              WindowButton.minimize => _Glyph.minimize,
+              WindowButton.minimize => WindowGlyph.minimize,
               WindowButton.maximize =>
-                maximized ? _Glyph.restore : _Glyph.maximize,
-              WindowButton.close => _Glyph.close,
+                maximized ? WindowGlyph.restore : WindowGlyph.maximize,
+              WindowButton.close => WindowGlyph.close,
             },
             onPressed: switch (button) {
               WindowButton.minimize => window.minimize,
@@ -77,34 +83,47 @@ class OverlayWindowButtons extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (frameButtons) ...[
-          _GnomeButton(glyph: _Glyph.minimize, onPressed: window.minimize),
-          _GnomeButton(
-            glyph: status.maximized ? _Glyph.restore : _Glyph.maximize,
+          GnomeWindowButton(
+            glyph: WindowGlyph.minimize,
+            onPressed: window.minimize,
+          ),
+          GnomeWindowButton(
+            glyph: status.maximized
+                ? WindowGlyph.restore
+                : WindowGlyph.maximize,
             onPressed: window.toggleMaximize,
           ),
         ],
-        _GnomeButton(glyph: _Glyph.close, onPressed: onClose),
+        GnomeWindowButton(glyph: WindowGlyph.close, onPressed: onClose),
       ],
     );
   }
 }
 
-enum _Glyph {
+/// The window buttons' glyphs, and what they say to a screen reader.
+enum WindowGlyph {
   minimize('Minimize'),
   maximize('Maximize'),
   restore('Restore'),
   close('Close');
 
-  const _Glyph(this.label);
+  const WindowGlyph(this.label);
 
   final String label;
 }
 
-class _GnomeButton extends StatelessWidget {
-  const _GnomeButton({required this.glyph, required this.onPressed});
+/// One GNOME-style round window button (§3.1).
+class GnomeWindowButton extends StatelessWidget {
+  const GnomeWindowButton({
+    super.key,
+    required this.glyph,
+    required this.onPressed,
+    this.extent = LinuxWindowButtons.defaultExtent,
+  });
 
-  final _Glyph glyph;
+  final WindowGlyph glyph;
   final VoidCallback onPressed;
+  final double extent;
 
   @override
   Widget build(BuildContext context) {
@@ -123,7 +142,7 @@ class _GnomeButton extends StatelessWidget {
               ? colors.selected
               : colors.hover;
           return SizedBox.square(
-            dimension: LinuxWindowButtons.extent,
+            dimension: extent,
             child: Center(
               child: AnimatedContainer(
                 duration: OcMotion.of(context).hover,
@@ -152,7 +171,7 @@ class _GnomeButton extends StatelessWidget {
 class _GlyphPainter extends CustomPainter {
   const _GlyphPainter(this.glyph, this.color);
 
-  final _Glyph glyph;
+  final WindowGlyph glyph;
   final Color color;
 
   @override
@@ -165,13 +184,13 @@ class _GlyphPainter extends CustomPainter {
     final c = size.center(Offset.zero);
     const half = 4.5;
     switch (glyph) {
-      case _Glyph.minimize:
+      case WindowGlyph.minimize:
         canvas.drawLine(
           c + const Offset(-half, half - 1),
           c + const Offset(half, half - 1),
           paint,
         );
-      case _Glyph.maximize:
+      case WindowGlyph.maximize:
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromCenter(center: c, width: half * 2, height: half * 2),
@@ -179,7 +198,7 @@ class _GlyphPainter extends CustomPainter {
           ),
           paint,
         );
-      case _Glyph.restore:
+      case WindowGlyph.restore:
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(c.dx - half, c.dy - half + 2.5, 6.5, 6.5),
@@ -196,7 +215,7 @@ class _GlyphPainter extends CustomPainter {
             ..lineTo(c.dx + half - 0.5, c.dy + half - 2.5),
           paint,
         );
-      case _Glyph.close:
+      case WindowGlyph.close:
         final d = half * math.cos(math.pi / 4) * 1.3;
         canvas.drawLine(c + Offset(-d, -d), c + Offset(d, d), paint);
         canvas.drawLine(c + Offset(d, -d), c + Offset(-d, d), paint);

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::codec::{CodecError, MAX_DECODED, VoiceDecoder};
+use super::engine::CallSlot;
 use super::jitter::{JitterBuffer, Playout};
 use super::mixer::Mixer;
 use super::{TICK, dbfs};
@@ -26,6 +27,9 @@ const SPEAKING_ENDS_TICKS: u32 = 25;
 const DUCKED: f32 = 0.25;
 /// One tick of playing.
 const TICK_TIME: Duration = Duration::from_millis(10);
+/// Who the mic test plays as; never a real user (ids are positive). The
+/// one voice heard while deafened.
+pub const MIC_TEST_USER: i64 = -1;
 
 /// How the listener wants to hear someone.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,9 +136,9 @@ struct Stream {
 }
 
 impl Stream {
-    fn new() -> Result<Self, CodecError> {
+    fn new(jitter: JitterBuffer) -> Result<Self, CodecError> {
         Ok(Self {
-            jitter: JitterBuffer::new(),
+            jitter,
             decoder: VoiceDecoder::stereo()?,
             pcm: VecDeque::with_capacity(2 * (MAX_DECODED + TICK)),
             decoded: vec![0.0; 2 * MAX_DECODED].into_boxed_slice(),
@@ -173,6 +177,9 @@ struct Sound {
     samples: Arc<[f32]>,
     position: usize,
     gain: f32,
+    /// Played by this device alone, a voice cue or a preview: heard while
+    /// deafened too.
+    own: bool,
     /// Its next 10 ms; silence past its end.
     tick: [f32; TICK],
 }
@@ -192,20 +199,72 @@ impl Sound {
     }
 }
 
+/// A source of sound: someone, or a call's music, on one call. The same
+/// user id on two servers is two people.
+type Source = (CallSlot, i64);
+
+/// The mic test's call, never a real one: it is always heard, and it is
+/// the one voice heard while deafened.
+pub const MIC_TEST_CALL: CallSlot = CallSlot(u32::MAX);
+
+/// How long a call takes to fade in or out, in ticks: 200 ms (spec §3.5).
+const FADE_TICKS: f32 = 20.0;
+
+/// A call fading in or out of what is heard, on an equal-power curve: its
+/// gain is `sin(π/2·position)`, so in follows `sin(π/2·t)` and out
+/// `cos(π/2·t)`. A fade that turns back goes on from where it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fade {
+    audible: bool,
+    /// 0 silent, 1 full.
+    position: f32,
+}
+
+impl Fade {
+    fn gain(&self) -> f32 {
+        (std::f32::consts::FRAC_PI_2 * self.position).sin()
+    }
+
+    /// Moves one tick on; the gain at the tick's start and end.
+    fn step(&mut self) -> (f32, f32) {
+        let from = self.gain();
+        let step = if self.audible { 1.0 } else { -1.0 } / FADE_TICKS;
+        self.position = (self.position + step).clamp(0.0, 1.0);
+        (from, self.gain())
+    }
+}
+
+/// Scales `samples` (`channels` interleaved) from `from` to `to` across
+/// the tick, so a fade never clicks.
+fn ramp(samples: &mut [f32], channels: usize, (from, to): (f32, f32)) {
+    if from == 1.0 && to == 1.0 {
+        return;
+    }
+    let steps = (samples.len() / channels.max(1)) as f32;
+    for (index, frame) in samples.chunks_mut(channels.max(1)).enumerate() {
+        let gain = from + (to - from) * (index as f32 / steps);
+        for sample in frame {
+            *sample *= gain;
+        }
+    }
+}
+
 pub struct Playback {
-    voices: HashMap<i64, Voice>,
-    /// Watched screen shares' sound, by streamer.
-    streams: HashMap<i64, Stream>,
-    stream_listening: HashMap<i64, Listening>,
+    voices: HashMap<Source, Voice>,
+    /// Watched screen shares' sound, and each call's music, by source.
+    streams: HashMap<Source, Stream>,
+    stream_listening: HashMap<Source, Listening>,
     /// A mono tick of everything heard, for [`Self::tick`].
     stereo: [f32; 2 * TICK],
-    /// Soundboard sounds, until they end.
+    /// Soundboard sounds, voice cues and previews, until they end.
     sounds: Vec<Sound>,
-    listening: HashMap<i64, Listening>,
+    listening: HashMap<Source, Listening>,
     /// Who speaks with priority now, as the node relays it.
-    priority: HashSet<i64>,
+    priority: HashSet<Source>,
     /// Who was last reported speaking.
-    reported: HashSet<i64>,
+    reported: HashSet<Source>,
+    /// Calls fading or faded; a call not here is heard at full gain.
+    calls: HashMap<CallSlot, Fade>,
     mixer: Mixer,
     master: f32,
     deafened: bool,
@@ -228,22 +287,24 @@ impl Playback {
             listening: HashMap::new(),
             priority: HashSet::new(),
             reported: HashSet::new(),
+            calls: HashMap::new(),
             mixer: Mixer::new(),
             master: 1.0,
             deafened: false,
         }
     }
 
-    /// A packet from `user_id`.
+    /// A packet from `user_id` on `call`.
     pub fn receive(
         &mut self,
+        call: CallSlot,
         user_id: i64,
         timestamp: u32,
         marker: bool,
         payload: Arc<[u8]>,
         arrived: Instant,
     ) {
-        let voice = match self.voices.entry(user_id) {
+        let voice = match self.voices.entry((call, user_id)) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => match Voice::new() {
                 Ok(voice) => entry.insert(voice),
@@ -253,18 +314,26 @@ impl Playback {
         voice.jitter.insert(timestamp, marker, payload, arrived);
     }
 
-    /// A packet of `user_id`'s screen share sound.
+    /// A packet of `user_id`'s screen share sound on `call`.
     pub fn receive_stream(
         &mut self,
+        call: CallSlot,
         user_id: i64,
         timestamp: u32,
         marker: bool,
         payload: Arc<[u8]>,
         arrived: Instant,
     ) {
-        let stream = match self.streams.entry(user_id) {
+        let stream = match self.streams.entry((call, user_id)) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => match Stream::new() {
+            std::collections::hash_map::Entry::Vacant(entry) => match Stream::new(
+                // The channel's music waits longer, and plays whole.
+                if user_id == crate::transport::MUSIC_SOURCE {
+                    JitterBuffer::music()
+                } else {
+                    JitterBuffer::new()
+                },
+            ) {
                 Ok(stream) => entry.insert(stream),
                 Err(_) => return,
             },
@@ -275,75 +344,108 @@ impl Playback {
     /// How long after arriving each watched stream's sound plays: its
     /// jitter buffer's delay plus a tick. Its pictures wait as long, so
     /// they stay with it (plan §10.5).
-    pub fn stream_delays(&self) -> impl Iterator<Item = (i64, Duration)> + '_ {
-        self.streams
-            .iter()
-            .map(|(user_id, stream)| (*user_id, stream.jitter.target_delay() + TICK_TIME))
+    pub fn stream_delays(&self) -> impl Iterator<Item = (CallSlot, i64, Duration)> + '_ {
+        self.streams.iter().map(|((call, user_id), stream)| {
+            (*call, *user_id, stream.jitter.target_delay() + TICK_TIME)
+        })
     }
 
-    /// `user_id`'s screen share is no longer watched here.
-    pub fn remove_stream(&mut self, user_id: i64) {
-        self.streams.remove(&user_id);
+    /// `user_id`'s screen share on `call` is no longer watched here.
+    pub fn remove_stream(&mut self, call: CallSlot, user_id: i64) {
+        self.streams.remove(&(call, user_id));
     }
 
-    /// `user_id` left: their audio stops; the listener's choices stay.
-    pub fn remove(&mut self, user_id: i64) {
-        self.voices.remove(&user_id);
-        self.streams.remove(&user_id);
-        self.priority.remove(&user_id);
+    /// `user_id` left `call`: their audio stops; the listener's choices
+    /// stay.
+    pub fn remove(&mut self, call: CallSlot, user_id: i64) {
+        self.voices.remove(&(call, user_id));
+        self.streams.remove(&(call, user_id));
+        self.priority.remove(&(call, user_id));
     }
 
-    /// Whether `user_id` speaks as the priority speaker.
-    pub fn set_priority(&mut self, user_id: i64, priority: bool) {
+    /// Whether `user_id` on `call` speaks as the priority speaker.
+    pub fn set_priority(&mut self, call: CallSlot, user_id: i64, priority: bool) {
         if priority {
-            self.priority.insert(user_id);
+            self.priority.insert((call, user_id));
         } else {
-            self.priority.remove(&user_id);
+            self.priority.remove(&(call, user_id));
         }
+    }
+
+    /// Whether `call` is heard: its voices, streams and music fade in or
+    /// out over 200 ms. A call never named is heard; one named before any
+    /// of its sound came starts where it is told, with nothing to fade.
+    pub fn set_call_audible(&mut self, call: CallSlot, audible: bool) {
+        let sounding = self.voices.keys().any(|(slot, _)| *slot == call)
+            || self.streams.keys().any(|(slot, _)| *slot == call);
+        self.calls
+            .entry(call)
+            .or_insert(Fade {
+                audible: true,
+                position: if sounding || audible { 1.0 } else { 0.0 },
+            })
+            .audible = audible;
+    }
+
+    /// `call` ended: its voices, streams and music go, with the listener's
+    /// choices for it.
+    pub fn remove_call(&mut self, call: CallSlot) {
+        self.voices.retain(|(slot, _), _| *slot != call);
+        self.streams.retain(|(slot, _), _| *slot != call);
+        self.listening.retain(|(slot, _), _| *slot != call);
+        self.stream_listening.retain(|(slot, _), _| *slot != call);
+        self.priority.retain(|(slot, _)| *slot != call);
+        self.calls.remove(&call);
     }
 
     /// Adds to `changes` who started or stopped speaking since the last
     /// call.
-    pub fn speaking_changes(&mut self, changes: &mut Vec<(i64, bool)>) {
-        for (user_id, voice) in &self.voices {
-            if voice.speaking != self.reported.contains(user_id) {
-                changes.push((*user_id, voice.speaking));
+    pub fn speaking_changes(&mut self, changes: &mut Vec<(CallSlot, i64, bool)>) {
+        for (source, voice) in &self.voices {
+            if voice.speaking != self.reported.contains(source) {
+                changes.push((source.0, source.1, voice.speaking));
             }
         }
-        for (user_id, speaking) in changes.iter() {
+        for (call, user_id, speaking) in changes.iter() {
             if *speaking {
-                self.reported.insert(*user_id);
+                self.reported.insert((*call, *user_id));
             } else {
-                self.reported.remove(user_id);
+                self.reported.remove(&(*call, *user_id));
             }
         }
         let voices = &self.voices;
-        self.reported.retain(|user_id| {
-            let here = voices.contains_key(user_id);
+        self.reported.retain(|source| {
+            let here = voices.contains_key(source);
             if !here {
-                changes.push((*user_id, false));
+                changes.push((source.0, source.1, false));
             }
             here
         });
     }
 
     /// 0–2 (200 %).
-    pub fn set_volume(&mut self, user_id: i64, volume: f32) {
-        self.listening.entry(user_id).or_default().volume = volume.clamp(0.0, MAX_VOLUME);
+    pub fn set_volume(&mut self, call: CallSlot, user_id: i64, volume: f32) {
+        self.listening.entry((call, user_id)).or_default().volume = volume.clamp(0.0, MAX_VOLUME);
     }
 
-    pub fn set_local_mute(&mut self, user_id: i64, muted: bool) {
-        self.listening.entry(user_id).or_default().muted = muted;
+    pub fn set_local_mute(&mut self, call: CallSlot, user_id: i64, muted: bool) {
+        self.listening.entry((call, user_id)).or_default().muted = muted;
     }
 
     /// How loud `user_id`'s screen share sound is, 0–2 (200 %), apart
     /// from their voice.
-    pub fn set_stream_volume(&mut self, user_id: i64, volume: f32) {
-        self.stream_listening.entry(user_id).or_default().volume = volume.clamp(0.0, MAX_VOLUME);
+    pub fn set_stream_volume(&mut self, call: CallSlot, user_id: i64, volume: f32) {
+        self.stream_listening
+            .entry((call, user_id))
+            .or_default()
+            .volume = volume.clamp(0.0, MAX_VOLUME);
     }
 
-    pub fn set_stream_mute(&mut self, user_id: i64, muted: bool) {
-        self.stream_listening.entry(user_id).or_default().muted = muted;
+    pub fn set_stream_mute(&mut self, call: CallSlot, user_id: i64, muted: bool) {
+        self.stream_listening
+            .entry((call, user_id))
+            .or_default()
+            .muted = muted;
     }
 
     /// 0–2 (200 %).
@@ -351,16 +453,29 @@ impl Playback {
         self.master = volume.clamp(0.0, MAX_VOLUME);
     }
 
+    /// Deafened, nothing from any call is heard, at once.
     pub fn set_deafened(&mut self, deafened: bool) {
         self.deafened = deafened;
     }
 
-    /// Plays a soundboard sound, mono at 48 kHz, at `gain` (0–1).
+    /// Plays someone's soundboard sound, mono at 48 kHz, at `gain` (0–1).
+    /// Not heard while deafened.
     pub fn play_sound(&mut self, samples: Arc<[f32]>, gain: f32) {
+        self.push_sound(samples, gain, false);
+    }
+
+    /// Plays a sound of this device's own, a voice cue or a preview, mono
+    /// at 48 kHz, at `gain` (0–1). Heard while deafened too.
+    pub fn play_own_sound(&mut self, samples: Arc<[f32]>, gain: f32) {
+        self.push_sound(samples, gain, true);
+    }
+
+    fn push_sound(&mut self, samples: Arc<[f32]>, gain: f32, own: bool) {
         self.sounds.push(Sound {
             samples,
             position: 0,
             gain: gain.clamp(0.0, 1.0),
+            own,
             tick: [0.0; TICK],
         });
     }
@@ -389,25 +504,71 @@ impl Playback {
             stream.next_tick(now);
         }
         let priority = &self.priority;
-        let ducking = self
-            .voices
-            .iter()
-            .any(|(user_id, voice)| voice.speaking && priority.contains(user_id));
-        for (user_id, voice) in &mut self.voices {
-            let ducked = ducking && !priority.contains(user_id);
+        // A priority speaker lowers the others in their own call.
+        // Deafened, nobody heard lowers the mic test.
+        let ducking: HashSet<CallSlot> = if self.deafened {
+            HashSet::new()
+        } else {
+            self.voices
+                .iter()
+                .filter(|(source, voice)| voice.speaking && priority.contains(source))
+                .map(|(source, _)| source.0)
+                .collect()
+        };
+        for (source, voice) in &mut self.voices {
+            let ducked = ducking.contains(&source.0) && !priority.contains(source);
             voice.duck_to(if ducked { DUCKED } else { 1.0 });
+        }
+        // Each call's fade, after speaking was judged: a call heard or not
+        // still shows who speaks in it.
+        let fades: HashMap<CallSlot, (f32, f32)> = self
+            .calls
+            .iter_mut()
+            .map(|(call, fade)| (*call, fade.step()))
+            .collect();
+        for (source, voice) in &mut self.voices {
+            if let Some(fade) = fades.get(&source.0) {
+                ramp(&mut voice.tick, 1, *fade);
+            }
+        }
+        for (source, stream) in &mut self.streams {
+            if let Some(fade) = fades.get(&source.0) {
+                ramp(&mut stream.tick, 2, *fade);
+            }
         }
         // Sounds go on while deafened, like everyone's voice.
         for sound in &mut self.sounds {
             sound.next_tick();
         }
         if self.deafened {
-            out.fill(0.0);
+            // Only the mic test (spec §8.4) and this device's own sounds
+            // are heard: no people, soundboard sounds or streams.
+            let voices = self
+                .voices
+                .get(&(MIC_TEST_CALL, MIC_TEST_USER))
+                .map(|voice| (&voice.tick[..], 1.0));
+            let sounds = self
+                .sounds
+                .iter()
+                .filter(|sound| sound.own)
+                .map(|sound| (&sound.tick[..], sound.gain));
+            self.mixer.mix_stereo(
+                voices.into_iter().chain(sounds),
+                std::iter::empty(),
+                self.master,
+                out,
+            );
         } else {
             let listening = &self.listening;
-            let voices = self.voices.iter().map(|(user_id, voice)| {
-                let choice = listening.get(user_id).copied().unwrap_or_default();
-                let volume = if choice.muted { 0.0 } else { choice.volume };
+            let silent =
+                |source: &Source| fades.get(&source.0).is_some_and(|fade| *fade == (0.0, 0.0));
+            let voices = self.voices.iter().map(|(source, voice)| {
+                let choice = listening.get(source).copied().unwrap_or_default();
+                let volume = if choice.muted || silent(source) {
+                    0.0
+                } else {
+                    choice.volume
+                };
                 (&voice.tick[..], volume)
             });
             let sounds = self
@@ -415,9 +576,13 @@ impl Playback {
                 .iter()
                 .map(|sound| (&sound.tick[..], sound.gain));
             let stream_listening = &self.stream_listening;
-            let streams = self.streams.iter().map(|(user_id, stream)| {
-                let choice = stream_listening.get(user_id).copied().unwrap_or_default();
-                let volume = if choice.muted { 0.0 } else { choice.volume };
+            let streams = self.streams.iter().map(|(source, stream)| {
+                let choice = stream_listening.get(source).copied().unwrap_or_default();
+                let volume = if choice.muted || silent(source) {
+                    0.0
+                } else {
+                    choice.volume
+                };
                 (&stream.tick[..], volume)
             });
             self.mixer
@@ -435,9 +600,13 @@ mod tests {
     use crate::audio::codec::{MAX_PACKET, VoiceEncoder};
     use crate::audio::{FRAME, SAMPLE_RATE, SILENT_DBFS, dbfs};
 
+    /// The call most tests use.
+    const CALL: CallSlot = CallSlot(1);
+
     /// A packet and when it arrives.
     struct Arrival {
         at: Instant,
+        call: CallSlot,
         user_id: i64,
         timestamp: u32,
         marker: bool,
@@ -462,6 +631,18 @@ mod tests {
         start: Instant,
         lost: &[usize],
     ) -> Vec<Arrival> {
+        talk_on(CALL, user_id, frequency, frames, start, lost)
+    }
+
+    /// The same on `call`.
+    fn talk_on(
+        call: CallSlot,
+        user_id: i64,
+        frequency: f32,
+        frames: usize,
+        start: Instant,
+        lost: &[usize],
+    ) -> Vec<Arrival> {
         let mut encoder = VoiceEncoder::new(64_000).unwrap();
         let mut packet = [0u8; MAX_PACKET];
         (0..frames)
@@ -471,6 +652,7 @@ mod tests {
                     .unwrap();
                 (!lost.contains(&frame)).then(|| Arrival {
                     at: start + Duration::from_millis(frame as u64 * 20),
+                    call,
                     user_id,
                     timestamp: (frame * FRAME) as u32,
                     marker: frame == 0,
@@ -496,6 +678,7 @@ mod tests {
                 let now = start + Duration::from_millis(index as u64 * 10);
                 while let Some(arrival) = arrivals.next_if(|arrival| arrival.at <= now) {
                     playback.receive(
+                        arrival.call,
                         arrival.user_id,
                         arrival.timestamp,
                         arrival.marker,
@@ -537,7 +720,7 @@ mod tests {
     fn a_local_mute_silences_one_person() {
         let start = Instant::now();
         let mut playback = Playback::new();
-        playback.set_local_mute(2, true);
+        playback.set_local_mute(CALL, 2, true);
         let mut both = talk(1, 300.0, 50, start, &[]);
         both.extend(talk(2, 700.0, 50, start, &[]));
 
@@ -556,9 +739,9 @@ mod tests {
     fn a_persons_volume_applies_and_lasts_after_they_leave() {
         let start = Instant::now();
         let mut playback = Playback::new();
-        playback.set_volume(1, 2.0);
+        playback.set_volume(CALL, 1, 2.0);
         listen(&mut playback, talk(1, 300.0, 50, start, &[]), start, 100);
-        playback.remove(1);
+        playback.remove(CALL, 1);
         let later = start + Duration::from_secs(2);
 
         let doubled = level(&listen(
@@ -649,6 +832,7 @@ mod tests {
                 let now = start + Duration::from_millis(index as u64 * 10);
                 while let Some(arrival) = arrivals.next_if(|arrival| arrival.at <= now) {
                     playback.receive(
+                        arrival.call,
                         arrival.user_id,
                         arrival.timestamp,
                         arrival.marker,
@@ -659,6 +843,10 @@ mod tests {
                 playback.tick(now, &mut out);
                 let mut changes = Vec::new();
                 playback.speaking_changes(&mut changes);
+                let changes = changes
+                    .into_iter()
+                    .map(|(_, user_id, speaking)| (user_id, speaking))
+                    .collect();
                 (dbfs(&out), changes)
             })
             .collect()
@@ -707,7 +895,7 @@ mod tests {
     fn someone_muted_locally_still_shows_speaking() {
         let start = Instant::now();
         let mut playback = Playback::new();
-        playback.set_local_mute(1, true);
+        playback.set_local_mute(CALL, 1, true);
 
         let watched = watch(&mut playback, talk(1, 300.0, 25, start, &[]), start, 50);
 
@@ -720,11 +908,11 @@ mod tests {
         let mut playback = Playback::new();
         watch(&mut playback, talk(1, 300.0, 50, start, &[]), start, 20);
 
-        playback.remove(1);
+        playback.remove(CALL, 1);
         let mut changes = Vec::new();
         playback.speaking_changes(&mut changes);
 
-        assert_eq!(changes, vec![(1, false)]);
+        assert_eq!(changes, vec![(CALL, 1, false)]);
     }
 
     #[test]
@@ -733,8 +921,8 @@ mod tests {
         let heard = |priority: bool| {
             let mut playback = Playback::new();
             // Only the other person is heard, to measure them.
-            playback.set_local_mute(1, true);
-            playback.set_priority(1, priority);
+            playback.set_local_mute(CALL, 1, true);
+            playback.set_priority(CALL, 1, priority);
             let mut both = talk(1, 300.0, 50, start, &[]);
             both.extend(talk(2, 700.0, 50, start, &[]));
             level(&listen(&mut playback, both, start, 100))
@@ -753,8 +941,8 @@ mod tests {
     fn everyone_comes_back_up_when_the_priority_speaker_stops() {
         let start = Instant::now();
         let mut playback = Playback::new();
-        playback.set_local_mute(1, true);
-        playback.set_priority(1, true);
+        playback.set_local_mute(CALL, 1, true);
+        playback.set_priority(CALL, 1, true);
         let mut both = talk(1, 300.0, 25, start, &[]);
         both.extend(talk(2, 700.0, 75, start, &[]));
 
@@ -825,6 +1013,7 @@ mod tests {
             let now = start + Duration::from_millis(index * 10);
             while let Some(arrival) = arrivals.next_if(|arrival| arrival.at <= now) {
                 playback.receive(
+                    arrival.call,
                     arrival.user_id,
                     arrival.timestamp,
                     arrival.marker,
@@ -862,6 +1051,17 @@ mod tests {
         // The short one ended while deafened; the long one plays on to its
         // end at 100 ms.
         assert_eq!(after, [0.25, 0.25, 0.25, 0.25, 0.25, 0.0]);
+    }
+
+    #[test]
+    fn own_sounds_are_heard_while_deafened() {
+        let mut playback = Playback::new();
+        playback.set_deafened(true);
+        playback.play_own_sound(Arc::from(vec![0.25; 2_400]), 1.0);
+        playback.play_sound(Arc::from(vec![0.5; 2_400]), 1.0);
+
+        // Only the cue: someone's soundboard sound stays unheard.
+        assert_eq!(peaks(&mut playback, 6), [0.25, 0.25, 0.25, 0.25, 0.25, 0.0]);
     }
 
     /// `user_id`'s screen share sound: 1 kHz left, 2.4 kHz right, as
@@ -924,7 +1124,7 @@ mod tests {
             let now = start + Duration::from_millis(tick * 10);
             if tick % 2 == 0 {
                 let (timestamp, payload, arrived) = packets[tick as usize / 2].clone();
-                playback.receive_stream(9, timestamp, false, payload, arrived);
+                playback.receive_stream(CALL, 9, timestamp, false, payload, arrived);
                 let frame = tick as usize / 2;
                 let tone: Vec<f32> = (0..FRAME)
                     .map(|n| {
@@ -933,7 +1133,14 @@ mod tests {
                     })
                     .collect();
                 let size = voice.encode(&tone, &mut packet).unwrap();
-                playback.receive(9, timestamp, false, Arc::from(&packet[..size]), arrived);
+                playback.receive(
+                    CALL,
+                    9,
+                    timestamp,
+                    false,
+                    Arc::from(&packet[..size]),
+                    arrived,
+                );
             }
             playback.tick_stereo(now, &mut stereo);
             if tick >= 50 {
@@ -946,9 +1153,9 @@ mod tests {
     #[test]
     fn a_watched_stream_plays_in_stereo_at_its_own_volume_apart_from_the_voice() {
         let normal = hear_stream(|_| {});
-        let half = hear_stream(|playback| playback.set_stream_volume(9, 0.5));
-        let voice_muted = hear_stream(|playback| playback.set_local_mute(9, true));
-        let stream_muted = hear_stream(|playback| playback.set_stream_mute(9, true));
+        let half = hear_stream(|playback| playback.set_stream_volume(CALL, 9, 0.5));
+        let voice_muted = hear_stream(|playback| playback.set_local_mute(CALL, 9, true));
+        let stream_muted = hear_stream(|playback| playback.set_stream_mute(CALL, 9, true));
         let deafened = hear_stream(|playback| playback.set_deafened(true));
 
         // The sides stay apart; the voice is on both.
@@ -971,21 +1178,262 @@ mod tests {
     #[test]
     fn a_stream_no_longer_watched_stops_and_its_volume_stays() {
         let mut playback = Playback::new();
-        playback.set_stream_volume(9, 0.0);
+        playback.set_stream_volume(CALL, 9, 0.0);
         let start = Instant::now();
         for (timestamp, payload, arrived) in stream_packets(start, 10) {
-            playback.receive_stream(9, timestamp, false, payload, arrived);
+            playback.receive_stream(CALL, 9, timestamp, false, payload, arrived);
         }
-        let delays: Vec<(i64, Duration)> = playback.stream_delays().collect();
-        playback.remove_stream(9);
+        let delays: Vec<(CallSlot, i64, Duration)> = playback.stream_delays().collect();
+        playback.remove_stream(CALL, 9);
         let mut stereo = [0.0; 2 * TICK];
         playback.tick_stereo(start + Duration::from_millis(200), &mut stereo);
 
         // Its pictures wait as long as the sound: the jitter buffer's least
         // delay and a tick.
-        assert_eq!(delays, [(9, Duration::from_millis(30))]);
+        assert_eq!(delays, [(CALL, 9, Duration::from_millis(30))]);
         assert!(playback.streams.is_empty());
         assert_eq!(playback.stream_delays().count(), 0);
-        assert_eq!(playback.stream_listening[&9].volume, 0.0);
+        assert_eq!(playback.stream_listening[&(CALL, 9)].volume, 0.0);
+    }
+
+    /// Plays `ticks` ticks from `start`, calling `before_tick` with each
+    /// tick's index first; returns every tick's mono samples.
+    fn play_ticks(
+        playback: &mut Playback,
+        mut arrivals: Vec<Arrival>,
+        start: Instant,
+        ticks: usize,
+        mut before_tick: impl FnMut(&mut Playback, usize),
+    ) -> Vec<[f32; TICK]> {
+        arrivals.sort_by_key(|arrival| arrival.at);
+        let mut arrivals = arrivals.into_iter().peekable();
+        (0..ticks)
+            .map(|index| {
+                let now = start + Duration::from_millis(index as u64 * 10);
+                before_tick(playback, index);
+                while let Some(arrival) = arrivals.next_if(|arrival| arrival.at <= now) {
+                    playback.receive(
+                        arrival.call,
+                        arrival.user_id,
+                        arrival.timestamp,
+                        arrival.marker,
+                        arrival.payload,
+                        arrival.at,
+                    );
+                }
+                let mut out = [0.0; TICK];
+                playback.tick(now, &mut out);
+                out
+            })
+            .collect()
+    }
+
+    /// The samples of ticks `range`, end to end.
+    fn joined(ticks: &[[f32; TICK]], range: std::ops::Range<usize>) -> Vec<f32> {
+        ticks[range].iter().flatten().copied().collect()
+    }
+
+    #[test]
+    fn the_same_user_on_two_calls_is_two_voices() {
+        let start = Instant::now();
+        let mut both = talk_on(CallSlot(1), 7, 300.0, 50, start, &[]);
+        both.extend(talk_on(CallSlot(2), 7, 700.0, 50, start, &[]));
+
+        let heard = play_ticks(&mut Playback::new(), both, start, 100, |_, _| {});
+
+        let heard = joined(&heard, 20..80);
+        let (first, second) = (strength(&heard, 300.0), strength(&heard, 700.0));
+        assert!(first > 0.1, "call 1's user 7 at {first}");
+        assert!(second > 0.1, "call 2's user 7 at {second}");
+    }
+
+    #[test]
+    fn an_inaudible_call_is_not_in_the_mix() {
+        let start = Instant::now();
+        let mut both = talk_on(CallSlot(1), 1, 300.0, 100, start, &[]);
+        both.extend(talk_on(CallSlot(2), 2, 700.0, 100, start, &[]));
+
+        // Call 2 goes quiet at 400 ms; 200 ms later it is gone.
+        let heard = play_ticks(&mut Playback::new(), both, start, 200, |playback, tick| {
+            if tick == 40 {
+                playback.set_call_audible(CallSlot(2), false);
+            }
+        });
+
+        let before = joined(&heard, 20..40);
+        let after = joined(&heard, 60..190);
+        assert!(strength(&before, 700.0) > 0.1, "call 2 is heard at first");
+        assert!(
+            strength(&after, 700.0) < 1e-4,
+            "call 2 at {}",
+            strength(&after, 700.0)
+        );
+        assert!(
+            strength(&after, 300.0) > 0.1,
+            "call 1 at {}",
+            strength(&after, 300.0)
+        );
+    }
+
+    /// The gain `switch` leaves on `call`'s voice at the start of each
+    /// tick: its samples against the same packets played without it. The
+    /// mix is linear and too quiet for the limiter, so the ratio is the
+    /// gain itself.
+    fn gains_at_tick_starts(
+        call: CallSlot,
+        ticks: usize,
+        switch: impl FnMut(&mut Playback, usize),
+    ) -> Vec<f32> {
+        let start = Instant::now();
+        let voice = || talk_on(call, 1, 300.0, ticks / 2 + 5, start, &[]);
+        let switched = play_ticks(&mut Playback::new(), voice(), start, ticks, switch);
+        let plain = play_ticks(&mut Playback::new(), voice(), start, ticks, |_, _| {});
+        switched
+            .iter()
+            .zip(&plain)
+            .map(|(switched, plain)| {
+                // 0.5 ms: the gain moves by at most 0.002 in that time.
+                let (mut both, mut power) = (0.0f32, 0.0f32);
+                for (s, p) in switched[..24].iter().zip(&plain[..24]) {
+                    both += s * p;
+                    power += p * p;
+                }
+                if power < 1e-6 { f32::NAN } else { both / power }
+            })
+            .collect()
+    }
+
+    fn close_to(gain: f32, expected: f32) -> bool {
+        (gain - expected).abs() <= 0.02
+    }
+
+    #[test]
+    fn a_switch_crossfades_over_200_ms() {
+        // At tick 50 (500 ms), A goes out and B comes in; B went quiet at
+        // the start, so it is silent by then.
+        const SWITCH: usize = 50;
+        let a = gains_at_tick_starts(CallSlot(1), 90, |playback, tick| {
+            if tick == SWITCH {
+                playback.set_call_audible(CallSlot(1), false);
+                playback.set_call_audible(CallSlot(2), true);
+            }
+        });
+        let b = gains_at_tick_starts(CallSlot(2), 90, |playback, tick| {
+            if tick == 0 {
+                playback.set_call_audible(CallSlot(2), false);
+            }
+            if tick == SWITCH {
+                playback.set_call_audible(CallSlot(1), false);
+                playback.set_call_audible(CallSlot(2), true);
+            }
+        });
+
+        let at = |gains: &[f32], ms: usize| gains[SWITCH + ms / 10];
+        for (ms, expected_a, expected_b) in [(0, 1.0, 0.0), (100, 0.707, 0.707), (200, 0.0, 1.0)] {
+            assert!(
+                close_to(at(&a, ms), expected_a) && close_to(at(&b, ms), expected_b),
+                "at {ms} ms: ({}, {}) against ({expected_a}, {expected_b}); A {a:?}; B {b:?}",
+                at(&a, ms),
+                at(&b, ms),
+            );
+        }
+    }
+
+    #[test]
+    fn a_fade_reversed_midway_continues_from_where_it_is() {
+        const OUT: usize = 50;
+        let gains = gains_at_tick_starts(CallSlot(1), 100, |playback, tick| {
+            if tick == OUT {
+                playback.set_call_audible(CallSlot(1), false);
+            }
+            if tick == OUT + 10 {
+                playback.set_call_audible(CallSlot(1), true);
+            }
+        });
+
+        let watched = &gains[OUT - 5..OUT + 30];
+        for (index, pair) in watched.windows(2).enumerate() {
+            assert!(
+                (pair[1] - pair[0]).abs() <= 0.08,
+                "a jump of {} at tick {}: {watched:?}",
+                pair[1] - pair[0],
+                OUT - 5 + index + 1
+            );
+        }
+        assert!(close_to(gains[OUT + 10], 0.707), "{watched:?}");
+        assert!(
+            close_to(gains[OUT + 20], 1.0),
+            "back up by 200 ms: {watched:?}"
+        );
+    }
+
+    #[test]
+    fn a_call_inaudible_before_its_first_sound_never_plays() {
+        // Joined in the background: named inaudible before it connects.
+        let gains = gains_at_tick_starts(CallSlot(3), 60, |playback, tick| {
+            if tick == 0 {
+                playback.set_call_audible(CallSlot(3), false);
+            }
+        });
+
+        let heard: Vec<f32> = gains.into_iter().filter(|gain| !gain.is_nan()).collect();
+        assert!(!heard.is_empty());
+        assert!(heard.iter().all(|gain| *gain == 0.0), "{heard:?}");
+    }
+
+    #[test]
+    fn removing_a_call_drops_its_voices_streams_and_music() {
+        let start = Instant::now();
+        let mut playback = Playback::new();
+        playback.set_volume(CallSlot(2), 5, 0.5);
+        playback.set_stream_volume(CallSlot(2), 6, 0.5);
+        // Call 2's packets stop where it is removed, at 1 s; what its
+        // buffers still hold must not play.
+        let mut voices = talk_on(CallSlot(1), 1, 700.0, 100, start, &[]);
+        voices.extend(talk_on(CallSlot(2), 5, 300.0, 50, start, &[]));
+        // Call 2's music and someone's screen share there: 1 kHz on the
+        // left, 2.4 kHz on the right.
+        let mut stream = stream_packets(start, 50).into_iter();
+        let heard = play_ticks(&mut playback, voices, start, 200, |playback, tick| {
+            if tick % 2 == 0
+                && let Some((timestamp, payload, arrived)) = stream.next()
+            {
+                for user_id in [6, crate::transport::MUSIC_SOURCE] {
+                    playback.receive_stream(
+                        CallSlot(2),
+                        user_id,
+                        timestamp,
+                        false,
+                        Arc::clone(&payload),
+                        arrived,
+                    );
+                }
+            }
+            if tick == 100 {
+                playback.remove_call(CallSlot(2));
+            }
+        });
+
+        let before = joined(&heard, 50..100);
+        let after = joined(&heard, 101..200);
+        assert!(strength(&before, 300.0) > 0.05 && strength(&before, 1_000.0) > 0.05);
+        assert!(strength(&after, 300.0) < 1e-4, "call 2's voice stayed");
+        assert!(
+            strength(&after, 1_000.0) < 1e-4,
+            "call 2's stream or music stayed"
+        );
+        assert!(strength(&after, 700.0) > 0.05, "call 1 goes on");
+        let left = |keys: Vec<Source>| -> Vec<Source> {
+            keys.into_iter()
+                .filter(|(call, _)| *call == CallSlot(2))
+                .collect()
+        };
+        assert_eq!(left(playback.voices.keys().copied().collect()), []);
+        assert_eq!(left(playback.streams.keys().copied().collect()), []);
+        assert_eq!(left(playback.listening.keys().copied().collect()), []);
+        assert_eq!(
+            left(playback.stream_listening.keys().copied().collect()),
+            []
+        );
     }
 }

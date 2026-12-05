@@ -40,6 +40,12 @@ const DELAY_STEP: Duration = Duration::from_millis(10);
 const RETRY_FAILED: Duration = Duration::from_secs(1);
 const RETRY_FAILED_MOST: Duration = Duration::from_secs(10);
 
+/// One call among those heard at once: its people's voices, streams and
+/// music are kept apart from every other call's, since user ids from two
+/// servers can be the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CallSlot(pub u32);
+
 /// Which device to use.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum DeviceChoice {
@@ -71,8 +77,9 @@ pub enum EngineEvent {
     /// The microphone started or stopped sending, and whether as the
     /// priority speaker.
     Talking { talking: bool, priority: bool },
-    /// Who started or stopped speaking (user, speaking), since the last.
-    Speaking(Vec<(i64, bool)>),
+    /// Who started or stopped speaking (call, user, speaking), since the
+    /// last.
+    Speaking(Vec<(CallSlot, i64, bool)>),
     /// The microphone's loudest tick in dBFS, while a meter is open.
     InputLevel(f32),
     /// Someone spoke while muted (at most every 30 s).
@@ -81,47 +88,57 @@ pub enum EngineEvent {
     NoiseSuppressionFellBack,
     /// How long after arriving a watched stream's sound plays now, when
     /// it changed: its pictures wait as long (plan §10.5).
-    StreamDelay { user_id: i64, delay: Duration },
+    StreamDelay {
+        call: CallSlot,
+        user_id: i64,
+        delay: Duration,
+    },
 }
 
 enum Command {
     Receive {
+        call: CallSlot,
         user_id: i64,
         timestamp: u32,
         marker: bool,
         payload: Arc<[u8]>,
         arrived: Instant,
     },
-    RemoveUser(i64),
+    RemoveUser(CallSlot, i64),
     ReceiveStream {
+        call: CallSlot,
         user_id: i64,
         timestamp: u32,
         marker: bool,
         payload: Arc<[u8]>,
         arrived: Instant,
     },
-    RemoveStream(i64),
-    StreamVolume(i64, f32),
-    StreamMute(i64, bool),
+    RemoveStream(CallSlot, i64),
+    StreamVolume(CallSlot, i64, f32),
+    StreamMute(CallSlot, i64, bool),
+    CallAudible(CallSlot, bool),
+    RemoveCall(CallSlot),
     SharedSound(Vec<f32>),
     Muted(bool),
     Deafened(bool),
     Mode(InputMode),
     PushToTalk(bool),
+    EndTalk,
     InputVolume(f32),
     OutputVolume(f32),
-    UserVolume(i64, f32),
-    LocalMute(i64, bool),
+    UserVolume(CallSlot, i64, f32),
+    LocalMute(CallSlot, i64, bool),
     Bitrate(u32),
     ExpectedLoss(u8),
     InputDevice(DeviceChoice),
     OutputDevice(DeviceChoice),
     Processing(ProcessingSettings),
     PriorityHeld(bool),
-    Priority(i64, bool),
+    Priority(CallSlot, i64, bool),
     MicTest(bool),
     LevelMeter(bool),
     PlaySound(Arc<[f32]>, f32),
+    PlayOwnSound(Arc<[f32]>, f32),
     StopSounds,
     CaptureTap(Option<rtrb::Producer<f32>>, bool),
     LocalMedia(Option<rtrb::Consumer<f32>>),
@@ -204,9 +221,10 @@ impl AudioEngine {
         }
     }
 
-    /// A packet from `user_id`.
+    /// A packet from `user_id` on `call`.
     pub fn receive(
         &self,
+        call: CallSlot,
         user_id: i64,
         timestamp: u32,
         marker: bool,
@@ -214,6 +232,7 @@ impl AudioEngine {
         arrived: Instant,
     ) {
         self.command(Command::Receive {
+            call,
             user_id,
             timestamp,
             marker,
@@ -222,13 +241,14 @@ impl AudioEngine {
         });
     }
 
-    pub fn remove_user(&self, user_id: i64) {
-        self.command(Command::RemoveUser(user_id));
+    pub fn remove_user(&self, call: CallSlot, user_id: i64) {
+        self.command(Command::RemoveUser(call, user_id));
     }
 
-    /// A packet of `user_id`'s screen share sound (plan §10.5).
+    /// A packet of `user_id`'s screen share sound on `call` (plan §10.5).
     pub fn receive_stream(
         &self,
+        call: CallSlot,
         user_id: i64,
         timestamp: u32,
         marker: bool,
@@ -236,6 +256,7 @@ impl AudioEngine {
         arrived: Instant,
     ) {
         self.command(Command::ReceiveStream {
+            call,
             user_id,
             timestamp,
             marker,
@@ -244,16 +265,18 @@ impl AudioEngine {
         });
     }
 
-    /// A packet of the channel's music (Phase 3 plan §13.3): stereo, like
-    /// a screen share's sound, under its own source key.
+    /// A packet of `call`'s music (Phase 3 plan §13.3): stereo, like a
+    /// screen share's sound, under its own source key.
     pub fn receive_music(
         &self,
+        call: CallSlot,
         timestamp: u32,
         marker: bool,
         payload: Arc<[u8]>,
         arrived: Instant,
     ) {
         self.receive_stream(
+            call,
             crate::transport::MUSIC_SOURCE,
             timestamp,
             marker,
@@ -262,29 +285,42 @@ impl AudioEngine {
         );
     }
 
-    /// The channel's music stream ended.
-    pub fn remove_music(&self) {
-        self.remove_stream(crate::transport::MUSIC_SOURCE);
+    /// `call`'s music stream ended.
+    pub fn remove_music(&self, call: CallSlot) {
+        self.remove_stream(call, crate::transport::MUSIC_SOURCE);
     }
 
-    /// This listener's music volume, 0–2 (200 %), and mute (plan §19.8).
-    pub fn set_music_volume(&self, volume: f32, muted: bool) {
-        self.set_stream_volume(crate::transport::MUSIC_SOURCE, volume);
-        self.set_stream_mute(crate::transport::MUSIC_SOURCE, muted);
+    /// This listener's music volume in `call`, 0–2 (200 %), and mute
+    /// (plan §19.8).
+    pub fn set_music_volume(&self, call: CallSlot, volume: f32, muted: bool) {
+        self.set_stream_volume(call, crate::transport::MUSIC_SOURCE, volume);
+        self.set_stream_mute(call, crate::transport::MUSIC_SOURCE, muted);
     }
 
-    /// `user_id`'s screen share is no longer watched here.
-    pub fn remove_stream(&self, user_id: i64) {
-        self.command(Command::RemoveStream(user_id));
+    /// `user_id`'s screen share on `call` is no longer watched here.
+    pub fn remove_stream(&self, call: CallSlot, user_id: i64) {
+        self.command(Command::RemoveStream(call, user_id));
     }
 
     /// 0–2 (200 %), apart from their voice.
-    pub fn set_stream_volume(&self, user_id: i64, volume: f32) {
-        self.command(Command::StreamVolume(user_id, volume));
+    pub fn set_stream_volume(&self, call: CallSlot, user_id: i64, volume: f32) {
+        self.command(Command::StreamVolume(call, user_id, volume));
     }
 
-    pub fn set_stream_mute(&self, user_id: i64, muted: bool) {
-        self.command(Command::StreamMute(user_id, muted));
+    pub fn set_stream_mute(&self, call: CallSlot, user_id: i64, muted: bool) {
+        self.command(Command::StreamMute(call, user_id, muted));
+    }
+
+    /// Whether `call` is heard: its gain moves over 200 ms, in on
+    /// `sin(π/2·t)`, out on `cos(π/2·t)`, and a fade that turns back goes
+    /// on from where it is (spec §3.5). A new call is heard at full gain.
+    pub fn set_call_audible(&self, call: CallSlot, audible: bool) {
+        self.command(Command::CallAudible(call, audible));
+    }
+
+    /// `call` ended: its voices, streams and music go.
+    pub fn remove_call(&self, call: CallSlot) {
+        self.command(Command::RemoveCall(call));
     }
 
     /// The sound this device shares (interleaved stereo at 48 kHz): the
@@ -309,6 +345,13 @@ impl AudioEngine {
         self.command(Command::PushToTalk(held));
     }
 
+    /// Ends the talk spurt going on, without its last frame: what is sent
+    /// next starts a new one. For when the frames start going to another
+    /// call, so no spurt is split between two.
+    pub fn end_talk(&self) {
+        self.command(Command::EndTalk);
+    }
+
     pub fn set_input_volume(&self, volume: f32) {
         self.command(Command::InputVolume(volume));
     }
@@ -317,12 +360,12 @@ impl AudioEngine {
         self.command(Command::OutputVolume(volume));
     }
 
-    pub fn set_user_volume(&self, user_id: i64, volume: f32) {
-        self.command(Command::UserVolume(user_id, volume));
+    pub fn set_user_volume(&self, call: CallSlot, user_id: i64, volume: f32) {
+        self.command(Command::UserVolume(call, user_id, volume));
     }
 
-    pub fn set_local_mute(&self, user_id: i64, muted: bool) {
-        self.command(Command::LocalMute(user_id, muted));
+    pub fn set_local_mute(&self, call: CallSlot, user_id: i64, muted: bool) {
+        self.command(Command::LocalMute(call, user_id, muted));
     }
 
     pub fn set_bitrate(&self, bitrate: u32) {
@@ -352,9 +395,9 @@ impl AudioEngine {
         self.command(Command::PriorityHeld(held));
     }
 
-    /// Whether `user_id` speaks as the priority speaker now.
-    pub fn set_priority(&self, user_id: i64, priority: bool) {
-        self.command(Command::Priority(user_id, priority));
+    /// Whether `user_id` on `call` speaks as the priority speaker now.
+    pub fn set_priority(&self, call: CallSlot, user_id: i64, priority: bool) {
+        self.command(Command::Priority(call, user_id, priority));
     }
 
     /// Hear what would be sent.
@@ -363,10 +406,16 @@ impl AudioEngine {
     }
 
     /// Report the microphone's level 20 times a second while on.
-    /// Plays a soundboard sound or a preview, mono at 48 kHz, at `gain`
-    /// (0–1), mixed with the voices.
+    /// Plays someone's soundboard sound, mono at 48 kHz, at `gain` (0–1),
+    /// mixed with the voices. Not heard while deafened.
     pub fn play_sound(&self, samples: Arc<[f32]>, gain: f32) {
         self.command(Command::PlaySound(samples, gain));
+    }
+
+    /// Plays a voice cue or a preview, mono at 48 kHz, at `gain` (0–1),
+    /// mixed with the voices. Heard while deafened too.
+    pub fn play_own_sound(&self, samples: Arc<[f32]>, gain: f32) {
+        self.command(Command::PlayOwnSound(samples, gain));
     }
 
     pub fn stop_sounds(&self) {
@@ -443,9 +492,9 @@ struct Engine {
     talking: (bool, bool),
     level_meter: bool,
     reported_at: Instant,
-    changes: Vec<(i64, bool)>,
+    changes: Vec<(CallSlot, i64, bool)>,
     /// Each watched stream's sound delay, as last reported.
-    stream_delays: HashMap<i64, Duration>,
+    stream_delays: HashMap<(CallSlot, i64), Duration>,
     /// Without a speaker, playing follows the clock from here.
     unplayed_since: Instant,
     scratch: Vec<f32>,
@@ -516,35 +565,51 @@ impl Engine {
         let processor = &mut self.processor;
         match command {
             Command::Receive {
+                call,
                 user_id,
                 timestamp,
                 marker,
                 payload,
                 arrived,
-            } => processor.receive(user_id, timestamp, marker, payload, arrived),
-            Command::RemoveUser(user_id) => processor.remove_user(user_id),
+            } => processor.receive(call, user_id, timestamp, marker, payload, arrived),
+            Command::RemoveUser(call, user_id) => processor.remove_user(call, user_id),
             Command::ReceiveStream {
+                call,
                 user_id,
                 timestamp,
                 marker,
                 payload,
                 arrived,
-            } => processor.receive_stream(user_id, timestamp, marker, payload, arrived),
-            Command::RemoveStream(user_id) => {
-                processor.remove_stream(user_id);
-                self.stream_delays.remove(&user_id);
+            } => processor.receive_stream(call, user_id, timestamp, marker, payload, arrived),
+            Command::RemoveStream(call, user_id) => {
+                processor.remove_stream(call, user_id);
+                self.stream_delays.remove(&(call, user_id));
             }
-            Command::StreamVolume(user_id, volume) => processor.set_stream_volume(user_id, volume),
-            Command::StreamMute(user_id, muted) => processor.set_stream_mute(user_id, muted),
+            Command::StreamVolume(call, user_id, volume) => {
+                processor.set_stream_volume(call, user_id, volume);
+            }
+            Command::StreamMute(call, user_id, muted) => {
+                processor.set_stream_mute(call, user_id, muted);
+            }
+            Command::CallAudible(call, audible) => processor.set_call_audible(call, audible),
+            Command::RemoveCall(call) => {
+                processor.remove_call(call);
+                self.stream_delays.retain(|(slot, _), _| *slot != call);
+            }
             Command::SharedSound(stereo) => processor.shared_sound(&stereo),
             Command::Muted(muted) => processor.set_muted(muted),
             Command::Deafened(deafened) => processor.set_deafened(deafened),
             Command::Mode(mode) => processor.set_mode(mode),
             Command::PushToTalk(held) => processor.set_push_to_talk(held),
+            Command::EndTalk => processor.end_talk(),
             Command::InputVolume(volume) => processor.set_input_volume(volume),
             Command::OutputVolume(volume) => processor.set_output_volume(volume),
-            Command::UserVolume(user_id, volume) => processor.set_user_volume(user_id, volume),
-            Command::LocalMute(user_id, muted) => processor.set_local_mute(user_id, muted),
+            Command::UserVolume(call, user_id, volume) => {
+                processor.set_user_volume(call, user_id, volume);
+            }
+            Command::LocalMute(call, user_id, muted) => {
+                processor.set_local_mute(call, user_id, muted);
+            }
             Command::Bitrate(bitrate) => {
                 if let Err(error) = processor.set_bitrate(bitrate) {
                     tracing::warn!(%error, bitrate, "could not change the voice bitrate");
@@ -568,9 +633,12 @@ impl Engine {
             }
             Command::Processing(settings) => processor.set_processing(settings),
             Command::PriorityHeld(held) => processor.set_priority_held(held),
-            Command::Priority(user_id, priority) => processor.set_priority(user_id, priority),
+            Command::Priority(call, user_id, priority) => {
+                processor.set_priority(call, user_id, priority);
+            }
             Command::MicTest(on) => processor.set_mic_test(on),
             Command::PlaySound(samples, gain) => processor.play_sound(samples, gain),
+            Command::PlayOwnSound(samples, gain) => processor.play_own_sound(samples, gain),
             Command::StopSounds => processor.stop_sounds(),
             Command::LevelMeter(on) => self.level_meter = on,
             Command::CaptureTap(tap, silence_call) => {
@@ -604,14 +672,18 @@ impl Engine {
         if !self.changes.is_empty() {
             (self.events)(EngineEvent::Speaking(std::mem::take(&mut self.changes)));
         }
-        for (user_id, delay) in self.processor.stream_delays() {
-            let before = self.stream_delays.insert(user_id, delay);
+        for (call, user_id, delay) in self.processor.stream_delays() {
+            let before = self.stream_delays.insert((call, user_id), delay);
             let moved = before.is_none_or(|before| before.abs_diff(delay) >= DELAY_STEP);
             if moved {
-                (self.events)(EngineEvent::StreamDelay { user_id, delay });
+                (self.events)(EngineEvent::StreamDelay {
+                    call,
+                    user_id,
+                    delay,
+                });
             } else if let Some(before) = before {
                 // Small moves are not reported; the last one stands.
-                self.stream_delays.insert(user_id, before);
+                self.stream_delays.insert((call, user_id), before);
             }
         }
         let level = self.processor.take_input_level();
@@ -920,6 +992,7 @@ mod tests {
                 .collect();
             let size = encoder.encode(&tone, &mut packet).unwrap();
             engine.receive(
+                CallSlot(1),
                 7,
                 (frame * crate::audio::FRAME) as u32,
                 frame == 0,
@@ -936,7 +1009,7 @@ mod tests {
             .iter()
             .filter(|(_, event)| matches!(event, EngineEvent::Speaking(_)))
             .collect();
-        let changes: Vec<&Vec<(i64, bool)>> = speaking
+        let changes: Vec<&Vec<(CallSlot, i64, bool)>> = speaking
             .iter()
             .map(|(_, event)| match event {
                 EngineEvent::Speaking(changes) => changes,
@@ -945,7 +1018,10 @@ mod tests {
             .collect();
         assert_eq!(
             changes,
-            vec![&vec![(7, true)], &vec![(7, false)]],
+            vec![
+                &vec![(CallSlot(1), 7, true)],
+                &vec![(CallSlot(1), 7, false)]
+            ],
             "{events:?}"
         );
         assert!(speaking[1].0 - speaking[0].0 >= Duration::from_millis(400));
@@ -959,7 +1035,7 @@ mod tests {
         engine.set_level_meter(true);
         engine.set_mic_test(true);
         engine.set_priority_held(true);
-        engine.set_priority(7, true);
+        engine.set_priority(CallSlot(1), 7, true);
         engine.set_processing(ProcessingSettings::default());
         std::thread::sleep(Duration::from_millis(200));
         drop(engine);

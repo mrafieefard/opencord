@@ -7,11 +7,6 @@ import 'package:opencord/core/settings/key_value_store.dart';
 
 enum ThemePreference { system, dark, light }
 
-enum MessageDensity { comfortable, compact }
-
-/// §3.1: Auto picks per platform and desktop; System uses the native frame.
-enum WindowFramePreference { auto, custom, system }
-
 /// User settings that are not about a particular server (§8.1).
 @immutable
 class AppSettings {
@@ -19,8 +14,6 @@ class AppSettings {
     required this.theme,
     required this.fontSize,
     required this.reduceMotion,
-    required this.density,
-    required this.windowFrame,
     required this.closeToTray,
     required this.startMinimized,
     required this.launchAtLogin,
@@ -29,14 +22,13 @@ class AppSettings {
     required this.mentionsOnly,
     required this.messageSound,
     required this.flashTaskbar,
+    required this.ciscoOpenH264,
   });
 
   factory AppSettings.defaults(TargetPlatform platform) => AppSettings(
     theme: ThemePreference.system,
     fontSize: defaultFontSize,
     reduceMotion: false,
-    density: MessageDensity.comfortable,
-    windowFrame: WindowFramePreference.auto,
     closeToTray: platform != TargetPlatform.macOS,
     startMinimized: false,
     launchAtLogin: false,
@@ -45,6 +37,7 @@ class AppSettings {
     mentionsOnly: false,
     messageSound: true,
     flashTaskbar: true,
+    ciscoOpenH264: true,
   );
 
   /// Reads saved settings; anything missing or unreadable keeps its default.
@@ -71,12 +64,6 @@ class AppSettings {
           ? clampFontSize(fontSize.toDouble())
           : defaults.fontSize,
       reduceMotion: pick('reduceMotion', defaults.reduceMotion),
-      density: pickEnum('density', MessageDensity.values, defaults.density),
-      windowFrame: pickEnum(
-        'windowFrame',
-        WindowFramePreference.values,
-        defaults.windowFrame,
-      ),
       closeToTray: pick('closeToTray', defaults.closeToTray),
       startMinimized: pick('startMinimized', defaults.startMinimized),
       launchAtLogin: pick('launchAtLogin', defaults.launchAtLogin),
@@ -91,6 +78,7 @@ class AppSettings {
       mentionsOnly: pick('mentionsOnly', defaults.mentionsOnly),
       messageSound: pick('messageSound', defaults.messageSound),
       flashTaskbar: pick('flashTaskbar', defaults.flashTaskbar),
+      ciscoOpenH264: pick('ciscoOpenH264', defaults.ciscoOpenH264),
     );
   }
 
@@ -106,8 +94,6 @@ class AppSettings {
   /// Body text size in logical pixels; scales all text (§2.2).
   final double fontSize;
   final bool reduceMotion;
-  final MessageDensity density;
-  final WindowFramePreference windowFrame;
   final bool closeToTray;
   final bool startMinimized;
   final bool launchAtLogin;
@@ -117,6 +103,11 @@ class AppSettings {
   final bool messageSound;
   final bool flashTaskbar;
 
+  /// Cisco's OpenH264 may be downloaded and used for video when the
+  /// graphics card has no encoder that opens (D100). Cisco's licence asks
+  /// for this switch.
+  final bool ciscoOpenH264;
+
   /// Factor applied to every text style.
   double get textScale => fontSize / defaultFontSize;
 
@@ -124,8 +115,6 @@ class AppSettings {
     ThemePreference? theme,
     double? fontSize,
     bool? reduceMotion,
-    MessageDensity? density,
-    WindowFramePreference? windowFrame,
     bool? closeToTray,
     bool? startMinimized,
     bool? launchAtLogin,
@@ -134,13 +123,12 @@ class AppSettings {
     bool? mentionsOnly,
     bool? messageSound,
     bool? flashTaskbar,
+    bool? ciscoOpenH264,
   }) {
     return AppSettings(
       theme: theme ?? this.theme,
       fontSize: clampFontSize(fontSize ?? this.fontSize),
       reduceMotion: reduceMotion ?? this.reduceMotion,
-      density: density ?? this.density,
-      windowFrame: windowFrame ?? this.windowFrame,
       closeToTray: closeToTray ?? this.closeToTray,
       startMinimized: startMinimized ?? this.startMinimized,
       launchAtLogin: launchAtLogin ?? this.launchAtLogin,
@@ -150,6 +138,7 @@ class AppSettings {
       mentionsOnly: mentionsOnly ?? this.mentionsOnly,
       messageSound: messageSound ?? this.messageSound,
       flashTaskbar: flashTaskbar ?? this.flashTaskbar,
+      ciscoOpenH264: ciscoOpenH264 ?? this.ciscoOpenH264,
     );
   }
 
@@ -157,8 +146,6 @@ class AppSettings {
     'theme': theme.name,
     'fontSize': fontSize,
     'reduceMotion': reduceMotion,
-    'density': density.name,
-    'windowFrame': windowFrame.name,
     'closeToTray': closeToTray,
     'startMinimized': startMinimized,
     'launchAtLogin': launchAtLogin,
@@ -167,6 +154,7 @@ class AppSettings {
     'mentionsOnly': mentionsOnly,
     'messageSound': messageSound,
     'flashTaskbar': flashTaskbar,
+    'ciscoOpenH264': ciscoOpenH264,
   };
 
   @override

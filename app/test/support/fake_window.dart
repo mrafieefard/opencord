@@ -33,7 +33,6 @@ class FakeNativeWindow implements NativeWindow {
 
   @override
   Future<WindowInfo> configure({
-    required WindowChrome chrome,
     required int background,
     required double minWidth,
     required double minHeight,
@@ -42,9 +41,26 @@ class FakeNativeWindow implements NativeWindow {
     WindowGeometry? restore,
     bool interceptClose = false,
     bool hidden = false,
+    bool showOnFirstFrame = false,
   }) async {
-    calls.add('configure:${chrome.name}${hidden ? ':hidden' : ''}');
+    calls.add(
+      'configure${hidden ? ':hidden' : ''}'
+      '${showOnFirstFrame ? ':showOnFirstFrame' : ''}',
+    );
+    configuredBackground = background;
     return WindowInfo.none;
+  }
+
+  /// The background the last [configure] asked for.
+  int? configuredBackground;
+
+  /// What [physicalBounds] answers.
+  WindowBounds? bounds;
+
+  @override
+  Future<WindowBounds?> physicalBounds() async {
+    calls.add('physicalBounds');
+    return bounds;
   }
 
   @override
@@ -80,7 +96,8 @@ class FakeNativeWindow implements NativeWindow {
   Future<void> hide() async => calls.add('hide');
 
   @override
-  Future<void> show() async => calls.add('show');
+  Future<void> show({String? activationToken}) async =>
+      calls.add(activationToken == null ? 'show' : 'show:$activationToken');
 
   @override
   Future<void> setUrgent(bool urgent) async => calls.add('setUrgent:$urgent');

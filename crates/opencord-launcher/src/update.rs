@@ -3,17 +3,18 @@
 //! the others. Nothing installed is touched until the new version is
 //! whole, so a failed update leaves the app as it was.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use semver::Version;
 use sha2::{Digest, Sha256};
 
-use crate::archive;
-use crate::layout::{self, Installed, Layout};
-use crate::release::{Asset, Manifest, ManifestError};
-use crate::track::Track;
+use opencord_update::archive;
+use opencord_update::layout::{self, Installed, Layout};
+use opencord_update::release::{Asset, Manifest, ManifestError};
+use opencord_update::track::Track;
 
 /// Where releases come from.
 pub trait Source {
@@ -35,6 +36,7 @@ pub enum Error {
     /// The file isn't the one `release.json` describes.
     Download(String),
     Install(io::Error),
+    Archive(archive::ArchiveError),
 }
 
 impl std::fmt::Display for Error {
@@ -46,6 +48,7 @@ impl std::fmt::Display for Error {
             Self::Signature => f.write_str("release.json isn't signed by Opencord's key"),
             Self::Download(error) => write!(f, "the download is wrong: {error}"),
             Self::Install(error) => write!(f, "can't install: {error}"),
+            Self::Archive(error) => write!(f, "can't unpack: {error}"),
         }
     }
 }
@@ -53,6 +56,12 @@ impl std::fmt::Display for Error {
 impl From<io::Error> for Error {
     fn from(error: io::Error) -> Self {
         Self::Install(error)
+    }
+}
+
+impl From<archive::ArchiveError> for Error {
+    fn from(error: archive::ArchiveError) -> Self {
+        Self::Archive(error)
     }
 }
 
@@ -72,14 +81,14 @@ pub enum Status {
     },
 }
 
-/// Brings the install to the newest build `track` takes. Returns the
-/// version it switched to, or `None` when the installed one stays.
+/// Brings the install to `track`'s newest build. Returns the version it
+/// switched to, or `None` when the installed one stays.
 ///
-/// Updates never go backwards: an older build than the installed one
-/// stays where it is. But when the user has picked another track since
-/// the installed build was installed (the app restarts for it), that
-/// track's newest build replaces it, even an older one: a canary user
-/// who picks stable gets stable.
+/// Updates never go backwards within a track: an older build than the
+/// installed one stays where it is. But a build of another track gives way
+/// to `track`'s newest, even an older one, whether the user has just picked
+/// `track` (the app restarts for it) or an older launcher installed it: a
+/// canary user who picks stable gets stable.
 pub fn update(
     layout: &Layout,
     source: &dyn Source,
@@ -89,16 +98,12 @@ pub fn update(
 ) -> Result<Option<Version>, Error> {
     report(Status::Checking);
     let current = layout.current();
-    let switching = current.is_some()
-        && layout
-            .read_installed()
-            .track
-            .is_some_and(|installed_for| installed_for != track.name());
+    let switching = switching_tracks(layout, track);
     let manifest = source.latest(track)?;
     let wanted = manifest.version.clone();
-    let stays = current
-        .as_ref()
-        .is_some_and(|current| *current == wanted || (!switching && *current > wanted));
+    let stays = current.as_ref().is_some_and(|current| {
+        *current == wanted || (!switching && Track::of(current) == Some(track) && *current > wanted)
+    });
     if stays {
         layout.write_installed(&Installed {
             version: current,
@@ -116,6 +121,60 @@ pub fn update(
         track: Some(track.name().to_owned()),
     })?;
     Ok(Some(wanted))
+}
+
+/// Whether the user picked another track than the installed one was
+/// installed for, and the launcher hasn't switched yet.
+pub fn switching_tracks(layout: &Layout, track: Track) -> bool {
+    layout.current().is_some()
+        && layout
+            .read_installed()
+            .track
+            .is_some_and(|installed_for| installed_for != track.name())
+}
+
+/// Holds `prepare.lock` until the returned file is dropped, waiting for
+/// whoever holds it first. Preparing, switching, updating and pruning all
+/// change the install folder, so they take turns: none of them sees, or
+/// prunes, a folder another is still unpacking.
+pub fn lock_install(layout: &Layout) -> io::Result<File> {
+    let file = open_install_lock(layout)?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// [`lock_install`], giving up after `wait`: `Ok(None)` when someone else
+/// held the lock all that time.
+pub fn lock_install_within(layout: &Layout, wait: Duration) -> io::Result<Option<File>> {
+    let file = open_install_lock(layout)?;
+    let deadline = Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        std::thread::sleep(left.min(LOCK_POLL));
+    }
+}
+
+/// How often [`lock_install_within`] tries again.
+const LOCK_POLL: Duration = Duration::from_millis(100);
+
+/// `prepare.lock`, which stays in the install folder: only the lock on it
+/// comes and goes.
+fn open_install_lock(layout: &Layout) -> io::Result<File> {
+    fs::create_dir_all(layout.root())?;
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(layout.prepare_lock())
 }
 
 /// Downloads and unpacks `manifest`'s build beside the others.
@@ -343,21 +402,48 @@ mod tests {
 
     #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
-    fn the_installed_version_or_a_newer_one_stays() {
+    fn the_installed_version_or_a_newer_one_of_the_track_stays() {
         let root = tempfile::tempdir().unwrap();
         let layout = Layout::new(root.path());
-        run(&layout, &fake("0.0.2", app_archive(b"stable"), None))
+        run(&layout, &fake("0.0.2-beta.9", app_archive(b"beta"), None))
             .0
             .unwrap();
 
-        // The same, and an older build (a switch to a track behind it).
-        for version in ["0.0.2", "0.0.2-beta.9"] {
+        // The same, and an older build of the same track.
+        for version in ["0.0.2-beta.9", "0.0.2-beta.3"] {
             let source = fake(version, app_archive(b"other"), None);
             let (result, _) = run(&layout, &source);
             assert!(result.unwrap().is_none());
             assert_eq!(*source.downloads.borrow(), 0);
         }
-        assert_eq!(layout.current().unwrap().to_string(), "0.0.2");
+        assert_eq!(layout.current().unwrap().to_string(), "0.0.2-beta.9");
+    }
+
+    /// What older launchers left behind: a canary installed for a beta
+    /// user. The canary sorts higher, but it isn't what they asked for.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn a_build_of_another_track_gives_way_to_the_tracks_own() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = Layout::new(root.path());
+        run(
+            &layout,
+            &fake("0.0.1-canary.4", app_archive(b"canary"), None),
+        )
+        .0
+        .unwrap();
+
+        let beta = fake("0.0.1-beta.5", app_archive(b"beta"), None);
+        let (result, _) = run(&layout, &beta);
+        assert_eq!(result.unwrap().unwrap().to_string(), "0.0.1-beta.5");
+        assert_eq!(layout.current().unwrap().to_string(), "0.0.1-beta.5");
+        let exe = layout::app_executable(&layout.version_dir(&layout.current().unwrap()));
+        assert_eq!(fs::read(exe).unwrap(), b"beta");
+
+        // And it stays on the next start.
+        let (result, _) = run(&layout, &beta);
+        assert!(result.unwrap().is_none());
+        assert_eq!(*beta.downloads.borrow(), 1);
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]

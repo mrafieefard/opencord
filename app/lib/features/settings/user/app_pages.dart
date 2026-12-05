@@ -6,14 +6,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/features/settings/user/settings_draft.dart';
 import 'package:opencord/core/app_info.dart';
 import 'package:opencord/core/format.dart';
+import 'package:opencord/core/logs/session_log.dart';
 import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
+import 'package:opencord/features/desktop/cisco_openh264.dart';
+import 'package:opencord/features/desktop/cisco_openh264_warning.dart';
 import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/settings/user/keybind_recorder.dart';
+import 'package:opencord/features/updates/update_restart.dart';
+import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/features/voice/camera_menu.dart';
 import 'package:opencord/features/voice/input_level_meter.dart';
+import 'package:opencord/features/voice/mic_test.dart';
+import 'package:opencord/features/voice/mic_test_panel.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -33,9 +40,11 @@ class BehaviorPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(shownAppSettingsProvider);
     final update = ref.read(clientSettingsDraftProvider.notifier).updateApp;
-    // Only Linux has a tray yet (D21); on a Mac, closing the window keeps
-    // Opencord in the Dock anyway.
-    final tray = Theme.of(context).platform == TargetPlatform.linux;
+    // On a Mac, closing the window keeps Opencord in the Dock anyway.
+    final tray = switch (Theme.of(context).platform) {
+      TargetPlatform.linux || TargetPlatform.windows => true,
+      _ => false,
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -160,15 +169,48 @@ class VoicePage extends ConsumerStatefulWidget {
 }
 
 class _VoicePageState extends ConsumerState<VoicePage> {
+  late final OpencordRepository _repository;
+  bool _testing = false;
+  late AudioSettings _savedAudio;
+
   @override
   void initState() {
     super.initState();
+    _repository = ref.read(repositoryProvider);
+    _savedAudio = ref.read(audioSettingsProvider);
     // Devices plugged in since voice last looked.
     ref.read(audioDeviceListProvider.notifier).refresh();
   }
 
   @override
+  void dispose() {
+    if (_testing) {
+      _repository.applyAudio(_savedAudio.config);
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(micTestProvider, (previous, testing) {
+      _testing = testing;
+      if (testing) {
+        _repository.applyAudio(ref.read(shownAudioProvider).config);
+      } else {
+        _repository.applyAudio(ref.read(audioSettingsProvider).config);
+      }
+    });
+
+    ref.listen<AudioSettings>(audioSettingsProvider, (previous, next) {
+      _savedAudio = next;
+    });
+
+    ref.listen<AudioSettings>(shownAudioProvider, (previous, next) {
+      if (ref.read(micTestProvider)) {
+        _repository.applyAudio(next.config);
+      }
+    });
+
     final audio = ref.watch(shownAudioProvider);
     final devices = ref.watch(audioDeviceListProvider);
     final update = ref.read(clientSettingsDraftProvider.notifier).updateAudio;
@@ -315,6 +357,16 @@ class _VoicePageState extends ConsumerState<VoicePage> {
           ],
         ),
         const SizedBox(height: OcSpace.s24),
+        const SettingsSection(
+          title: 'Microphone test',
+          children: [
+            Padding(
+              padding: EdgeInsets.all(OcSpace.s12),
+              child: MicTestPanel(),
+            ),
+          ],
+        ),
+        const SizedBox(height: OcSpace.s24),
         SettingsSection(
           title: 'Volume',
           children: [
@@ -369,8 +421,41 @@ class _VoicePageState extends ConsumerState<VoicePage> {
             ],
           ),
         ],
+        if (ref.read(ciscoOpenH264Provider).supported) ...[
+          const SizedBox(height: OcSpace.s24),
+          const _CiscoOpenH264(),
+          const SizedBox(height: OcSpace.s8),
+          const CiscoOpenH264Warning(),
+        ],
         const SizedBox(height: OcSpace.s24),
         const _MusicListening(),
+      ],
+    );
+  }
+}
+
+/// Cisco's OpenH264 (D100): the switch and the words Cisco's licence asks
+/// for beside it.
+class _CiscoOpenH264 extends ConsumerWidget {
+  const _CiscoOpenH264();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final app = ref.watch(shownAppSettingsProvider);
+    return SettingsSection(
+      title: 'Video codec',
+      footer:
+          'A backup for your camera and screen share, used when nothing else '
+          'on this computer can encode video. Downloaded from Cisco the '
+          'first time it is on.',
+      children: [
+        SettingsSwitchRow(
+          title: ciscoOpenH264Credit,
+          value: app.ciscoOpenH264,
+          onChanged: (value) => ref
+              .read(clientSettingsDraftProvider.notifier)
+              .updateApp((a) => a.copyWith(ciscoOpenH264: value)),
+        ),
       ],
     );
   }
@@ -633,6 +718,10 @@ class AboutPage extends ConsumerWidget {
         if (_desktop(Theme.of(context).platform)) ...[
           const _UpdatesSection(),
           const SizedBox(height: OcSpace.s24),
+          if (ref.watch(sessionLogProvider).current != null) ...[
+            const _LogsSection(),
+            const SizedBox(height: OcSpace.s24),
+          ],
         ],
         SettingsSection(
           children: [
@@ -667,8 +756,84 @@ bool _desktop(TargetPlatform platform) =>
     platform == TargetPlatform.windows ||
     platform == TargetPlatform.macOS;
 
-/// The update track (docs/updater.md): the launcher checks GitHub for the
-/// newest build of it each time Opencord starts.
+/// The session logs (D82): this session's to send when something went
+/// wrong, the last one's when it crashed, and the folder with the rest.
+class _LogsSection extends ConsumerWidget {
+  const _LogsSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final log = ref.watch(sessionLogProvider);
+    final current = log.current;
+    final crashed = log.previousCrashed;
+    final dir = log.dir;
+    return SettingsSection(
+      title: 'Logs',
+      footer:
+          'Logs never contain passwords, keys, messages or addresses. '
+          'The last 10 sessions are kept.',
+      children: [
+        if (current != null)
+          SettingsRow(
+            title: "Export this session's log",
+            subtitle: 'To send when something went wrong',
+            trailing: OcButton(
+              label: 'Export',
+              dense: true,
+              onPressed: () => _export(context, ref, current),
+            ),
+          ),
+        if (crashed != null)
+          SettingsRow(
+            title: "Export the last session's log",
+            subtitle: 'It ended unexpectedly',
+            trailing: OcButton(
+              label: 'Export',
+              dense: true,
+              onPressed: () => _export(context, ref, crashed),
+            ),
+          ),
+        if (dir != null)
+          SettingsRow(
+            title: 'Open logs folder',
+            trailing: OcButton(
+              label: 'Open',
+              dense: true,
+              onPressed: () async {
+                try {
+                  await ref.read(sessionLogActionsProvider).openFolder(dir);
+                } on Exception catch (error) {
+                  if (context.mounted) showOcToast(context, _reason(error));
+                }
+              },
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _export(BuildContext context, WidgetRef ref, String log) async {
+    final actions = ref.read(sessionLogActionsProvider);
+    final destination = await actions.saveLocation(exportName(log));
+    if (destination == null) return;
+    try {
+      await actions.export(log, destination);
+      if (context.mounted) showOcToast(context, 'Log saved');
+    } on Exception catch (error) {
+      if (context.mounted) {
+        showOcToast(context, "The log wasn't saved: ${_reason(error)}");
+      }
+    }
+  }
+}
+
+String _reason(Object error) =>
+    '$error'.replaceFirst(RegExp(r'^(Exception|CoreError\.\w+)[:(]\s*'), '');
+
+/// The update track (docs/updater.md). With a launcher that can
+/// `--prepare`, Opencord downloads updates in the background; with an old
+/// one, the launcher checks GitHub for the newest build each time Opencord
+/// starts.
 class _UpdatesSection extends ConsumerWidget {
   const _UpdatesSection();
 
@@ -689,11 +854,15 @@ class _UpdatesSection extends ConsumerWidget {
       );
     }
     final track = ref.watch(releaseTrackProvider);
+    final background = ref.watch(updateServiceProvider) != null;
     return SettingsSection(
       title: 'Updates',
-      footer:
-          'Opencord checks for updates each time it starts. Switching tracks '
-          "restarts it on that track's newest build.",
+      footer: background
+          ? 'Opencord downloads updates in the background and offers them '
+                'under the server list. Switching tracks restarts it on that '
+                "track's newest build."
+          : 'Opencord checks for updates each time it starts. Switching '
+                "tracks restarts it on that track's newest build.",
       children: [
         Padding(
           padding: const EdgeInsets.all(OcSpace.s12),
@@ -712,18 +881,88 @@ class _UpdatesSection extends ConsumerWidget {
             ],
           ),
         ),
-        if (installation.launcher != null)
+        if (background)
+          _UpdateRow(installation: installation)
+        else if (installation.launcher != null)
           SettingsRow(
             title: 'Check for updates now',
             subtitle: 'Restarts Opencord',
             trailing: OcButton(
               label: 'Restart',
               dense: true,
-              onPressed: installation.restart,
+              onPressed: () => restartForUpdate(context, installation.restart),
             ),
           ),
       ],
     );
+  }
+}
+
+/// Checks for updates now, or offers the one waiting (background updates
+/// plan, Task 11). Restart here switches at once, without the square's
+/// animation.
+class _UpdateRow extends ConsumerStatefulWidget {
+  const _UpdateRow({required this.installation});
+
+  final Installation installation;
+
+  @override
+  ConsumerState<_UpdateRow> createState() => _UpdateRowState();
+}
+
+class _UpdateRowState extends ConsumerState<_UpdateRow> {
+  var _checking = false;
+  var _upToDate = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = ref.watch(updateReadyProvider);
+    if (ready != null) {
+      return SettingsRow(
+        title: 'Update ready',
+        subtitle: 'Restart to update to $ready',
+        trailing: OcButton(
+          label: 'Restart',
+          dense: true,
+          onPressed: () =>
+              restartForUpdate(context, widget.installation.restart),
+        ),
+      );
+    }
+    return SettingsRow(
+      title: 'Check for updates',
+      subtitle: _checking
+          ? 'Checking…'
+          : _upToDate
+          ? 'Opencord is up to date'
+          : 'Looks for a newer build now',
+      trailing: OcButton(
+        label: 'Check',
+        dense: true,
+        onPressed: _checking ? null : _check,
+      ),
+    );
+  }
+
+  Future<void> _check() async {
+    final service = ref.read(updateServiceProvider);
+    if (service == null) return;
+    setState(() {
+      _checking = true;
+      _upToDate = false;
+    });
+    try {
+      final found = await service.checkNow();
+      if (!mounted) return;
+      setState(() {
+        _checking = false;
+        _upToDate = !found;
+      });
+    } on RepoException catch (error) {
+      if (!mounted) return;
+      setState(() => _checking = false);
+      showOcToast(context, "Couldn't check for updates: ${error.message}");
+    }
   }
 }
 

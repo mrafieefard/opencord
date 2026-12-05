@@ -6,7 +6,7 @@ What each desktop build carries, what it needs on the machine, and what is still
 
 The release is `bundle/` from `flutter build linux --release`, as a tarball.
 
-- **Carried:** FFmpeg 9.0.2 (LGPL, H.264, MJPEG, HEVC, VP8, VP9, MPEG-4 and static dav1d 1.5.4 (BSD-2) AV1 video decoders, AAC, MP3, Opus, Vorbis, FLAC and PCM audio decoders, demuxers, parsers, bitstream filters, VA-API and NVENC encoding, swscale, and swresample for the Opus decoder), next to `libopencord_core.so`, found through its `RUNPATH` (D32); each FFmpeg library has `RUNPATH=$ORIGIN` too, so libavcodec finds libswresample, which the core doesn't link. Opus, RNNoise, DeepFilterNet and the echo canceller are built into the core.
+- **Carried:** FFmpeg 9.0.2 (LGPL, H.264, MJPEG, HEVC, VP8, VP9, MPEG-4 and static dav1d 1.5.5 (BSD-2) AV1 video decoders, AAC, MP3, Opus, Vorbis, FLAC and PCM audio decoders, demuxers, parsers, bitstream filters, VA-API and NVENC encoding, swscale, and swresample for the Opus decoder), next to `libopencord_core.so`, found through its `RUNPATH` (D32); each FFmpeg library has `RUNPATH=$ORIGIN` too, so libavcodec finds libswresample, which the core doesn't link. Opus, RNNoise, DeepFilterNet and the echo canceller are built into the core.
 - **Needed on the machine:** glibc 2.39 or newer (the build runs on Ubuntu 24.04), GTK 3, libva 2 (and a VA-API driver for hardware video; without one, video falls back to software), PipeWire with its PulseAudio or ALSA layer for sound, and the xdg-desktop-portal for screen sharing, the camera on Wayland, and global keybinds on Wayland. A Secret Service (GNOME Keyring or KWallet) keeps the identity key.
 - **Written on first run:** with no packaged desktop file, the app writes `~/.local/share/applications/dev.opencord.opencord.desktop` for wherever it runs from, and rewrites it when the app moves. The GlobalShortcuts portal refuses keybinds for an app it can't find there ("App info not found"). A package's own desktop file is left alone.
 - **Optional:** a compositor with ext-idle-notify-v1 (KDE, Hyprland, Sway), GNOME's Mutter, or X11, for AFK moves; without one, nobody is moved for being away.
@@ -32,12 +32,14 @@ V4L2 cameras without the camera portal would need `--device=all`; the camera por
 
 The release is a universal (x86_64 and arm64) `Opencord.app`, zipped, needing macOS 13 (D34).
 
+- **Carried:** the five FFmpeg 9.0.2 LGPL dylibs (avcodec, avformat, avutil, swresample, swscale; 18 MB, universal) in `Contents/Frameworks`, with static dav1d 1.5.5 (BSD-2) in libavcodec and FFmpeg's licence as `Resources/FFMPEG-LICENSE.txt`. They decode only, for the media player; calls use VideoToolbox (D89). Built by `app/tool/macos/build_ffmpeg.sh`; the app builds with `FFMPEG_DIR` pointing at its result.
+
 - **Usage strings** (`app/macos/Runner/Info.plist`), which macOS shows when it asks:
   - microphone: "Opencord uses your microphone in voice channels.";
   - camera: "Opencord uses your camera when you turn it on in a voice channel.";
   - other apps' sound: "Opencord records other apps' sound when you share your screen with sound."
   - Screen recording and Input Monitoring have no usage string; macOS asks with its own words when a share starts and when the first keybind is set.
-- **Entitlements** (`Release.entitlements`): the app sandbox, `device.audio-input`, `device.camera`, `network.client` and `network.server` (the sandbox stops voice's UDP socket without it), and read-only access to files the user picks (sound uploads).
+- **Entitlements** (`Release.entitlements`): the app sandbox, `device.audio-input`, `device.camera`, `network.client` and `network.server` (the sandbox stops voice's UDP socket without it), read and write access to files the user picks (uploads, and Download's save panel), and to Downloads (the media viewer saves there without asking).
 - **Not done:**
   - **Signing and notarization.** The release is signed ad hoc and not notarized: the first launch needs System Settings → Privacy & Security → Open Anyway, and macOS asks for every permission again after each update. A Developer ID certificate, notarization in CI and the hardened runtime fix both; that is the owner's decision (it costs an Apple Developer membership).
   - **The hardened runtime** (`ENABLE_HARDENED_RUNTIME`) is off. It goes with the Developer ID signature: under an ad hoc signature, its library validation may refuse the app's own embedded frameworks, which has to be checked on a Mac before turning it on. With it on, the same `device.audio-input` and `device.camera` entitlements serve it.
@@ -48,6 +50,7 @@ The release is a zip of the `Release` folder (W8, D35).
 
 - **Carried:** the five FFmpeg 9.0.2 LGPL DLLs (avcodec, avformat, avutil, swresample, swscale; 120 MB) with FFmpeg's license, and Microsoft's C++ runtime (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`), so no redistributable is needed.
 - **Needs:** Windows 10 21H2 or newer, for everything, sharing a screen's sound included (process loopback works from build 19041).
+- **Downloaded on first run, not carried:** Cisco's OpenH264 (`openh264-2.6.0-win64.dll`, under 1 MB), the video encoder used when the graphics card has none, while its switch in Voice & audio is on (D100). Cisco's patent licence covers it only when each computer downloads it from Cisco, so no build or installer may include it. Linux does the same with `libopenh264-2.6.0-linux64.8.so`.
 - **Not done:**
   - **Code signing:** unsigned, so SmartScreen warns on every download (an OV or EV certificate, or Azure Trusted Signing, plus a signing step in CI).
   - **A smaller FFmpeg:** a build with only what the app uses, as Linux has, should take the download under 100 MB.

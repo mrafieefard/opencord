@@ -11,6 +11,8 @@ import 'package:opencord/core/model/music.dart';
 import 'package:opencord/core/model/music_session.dart';
 import 'package:opencord/core/model/network.dart';
 import 'package:opencord/core/model/permissions.dart';
+import 'package:opencord/core/model/plugins.dart';
+export 'package:opencord/core/model/plugins.dart';
 import 'package:opencord/core/model/presence.dart';
 import 'package:opencord/core/model/server.dart';
 import 'package:opencord/core/model/sound.dart';
@@ -46,6 +48,7 @@ class RepoCapabilities {
     this.soundboard = false,
     this.ownScreenPicker = false,
     this.lowerOtherApps = false,
+    this.activities = false,
   });
 
   static const everything = RepoCapabilities(
@@ -59,6 +62,7 @@ class RepoCapabilities {
     replies: true,
     soundboard: true,
     lowerOtherApps: true,
+    activities: true,
   );
 
   final bool reactions;
@@ -85,6 +89,9 @@ class RepoCapabilities {
   /// Other apps can be lowered while people talk (Phase 2 §12); not on
   /// macOS.
   final bool lowerOtherApps;
+
+  /// Plugin activities can be started and opened in a call (plugins M3).
+  final bool activities;
 }
 
 /// The current user as far as the UI is concerned.
@@ -192,6 +199,14 @@ enum RepoErrorKind {
   /// The upload, download, or operation was cancelled.
   cancelled,
 
+  /// A plugin, or what it registered, isn't running or doesn't exist
+  /// (`PLUGIN_UNAVAILABLE`).
+  pluginUnavailable,
+
+  /// A plugin's limit is reached, such as the activities in one call
+  /// (`PLUGIN_LIMIT`).
+  pluginLimit,
+
   /// The target is not accepting friend requests (§6.7).
   friendRequestsClosed,
 
@@ -206,6 +221,10 @@ enum RepoErrorKind {
 
   /// The server relays private messages only between friends.
   friendsOnly,
+
+  /// None of their devices has a chat key this device accepted (design
+  /// 2026-11-01 §8.2).
+  keysNotAccepted,
 
   unauthorized,
   forbidden,
@@ -236,22 +255,20 @@ class RepoException implements Exception {
   String toString() => message;
 }
 
-/// Self presence choices; [invisible] shows as offline to everyone else.
-enum SelfPresence { online, idle, doNotDisturb, invisible }
+/// Self presence choices.
+enum SelfPresence { online, idle, doNotDisturb }
 
 extension SelfPresenceShape on SelfPresence {
   Presence get shown => switch (this) {
     SelfPresence.online => Presence.online,
     SelfPresence.idle => Presence.idle,
     SelfPresence.doNotDisturb => Presence.doNotDisturb,
-    SelfPresence.invisible => Presence.offline,
   };
 
   String get label => switch (this) {
     SelfPresence.online => 'Online',
     SelfPresence.idle => 'Idle',
     SelfPresence.doNotDisturb => 'Do not disturb',
-    SelfPresence.invisible => 'Invisible',
   };
 }
 
@@ -750,6 +767,7 @@ abstract interface class OpencordRepository {
     String name,
     Map<String, String> options, {
     required String nonce,
+    String source = '',
   });
 
   /// Up to 10 suggestions for an option as typed so far.
@@ -758,8 +776,9 @@ abstract interface class OpencordRepository {
     int channelId,
     String name,
     String option,
-    String value,
-  );
+    String value, {
+    String source = '',
+  });
 
   /// Every command, on or off, for the Commands page. Needs Manage server.
   Future<CommandList> commandSettings(String serverKey);
@@ -769,14 +788,36 @@ abstract interface class OpencordRepository {
   Future<CommandList> updateCommandSettings(
     String serverKey, {
     String name = '',
+    String source = '',
     bool? enabled,
     List<int>? channelIds,
     bool? resultsPublic,
   });
 
+  /// Leaves every call, then joins [channelId] on [serverKey].
   Future<void> joinVoice(String serverKey, int channelId);
 
+  /// Leaves every call.
   Future<void> leaveVoice();
+
+  /// Joins [channelId] on [serverKey] with these self flags, keeping calls
+  /// on other servers. A call already on [serverKey] moves (the server
+  /// holds one call per person). The new call gets no microphone and isn't
+  /// heard until a [setVoiceFocus] names it.
+  Future<void> joinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  });
+
+  /// Leaves the call on [serverKey] only.
+  Future<void> leaveCall(String serverKey);
+
+  /// Which call gets the microphone, which are heard, and each call's self
+  /// flags. A camera or screen share on a call other than
+  /// [VoiceFocus.micServer] pauses; on that call it resumes.
+  void setVoiceFocus(VoiceFocus focus);
 
   /// The camera that turning the camera on starts from now on, by its
   /// device id; `null` for the system's. With the camera on, it switches
@@ -1074,6 +1115,9 @@ abstract interface class OpencordRepository {
 
   void mediaSetVolume(double volume, bool muted);
 
+  /// Plays the open media at [speed], its sound's pitch kept (D87).
+  void mediaSetSpeed(double speed);
+
   void mediaClose();
 
   bool mediaSupported();
@@ -1087,6 +1131,12 @@ abstract interface class OpencordRepository {
   bool get privateStartedFresh;
 
   void acknowledgePrivateStartedFresh();
+
+  /// Whether this device's private chats were removed because private
+  /// messages moved to chat keys (design 2026-11-01 §10). Says so once.
+  bool get privateKeysReset;
+
+  void acknowledgePrivateKeysReset();
 
   Future<List<PrivateContact>> privateContacts();
 
@@ -1141,6 +1191,168 @@ abstract interface class OpencordRepository {
   Future<void> setPrivateMuted(String peer, {required bool muted});
 
   Future<void> hideConversation(String peer);
+
+  // Chat keys (design 2026-11-01) -------------------------------------------
+
+  /// The 16 words for the chat with [peer], and the keys they were made
+  /// from; with [newKeys], for the other chat key their devices offer.
+  Future<KeyWords> privateWords(String peer, {bool newKeys = false});
+
+  /// They match or They don't match, on the words made from [keys] (as
+  /// [privateWords] gave them); a match on the new keys pins them. Refused
+  /// when the keys changed since.
+  Future<void> verifyPrivate(
+    String peer, {
+    required bool matched,
+    required String keys,
+    bool newKeys = false,
+  });
+
+  /// Use new keys anyway.
+  Future<void> acceptNewPrivateKeys(String peer);
+
+  /// This person's other devices with other chat keys, and whether this
+  /// device has chats.
+  Future<({List<OwnDevice> devices, bool hasChats})> ownDevices();
+
+  /// The 16 words this device and [deviceId] both show, and the keys they
+  /// were made from.
+  Future<KeyWords> pairingWords(String deviceId);
+
+  /// They match, here: [deviceId] gets this device's chat key, only while
+  /// listed with [keys].
+  Future<void> approveOwnDevice(String deviceId, {required String keys});
+
+  /// They match or They don't match, for the chat key [deviceId] offered,
+  /// on the words made from [keys].
+  Future<void> acceptKeysFrom(
+    String deviceId, {
+    required bool matched,
+    required String keys,
+  });
+
+  /// Not mine.
+  Future<void> rejectOwnDevice(String deviceId);
+
+  Future<PluginReview> uploadPluginPackage(String serverKey, Uint8List bytes);
+
+  Future<List<Plugin>> fetchPlugins(String serverKey);
+
+  Future<List<PluginReview>> fetchPluginReviews(String serverKey);
+
+  Future<Plugin> confirmPluginReview(
+    String serverKey,
+    String reviewId,
+    List<String> granted,
+    List<PluginConfigValue> config,
+    bool acceptLicense,
+  );
+
+  Future<void> discardPluginReview(String serverKey, String reviewId);
+
+  Future<Plugin> setPluginPermissions(
+    String serverKey,
+    String pluginId,
+    List<String> granted,
+  );
+
+  Future<Plugin> setPluginConfig(
+    String serverKey,
+    String pluginId,
+    List<PluginConfigValue> config,
+  );
+
+  Future<Plugin> setPluginRunning(
+    String serverKey,
+    String pluginId,
+    bool running,
+  );
+
+  Future<Plugin> restartPlugin(String serverKey, String pluginId);
+
+  Future<void> uninstallPlugin(
+    String serverKey,
+    String pluginId, {
+    required bool deleteData,
+  });
+
+  Future<List<PluginLogLine>> fetchPluginLog(
+    String serverKey,
+    String pluginId, {
+    int? before,
+    int limit = 200,
+  });
+
+  Future<void> watchPluginLog(
+    String serverKey,
+    String pluginId, {
+    required bool watch,
+  });
+
+  Future<CreatedPluginDevToken> createPluginDevToken(
+    String serverKey,
+    String pluginId, {
+    int days = 7,
+  });
+
+  Future<void> revokePluginDevToken(String serverKey, int tokenId);
+
+  Future<List<PluginDevToken>> fetchPluginDevTokens(String serverKey);
+
+  // Plugin views and custom channels -----------------------------------------
+
+  Future<String> openView(String serverKey, int channelId, String contextJson);
+
+  void viewInput(String viewId, String json);
+
+  Future<void> closeView(String viewId);
+
+  /// Starts an activity in the voice channel this device is in; an activity
+  /// already running there gives back its session (plugins M3, §15.2).
+  Future<ActivitySession> startActivity(
+    String serverKey,
+    int channelId,
+    String pluginId,
+    String activityKey,
+  );
+
+  /// Ends a session for everyone in its call: its starter, or someone who
+  /// manages the channel (§15.4).
+  Future<void> endActivity(String serverKey, int sessionId);
+
+  /// Opens this device's view of [session], which it must be in the call
+  /// of; the view's outputs come on [viewOutputs] like a channel's.
+  Future<String> openActivityView(
+    String serverKey,
+    ActivitySession session,
+    String contextJson,
+  );
+
+  Stream<ViewOutput> get viewOutputs;
+
+  Future<String> pluginAssetFile(
+    String serverKey,
+    String pluginId,
+    String path,
+    String sha256,
+  );
+
+  Future<String?> pluginImageFile(
+    String serverKey,
+    String pluginId,
+    Map<String, Object?> source,
+  );
+
+  Future<void> viewUpload(String viewId, int nodeId, String path);
+
+  Future<Channel> createPluginChannel(
+    String serverKey, {
+    required String pluginId,
+    required String typeKey,
+    required String name,
+    String? topic,
+    int? parentId,
+  });
 }
 
 /// Overridden at startup with the mock or the Rust-core repository.

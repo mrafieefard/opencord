@@ -1,27 +1,28 @@
 import 'dart:async';
-import 'dart:developer' as developer;
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     as frb_types
     show Int64List;
 
+import 'package:opencord/core/logs/app_log.dart';
 import 'package:opencord/core/model/attachment.dart';
 import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/model/commands.dart';
 import 'package:opencord/core/model/lavalink.dart';
-import 'package:opencord/core/model/music.dart';
-import 'package:opencord/core/model/music_session.dart';
 import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/model/misc.dart';
+import 'package:opencord/core/model/music.dart';
+import 'package:opencord/core/model/music_session.dart';
 import 'package:opencord/core/model/network.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/model/server.dart';
 import 'package:opencord/core/model/snapshot.dart';
 import 'package:opencord/core/model/sound.dart';
 import 'package:opencord/core/model/storage.dart';
-import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/model/stream.dart';
+import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/providers/activity_state.dart';
@@ -36,6 +37,7 @@ import 'package:opencord/core/rust/network_mapping.dart';
 import 'package:opencord/core/rust/private_mapping.dart';
 import 'package:opencord/core/rust/read_positions.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
+import 'package:opencord/src/rust/api/logs.dart' show LogLevel;
 import 'package:opencord/src/rust/api/types.dart' as core;
 
 /// The app's repository over the Rust core (desktop UI plan §12 step 15,
@@ -43,6 +45,11 @@ import 'package:opencord/src/rust/api/types.dart' as core;
 /// replies; read positions live on this device, and after each Ready the
 /// unread counts are rebuilt from recent history. Voice has its states but
 /// no media yet, so no camera or screen share.
+/// What the desktop asks servers for in `Identify.features`: plugin users
+/// and plugin channels (plugins milestone 2), and activities (milestone 3).
+/// The phone asks for plugin users only.
+const desktopFeatures = ['plugin_users', 'plugin_channels', 'activities'];
+
 class RustRepository implements OpencordRepository {
   RustRepository._(
     this._core,
@@ -59,6 +66,8 @@ class RustRepository implements OpencordRepository {
         "Private messages need the system keyring, which couldn't be used.",
       );
     }
+    // Before any identity loads, since loading one connects.
+    _core.setPluginFeatures(desktopFeatures);
     // Listed now: the tray and the server rail read them before start, and
     // they show while offline too.
     _servers = _listServers();
@@ -70,6 +79,7 @@ class RustRepository implements OpencordRepository {
       soundboard: true,
       ownScreenPicker: video.ownScreenPicker,
       lowerOtherApps: _core.audioAttenuationSupported(),
+      activities: true,
     );
   }
 
@@ -115,12 +125,17 @@ class RustRepository implements OpencordRepository {
   StreamSubscription<core.CoreEvent>? _coreEvents;
   StreamSubscription<core.MediaEvent>? _mediaEvents;
   StreamSubscription<core.PrivateEvent>? _privateEvents;
+  StreamSubscription<core.ViewOutput>? _viewOutputs;
+  final _viewOutputsController = StreamController<ViewOutput>.broadcast();
+  final _activeViews = <String>{};
+  final _unclaimedOutputs = <String, List<ViewOutput>>{};
 
   LocalIdentity? _identity;
   Uint8List? _secret;
   RepoException? _identityUnavailable;
   RepoException? _privateUnavailable;
   var _privateStartedFresh = false;
+  var _privateKeysReset = false;
   var _servers = const <ServerSummary>[];
   var _presence = SelfPresence.online;
 
@@ -134,16 +149,24 @@ class RustRepository implements OpencordRepository {
   /// Everyone in voice per server, by user id.
   final _voice = <String, Map<int, core.VoiceState>>{};
 
-  /// The voice channel this device is in, as far as the app knows.
-  ({String server, int channel})? _ownVoice;
+  /// The voice channel this device is in on each server, as far as the
+  /// app knows.
+  final _ownCalls = <String, int>{};
+
+  /// The server whose call has the microphone, from the last focus.
+  String? _micServer;
 
   late final RepoCapabilities _capabilities;
 
   @override
   RepoCapabilities get capabilities => _capabilities;
 
-  /// Whether this device's camera is on.
-  var _cameraOn = false;
+  /// The calls this device's camera is on in, by server: each keeps its
+  /// own, and the core captures only in the microphone's.
+  final _cameraCalls = <String>{};
+
+  /// This device's screen share in each call that has one, by server.
+  final _screens = <String, OwnScreenShare>{};
 
   /// The camera to turn on; `null` for the system's first.
   String? _cameraDevice;
@@ -180,6 +203,7 @@ class RustRepository implements OpencordRepository {
     _coreEvents = _core.eventStream().listen(_onCoreEvent);
     _mediaEvents = _core.mediaEventStream().listen(_onMediaEvent);
     _privateEvents = _core.privateEventStream().listen(_onPrivateEvent);
+    _viewOutputs = _core.viewOutputStream().listen(_onViewOutput);
     if (_saved case final saved?) _useSaved(saved);
   }
 
@@ -187,7 +211,11 @@ class RustRepository implements OpencordRepository {
     try {
       _use(saved.secret, saved.displayName);
     } on RepoException catch (error) {
-      developer.log('The saved identity did not load: $error', name: 'core');
+      appLog(
+        'The saved identity did not load: $error',
+        name: 'core',
+        level: LogLevel.warn,
+      );
     }
   }
 
@@ -196,6 +224,10 @@ class RustRepository implements OpencordRepository {
     _coreEvents?.cancel();
     _mediaEvents?.cancel();
     _privateEvents?.cancel();
+    _viewOutputs?.cancel();
+    _viewOutputsController.close();
+    _activeViews.clear();
+    _unclaimedOutputs.clear();
     _events.close();
   }
 
@@ -210,6 +242,7 @@ class RustRepository implements OpencordRepository {
     try {
       return await call();
     } on core.CoreError catch (error) {
+      _failed(error);
       throw errorFrom(error);
     }
   }
@@ -218,15 +251,32 @@ class RustRepository implements OpencordRepository {
     try {
       return call();
     } on core.CoreError catch (error) {
+      _failed(error);
       throw errorFrom(error);
     }
   }
+
+  /// A core call that failed, with the app's frames that made it, in the
+  /// session log (D82).
+  void _failed(core.CoreError error) => appLog(
+    'a core call failed',
+    name: 'core',
+    error: error,
+    stackTrace: StackTrace.fromString(
+      '${StackTrace.current}'.split('\n').skip(2).take(6).join('\n'),
+    ),
+    level: LogLevel.warn,
+  );
 
   List<ServerSummary> _listServers() {
     try {
       return [for (final server in _core.serversList()) serverFrom(server)];
     } on core.CoreError catch (error) {
-      developer.log('The server list did not load: $error', name: 'core');
+      appLog(
+        'The server list did not load: $error',
+        name: 'core',
+        level: LogLevel.warn,
+      );
       return const [];
     }
   }
@@ -260,6 +310,7 @@ class RustRepository implements OpencordRepository {
         try {
           final opened = await _core.privateOpen(_privateKey);
           _privateStartedFresh = opened.startedFresh;
+          _privateKeysReset = opened.keysReset;
           _privateUnavailable = null;
         } on core.CoreError catch (error) {
           _privateUnavailable = errorFrom(error);
@@ -366,7 +417,11 @@ class RustRepository implements OpencordRepository {
       if (ready.selfUser.avatarHash == _core.ownAvatarHash()) return;
       await _core.uploadAvatar(server);
     } on core.CoreError catch (error) {
-      developer.log('$server kept the old picture: $error', name: 'core');
+      appLog(
+        '$server kept the old picture: $error',
+        name: 'core',
+        level: LogLevel.warn,
+      );
     }
   }
 
@@ -378,11 +433,33 @@ class RustRepository implements OpencordRepository {
     try {
       await _core.updateProfile(server, name);
     } on core.CoreError catch (error) {
-      developer.log('$server kept the old name: $error', name: 'core');
+      appLog(
+        '$server kept the old name: $error',
+        name: 'core',
+        level: LogLevel.warn,
+      );
     }
   }
 
   // Events ------------------------------------------------------------------
+
+  void _onViewOutput(core.ViewOutput output) {
+    final mapped = viewOutputFrom(output);
+    if (_activeViews.contains(mapped.viewId)) {
+      if (!_viewOutputsController.isClosed) {
+        _viewOutputsController.add(mapped);
+      }
+    } else {
+      if (_unclaimedOutputs.length >= 16 &&
+          !_unclaimedOutputs.containsKey(mapped.viewId)) {
+        _unclaimedOutputs.remove(_unclaimedOutputs.keys.first);
+      }
+      final list = _unclaimedOutputs.putIfAbsent(mapped.viewId, () => []);
+      if (list.length < 100) {
+        list.add(mapped);
+      }
+    }
+  }
 
   void _onCoreEvent(core.CoreEvent event) {
     final server = event.serverKey;
@@ -410,7 +487,7 @@ class RustRepository implements OpencordRepository {
       activity = await _recentActivity(server, ready);
     } on Exception catch (error, stack) {
       // The counts are a nicety: without them the server still goes on.
-      developer.log(
+      appLog(
         'Unread counts were not rebuilt',
         name: 'core',
         error: error,
@@ -480,10 +557,18 @@ class RustRepository implements OpencordRepository {
             .fetchMessages(server, channel, null, _recent)
             .timeout(_fetchTimeout);
       } on core.CoreError catch (error) {
-        developer.log('No history for $channel: $error', name: 'core');
+        appLog(
+          'No history for $channel: $error',
+          name: 'core',
+          level: LogLevel.warn,
+        );
         return;
       } on TimeoutException {
-        developer.log('History for $channel timed out', name: 'core');
+        appLog(
+          'History for $channel timed out',
+          name: 'core',
+          level: LogLevel.warn,
+        );
         return;
       }
       if (recent.isEmpty) {
@@ -594,6 +679,13 @@ class RustRepository implements OpencordRepository {
         server,
         field0,
       ),
+      core.CoreEventPayload_VoiceRejoinFailed(
+        :final channelId,
+        :final message,
+      ) =>
+        VoiceRejoinFailed(server, channelId, message),
+      core.CoreEventPayload_TalkKeyNeedsRelease(:final channelId) =>
+        TalkKeyNeedsRelease(server, channelId),
       core.CoreEventPayload_VoiceSettingsUpdate(:final field0) =>
         VoiceSettingsChanged(server, voiceSettingsFrom(field0)),
       core.CoreEventPayload_StreamCreate(:final field0) => StreamStarted(
@@ -688,6 +780,7 @@ class RustRepository implements OpencordRepository {
             nonce: field0.nonce,
             content: field0.content,
             at: DateTime.now(),
+            state: commandRunStateFrom(field0.state),
           ),
         ),
       core.CoreEventPayload_MusicNotice(:final field0) => MusicNoticeReceived(
@@ -782,6 +875,47 @@ class RustRepository implements OpencordRepository {
           done: done,
           error: error,
         ),
+      core.CoreEventPayload_PluginUpdate(:final field0) => PluginUpdated(
+        server,
+        pluginFrom(field0),
+      ),
+      core.CoreEventPayload_PluginRemove(:final pluginId) => PluginRemoved(
+        server,
+        pluginId,
+      ),
+      core.CoreEventPayload_PluginReviewUpdate(:final field0) =>
+        PluginReviewUpdated(server, pluginReviewFrom(field0)),
+      core.CoreEventPayload_PluginReviewRemove(:final reviewId) =>
+        PluginReviewRemoved(server, reviewId),
+      core.CoreEventPayload_PluginLogAppend(:final pluginId, :final lines) =>
+        PluginLogAppended(server, pluginId, [
+          for (final l in lines) pluginLogLineFrom(l),
+        ]),
+      core.CoreEventPayload_PluginUsersUpdate(:final field0) =>
+        PluginUsersUpdated(server, [for (final u in field0) pluginUserFrom(u)]),
+      core.CoreEventPayload_PluginChannelTypesUpdate(:final field0) =>
+        PluginChannelTypesUpdated(server, [
+          for (final type in field0) pluginChannelTypeFrom(type),
+        ]),
+      core.CoreEventPayload_PluginActivitiesUpdate(:final field0) =>
+        PluginActivitiesUpdated(server, [
+          for (final activity in field0) pluginActivityFrom(activity),
+        ]),
+      core.CoreEventPayload_ActivitySessionCreate(:final field0) =>
+        ActivitySessionStarted(server, activitySessionFrom(field0)),
+      core.CoreEventPayload_ActivitySessionUpdate(:final field0) =>
+        ActivitySessionChanged(server, activitySessionFrom(field0)),
+      core.CoreEventPayload_ActivitySessionDelete(
+        :final sessionId,
+        :final channelId,
+        :final reason,
+      ) =>
+        ActivitySessionEnded(
+          server,
+          sessionId,
+          channelId,
+          activityEndReasonFrom(reason),
+        ),
     };
     if (event != null) _emit(event);
   }
@@ -805,17 +939,37 @@ class RustRepository implements OpencordRepository {
       );
     }
     if (state.userId != _snapshots[server]?.self.id) return null;
-    final own = _ownVoice;
+    final own = _ownCalls[server];
     if (state.thisDevice) {
       final channel = state.channelId;
-      if (channel == null && own?.server != server) return null;
-      if (own?.server == server && own?.channel == channel) return null;
-      _ownVoice = channel == null ? null : (server: server, channel: channel);
+      if (channel == own) return null;
+      if (channel == null) {
+        _ownCalls.remove(server);
+        _videoEnded(server);
+      } else {
+        // A move keeps the camera; the server ends the stream itself.
+        _ownCalls[server] = channel;
+      }
       return OwnVoiceChanged(server, channel);
     }
-    if (own?.server != server) return null;
-    _ownVoice = null;
-    return OwnVoiceChanged(server, null);
+    if (own == null) return null;
+    _ownCalls.remove(server);
+    _videoEnded(server);
+    return OwnVoiceChanged(server, null, elsewhere: state.channelId != null);
+  }
+
+  /// The call on [server] ended here: the core turned off its camera and
+  /// ended its screen share with it.
+  void _videoEnded(String server) {
+    _cameraOff(server);
+    _screenOff(server);
+  }
+
+  /// Camera and screen share ended in every call but [kept]'s.
+  void _videoEndedElsewhere(String? kept) {
+    for (final server in {..._cameraCalls, ..._screens.keys}) {
+      if (server != kept) _videoEnded(server);
+    }
   }
 
   // Servers -----------------------------------------------------------------
@@ -825,9 +979,11 @@ class RustRepository implements OpencordRepository {
     String linkOrAddress, {
     String? claimToken,
   }) async {
+    appLog('adding a server', name: 'servers');
     final result = addServerFrom(
       await _call(() => _core.serverAdd(linkOrAddress, claimToken)),
     );
+    appLog('adding a server: ${result.runtimeType}', name: 'servers');
     if (result is ServerAdded) _refreshServers();
     return result;
   }
@@ -838,6 +994,7 @@ class RustRepository implements OpencordRepository {
 
   @override
   Future<void> removeServer(String serverKey) async {
+    appLog('removing $serverKey', name: 'servers');
     await _call(() => _core.serverRemove(serverKey));
     _positions.forget(serverKey);
     _snapshots.remove(serverKey);
@@ -1171,7 +1328,11 @@ class RustRepository implements OpencordRepository {
       await _core.updatePresence(server, presenceTo(_presence));
     } on core.CoreError catch (error) {
       // Sent again after the next Ready.
-      developer.log('Presence not sent to $server: $error', name: 'core');
+      appLog(
+        'Presence not sent to $server: $error',
+        name: 'core',
+        level: LogLevel.warn,
+      );
     }
   }
 
@@ -1487,9 +1648,10 @@ class RustRepository implements OpencordRepository {
     String name,
     Map<String, String> options, {
     required String nonce,
+    String source = '',
   }) async {
     final outcome = await _call(
-      () => _core.commandExecute(serverKey, channelId, name, [
+      () => _core.commandExecute(serverKey, channelId, name, source, [
         for (final MapEntry(:key, :value) in options.entries)
           core.CommandOptionValue(name: key, value: value),
       ], nonce),
@@ -1503,11 +1665,18 @@ class RustRepository implements OpencordRepository {
     int channelId,
     String name,
     String option,
-    String value,
-  ) async => [
+    String value, {
+    String source = '',
+  }) async => [
     for (final choice in await _call(
-      () =>
-          _core.commandAutocomplete(serverKey, channelId, name, option, value),
+      () => _core.commandAutocomplete(
+        serverKey,
+        channelId,
+        name,
+        source,
+        option,
+        value,
+      ),
     ))
       commandChoiceFrom(choice),
   ];
@@ -1520,6 +1689,7 @@ class RustRepository implements OpencordRepository {
   Future<CommandList> updateCommandSettings(
     String serverKey, {
     String name = '',
+    String source = '',
     bool? enabled,
     List<int>? channelIds,
     bool? resultsPublic,
@@ -1529,6 +1699,7 @@ class RustRepository implements OpencordRepository {
         serverKey,
         core.CommandSettingsChanges(
           name: name,
+          source: source,
           enabled: enabled,
           channelIds: channelIds == null
               ? null
@@ -1780,16 +1951,25 @@ class RustRepository implements OpencordRepository {
 
   @override
   Future<void> joinVoice(String serverKey, int channelId) async {
+    appLog('joining voice on $serverKey', name: 'voice');
     await _call(() => _core.voiceJoin(serverKey, channelId));
-    _ownVoice = (server: serverKey, channel: channelId);
+    // The core left every other call, with their camera and screen share,
+    // and went back to one call with no focus.
+    _videoEndedElsewhere(serverKey);
+    _ownCalls
+      ..clear()
+      ..[serverKey] = channelId;
+    _micServer = null;
   }
 
   @override
   Future<void> leaveVoice() async {
-    _ownVoice = null;
-    // Leaving voice turns the camera off and ends the screen share.
-    _cameraOff();
-    _screenOff();
+    appLog('leaving voice', name: 'voice');
+    // Leaving voice turns the camera off and ends the screen share, on
+    // their calls' servers.
+    _videoEndedElsewhere(null);
+    _ownCalls.clear();
+    _micServer = null;
     await _call(_core.voiceLeave);
     for (final server in _speaking.keys.toList()) {
       _speaking.remove(server);
@@ -1823,31 +2003,54 @@ class RustRepository implements OpencordRepository {
 
   void _onMediaEvent(core.MediaEvent event) {
     if (event is core.MediaEvent_CameraStopped) {
-      _cameraOff();
-      _emit(CameraStopped(event.message));
+      _cameraOff(event.serverKey);
+      _emit(CameraStopped(event.serverKey, event.message));
       return;
     }
     if (event is core.MediaEvent_ScreenShareStopped) {
-      _screenOff();
+      _screenOff(event.serverKey);
       _emit(ScreenShareStopped(event.message));
       return;
+    }
+    // A share's own preview is held here, so its shape is corrected
+    // here too; every other feed is the providers' to follow.
+    if (event is core.MediaEvent_VideoSizeChanged) {
+      for (final MapEntry(key: server, value: share) in _screens.entries) {
+        final preview = share.preview;
+        if (preview.trackId != event.trackId) continue;
+        if (preview.width != event.width || preview.height != event.height) {
+          _setScreen(
+            server,
+            share.copyWith(
+              preview: VideoFeed(
+                trackId: preview.trackId,
+                textureId: preview.textureId,
+                width: event.width,
+                height: event.height,
+                mirrored: preview.mirrored,
+              ),
+            ),
+          );
+        }
+        return;
+      }
     }
     if (_mediaEvent(event) case final repoEvent?) _emit(repoEvent);
   }
 
-  void _cameraOff() {
-    if (!_cameraOn) return;
-    _cameraOn = false;
-    _emit(const OwnCameraChanged(null));
+  void _cameraOff(String server) {
+    if (!_cameraCalls.remove(server)) return;
+    _emit(OwnCameraChanged(server, null));
   }
 
-  /// This device's screen share, while live.
-  OwnScreenShare? _screen;
+  void _setScreen(String server, OwnScreenShare share) {
+    _screens[server] = share;
+    _emit(OwnScreenShareChanged(server, share));
+  }
 
-  void _screenOff() {
-    if (_screen == null) return;
-    _screen = null;
-    _emit(const OwnScreenShareChanged(null));
+  void _screenOff(String server) {
+    if (_screens.remove(server) == null) return;
+    _emit(OwnScreenShareChanged(server, null));
   }
 
   core.ScreenShareRequest _screenRequest(
@@ -1865,24 +2068,35 @@ class RustRepository implements OpencordRepository {
     bool audio = true,
     String? sourceId,
   }) async {
+    appLog(
+      'starting a screen share: quality ${quality.label}, sound $audio, '
+      '${sourceId == null ? "the system picks" : "source picked in the app"}',
+      name: 'share',
+    );
+    // The core shares in the microphone's call as it is now: the picker
+    // can take a while.
+    final call = _micCall;
     final started = await _call(
       () => _core.screenShareStart(_screenRequest(quality, audio), sourceId),
     );
-    _screen = OwnScreenShare(
-      key: started.streamKey,
-      source: streamSourceFrom(started.sourceKind),
-      quality: quality,
-      audio: audio,
-      // Known when the system says which app the window is.
-      audioFrom: started.audioApp,
-      preview: VideoFeed(
-        trackId: started.trackId,
-        textureId: started.textureId,
-        width: started.width,
-        height: started.height,
+    appLog('screen share started: ${started.sourceKind.name}', name: 'share');
+    _setScreen(
+      call,
+      OwnScreenShare(
+        key: started.streamKey,
+        source: streamSourceFrom(started.sourceKind),
+        quality: quality,
+        audio: audio,
+        // Known when the system says which app the window is.
+        audioFrom: started.audioApp,
+        preview: VideoFeed(
+          trackId: started.trackId,
+          textureId: started.textureId,
+          width: started.width,
+          height: started.height,
+        ),
       ),
     );
-    _emit(OwnScreenShareChanged(_screen));
   }
 
   @override
@@ -1890,10 +2104,10 @@ class RustRepository implements OpencordRepository {
     ScreenShareQuality quality, {
     bool audio = true,
   }) async {
+    final call = _micCall;
     await _call(() => _core.screenShareUpdate(_screenRequest(quality, audio)));
-    if (_screen case final share?) {
-      _screen = share.copyWith(quality: quality, audio: audio);
-      _emit(OwnScreenShareChanged(_screen));
+    if (_screens[call] case final share?) {
+      _setScreen(call, share.copyWith(quality: quality, audio: audio));
     }
   }
 
@@ -1934,10 +2148,10 @@ class RustRepository implements OpencordRepository {
 
   @override
   void setScreenShareAudioFrom(String? app) {
+    final call = _micCall;
     _now(() => _core.screenShareAudioFrom(app));
-    if (_screen case final share?) {
-      _screen = share.copyWith(audioFrom: () => app);
-      _emit(OwnScreenShareChanged(_screen));
+    if (_screens[call] case final share?) {
+      _setScreen(call, share.copyWith(audioFrom: () => app));
     }
   }
 
@@ -1951,12 +2165,17 @@ class RustRepository implements OpencordRepository {
 
   @override
   Future<void> stopScreenShare() async {
+    appLog('stopping the screen share', name: 'share');
+    final call = _micCall;
     await _call(_core.screenShareStop);
-    _screenOff();
+    _screenOff(call);
   }
 
   @override
-  Future<void> watchStream(String key) => _call(() => _core.streamWatch(key));
+  Future<void> watchStream(String key) {
+    appLog('watching a stream', name: 'share');
+    return _call(() => _core.streamWatch(key));
+  }
 
   @override
   late final List<DefaultSound> defaultSounds = [
@@ -2065,8 +2284,10 @@ class RustRepository implements OpencordRepository {
       _now(() => _core.soundboardCloseDraft(draftId));
 
   @override
-  Future<void> unwatchStream(String key) =>
-      _call(() => _core.streamUnwatch(key));
+  Future<void> unwatchStream(String key) {
+    appLog('no longer watching a stream', name: 'share');
+    return _call(() => _core.streamUnwatch(key));
+  }
 
   /// Media's news as the app's; screens wait for V6.
   RepoEvent? _mediaEvent(core.MediaEvent event) => switch (event) {
@@ -2146,6 +2367,12 @@ class RustRepository implements OpencordRepository {
       :final trackId,
     ) =>
       VideoTrackRemoved(serverKey, channelId, userId, trackId),
+    core.MediaEvent_VideoSizeChanged(
+      :final trackId,
+      :final width,
+      :final height,
+    ) =>
+      VideoSizeChanged(trackId, width, height),
     core.MediaEvent_CameraStopped() => null,
     core.MediaEvent_ScreenShareStopped() => null,
     core.MediaEvent_ConnectionStats(
@@ -2256,6 +2483,63 @@ class RustRepository implements OpencordRepository {
       _call(() => _core.voiceMoveMember(serverKey, userId, channelId));
 
   @override
+  Future<void> joinCall(
+    String serverKey,
+    int channelId, {
+    required bool muted,
+    required bool deafened,
+  }) async {
+    appLog('joining a call on $serverKey', name: 'voice');
+    await _call(
+      () => _core.voiceJoinCall(
+        serverKey,
+        channelId,
+        muted: muted,
+        deafened: deafened,
+      ),
+    );
+    _ownCalls[serverKey] = channelId;
+  }
+
+  @override
+  Future<void> leaveCall(String serverKey) async {
+    appLog('leaving the call on $serverKey', name: 'voice');
+    // Leaving a call turns its camera off and ends its screen share.
+    _videoEnded(serverKey);
+    _ownCalls.remove(serverKey);
+    await _call(() => _core.voiceLeaveCall(serverKey));
+    if (_speaking.remove(serverKey) != null) {
+      _emit(SpeakingChanged(serverKey, const {}));
+    }
+  }
+
+  @override
+  void setVoiceFocus(VoiceFocus focus) {
+    _micServer = focus.micServer;
+    _now(
+      () => _core.voiceSetFocus(
+        core.VoiceFocus(
+          calls: [
+            for (final call in focus.calls)
+              core.VoiceFocusCall(
+                serverKey: call.serverKey,
+                selfMute: call.selfMute,
+                selfDeaf: call.selfDeaf,
+                audible: call.audible,
+              ),
+          ],
+          micServer: focus.micServer,
+        ),
+      ),
+    );
+  }
+
+  /// The server whose call has the microphone: the focus's, or with no
+  /// focus yet the one call. The core starts the camera and the screen
+  /// share there.
+  String get _micCall => _micServer ?? _ownCalls.keys.singleOrNull ?? '';
+
+  @override
   Future<void> disconnectMember(String serverKey, int userId) =>
       _call(() => _core.voiceDisconnectMember(serverKey, userId));
 
@@ -2269,28 +2553,38 @@ class RustRepository implements OpencordRepository {
   }) async {
     if (muted != null) _now(() => _core.voiceSetSelfMute(muted));
     if (deafened != null) _now(() => _core.voiceSetSelfDeaf(deafened));
-    if (camera == null || camera == _cameraOn) return;
+    if (camera == null) return;
+    // The microphone's call's camera; other calls keep their own.
+    final call = _micCall;
+    if (camera == _cameraCalls.contains(call)) return;
+    appLog(
+      camera ? 'turning the camera on' : 'turning the camera off',
+      name: 'voice',
+    );
     if (!camera) {
       _now(_core.cameraStop);
-      _cameraOff();
+      _cameraOff(call);
       return;
     }
     final started = await _call(() => _core.cameraStart(_cameraDevice));
-    _cameraOn = true;
-    _cameraStarted(started);
+    _cameraStarted(call, started);
   }
 
-  void _cameraStarted(core.CameraStarted started) => _emit(
-    OwnCameraChanged(
-      VideoFeed(
-        trackId: started.trackId,
-        textureId: started.textureId,
-        width: started.width,
-        height: started.height,
-        mirrored: true,
+  void _cameraStarted(String call, core.CameraStarted started) {
+    _cameraCalls.add(call);
+    _emit(
+      OwnCameraChanged(
+        call,
+        VideoFeed(
+          trackId: started.trackId,
+          textureId: started.textureId,
+          width: started.width,
+          height: started.height,
+          mirrored: true,
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Future<void> chooseCamera(String? deviceId) async {
@@ -2298,13 +2592,22 @@ class RustRepository implements OpencordRepository {
     // (V4L2, Media Foundation) while the old capture closes.
     if (deviceId == _cameraDevice) return;
     _cameraDevice = deviceId;
-    if (!_cameraOn) return;
-    // Starting again replaces the camera that's on (a new track).
+    // Every later start or resume opens it, in any call.
+    _now(() => _core.cameraChoose(deviceId));
+    // Off here: only the choice changes (the owner's rule). One paused in
+    // another call comes back on it when that call is live again.
+    final call = _micCall;
+    if (!_cameraCalls.contains(call)) return;
+    // Live: starting again replaces the camera that's on (a new track).
     try {
-      _cameraStarted(await _call(() => _core.cameraStart(deviceId)));
+      final started = await _call(() => _core.cameraStart(deviceId));
+      _cameraStarted(call, started);
     } on RepoException {
-      _now(_core.cameraStop);
-      _cameraOff();
+      // The old camera closed before the new one could open: it is off.
+      // The core turns off the microphone's call's, so only while that is
+      // still this one.
+      if (call == _micCall) _now(_core.cameraStop);
+      _cameraOff(call);
       rethrow;
     }
   }
@@ -2622,6 +2925,9 @@ class RustRepository implements OpencordRepository {
       _now(() => _core.mediaSetVolume(volume, muted));
 
   @override
+  void mediaSetSpeed(double speed) => _now(() => _core.mediaSetSpeed(speed));
+
+  @override
   void mediaClose() => _now(_core.mediaClose);
 
   @override
@@ -2645,6 +2951,12 @@ class RustRepository implements OpencordRepository {
         _emit(PrivateTypingStarted(peer));
       case core.PrivateEvent_FriendRequestReceived(:final peer, :final spam):
         _emit(FriendRequestArrived(peer, spam));
+      case core.PrivateEvent_OwnDevicesChanged(:final devices, :final hasChats):
+        _emit(
+          OwnDevicesChanged([
+            for (final device in devices) ownDeviceFrom(device),
+          ], hasChats: hasChats),
+        );
     }
   }
 
@@ -2657,6 +2969,14 @@ class RustRepository implements OpencordRepository {
   @override
   void acknowledgePrivateStartedFresh() {
     _privateStartedFresh = false;
+  }
+
+  @override
+  bool get privateKeysReset => _privateKeysReset;
+
+  @override
+  void acknowledgePrivateKeysReset() {
+    _privateKeysReset = false;
   }
 
   @override
@@ -2774,4 +3094,341 @@ class RustRepository implements OpencordRepository {
   @override
   Future<void> hideConversation(String peer) =>
       _call(() => _core.privateHide(peer));
+
+  @override
+  Future<KeyWords> privateWords(String peer, {bool newKeys = false}) =>
+      _call(() async {
+        final shown = await _core.privateWords(peer, newKeys: newKeys);
+        return (words: shown.words, keys: shown.keys);
+      });
+
+  @override
+  Future<void> verifyPrivate(
+    String peer, {
+    required bool matched,
+    required String keys,
+    bool newKeys = false,
+  }) => _call(
+    () => _core.privateVerify(
+      peer,
+      newKeys: newKeys,
+      matched: matched,
+      keys: keys,
+    ),
+  );
+
+  @override
+  Future<void> acceptNewPrivateKeys(String peer) =>
+      _call(() => _core.privateAcceptNewKeys(peer));
+
+  @override
+  Future<({List<OwnDevice> devices, bool hasChats})> ownDevices() =>
+      _call(() async {
+        final own = await _core.privateOwnDevices();
+        return (
+          devices: [for (final device in own.devices) ownDeviceFrom(device)],
+          hasChats: own.hasChats,
+        );
+      });
+
+  @override
+  Future<KeyWords> pairingWords(String deviceId) => _call(() async {
+    final shown = await _core.privatePairingWords(deviceId);
+    return (words: shown.words, keys: shown.keys);
+  });
+
+  @override
+  Future<void> approveOwnDevice(String deviceId, {required String keys}) =>
+      _call(() => _core.privateApproveDevice(deviceId, keys: keys));
+
+  @override
+  Future<void> acceptKeysFrom(
+    String deviceId, {
+    required bool matched,
+    required String keys,
+  }) => _call(
+    () => _core.privateAcceptKeysFrom(deviceId, matched: matched, keys: keys),
+  );
+
+  @override
+  Future<void> rejectOwnDevice(String deviceId) =>
+      _call(() => _core.privateRejectDevice(deviceId));
+
+  @override
+  Future<PluginReview> uploadPluginPackage(String serverKey, Uint8List bytes) =>
+      _call(() async {
+        final r = await _core.uploadPluginPackage(serverKey, bytes);
+        return pluginReviewFrom(r);
+      });
+
+  @override
+  Future<List<Plugin>> fetchPlugins(String serverKey) => _call(() async {
+    final list = await _core.fetchPlugins(serverKey);
+    return [for (final p in list) pluginFrom(p)];
+  });
+
+  @override
+  Future<List<PluginReview>> fetchPluginReviews(String serverKey) =>
+      _call(() async {
+        final list = await _core.fetchPluginReviews(serverKey);
+        return [for (final r in list) pluginReviewFrom(r)];
+      });
+
+  @override
+  Future<Plugin> confirmPluginReview(
+    String serverKey,
+    String reviewId,
+    List<String> granted,
+    List<PluginConfigValue> config,
+    bool acceptLicense,
+  ) => _call(() async {
+    final p = await _core.confirmPluginReview(serverKey, reviewId, granted, [
+      for (final v in config) pluginConfigValueTo(v),
+    ], acceptLicense);
+    return pluginFrom(p);
+  });
+
+  @override
+  Future<void> discardPluginReview(String serverKey, String reviewId) =>
+      _call(() => _core.discardPluginReview(serverKey, reviewId));
+
+  @override
+  Future<Plugin> setPluginPermissions(
+    String serverKey,
+    String pluginId,
+    List<String> granted,
+  ) => _call(() async {
+    final p = await _core.setPluginPermissions(serverKey, pluginId, granted);
+    return pluginFrom(p);
+  });
+
+  @override
+  Future<Plugin> setPluginConfig(
+    String serverKey,
+    String pluginId,
+    List<PluginConfigValue> config,
+  ) => _call(() async {
+    final p = await _core.setPluginConfig(serverKey, pluginId, [
+      for (final v in config) pluginConfigValueTo(v),
+    ]);
+    return pluginFrom(p);
+  });
+
+  @override
+  Future<Plugin> setPluginRunning(
+    String serverKey,
+    String pluginId,
+    bool running,
+  ) => _call(() async {
+    final p = await _core.setPluginRunning(serverKey, pluginId, running);
+    return pluginFrom(p);
+  });
+
+  @override
+  Future<Plugin> restartPlugin(String serverKey, String pluginId) =>
+      _call(() async {
+        final p = await _core.restartPlugin(serverKey, pluginId);
+        return pluginFrom(p);
+      });
+
+  @override
+  Future<void> uninstallPlugin(
+    String serverKey,
+    String pluginId, {
+    required bool deleteData,
+  }) => _call(
+    () => _core.uninstallPlugin(serverKey, pluginId, deleteData: deleteData),
+  );
+
+  @override
+  Future<List<PluginLogLine>> fetchPluginLog(
+    String serverKey,
+    String pluginId, {
+    int? before,
+    int limit = 200,
+  }) => _call(() async {
+    final lines = await _core.fetchPluginLog(
+      serverKey,
+      pluginId,
+      before: before,
+      limit: limit,
+    );
+    return [for (final l in lines) pluginLogLineFrom(l)];
+  });
+
+  @override
+  Future<void> watchPluginLog(
+    String serverKey,
+    String pluginId, {
+    required bool watch,
+  }) => _call(() => _core.watchPluginLog(serverKey, pluginId, watch: watch));
+
+  @override
+  Future<CreatedPluginDevToken> createPluginDevToken(
+    String serverKey,
+    String pluginId, {
+    int days = 7,
+  }) => _call(() async {
+    final c = await _core.createPluginDevToken(serverKey, pluginId, days: days);
+    return createdPluginDevTokenFrom(c);
+  });
+
+  @override
+  Future<void> revokePluginDevToken(String serverKey, int tokenId) =>
+      _call(() => _core.revokePluginDevToken(serverKey, tokenId));
+
+  @override
+  Future<List<PluginDevToken>> fetchPluginDevTokens(String serverKey) =>
+      _call(() async {
+        final tokens = await _core.fetchPluginDevTokens(serverKey);
+        return [for (final t in tokens) pluginDevTokenFrom(t)];
+      });
+
+  // Plugin views and custom channels -----------------------------------------
+
+  @override
+  Stream<ViewOutput> get viewOutputs => _viewOutputsController.stream;
+
+  @override
+  Future<String> openView(
+    String serverKey,
+    int channelId,
+    String contextJson,
+  ) async {
+    final viewId = await _call(
+      () => _core.viewOpen(
+        serverKey: serverKey,
+        channelId: channelId,
+        contextJson: contextJson,
+      ),
+    );
+    return _claimView(viewId);
+  }
+
+  @override
+  Future<String> openActivityView(
+    String serverKey,
+    ActivitySession session,
+    String contextJson,
+  ) async {
+    final viewId = await _call(
+      () => _core.viewOpenActivity(
+        serverKey: serverKey,
+        sessionId: session.id,
+        channelId: session.channelId,
+        activityKey: session.activityKey,
+        contextJson: contextJson,
+      ),
+    );
+    return _claimView(viewId);
+  }
+
+  /// From now on [viewId]'s outputs go out; the ones that came before its
+  /// id go out in a microtask, once the caller could listen.
+  String _claimView(String viewId) {
+    _activeViews.add(viewId);
+    final unconsumed = _unclaimedOutputs.remove(viewId);
+    if (unconsumed != null && unconsumed.isNotEmpty) {
+      scheduleMicrotask(() {
+        if (_activeViews.contains(viewId) && !_viewOutputsController.isClosed) {
+          for (final output in unconsumed) {
+            _viewOutputsController.add(output);
+          }
+        }
+      });
+    }
+    return viewId;
+  }
+
+  @override
+  Future<ActivitySession> startActivity(
+    String serverKey,
+    int channelId,
+    String pluginId,
+    String activityKey,
+  ) async => activitySessionFrom(
+    await _call(
+      () => _core.startActivity(
+        serverKey: serverKey,
+        channelId: channelId,
+        pluginId: pluginId,
+        activityKey: activityKey,
+      ),
+    ),
+  );
+
+  @override
+  Future<void> endActivity(String serverKey, int sessionId) => _call(
+    () => _core.endActivity(serverKey: serverKey, sessionId: sessionId),
+  );
+
+  @override
+  void viewInput(String viewId, String json) =>
+      _now(() => _core.viewInput(viewId: viewId, json: json));
+
+  @override
+  Future<void> closeView(String viewId) async {
+    _activeViews.remove(viewId);
+    _unclaimedOutputs.remove(viewId);
+    await _call(() => _core.viewClose(viewId: viewId));
+  }
+
+  @override
+  Future<String> pluginAssetFile(
+    String serverKey,
+    String pluginId,
+    String path,
+    String sha256,
+  ) => _call(
+    () => _core.pluginAssetFile(
+      serverKey: serverKey,
+      pluginId: pluginId,
+      path: path,
+      sha256: sha256,
+    ),
+  );
+
+  @override
+  Future<String?> pluginImageFile(
+    String serverKey,
+    String pluginId,
+    Map<String, Object?> source,
+  ) => _call(
+    () => _core.pluginImageFile(
+      serverKey: serverKey,
+      pluginId: pluginId,
+      sourceJson: jsonEncode(source),
+    ),
+  );
+
+  @override
+  Future<void> viewUpload(String viewId, int nodeId, String path) => _call(
+    () => _core.viewUpload(
+      viewId: viewId,
+      nodeId: BigInt.from(nodeId),
+      path: path,
+    ),
+  );
+
+  @override
+  Future<Channel> createPluginChannel(
+    String serverKey, {
+    required String pluginId,
+    required String typeKey,
+    required String name,
+    String? topic,
+    int? parentId,
+  }) async {
+    final created = await _call(
+      () => _core.createPluginChannel(
+        serverKey: serverKey,
+        pluginId: pluginId,
+        typeKey: typeKey,
+        name: name,
+        topic: topic,
+        parentId: parentId,
+      ),
+    );
+    return channelFrom(created);
+  }
 }

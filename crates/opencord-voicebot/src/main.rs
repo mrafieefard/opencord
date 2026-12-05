@@ -12,7 +12,7 @@ use opencord_core::api::types::{
     CoreEventPayload, ScreenShareRequest, ScreenShareResolution, StreamSourceKind,
     VoiceSettingsChanges,
 };
-use opencord_voicebot::{Heard, VoiceSession, Voicebot};
+use opencord_voicebot::{Heard, PlayoutReport, VoiceSession, Voicebot};
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -91,9 +91,28 @@ struct Args {
     /// Write --say again this often, in seconds.
     #[arg(long, value_name = "SECONDS", requires = "say")]
     say_every: Option<u64>,
+    /// Once joined, upload this song (MP3, WAV, FLAC, OGG, M4A) and play
+    /// it now in the channel, as the app's music player does.
+    #[arg(long, value_name = "FILE")]
+    play_song: Option<String>,
+    /// Report how each voice and the music would play in the app: every
+    /// packet through the app's jitter buffer, counting concealed frames
+    /// and dropouts.
+    #[arg(long)]
+    playout: bool,
+    /// Print when each voice heard starts and stops, and others' mute and
+    /// deafen as they change, in Unix milliseconds.
+    #[arg(long)]
+    timeline: bool,
+    /// Stop (and report) as soon as this file exists, before --seconds.
+    #[arg(long, value_name = "FILE")]
+    until: Option<std::path::PathBuf>,
     #[arg(long, default_value_t = 10)]
     seconds: u64,
 }
+
+/// With --timeline, a voice silent this long has stopped.
+const TIMELINE_GAP: Duration = Duration::from_millis(250);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -107,6 +126,16 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: Args) -> anyhow::Result<()> {
+    // For --timeline: a moment on both clocks, to turn arrivals into Unix
+    // milliseconds.
+    let clock = (std::time::Instant::now(), std::time::SystemTime::now());
+    let unix_ms = move |at: std::time::Instant| -> u128 {
+        let since = clock
+            .1
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        (since + at.saturating_duration_since(clock.0)).as_millis()
+    };
     let mut bot = Voicebot::connect(&args.server, args.claim, &args.name).await?;
     if let Some(cap) = args.server_screen_cap {
         bot.client
@@ -140,6 +169,27 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let channel = bot.voice_channel(&args.channel)?;
     let session = bot.join(channel).await?;
     println!("joined {} as user {}", args.channel, bot.user_id());
+    if let Some(path) = &args.play_song {
+        let path = std::fs::canonicalize(path)
+            .with_context(|| format!("finding {path}"))?
+            .to_string_lossy()
+            .into_owned();
+        bot.client
+            .music_subscribe(&bot.server_key, channel, true)
+            .await
+            .context("opening the channel's player")?;
+        bot.client
+            .music_upload_song(
+                &bot.server_key,
+                channel,
+                "voicebot-song".to_owned(),
+                path.clone(),
+                true,
+            )
+            .await
+            .with_context(|| format!("playing {path}"))?;
+        println!("playing {path}");
+    }
     if let Some(text) = args.say.clone() {
         let (client, key) = (bot.client.clone(), bot.server_key.clone());
         let every = args.say_every.map(Duration::from_secs);
@@ -207,6 +257,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let deadline = started + duration;
     // Without --sound-every, the sound plays once.
     let mut next_sound = sound.as_ref().map(|_| started);
+    let mut until_check = tokio::time::interval(Duration::from_millis(250));
     loop {
         let sound_due = async {
             match next_sound {
@@ -216,6 +267,11 @@ async fn run(args: Args) -> anyhow::Result<()> {
         };
         tokio::select! {
             () = tokio::time::sleep_until(deadline) => break,
+            _ = until_check.tick(), if args.until.is_some() => {
+                if args.until.as_ref().is_some_and(|file| file.exists()) {
+                    break;
+                }
+            }
             () = sound_due => {
                 if let Some(sound) = &sound {
                     match bot.play_sound(channel, sound).await {
@@ -249,6 +305,18 @@ async fn run(args: Args) -> anyhow::Result<()> {
                     effect.user_id,
                     started.elapsed().as_millis(),
                 ),
+                Some(CoreEventPayload::VoiceStateUpdate(state))
+                    if args.timeline && state.user_id != self_id =>
+                {
+                    println!(
+                        "state user {} channel {:?} mute {} deaf {} at {} ms",
+                        state.user_id,
+                        state.channel_id,
+                        state.self_mute,
+                        state.self_deaf,
+                        unix_ms(std::time::Instant::now()),
+                    );
+                }
                 Some(_) => {}
                 None => break,
             },
@@ -283,6 +351,17 @@ async fn run(args: Args) -> anyhow::Result<()> {
             tones(&heard)
         );
     }
+    if args.timeline {
+        for (user, heard) in session.heard() {
+            for (first, last, packets) in opencord_voicebot::spans(&heard.arrivals, TIMELINE_GAP) {
+                println!(
+                    "voice user {user}: {} to {} ms, {packets} packets",
+                    unix_ms(first),
+                    unix_ms(last)
+                );
+            }
+        }
+    }
     for (user, heard) in session.stream_heard() {
         println!(
             "stream sound from user {user}: {} packets, {} decoded, peak {:.1} dBFS{}",
@@ -291,6 +370,26 @@ async fn run(args: Args) -> anyhow::Result<()> {
             heard.peak_dbfs,
             tones(&heard)
         );
+    }
+    if args.playout {
+        let line = |what: String, report: &PlayoutReport| {
+            println!(
+                "playout {what}: {} played, {} recovered, {} concealed, {} dropouts ({} ms silent), {} late, delay {} ms",
+                report.played,
+                report.recovered,
+                report.concealed,
+                report.dropouts,
+                report.silent.as_millis(),
+                report.late,
+                report.delay.as_millis(),
+            );
+        };
+        for (user, report) in session.playouts() {
+            line(format!("user {user}"), &report);
+        }
+        if let Some(report) = session.music_playout() {
+            line("music".to_owned(), &report);
+        }
     }
     let mut echoes = session.echoes();
     if !echoes.is_empty() {

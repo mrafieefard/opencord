@@ -8,6 +8,7 @@ import 'package:opencord/core/model/music.dart';
 import 'package:opencord/core/model/music_session.dart';
 import 'package:opencord/core/model/network.dart';
 import 'package:opencord/core/model/permissions.dart';
+import 'package:opencord/core/model/plugins.dart';
 import 'package:opencord/core/model/presence.dart';
 import 'package:opencord/core/model/private.dart';
 import 'package:opencord/core/model/server.dart';
@@ -157,9 +158,26 @@ final class VoiceChanged extends RepoEvent {
 /// device took the call over, or getting back in after a reconnect failed.
 /// [channelId] is null when this device is no longer in voice there.
 final class OwnVoiceChanged extends RepoEvent {
-  const OwnVoiceChanged(super.serverKey, this.channelId);
+  const OwnVoiceChanged(
+    super.serverKey,
+    this.channelId, {
+    this.elsewhere = false,
+  });
 
   final int? channelId;
+
+  /// Another of the user's devices took the call over.
+  final bool elsewhere;
+}
+
+/// Getting back into [channelId] after a fresh session was refused, for
+/// the server's [message]; an [OwnVoiceChanged] saying this device left
+/// follows.
+final class VoiceRejoinFailed extends RepoEvent {
+  const VoiceRejoinFailed(super.serverKey, this.channelId, this.message);
+
+  final int channelId;
+  final String message;
 }
 
 /// Domains & network changed, while this device watches it.
@@ -269,6 +287,15 @@ final class VoiceConnectionChanged extends RepoEvent {
   final VoiceConnectionStatus status;
 }
 
+/// The push-to-talk key was held when the microphone moved to the call in
+/// [channelId] on [serverKey]: nothing is sent there until the key is let
+/// go and pressed again.
+final class TalkKeyNeedsRelease extends RepoEvent {
+  const TalkKeyNeedsRelease(super.serverKey, this.channelId);
+
+  final int channelId;
+}
+
 /// The microphones and speakers plugged in changed.
 final class AudioDevicesChanged extends RepoEvent {
   const AudioDevicesChanged(this.devices) : super('');
@@ -352,6 +379,18 @@ final class VideoTrackAdded extends RepoEvent {
   final bool screen;
 }
 
+/// What a camera or a shared screen draws has changed shape, so its tile
+/// can follow (Phase 2 V5, V6). A track arrives at the size its source
+/// said its rectangle was, which for a shared window is more than the
+/// window draws, and which stops being true the moment it is resized.
+final class VideoSizeChanged extends RepoEvent {
+  const VideoSizeChanged(this.trackId, this.width, this.height) : super('');
+
+  final String trackId;
+  final int width;
+  final int height;
+}
+
 final class VideoTrackRemoved extends RepoEvent {
   const VideoTrackRemoved(
     super.serverKey,
@@ -365,17 +404,19 @@ final class VideoTrackRemoved extends RepoEvent {
   final String trackId;
 }
 
-/// This device's camera: its preview while on, null once off.
+/// This device's camera in the call on [serverKey]: its preview while on,
+/// null once off. A pause isn't sent here: it shows in
+/// [VoiceParticipant.cameraPaused].
 final class OwnCameraChanged extends RepoEvent {
-  const OwnCameraChanged(this.feed) : super('');
+  const OwnCameraChanged(super.serverKey, this.feed);
 
   final VideoFeed? feed;
 }
 
-/// This device's camera stopped by itself: unplugged, failed, or the server
-/// no longer allows it.
+/// This device's camera in the call on [serverKey] stopped by itself:
+/// unplugged, failed, or the server no longer allows it.
 final class CameraStopped extends RepoEvent {
-  const CameraStopped(this.message) : super('');
+  const CameraStopped(super.serverKey, this.message);
 
   final String message;
 }
@@ -409,9 +450,11 @@ final class StreamViewersChanged extends RepoEvent {
   final List<int> viewerIds;
 }
 
-/// This device's screen share: live with its preview, or null once over.
+/// This device's screen share in the call on [serverKey]: live with its
+/// preview, or null once over. A pause isn't sent here: it shows in
+/// [VoiceParticipant.screenPaused].
 final class OwnScreenShareChanged extends RepoEvent {
-  const OwnScreenShareChanged(this.share) : super('');
+  const OwnScreenShareChanged(super.serverKey, this.share);
 
   final OwnScreenShare? share;
 }
@@ -652,6 +695,95 @@ final class FriendRequestArrived extends RepoEvent {
   final bool spam;
 }
 
+/// This person's other devices with other chat keys changed (design
+/// 2026-11-01 §7.1).
+final class OwnDevicesChanged extends RepoEvent {
+  const OwnDevicesChanged(this.devices, {required this.hasChats}) : super('');
+
+  final List<OwnDevice> devices;
+  final bool hasChats;
+}
+
 final class PrivateStateChanged extends RepoEvent {
   const PrivateStateChanged() : super('');
+}
+
+final class PluginUpdated extends RepoEvent {
+  const PluginUpdated(super.serverKey, this.plugin);
+
+  final Plugin plugin;
+}
+
+final class PluginRemoved extends RepoEvent {
+  const PluginRemoved(super.serverKey, this.pluginId);
+
+  final String pluginId;
+}
+
+final class PluginReviewUpdated extends RepoEvent {
+  const PluginReviewUpdated(super.serverKey, this.review);
+
+  final PluginReview review;
+}
+
+final class PluginReviewRemoved extends RepoEvent {
+  const PluginReviewRemoved(super.serverKey, this.reviewId);
+
+  final String reviewId;
+}
+
+final class PluginLogAppended extends RepoEvent {
+  const PluginLogAppended(super.serverKey, this.pluginId, this.lines);
+
+  final String pluginId;
+  final List<PluginLogLine> lines;
+}
+
+final class PluginUsersUpdated extends RepoEvent {
+  const PluginUsersUpdated(super.serverKey, this.users);
+
+  final List<PluginUser> users;
+}
+
+final class PluginChannelTypesUpdated extends RepoEvent {
+  const PluginChannelTypesUpdated(super.serverKey, this.channelTypes);
+
+  final List<PluginChannelType> channelTypes;
+}
+
+/// Every activity running plugins register now, in place of the earlier
+/// list (plugins M3).
+final class PluginActivitiesUpdated extends RepoEvent {
+  const PluginActivitiesUpdated(super.serverKey, this.activities);
+
+  final List<PluginActivity> activities;
+}
+
+/// An activity started in a voice channel this user can view.
+final class ActivitySessionStarted extends RepoEvent {
+  const ActivitySessionStarted(super.serverKey, this.session);
+
+  final ActivitySession session;
+}
+
+/// A session changed: who has it open.
+final class ActivitySessionChanged extends RepoEvent {
+  const ActivitySessionChanged(super.serverKey, this.session);
+
+  final ActivitySession session;
+}
+
+final class ActivitySessionEnded extends RepoEvent {
+  const ActivitySessionEnded(
+    super.serverKey,
+    this.sessionId,
+    this.channelId,
+    this.reason,
+  );
+
+  final int sessionId;
+
+  /// The voice channel it ran in.
+  final int channelId;
+  final ActivityEndReason reason;
 }

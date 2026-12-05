@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:opencord/core/format.dart';
 import 'package:opencord/core/model/message.dart';
 import 'package:opencord/features/chat/attachments/attachment_view.dart';
+import 'package:opencord/features/chat/attachments/upload_progress.dart';
 import 'package:opencord/features/chat/bubble.dart';
 import 'package:opencord/features/chat/markdown_view.dart';
 import 'package:opencord/features/chat/message_item.dart';
@@ -11,9 +12,10 @@ import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
+import 'package:opencord/ui/widgets/badges.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 
-/// A message in compact density (§8.1), laid out as Discord's: the first
+/// A message (§8.1), laid out as Discord's: the first
 /// message of a group has the author's avatar, then their name, role and
 /// the time above the text; the ones after it are just text, with the time
 /// in the avatar's column while hovered. Everyone's messages sit on the
@@ -27,6 +29,7 @@ class CompactMessage extends StatelessWidget {
     required this.links,
     this.avatar,
     this.role,
+    this.isPlugin = false,
     this.reply,
     this.mentionsMe = false,
     this.highlighted = false,
@@ -34,6 +37,7 @@ class CompactMessage extends StatelessWidget {
     this.onReaction,
     this.onReplyTap,
     this.onRetry,
+    this.onCancelSend,
     this.onSelectionChanged,
     this.onAuthorTap,
     required this.serverKey,
@@ -43,6 +47,7 @@ class CompactMessage extends StatelessWidget {
   final String serverKey;
   final bool first;
   final String author;
+  final bool isPlugin;
 
   /// The author's avatar, shown on the first message of a group.
   final Widget? avatar;
@@ -55,6 +60,7 @@ class CompactMessage extends StatelessWidget {
   final ValueChanged<String>? onReaction;
   final VoidCallback? onReplyTap;
   final VoidCallback? onRetry;
+  final VoidCallback? onCancelSend;
   final ValueChanged<String?>? onSelectionChanged;
 
   /// Opens the author's profile from their name (§16).
@@ -161,6 +167,7 @@ class CompactMessage extends StatelessWidget {
                       _Header(
                         author: author,
                         role: role,
+                        isPlugin: isPlugin,
                         time: time,
                         onAuthorTap: onAuthorTap,
                       ),
@@ -177,7 +184,13 @@ class CompactMessage extends StatelessWidget {
                         child: AttachmentsView(
                           serverKey: serverKey,
                           message: message,
+                          senderName: author,
                         ),
+                      ),
+                    if (message.uploads.isNotEmpty)
+                      UploadProgressList(
+                        uploads: message.uploads,
+                        onCancel: onCancelSend,
                       ),
                     if (failed) _Retry(onRetry: onRetry),
                     if (message.reactions.isNotEmpty)
@@ -217,12 +230,14 @@ class _Header extends StatelessWidget {
   const _Header({
     required this.author,
     required this.role,
+    this.isPlugin = false,
     required this.time,
     this.onAuthorTap,
   });
 
   final String author;
   final String? role;
+  final bool isPlugin;
   final Widget time;
   final VoidCallback? onAuthorTap;
 
@@ -255,6 +270,10 @@ class _Header extends StatelessWidget {
               null => name(false),
             },
           ),
+          if (isPlugin) ...[
+            const SizedBox(width: OcSpace.s6),
+            const PluginBadge(),
+          ],
           if (role case final role?) ...[
             const SizedBox(width: OcSpace.s6),
             Container(
@@ -324,7 +343,7 @@ class _Retry extends StatelessWidget {
   }
 }
 
-/// "↳ Kai: the original…" above a reply in compact density.
+/// "↳ Kai: the original…" above a reply.
 class _CompactReply extends StatelessWidget {
   const _CompactReply({required this.reply, this.onTap});
 
