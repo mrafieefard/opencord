@@ -9,6 +9,7 @@ import 'types.dart';
 
 // These functions are ignored because they are not marked as `pub`: `checked_identity`, `client`, `deliver`, `identity_info`, `invalid_input`, `lock_events`, `on_blocking`, `on_runtime`, `return_large_buffers`, `runtime`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Events`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// Opens local data in `app_data_dir`. Safe to call again (for example
 /// after a hot restart); later calls do nothing.
@@ -1204,6 +1205,34 @@ Future<void> soundboardPreview({
 bool audioAttenuationSupported() =>
     RustLib.instance.api.crateApiClientAudioAttenuationSupported();
 
+/// Whether this computer can use Cisco's OpenH264 (D100); its switch is
+/// hidden where it cannot.
+bool ciscoOpenH264Supported() =>
+    RustLib.instance.api.crateApiClientCiscoOpenH264Supported();
+
+/// The switch for Cisco's OpenH264 (D100), which Cisco's licence asks for.
+/// On downloads it from Cisco if this computer lacks it; off stops new
+/// video encoders using it. Call it once [`init`] has run.
+void setCiscoOpenH264({required bool enabled}) =>
+    RustLib.instance.api.crateApiClientSetCiscoOpenH264(enabled: enabled);
+
+/// The status now and whenever it changes.
+Stream<CiscoOpenH264Status> ciscoOpenH264Status() =>
+    RustLib.instance.api.crateApiClientCiscoOpenH264Status();
+
+/// Tries the download again now.
+void retryCiscoOpenH264() =>
+    RustLib.instance.api.crateApiClientRetryCiscoOpenH264();
+
+/// Where Cisco serves this computer's build.
+String? ciscoOpenH264Url() =>
+    RustLib.instance.api.crateApiClientCiscoOpenH264Url();
+
+/// Keeps a copy the user downloaded from Cisco, packed or not; false if it
+/// isn't Cisco's build for this computer or can't be saved (the log says).
+Future<bool> installCiscoOpenH264({required String path}) =>
+    RustLib.instance.api.crateApiClientInstallCiscoOpenH264(path: path);
+
 /// Plays a voice event's sound on this device only (Phase 2 §12), at
 /// `volume` (0–1).
 void playCue({required VoiceCue cue, required double volume}) =>
@@ -1272,3 +1301,32 @@ Future<SoundboardSound> soundboardUpload({
 
 void soundboardCloseDraft({required BigInt draftId}) =>
     RustLib.instance.api.crateApiClientSoundboardCloseDraft(draftId: draftId);
+
+/// How fetching Cisco's OpenH264 (D100) is going.
+enum CiscoOpenH264Download {
+  /// Switched off, or not asked for yet.
+  idle,
+  downloading,
+  ready,
+  failed,
+}
+
+class CiscoOpenH264Status {
+  final CiscoOpenH264Download download;
+
+  /// This device is trying to send video and no encoder opens.
+  final bool noEncoder;
+
+  const CiscoOpenH264Status({required this.download, required this.noEncoder});
+
+  @override
+  int get hashCode => download.hashCode ^ noEncoder.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CiscoOpenH264Status &&
+          runtimeType == other.runtimeType &&
+          download == other.download &&
+          noEncoder == other.noEncoder;
+}

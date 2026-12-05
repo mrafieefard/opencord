@@ -2042,6 +2042,29 @@ The owner's beta install kept downloading `0.0.1-canary.4` from October 26 after
   - nothing of the hand-off was left behind.
 - **Not tested here, skipped by the owner for now:** Windows and macOS by hand (`docs/plans/check-windows.md` §10, `docs/plans/check-macos.md` §13), native Wayland, and signing turned on.
 
+## D100: Cisco's OpenH264 is downloaded, so there is always a video encoder (2026-12-01)
+
+(Branch `feat/openh264-download`, on top of #59.)
+
+**Decision:** on Linux and Windows the app downloads Cisco's build of OpenH264 from `ciscobinary.openh264.org` into its data folder, as Discord and Firefox do, while a switch in Settings → Voice & audio is on; it is on by default. It is the encoder tried last, after the graphics card's.
+
+- **Why.** A Windows PC whose only graphics card is an RX 580 sent black video: none of NVENC, AMF and Quick Sync opened, and there was no software encoder (#59). Every app that shares video reliably has one that always opens: Chrome and Discord have VP8 and OpenH264, OBS has x264. x264 is GPL and was ruled out (Codecs, above); OpenH264's loader was already here, but nothing fetched the library (W3 step 4 left it to the owner).
+- **Cisco's licence** (`openh264.org/BINARY_LICENSE.txt`, kept word for word in `app/assets/licenses/`) covers the H.264 patents only if:
+  - the binary is downloaded to the user's computer separately, never shipped in the app: no installer, release or image carries it;
+  - the user can enable, disable and re-enable its use: the switch. Off, encoders don't load it (`set_cisco_enabled`); the file stays, so turning it on again doesn't download it again;
+  - "OpenH264 Video Codec provided by Cisco Systems, Inc." is shown where it is switched: it is the switch's title;
+  - the licence text is where licences are shown: Settings → About → Open-source licenses.
+  Cisco's FAQ says to download it "at the time the product … is installed". The app does it at its first start with the switch on, the closest it can, as Firefox does.
+- **How.**
+  - `opencord-media` (`video/codec/openh264.rs`) knows Cisco's build for each computer (Linux and Windows, x86-64 and ARM64: URL, file name, SHA-256), unpacks a download (bzip2, pure Rust), and keeps it only if its SHA-256 is Cisco's, under a temporary name until it is whole. One already there is never replaced: Windows can't replace a loaded library. Loading it checks the hash again (`openh264`'s `from_blob_path`).
+  - `opencord_core` (`openh264.rs`) downloads it when the switch is on and the folder lacks it, through public certificate authorities only, at most 8 MB; a failure is tried again after 30 s, 2 and 10 minutes, then at the next start or turn of the switch. The session log says whether it was downloaded, already there, or why not.
+  - It lives in the app's data folder, `openh264/`, which updates leave alone.
+  - macOS has VideoToolbox, which always opens, and the phones don't use this encoder: no switch there.
+- **Before it, on Windows: Media Foundation's software encoder (2026-12-02, the owner's choice).** The RX 580 PC could not reach Cisco's server, so the download alone doesn't give every PC an encoder. Media Foundation's is part of Windows. It is tried after the graphics card's, with FFmpeg's low-delay flag, and its delay is logged (`check-windows.md` §9). OpenH264 is the backup after it.
+- **When the download fails:** a yellow warning in Settings, and in the voice panel while this device is sending video and no encoder opens. It offers another try, Cisco's address in the browser, and choosing the downloaded file, which is kept only if its SHA-256 is Cisco's.
+- **Not chosen:** VP8 (every client and the server would need a second codec); libwebrtc whole (it would replace the media path).
+- **Tests:** a download that isn't Cisco's, isn't bzip2, or is refused saves nothing; a whole copy is kept and a damaged one replaced; off, the build isn't loaded; `cisco_s_build_downloads_and_loads` (ignored: it downloads) fetched Cisco's real Linux build here, loaded it as 2.6 and didn't fetch it twice. The switch's widget test, and the licence page's. The Windows download and an encode through it are checked by hand (`check-windows.md` §9).
+
 ## D101: Voice tabs: several calls, one live (2026-12-04)
 
 (The design `docs/superpowers/specs/2026-12-03-voice-tabs-design.md`, its prototype `docs/superpowers/specs/2026-12-02-voice-tabs-prototype.html` and the plan `docs/superpowers/plans/2026-12-03-voice-tabs.md`; branch `feat/voice-tabs`, pull request #61. The core's part (Tasks 3–5) is built on `feat/voice-tabs-core` and merged at Task 15; until then the real app still holds one call, and this entry gets the core's part then.)

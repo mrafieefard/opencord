@@ -30,6 +30,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  RustStreamSink<CiscoOpenH264Status>
+  dco_decode_StreamSink_cisco_open_h_264_status_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<CoreEvent> dco_decode_StreamSink_core_event_Sse(dynamic raw);
 
   @protected
@@ -368,6 +372,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CheckResult dco_decode_check_result(dynamic raw);
+
+  @protected
+  CiscoOpenH264Download dco_decode_cisco_open_h_264_download(dynamic raw);
+
+  @protected
+  CiscoOpenH264Status dco_decode_cisco_open_h_264_status(dynamic raw);
 
   @protected
   CommandChoice dco_decode_command_choice(dynamic raw);
@@ -1188,6 +1198,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
+  RustStreamSink<CiscoOpenH264Status>
+  sse_decode_StreamSink_cisco_open_h_264_status_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<CoreEvent> sse_decode_StreamSink_core_event_Sse(
     SseDeserializer deserializer,
   );
@@ -1614,6 +1630,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CheckResult sse_decode_check_result(SseDeserializer deserializer);
+
+  @protected
+  CiscoOpenH264Download sse_decode_cisco_open_h_264_download(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CiscoOpenH264Status sse_decode_cisco_open_h_264_status(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CommandChoice sse_decode_command_choice(SseDeserializer deserializer);
@@ -2607,6 +2633,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_cisco_open_h_264_status_Sse(
+    RustStreamSink<CiscoOpenH264Status> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_core_event_Sse(
     RustStreamSink<CoreEvent> self,
     SseSerializer serializer,
@@ -3166,6 +3198,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_check_result(CheckResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_cisco_open_h_264_download(
+    CiscoOpenH264Download self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_cisco_open_h_264_status(
+    CiscoOpenH264Status self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_command_choice(CommandChoice self, SseSerializer serializer);

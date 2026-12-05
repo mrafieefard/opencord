@@ -55,10 +55,12 @@ testing = ["dep:str0m-netem"]
 # in [workspace.dependencies].
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd.workspace = true
+bzip2.workspace = true
 ffmpeg-next.workspace = true
 openh264.workspace = true
 openh264-sys2.workspace = true
 pipewire.workspace = true
+tempfile.workspace = true
 v4l.workspace = true
 # How long the keyboard and mouse have been idle on Wayland, for AFK moves
 # (ext-idle-notify-v1, a staging protocol).
@@ -90,9 +92,11 @@ yuv = { version = "0.8.19", default-features = false, features = ["avx", "rdm", 
 # the same crate.
 windows-core = "0.62"
 # The codec layer, the same crates Linux uses (windows.md W3 step 1).
+bzip2.workspace = true
 ffmpeg-next.workspace = true
 openh264.workspace = true
 openh264-sys2.workspace = true
+tempfile.workspace = true
 # cpal's version, so only one copy of it builds (platforms.md §4).
 windows = { version = "0.62", features = [
     "Foundation",

@@ -125,7 +125,8 @@ try {
     $licence = @(
         'FFmpeg 9.0.2, built by app/tool/windows/build_ffmpeg.ps1 as shared',
         'libraries under the LGPL 2.1 or later. Linked into them: dav1d (BSD 2-clause)',
-        'and Intel libvpl (MIT), whose licences follow FFmpeg''s.',
+        'and Intel libvpl (MIT), whose licences follow FFmpeg''s. libavcodec/mfenc.c is',
+        'changed: build_ffmpeg.sh, in the same folder, has the change.',
         '',
         (Get-Content -Raw (Join-Path $sources.ffmpeg.Path 'COPYING.LGPLv2.1')),
         '---- dav1d ----',
