@@ -13,7 +13,7 @@
 
 **Tech Stack:** Rust (`opencord-mobile`, UniFFI through `ubrn`), React Native with Expo modules (Kotlin, Swift), TypeScript, Jest.
 
-**Spec:** `docs/superpowers/specs/2026-12-03-plugins-web-apps-design.md` (§8, §9.2, §16 item 2, and the owner's 2026-12-05 decisions in §2; "§" below means its sections). W1's plan, `docs/superpowers/plans/2026-12-03-plugin-web-apps.md`, defines the shared rules this plan reuses: its Global Constraints "Origin and URLs", "Content policy", "`window.opencord`", "Bridge messages", "`bridge.js` also", "Domains" and "Exact copy" apply here word for word. `bridge.js` is the same file.
+**Spec:** `docs/superpowers/specs/2026-12-03-plugins-web-apps-design.md` (§8, §9.2, §16 item 2, and the owner's 2026-12-05 decisions in §2; "§" below means its sections). W1's plan, `docs/superpowers/plans/2026-12-03-plugin-web-apps.md`, defines the shared rules this plan reuses: its Global Constraints "Origin and URLs", "Content policy", "Content types", "`window.opencord`", "Bridge messages", "`bridge.js` also", "Theme variables", "Picked files", "Domains" and "Exact copy" apply here word for word. `bridge.js` is the same file.
 
 ## Global Constraints
 
@@ -123,7 +123,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
   | `respond(areaId, requestId, status, headersJson, body: Uint8Array)` | Answers a file request |
   | `reload(areaId)` | Reloads the page |
   | `destroyArea(areaId)` | Removes the area |
-  | `clearStorage(storageId): Promise<void>` | Deletes a plugin's web storage |
+  | `clearStorage(storageId): Promise<void>` | Deletes a plugin's web storage; only called with no open area of that storage id |
   | `support(): Promise<'ok' \| 'webview_too_old'>` | Says whether this phone can show plugins (on Android, all three WebView features) |
   | `answerDialog(areaId, requestId, ok, text)` | Answers a `dialog` event |
   | `answerFiles(areaId, requestId, uris)` | Answers a `chooseFiles` event (Android's own file chooser hook) |
@@ -168,7 +168,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - **Fullscreen:** `onShowCustomView` is ignored; the bridge's in-page fullscreen applies.
 - **`loaded`** on `onPageFinished` for the main frame. **`goBack`** uses `canGoBack`/`goBack`. **`storageSize`** is the profile folder's size.
 - **Refused:**
-  - permission requests (camera, microphone, location, MIDI, protected media);
+  - permission requests (camera, microphone, location, MIDI, protected media) and clipboard reads;
   - file access and content access;
   - geolocation;
   - downloads.
@@ -228,7 +228,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - **`viewSession.ts`** opens through `core.viewOpen`. On `Web`, it asks `core.webAppInitScript(viewId, themeJson)`, then calls `createArea`, and answers `fetch` through `core.webAppFetch`. It routes messages by the W1 bridge table, the same as desktop:
   - `send` and `error` → `core.viewInput` (`error` also shows an error strip when `showErrors`);
   - `upload_*` → a temporary file, `core.viewUpload`, then `uploaded`, with W1 Task 9's limits (refused above the server's upload limit, aborted past the declared size, one at a time per view, deleted after the answer, on close and at start);
-  - `pick_files` → the system picker, `core.webAppPick` per file, then `picked`;
+  - `pick_files` → the system picker, `core.webAppPick` per file (over 100 MB left out, with W1's toast), then `picked`;
   - `fullscreen` → an activity moves to its page;
   - core outputs `event` → `post`; `state` → a reload or the closed state.
 - **After `loaded`, and on every theme change,** `theme` goes to the page.
@@ -280,7 +280,7 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
   - before starting an activity (`core.webAppAgreement`).
 - **Declined area:** `{Plugin} needs to connect to other websites`, with `Review`.
 - **You tab → "Plugins"** (a new row and screen under `(tabs)/you`): each `core.webAppPluginSettings()` row; `Remove` forgets the agreement and closes that plugin's open views; `Allow dialogs` switches its dialogs.
-- **Storage** (the "Storage and logs" page from #55, beside the media cache): `Plugin storage`, each `core.webAppStorages()` row with `storageSize` and `Clear` (`clearStorage`, then `core.webAppForgetStorage`). If #55 isn't in yet, the section goes on the new "Plugins" screen instead.
+- **Storage** (the "Storage and logs" page from #55, beside the media cache): `Plugin storage`, each `core.webAppStorages()` row with `storageSize` and `Clear` (close that plugin's open areas first, then `clearStorage`, then `core.webAppForgetStorage`). If #55 isn't in yet, the section goes on the new "Plugins" screen instead.
 - **Leaving a server, or a plugin's uninstall,** clears its storage the same way.
 - **The phone's plugin reviews** (from #55, "managing plugins"): under the permissions, `Websites this plugin's screens connect to` with a switch per domain and `New` tags; the confirm sends `granted_domains` (the phone crate's `confirm_plugin_review` gains it); the plugin's page saves changes through `SetPluginWebDomains` (W1 Task 2). Until W2, a review confirmed on the phone approves no domains, and a desktop admin approves them on the plugin's page.
 

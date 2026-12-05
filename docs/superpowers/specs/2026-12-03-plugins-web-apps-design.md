@@ -203,6 +203,7 @@ separate list and don't change.
   | `/_opencord/file/<path>` | A public plugin file (old §13.1) |
   | `/_opencord/file-token/<token>` | A private plugin file, through a token |
   | `/_opencord/image?url=…` | An internet image fetched by the server under the server's domains (old §13.1) |
+  | `/_opencord/picked/<token>` | A file the viewer picked, once, to that page only, as plain data (§3, item 7) |
 
   These answer only image, audio, video and font types; anything else is
   sent as plain data the browser won't run, so a stored file or an
@@ -349,7 +350,8 @@ opening a channel, and other UI functions. A server script can already send
 a call's members from its voice events.
 
 **Storage:** each plugin's web storage shows in the app's storage settings
-(the same section as the media cache), with its size and **Clear**. It's
+(the same section as the media cache), with its size and **Clear**, which
+closes that plugin's open views first. It's
 also deleted when the plugin is uninstalled, or the viewer leaves the
 server.
 
@@ -423,6 +425,7 @@ Old §21 stands. These are new or changed:
 | Event payload | 64 KB (unchanged) |
 | Web storage per plugin and server | The engine's own quota |
 | Web views open at once | 4 per session (the server's existing `VIEWS_PER_SESSION`, unchanged) |
+| A picked file | 100 MB (it passes through memory on its way to the page) |
 
 ## 11. Dev mode
 
