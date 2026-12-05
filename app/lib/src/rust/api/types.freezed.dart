@@ -306,6 +306,266 @@ as String,
 }
 
 /// @nodoc
+mixin _$AgreementState {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgreementState);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'AgreementState()';
+}
+
+
+}
+
+/// @nodoc
+class $AgreementStateCopyWith<$Res>  {
+$AgreementStateCopyWith(AgreementState _, $Res Function(AgreementState) __);
+}
+
+
+/// Adds pattern-matching-related methods to [AgreementState].
+extension AgreementStatePatterns on AgreementState {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( AgreementState_Covered value)?  covered,TResult Function( AgreementState_NeedsAgreement value)?  needsAgreement,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case AgreementState_Covered() when covered != null:
+return covered(_that);case AgreementState_NeedsAgreement() when needsAgreement != null:
+return needsAgreement(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( AgreementState_Covered value)  covered,required TResult Function( AgreementState_NeedsAgreement value)  needsAgreement,}){
+final _that = this;
+switch (_that) {
+case AgreementState_Covered():
+return covered(_that);case AgreementState_NeedsAgreement():
+return needsAgreement(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( AgreementState_Covered value)?  covered,TResult? Function( AgreementState_NeedsAgreement value)?  needsAgreement,}){
+final _that = this;
+switch (_that) {
+case AgreementState_Covered() when covered != null:
+return covered(_that);case AgreementState_NeedsAgreement() when needsAgreement != null:
+return needsAgreement(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  covered,TResult Function( WebAppInfo info,  bool changed)?  needsAgreement,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case AgreementState_Covered() when covered != null:
+return covered();case AgreementState_NeedsAgreement() when needsAgreement != null:
+return needsAgreement(_that.info,_that.changed);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  covered,required TResult Function( WebAppInfo info,  bool changed)  needsAgreement,}) {final _that = this;
+switch (_that) {
+case AgreementState_Covered():
+return covered();case AgreementState_NeedsAgreement():
+return needsAgreement(_that.info,_that.changed);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  covered,TResult? Function( WebAppInfo info,  bool changed)?  needsAgreement,}) {final _that = this;
+switch (_that) {
+case AgreementState_Covered() when covered != null:
+return covered();case AgreementState_NeedsAgreement() when needsAgreement != null:
+return needsAgreement(_that.info,_that.changed);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class AgreementState_Covered extends AgreementState {
+  const AgreementState_Covered(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgreementState_Covered);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'AgreementState.covered()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class AgreementState_NeedsAgreement extends AgreementState {
+  const AgreementState_NeedsAgreement({required this.info, required this.changed}): super._();
+  
+
+ final  WebAppInfo info;
+ final  bool changed;
+
+/// Create a copy of AgreementState
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AgreementState_NeedsAgreementCopyWith<AgreementState_NeedsAgreement> get copyWith => _$AgreementState_NeedsAgreementCopyWithImpl<AgreementState_NeedsAgreement>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgreementState_NeedsAgreement&&(identical(other.info, info) || other.info == info)&&(identical(other.changed, changed) || other.changed == changed));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,info,changed);
+
+@override
+String toString() {
+  return 'AgreementState.needsAgreement(info: $info, changed: $changed)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AgreementState_NeedsAgreementCopyWith<$Res> implements $AgreementStateCopyWith<$Res> {
+  factory $AgreementState_NeedsAgreementCopyWith(AgreementState_NeedsAgreement value, $Res Function(AgreementState_NeedsAgreement) _then) = _$AgreementState_NeedsAgreementCopyWithImpl;
+@useResult
+$Res call({
+ WebAppInfo info, bool changed
+});
+
+
+
+
+}
+/// @nodoc
+class _$AgreementState_NeedsAgreementCopyWithImpl<$Res>
+    implements $AgreementState_NeedsAgreementCopyWith<$Res> {
+  _$AgreementState_NeedsAgreementCopyWithImpl(this._self, this._then);
+
+  final AgreementState_NeedsAgreement _self;
+  final $Res Function(AgreementState_NeedsAgreement) _then;
+
+/// Create a copy of AgreementState
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? info = null,Object? changed = null,}) {
+  return _then(AgreementState_NeedsAgreement(
+info: null == info ? _self.info : info // ignore: cast_nullable_to_non_nullable
+as WebAppInfo,changed: null == changed ? _self.changed : changed // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$ConnectionState {
 
 
@@ -10070,6 +10330,527 @@ String toString() {
 
 
 /// @nodoc
+mixin _$ViewOpen {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewOpen);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'ViewOpen()';
+}
+
+
+}
+
+/// @nodoc
+class $ViewOpenCopyWith<$Res>  {
+$ViewOpenCopyWith(ViewOpen _, $Res Function(ViewOpen) __);
+}
+
+
+/// Adds pattern-matching-related methods to [ViewOpen].
+extension ViewOpenPatterns on ViewOpen {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( ViewOpen_Web value)?  web,TResult Function( ViewOpen_NeedsAgreement value)?  needsAgreement,TResult Function( ViewOpen_TooOld value)?  tooOld,TResult Function( ViewOpen_NeedsUpdate value)?  needsUpdate,TResult Function( ViewOpen_NoScreen value)?  noScreen,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case ViewOpen_Web() when web != null:
+return web(_that);case ViewOpen_NeedsAgreement() when needsAgreement != null:
+return needsAgreement(_that);case ViewOpen_TooOld() when tooOld != null:
+return tooOld(_that);case ViewOpen_NeedsUpdate() when needsUpdate != null:
+return needsUpdate(_that);case ViewOpen_NoScreen() when noScreen != null:
+return noScreen(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( ViewOpen_Web value)  web,required TResult Function( ViewOpen_NeedsAgreement value)  needsAgreement,required TResult Function( ViewOpen_TooOld value)  tooOld,required TResult Function( ViewOpen_NeedsUpdate value)  needsUpdate,required TResult Function( ViewOpen_NoScreen value)  noScreen,}){
+final _that = this;
+switch (_that) {
+case ViewOpen_Web():
+return web(_that);case ViewOpen_NeedsAgreement():
+return needsAgreement(_that);case ViewOpen_TooOld():
+return tooOld(_that);case ViewOpen_NeedsUpdate():
+return needsUpdate(_that);case ViewOpen_NoScreen():
+return noScreen(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( ViewOpen_Web value)?  web,TResult? Function( ViewOpen_NeedsAgreement value)?  needsAgreement,TResult? Function( ViewOpen_TooOld value)?  tooOld,TResult? Function( ViewOpen_NeedsUpdate value)?  needsUpdate,TResult? Function( ViewOpen_NoScreen value)?  noScreen,}){
+final _that = this;
+switch (_that) {
+case ViewOpen_Web() when web != null:
+return web(_that);case ViewOpen_NeedsAgreement() when needsAgreement != null:
+return needsAgreement(_that);case ViewOpen_TooOld() when tooOld != null:
+return tooOld(_that);case ViewOpen_NeedsUpdate() when needsUpdate != null:
+return needsUpdate(_that);case ViewOpen_NoScreen() when noScreen != null:
+return noScreen(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  String storageId,  String origin,  String entryUrl,  bool showErrors,  bool dev)?  web,TResult Function( WebAppInfo info,  bool changed)?  needsAgreement,TResult Function( String viewId)?  tooOld,TResult Function( String viewId)?  needsUpdate,TResult Function( String viewId)?  noScreen,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case ViewOpen_Web() when web != null:
+return web(_that.viewId,_that.storageId,_that.origin,_that.entryUrl,_that.showErrors,_that.dev);case ViewOpen_NeedsAgreement() when needsAgreement != null:
+return needsAgreement(_that.info,_that.changed);case ViewOpen_TooOld() when tooOld != null:
+return tooOld(_that.viewId);case ViewOpen_NeedsUpdate() when needsUpdate != null:
+return needsUpdate(_that.viewId);case ViewOpen_NoScreen() when noScreen != null:
+return noScreen(_that.viewId);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  String storageId,  String origin,  String entryUrl,  bool showErrors,  bool dev)  web,required TResult Function( WebAppInfo info,  bool changed)  needsAgreement,required TResult Function( String viewId)  tooOld,required TResult Function( String viewId)  needsUpdate,required TResult Function( String viewId)  noScreen,}) {final _that = this;
+switch (_that) {
+case ViewOpen_Web():
+return web(_that.viewId,_that.storageId,_that.origin,_that.entryUrl,_that.showErrors,_that.dev);case ViewOpen_NeedsAgreement():
+return needsAgreement(_that.info,_that.changed);case ViewOpen_TooOld():
+return tooOld(_that.viewId);case ViewOpen_NeedsUpdate():
+return needsUpdate(_that.viewId);case ViewOpen_NoScreen():
+return noScreen(_that.viewId);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  String storageId,  String origin,  String entryUrl,  bool showErrors,  bool dev)?  web,TResult? Function( WebAppInfo info,  bool changed)?  needsAgreement,TResult? Function( String viewId)?  tooOld,TResult? Function( String viewId)?  needsUpdate,TResult? Function( String viewId)?  noScreen,}) {final _that = this;
+switch (_that) {
+case ViewOpen_Web() when web != null:
+return web(_that.viewId,_that.storageId,_that.origin,_that.entryUrl,_that.showErrors,_that.dev);case ViewOpen_NeedsAgreement() when needsAgreement != null:
+return needsAgreement(_that.info,_that.changed);case ViewOpen_TooOld() when tooOld != null:
+return tooOld(_that.viewId);case ViewOpen_NeedsUpdate() when needsUpdate != null:
+return needsUpdate(_that.viewId);case ViewOpen_NoScreen() when noScreen != null:
+return noScreen(_that.viewId);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class ViewOpen_Web extends ViewOpen {
+  const ViewOpen_Web({required this.viewId, required this.storageId, required this.origin, required this.entryUrl, required this.showErrors, required this.dev}): super._();
+  
+
+ final  String viewId;
+ final  String storageId;
+ final  String origin;
+ final  String entryUrl;
+ final  bool showErrors;
+/// A dev push, for a viewer who sees its errors: developer tools on.
+ final  bool dev;
+
+/// Create a copy of ViewOpen
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ViewOpen_WebCopyWith<ViewOpen_Web> get copyWith => _$ViewOpen_WebCopyWithImpl<ViewOpen_Web>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewOpen_Web&&(identical(other.viewId, viewId) || other.viewId == viewId)&&(identical(other.storageId, storageId) || other.storageId == storageId)&&(identical(other.origin, origin) || other.origin == origin)&&(identical(other.entryUrl, entryUrl) || other.entryUrl == entryUrl)&&(identical(other.showErrors, showErrors) || other.showErrors == showErrors)&&(identical(other.dev, dev) || other.dev == dev));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,viewId,storageId,origin,entryUrl,showErrors,dev);
+
+@override
+String toString() {
+  return 'ViewOpen.web(viewId: $viewId, storageId: $storageId, origin: $origin, entryUrl: $entryUrl, showErrors: $showErrors, dev: $dev)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ViewOpen_WebCopyWith<$Res> implements $ViewOpenCopyWith<$Res> {
+  factory $ViewOpen_WebCopyWith(ViewOpen_Web value, $Res Function(ViewOpen_Web) _then) = _$ViewOpen_WebCopyWithImpl;
+@useResult
+$Res call({
+ String viewId, String storageId, String origin, String entryUrl, bool showErrors, bool dev
+});
+
+
+
+
+}
+/// @nodoc
+class _$ViewOpen_WebCopyWithImpl<$Res>
+    implements $ViewOpen_WebCopyWith<$Res> {
+  _$ViewOpen_WebCopyWithImpl(this._self, this._then);
+
+  final ViewOpen_Web _self;
+  final $Res Function(ViewOpen_Web) _then;
+
+/// Create a copy of ViewOpen
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? viewId = null,Object? storageId = null,Object? origin = null,Object? entryUrl = null,Object? showErrors = null,Object? dev = null,}) {
+  return _then(ViewOpen_Web(
+viewId: null == viewId ? _self.viewId : viewId // ignore: cast_nullable_to_non_nullable
+as String,storageId: null == storageId ? _self.storageId : storageId // ignore: cast_nullable_to_non_nullable
+as String,origin: null == origin ? _self.origin : origin // ignore: cast_nullable_to_non_nullable
+as String,entryUrl: null == entryUrl ? _self.entryUrl : entryUrl // ignore: cast_nullable_to_non_nullable
+as String,showErrors: null == showErrors ? _self.showErrors : showErrors // ignore: cast_nullable_to_non_nullable
+as bool,dev: null == dev ? _self.dev : dev // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ViewOpen_NeedsAgreement extends ViewOpen {
+  const ViewOpen_NeedsAgreement({required this.info, required this.changed}): super._();
+  
+
+ final  WebAppInfo info;
+ final  bool changed;
+
+/// Create a copy of ViewOpen
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ViewOpen_NeedsAgreementCopyWith<ViewOpen_NeedsAgreement> get copyWith => _$ViewOpen_NeedsAgreementCopyWithImpl<ViewOpen_NeedsAgreement>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewOpen_NeedsAgreement&&(identical(other.info, info) || other.info == info)&&(identical(other.changed, changed) || other.changed == changed));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,info,changed);
+
+@override
+String toString() {
+  return 'ViewOpen.needsAgreement(info: $info, changed: $changed)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ViewOpen_NeedsAgreementCopyWith<$Res> implements $ViewOpenCopyWith<$Res> {
+  factory $ViewOpen_NeedsAgreementCopyWith(ViewOpen_NeedsAgreement value, $Res Function(ViewOpen_NeedsAgreement) _then) = _$ViewOpen_NeedsAgreementCopyWithImpl;
+@useResult
+$Res call({
+ WebAppInfo info, bool changed
+});
+
+
+
+
+}
+/// @nodoc
+class _$ViewOpen_NeedsAgreementCopyWithImpl<$Res>
+    implements $ViewOpen_NeedsAgreementCopyWith<$Res> {
+  _$ViewOpen_NeedsAgreementCopyWithImpl(this._self, this._then);
+
+  final ViewOpen_NeedsAgreement _self;
+  final $Res Function(ViewOpen_NeedsAgreement) _then;
+
+/// Create a copy of ViewOpen
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? info = null,Object? changed = null,}) {
+  return _then(ViewOpen_NeedsAgreement(
+info: null == info ? _self.info : info // ignore: cast_nullable_to_non_nullable
+as WebAppInfo,changed: null == changed ? _self.changed : changed // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ViewOpen_TooOld extends ViewOpen {
+  const ViewOpen_TooOld({required this.viewId}): super._();
+  
+
+ final  String viewId;
+
+/// Create a copy of ViewOpen
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ViewOpen_TooOldCopyWith<ViewOpen_TooOld> get copyWith => _$ViewOpen_TooOldCopyWithImpl<ViewOpen_TooOld>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewOpen_TooOld&&(identical(other.viewId, viewId) || other.viewId == viewId));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,viewId);
+
+@override
+String toString() {
+  return 'ViewOpen.tooOld(viewId: $viewId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ViewOpen_TooOldCopyWith<$Res> implements $ViewOpenCopyWith<$Res> {
+  factory $ViewOpen_TooOldCopyWith(ViewOpen_TooOld value, $Res Function(ViewOpen_TooOld) _then) = _$ViewOpen_TooOldCopyWithImpl;
+@useResult
+$Res call({
+ String viewId
+});
+
+
+
+
+}
+/// @nodoc
+class _$ViewOpen_TooOldCopyWithImpl<$Res>
+    implements $ViewOpen_TooOldCopyWith<$Res> {
+  _$ViewOpen_TooOldCopyWithImpl(this._self, this._then);
+
+  final ViewOpen_TooOld _self;
+  final $Res Function(ViewOpen_TooOld) _then;
+
+/// Create a copy of ViewOpen
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? viewId = null,}) {
+  return _then(ViewOpen_TooOld(
+viewId: null == viewId ? _self.viewId : viewId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ViewOpen_NeedsUpdate extends ViewOpen {
+  const ViewOpen_NeedsUpdate({required this.viewId}): super._();
+  
+
+ final  String viewId;
+
+/// Create a copy of ViewOpen
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ViewOpen_NeedsUpdateCopyWith<ViewOpen_NeedsUpdate> get copyWith => _$ViewOpen_NeedsUpdateCopyWithImpl<ViewOpen_NeedsUpdate>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewOpen_NeedsUpdate&&(identical(other.viewId, viewId) || other.viewId == viewId));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,viewId);
+
+@override
+String toString() {
+  return 'ViewOpen.needsUpdate(viewId: $viewId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ViewOpen_NeedsUpdateCopyWith<$Res> implements $ViewOpenCopyWith<$Res> {
+  factory $ViewOpen_NeedsUpdateCopyWith(ViewOpen_NeedsUpdate value, $Res Function(ViewOpen_NeedsUpdate) _then) = _$ViewOpen_NeedsUpdateCopyWithImpl;
+@useResult
+$Res call({
+ String viewId
+});
+
+
+
+
+}
+/// @nodoc
+class _$ViewOpen_NeedsUpdateCopyWithImpl<$Res>
+    implements $ViewOpen_NeedsUpdateCopyWith<$Res> {
+  _$ViewOpen_NeedsUpdateCopyWithImpl(this._self, this._then);
+
+  final ViewOpen_NeedsUpdate _self;
+  final $Res Function(ViewOpen_NeedsUpdate) _then;
+
+/// Create a copy of ViewOpen
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? viewId = null,}) {
+  return _then(ViewOpen_NeedsUpdate(
+viewId: null == viewId ? _self.viewId : viewId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ViewOpen_NoScreen extends ViewOpen {
+  const ViewOpen_NoScreen({required this.viewId}): super._();
+  
+
+ final  String viewId;
+
+/// Create a copy of ViewOpen
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ViewOpen_NoScreenCopyWith<ViewOpen_NoScreen> get copyWith => _$ViewOpen_NoScreenCopyWithImpl<ViewOpen_NoScreen>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewOpen_NoScreen&&(identical(other.viewId, viewId) || other.viewId == viewId));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,viewId);
+
+@override
+String toString() {
+  return 'ViewOpen.noScreen(viewId: $viewId)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ViewOpen_NoScreenCopyWith<$Res> implements $ViewOpenCopyWith<$Res> {
+  factory $ViewOpen_NoScreenCopyWith(ViewOpen_NoScreen value, $Res Function(ViewOpen_NoScreen) _then) = _$ViewOpen_NoScreenCopyWithImpl;
+@useResult
+$Res call({
+ String viewId
+});
+
+
+
+
+}
+/// @nodoc
+class _$ViewOpen_NoScreenCopyWithImpl<$Res>
+    implements $ViewOpen_NoScreenCopyWith<$Res> {
+  _$ViewOpen_NoScreenCopyWithImpl(this._self, this._then);
+
+  final ViewOpen_NoScreen _self;
+  final $Res Function(ViewOpen_NoScreen) _then;
+
+/// Create a copy of ViewOpen
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? viewId = null,}) {
+  return _then(ViewOpen_NoScreen(
+viewId: null == viewId ? _self.viewId : viewId // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$VoiceConnectionState {
 
 
@@ -10510,6 +11291,298 @@ class _$VoiceConnectionState_DisconnectedCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
   return _then(VoiceConnectionState_Disconnected(
 reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$WebAppBody {
+
+ Object get field0;
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is WebAppBody&&const DeepCollectionEquality().equals(other.field0, field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(field0));
+
+@override
+String toString() {
+  return 'WebAppBody(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+class $WebAppBodyCopyWith<$Res>  {
+$WebAppBodyCopyWith(WebAppBody _, $Res Function(WebAppBody) __);
+}
+
+
+/// Adds pattern-matching-related methods to [WebAppBody].
+extension WebAppBodyPatterns on WebAppBody {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( WebAppBody_Bytes value)?  bytes,TResult Function( WebAppBody_File value)?  file,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case WebAppBody_Bytes() when bytes != null:
+return bytes(_that);case WebAppBody_File() when file != null:
+return file(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( WebAppBody_Bytes value)  bytes,required TResult Function( WebAppBody_File value)  file,}){
+final _that = this;
+switch (_that) {
+case WebAppBody_Bytes():
+return bytes(_that);case WebAppBody_File():
+return file(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( WebAppBody_Bytes value)?  bytes,TResult? Function( WebAppBody_File value)?  file,}){
+final _that = this;
+switch (_that) {
+case WebAppBody_Bytes() when bytes != null:
+return bytes(_that);case WebAppBody_File() when file != null:
+return file(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Uint8List field0)?  bytes,TResult Function( String field0)?  file,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case WebAppBody_Bytes() when bytes != null:
+return bytes(_that.field0);case WebAppBody_File() when file != null:
+return file(_that.field0);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Uint8List field0)  bytes,required TResult Function( String field0)  file,}) {final _that = this;
+switch (_that) {
+case WebAppBody_Bytes():
+return bytes(_that.field0);case WebAppBody_File():
+return file(_that.field0);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Uint8List field0)?  bytes,TResult? Function( String field0)?  file,}) {final _that = this;
+switch (_that) {
+case WebAppBody_Bytes() when bytes != null:
+return bytes(_that.field0);case WebAppBody_File() when file != null:
+return file(_that.field0);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class WebAppBody_Bytes extends WebAppBody {
+  const WebAppBody_Bytes(this.field0): super._();
+  
+
+@override final  Uint8List field0;
+
+/// Create a copy of WebAppBody
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$WebAppBody_BytesCopyWith<WebAppBody_Bytes> get copyWith => _$WebAppBody_BytesCopyWithImpl<WebAppBody_Bytes>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is WebAppBody_Bytes&&const DeepCollectionEquality().equals(other.field0, field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,const DeepCollectionEquality().hash(field0));
+
+@override
+String toString() {
+  return 'WebAppBody.bytes(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $WebAppBody_BytesCopyWith<$Res> implements $WebAppBodyCopyWith<$Res> {
+  factory $WebAppBody_BytesCopyWith(WebAppBody_Bytes value, $Res Function(WebAppBody_Bytes) _then) = _$WebAppBody_BytesCopyWithImpl;
+@useResult
+$Res call({
+ Uint8List field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$WebAppBody_BytesCopyWithImpl<$Res>
+    implements $WebAppBody_BytesCopyWith<$Res> {
+  _$WebAppBody_BytesCopyWithImpl(this._self, this._then);
+
+  final WebAppBody_Bytes _self;
+  final $Res Function(WebAppBody_Bytes) _then;
+
+/// Create a copy of WebAppBody
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(WebAppBody_Bytes(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as Uint8List,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class WebAppBody_File extends WebAppBody {
+  const WebAppBody_File(this.field0): super._();
+  
+
+@override final  String field0;
+
+/// Create a copy of WebAppBody
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$WebAppBody_FileCopyWith<WebAppBody_File> get copyWith => _$WebAppBody_FileCopyWithImpl<WebAppBody_File>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is WebAppBody_File&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,field0);
+
+@override
+String toString() {
+  return 'WebAppBody.file(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $WebAppBody_FileCopyWith<$Res> implements $WebAppBodyCopyWith<$Res> {
+  factory $WebAppBody_FileCopyWith(WebAppBody_File value, $Res Function(WebAppBody_File) _then) = _$WebAppBody_FileCopyWithImpl;
+@useResult
+$Res call({
+ String field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$WebAppBody_FileCopyWithImpl<$Res>
+    implements $WebAppBody_FileCopyWith<$Res> {
+  _$WebAppBody_FileCopyWithImpl(this._self, this._then);
+
+  final WebAppBody_File _self;
+  final $Res Function(WebAppBody_File) _then;
+
+/// Create a copy of WebAppBody
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(WebAppBody_File(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }

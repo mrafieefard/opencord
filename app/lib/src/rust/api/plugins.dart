@@ -29,12 +29,14 @@ Future<Plugin> confirmPluginReview({
   required List<String> granted,
   required List<PluginConfigValue> config,
   required bool acceptLicense,
+  required List<String> grantedDomains,
 }) => RustLib.instance.api.crateApiPluginsConfirmPluginReview(
   serverKey: serverKey,
   reviewId: reviewId,
   granted: granted,
   config: config,
   acceptLicense: acceptLicense,
+  grantedDomains: grantedDomains,
 );
 
 Future<void> discardPluginReview({
@@ -50,6 +52,18 @@ Future<Plugin> setPluginPermissions({
   required String pluginId,
   required List<String> granted,
 }) => RustLib.instance.api.crateApiPluginsSetPluginPermissions(
+  serverKey: serverKey,
+  pluginId: pluginId,
+  granted: granted,
+);
+
+/// The plugin's approved websites become exactly `granted` (web apps
+/// design §7.2).
+Future<Plugin> setPluginWebDomains({
+  required String serverKey,
+  required String pluginId,
+  required List<String> granted,
+}) => RustLib.instance.api.crateApiPluginsSetPluginWebDomains(
   serverKey: serverKey,
   pluginId: pluginId,
   granted: granted,

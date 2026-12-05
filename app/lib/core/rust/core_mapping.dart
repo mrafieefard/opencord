@@ -955,6 +955,10 @@ Plugin pluginFrom(core.Plugin p) => Plugin(
   memoryBytes: p.memoryBytes.toInt(),
   databaseBytes: p.databaseBytes.toInt(),
   filesBytes: p.filesBytes.toInt(),
+  webDomains: [
+    for (final g in p.webDomains)
+      WebDomainGrant(domain: g.domain, granted: g.granted),
+  ],
 );
 
 PluginReview pluginReviewFrom(core.PluginReview r) => PluginReview(
@@ -962,6 +966,7 @@ PluginReview pluginReviewFrom(core.PluginReview r) => PluginReview(
   plugin: pluginFrom(r.plugin),
   installed: r.installed != null ? pluginFrom(r.installed!) : null,
   newPermissions: r.newPermissions,
+  newWebDomains: r.newWebDomains,
   licenseNeedsAcceptance: r.licenseNeedsAcceptance,
   expiresAt: _time(r.expiresAtMs.toInt()),
   dev: r.dev,

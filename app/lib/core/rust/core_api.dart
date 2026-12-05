@@ -781,8 +781,9 @@ abstract interface class CoreApi {
     String reviewId,
     List<String> granted,
     List<core.PluginConfigValue> config,
-    bool acceptLicense,
-  );
+    bool acceptLicense, {
+    List<String> grantedDomains = const [],
+  });
 
   Future<void> discardPluginReview(String serverKey, String reviewId);
 
@@ -837,10 +838,9 @@ abstract interface class CoreApi {
 
   Stream<core.ViewOutput> viewOutputStream();
 
-  Future<String> viewOpen({
+  Future<core.ViewOpen> viewOpen({
     required String serverKey,
     required int channelId,
-    required String contextJson,
   });
 
   void viewInput({required String viewId, required String json});
@@ -856,12 +856,11 @@ abstract interface class CoreApi {
 
   Future<void> endActivity({required String serverKey, required int sessionId});
 
-  Future<String> viewOpenActivity({
+  Future<core.ViewOpen> viewOpenActivity({
     required String serverKey,
     required int sessionId,
     required int channelId,
     required String activityKey,
-    required String contextJson,
   });
 
   Future<String> pluginAssetFile({
@@ -877,9 +876,8 @@ abstract interface class CoreApi {
     required String sourceJson,
   });
 
-  Future<void> viewUpload({
+  Future<core.UploadedFile> viewUpload({
     required String viewId,
-    required BigInt nodeId,
     required String path,
   });
 
@@ -2272,13 +2270,15 @@ class FrbCoreApi implements CoreApi {
     String reviewId,
     List<String> granted,
     List<core.PluginConfigValue> config,
-    bool acceptLicense,
-  ) => frb_plugins.confirmPluginReview(
+    bool acceptLicense, {
+    List<String> grantedDomains = const [],
+  }) => frb_plugins.confirmPluginReview(
     serverKey: serverKey,
     reviewId: reviewId,
     granted: granted,
     config: config,
     acceptLicense: acceptLicense,
+    grantedDomains: grantedDomains,
   );
 
   @override
@@ -2380,15 +2380,10 @@ class FrbCoreApi implements CoreApi {
   Stream<core.ViewOutput> viewOutputStream() => frb_views.viewOutputStream();
 
   @override
-  Future<String> viewOpen({
+  Future<core.ViewOpen> viewOpen({
     required String serverKey,
     required int channelId,
-    required String contextJson,
-  }) => frb_views.viewOpen(
-    serverKey: serverKey,
-    channelId: channelId,
-    contextJson: contextJson,
-  );
+  }) => frb_views.viewOpen(serverKey: serverKey, channelId: channelId);
 
   @override
   void viewInput({required String viewId, required String json}) =>
@@ -2418,18 +2413,16 @@ class FrbCoreApi implements CoreApi {
   }) => frb_views.endActivity(serverKey: serverKey, sessionId: sessionId);
 
   @override
-  Future<String> viewOpenActivity({
+  Future<core.ViewOpen> viewOpenActivity({
     required String serverKey,
     required int sessionId,
     required int channelId,
     required String activityKey,
-    required String contextJson,
   }) => frb_views.viewOpenActivity(
     serverKey: serverKey,
     sessionId: sessionId,
     channelId: channelId,
     activityKey: activityKey,
-    contextJson: contextJson,
   );
 
   @override
@@ -2457,11 +2450,10 @@ class FrbCoreApi implements CoreApi {
   );
 
   @override
-  Future<void> viewUpload({
+  Future<core.UploadedFile> viewUpload({
     required String viewId,
-    required BigInt nodeId,
     required String path,
-  }) => frb_views.viewUpload(viewId: viewId, nodeId: nodeId, path: path);
+  }) => frb_views.viewUpload(viewId: viewId, path: path);
 
   @override
   Future<core.Channel> createPluginChannel({
