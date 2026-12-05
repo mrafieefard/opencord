@@ -183,6 +183,61 @@ class VoiceConnectionStatus {
   String toString() => 'VoiceConnectionStatus($phase, $reason)';
 }
 
+/// One call in a [VoiceFocus]: the self flags its server is told, and
+/// whether it is in what the user hears.
+@immutable
+class VoiceFocusCall {
+  const VoiceFocusCall({
+    required this.serverKey,
+    required this.selfMute,
+    required this.selfDeaf,
+    required this.audible,
+  });
+
+  final String serverKey;
+  final bool selfMute;
+  final bool selfDeaf;
+  final bool audible;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VoiceFocusCall &&
+      other.serverKey == serverKey &&
+      other.selfMute == selfMute &&
+      other.selfDeaf == selfDeaf &&
+      other.audible == audible;
+
+  @override
+  int get hashCode => Object.hash(serverKey, selfMute, selfDeaf, audible);
+
+  @override
+  String toString() =>
+      'VoiceFocusCall($serverKey, mute: $selfMute, deaf: $selfDeaf, '
+      'audible: $audible)';
+}
+
+/// Every call this device is in, and the one call that gets the
+/// microphone ([micServer], a server key), or none.
+@immutable
+class VoiceFocus {
+  const VoiceFocus({this.calls = const [], this.micServer});
+
+  final List<VoiceFocusCall> calls;
+  final String? micServer;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VoiceFocus &&
+      other.micServer == micServer &&
+      listEquals(other.calls, calls);
+
+  @override
+  int get hashCode => Object.hash(Object.hashAll(calls), micServer);
+
+  @override
+  String toString() => 'VoiceFocus(mic: $micServer, $calls)';
+}
+
 /// A microphone or speaker the system offers.
 @immutable
 class AudioDevice {

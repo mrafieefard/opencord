@@ -7,9 +7,11 @@
 //! every second, so the stream stays alive.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use tokio::sync::watch;
 
 use crate::transport::{Layer, VideoFrame};
 use crate::video::camera::RawFrame;
@@ -31,6 +33,21 @@ const KEEPALIVE: Duration = Duration::from_secs(1);
 /// megabytes of buffers (a 720p one about 20 MB); wanted again, it opens a
 /// new one, which starts with the keyframe it needs anyway.
 const CLOSE_UNUSED_AFTER: Duration = Duration::from_secs(10);
+/// A layer whose encoder would not open tries again after this long, not
+/// with every picture: a failed open can take a tenth of a second.
+const REOPEN_AFTER: Duration = Duration::from_secs(5);
+
+/// Whether the last try to open an encoder found none that opens.
+static NO_ENCODER: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
+
+/// Whether this device is trying to send video and no encoder opens.
+pub fn no_encoder() -> watch::Receiver<bool> {
+    NO_ENCODER.subscribe()
+}
+
+fn set_no_encoder(none: bool) {
+    NO_ENCODER.send_if_modified(|current| std::mem::replace(current, none) != none);
+}
 
 enum Command {
     Encode {
@@ -40,6 +57,9 @@ enum Command {
         size_scale: f32,
     },
     Keyframe(u8),
+    /// Paused, nothing is encoded or sent, not even a screen's repeats;
+    /// going on, every layer starts with a keyframe.
+    Pause(bool),
     /// A screen's new quality: a new track, its layers and its shape.
     Reshape {
         track_id: String,
@@ -139,6 +159,13 @@ impl VideoSender {
         let _ = self.commands.send(Command::Keyframe(layer));
     }
 
+    /// Pauses or goes on: while paused nothing is encoded or sent and the
+    /// pictures that come are dropped; going on, each layer's first
+    /// picture is a keyframe, so viewers see one at once.
+    pub fn pause(&self, paused: bool) {
+        let _ = self.commands.send(Command::Pause(paused));
+    }
+
     /// Whether the thread has ended: the camera's frames stopped (it was
     /// unplugged, or failed).
     pub fn finished(&self) -> bool {
@@ -164,11 +191,15 @@ struct LayerState {
     inactive_since: Option<Instant>,
     bitrate: u32,
     encoder: Option<Encoder>,
+    /// When to try again after no encoder opened.
+    reopen_at: Option<Instant>,
     keyframe_due: bool,
     next_at: Option<Instant>,
 }
 
 struct Sending<S, P> {
+    /// The encoders to try, in order.
+    backends: &'static [Backend],
     track_id: String,
     layers: Vec<LayerState>,
     /// A screen's quality, and the planner's share of its main layer's
@@ -186,6 +217,8 @@ struct Sending<S, P> {
     encoder: Arc<Mutex<Option<String>>>,
     /// For the session log (D82).
     stats: ShareStats,
+    /// See [`VideoSender::pause`].
+    paused: bool,
 }
 
 impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
@@ -205,6 +238,7 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
         preview: P,
     ) -> Self {
         Self {
+            backends: &Backend::ALL,
             screen,
             scales: (1.0, 1.0),
             last: None,
@@ -216,6 +250,7 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
             preview,
             encoder: Arc::default(),
             stats: ShareStats::new(Instant::now()),
+            paused: false,
         }
     }
 
@@ -226,6 +261,7 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
             "a video track started"
         );
         self.sending(frames, commands);
+        set_no_encoder(false);
         let line = self.stats.line(Instant::now());
         tracing::info!(kind = self.kind(), "a video track ended: {line}");
     }
@@ -255,7 +291,11 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
                     Err(mpsc::TryRecvError::Disconnected) => return,
                 }
             }
-            if let Some(frame) = frame {
+            if self.paused {
+                if frame.is_some() {
+                    self.stats.dropped("paused");
+                }
+            } else if let Some(frame) = frame {
                 self.frame(&frame);
             } else if repeat {
                 self.repeat();
@@ -317,6 +357,18 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
                     }
                     state.bitrate = bitrate;
                 }
+            }
+            Command::Pause(paused) => {
+                if self.paused && !paused {
+                    for state in &mut self.layers {
+                        state.keyframe_due = true;
+                    }
+                }
+                if paused {
+                    // Nothing old is sent again on the way back.
+                    self.last = None;
+                }
+                self.paused = paused;
             }
             Command::Keyframe(layer) => {
                 self.stats.keyframe_requested();
@@ -386,14 +438,20 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
             };
             let layer = &state.layer;
             if state.encoder.is_none() {
+                if state.reopen_at.is_some_and(|at| Instant::now() < at) {
+                    self.stats.dropped("no encoder");
+                    continue;
+                }
                 let config = EncoderConfig {
                     width: layer.width,
                     height: layer.height,
                     fps: layer.fps,
                     bitrate: state.bitrate,
                 };
-                match Encoder::open(config, &Backend::ALL) {
+                match Encoder::open(config, self.backends) {
                     Ok(encoder) => {
+                        state.reopen_at = None;
+                        set_no_encoder(false);
                         let backend = encoder.backend();
                         tracing::info!(
                             layer = %layer.rid,
@@ -417,7 +475,14 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
                         state.keyframe_due = true;
                     }
                     Err(error) => {
-                        tracing::warn!(%error, layer = %layer.rid, "no encoder for a layer");
+                        tracing::warn!(
+                            %error,
+                            layer = %layer.rid,
+                            retry_s = REOPEN_AFTER.as_secs(),
+                            "no encoder for a layer"
+                        );
+                        state.reopen_at = Some(Instant::now() + REOPEN_AFTER);
+                        set_no_encoder(true);
                         self.stats.dropped("no encoder");
                         continue;
                     }
@@ -470,6 +535,7 @@ fn layer_states(layers: Vec<Layer>) -> Vec<LayerState> {
             active: true,
             inactive_since: None,
             encoder: None,
+            reopen_at: None,
             keyframe_due: true,
             next_at: None,
         })
@@ -665,6 +731,7 @@ mod tests {
                 active: true,
                 inactive_since: None,
                 encoder: None,
+                reopen_at: None,
                 keyframe_due: true,
                 next_at: None,
             })
@@ -749,6 +816,53 @@ mod tests {
         );
     }
 
+    /// A PC where no encoder opens tried all of them for every layer of
+    /// every picture: four failed opens, up to 80 ms of them AMF's, for
+    /// each layer of each picture, in a log that filled with them.
+    #[test]
+    fn a_layer_whose_encoder_will_not_open_waits_before_trying_again() {
+        crate::video::codec::needs_codec!();
+        let mut sending = Sending::new(
+            "camera".to_owned(),
+            camera_layers(1280, 720),
+            None,
+            |_: VideoFrame| {},
+            |_: &Picture| {},
+        );
+        let picture = || Picture::black(PixelFormat::Nv12, 1280, 720, Instant::now());
+        // Long enough for every layer, at any of their frame rates.
+        let a_frame_later = || std::thread::sleep(Duration::from_millis(100));
+        sending.backends = &[];
+
+        sending.encode_picture(picture());
+        assert!(
+            sending
+                .layers
+                .iter()
+                .all(|state| state.encoder.is_none() && state.reopen_at.is_some())
+        );
+        assert!(*no_encoder().borrow());
+
+        // Encoders could open now, but no layer tries yet.
+        sending.backends = &Backend::ALL;
+        a_frame_later();
+        sending.encode_picture(picture());
+        assert!(sending.layers.iter().all(|state| state.encoder.is_none()));
+
+        for state in &mut sending.layers {
+            state.reopen_at = Some(Instant::now());
+        }
+        a_frame_later();
+        sending.encode_picture(picture());
+        assert!(
+            sending
+                .layers
+                .iter()
+                .all(|state| state.encoder.is_some() && state.reopen_at.is_none())
+        );
+        assert!(!*no_encoder().borrow());
+    }
+
     #[test]
     fn only_the_layers_asked_for_are_encoded_and_a_returning_one_starts_with_a_keyframe() {
         crate::video::codec::needs_codec!();
@@ -821,8 +935,17 @@ mod tests {
             .flat_map(|frame| &frame.nal_units)
             .map(Vec::len)
             .sum();
-        let bitrate = bytes * 8 * 30 / top.len();
-        assert!(bitrate < 1_000_000, "{bitrate} bit/s");
+        // The 30 pictures fed are one second. Averaging over those sent makes
+        // the keyframe count for more the more pictures a slow PC drops.
+        let bitrate = bytes * 8;
+        let sizes: Vec<usize> = top
+            .iter()
+            .map(|frame| frame.nal_units.iter().map(Vec::len).sum())
+            .collect();
+        let encoder = sender.encoder();
+        let found = format!("{bitrate} bit/s from {encoder:?}, pictures of {sizes:?} bytes");
+        eprintln!("{found}");
+        assert!(bitrate < 1_000_000, "{found}");
     }
 
     #[test]
@@ -917,6 +1040,35 @@ mod tests {
             "{} pictures in 2.6 s",
             repeated.len()
         );
+    }
+
+    /// A screen share paused with its call (voice tabs, spec §3.9): its
+    /// capture goes on, but nothing is encoded or sent, not even the
+    /// repeats; going on, viewers get a keyframe at once.
+    #[test]
+    fn a_paused_screen_share_resumes_with_a_keyframe() {
+        crate::video::codec::needs_codec!();
+        let (sender, frames, received) = started_screen();
+        feed_sized(&frames, 0, 10, (1280, 720));
+        drain(&received);
+
+        sender.pause(true);
+        feed_sized(&frames, 10, 10, (1280, 720));
+        // Longer than a repeat's second.
+        std::thread::sleep(Duration::from_millis(1_500));
+        let while_paused = received.try_iter().count();
+        sender.pause(false);
+        feed_sized(&frames, 20, 5, (1280, 720));
+        let after = drain(&received);
+
+        assert_eq!(while_paused, 0, "sent while paused");
+        for layer in [0, 1] {
+            assert_eq!(
+                sizes(&after, layer).first().map(|size| size.2),
+                Some(true),
+                "layer {layer}'s first picture after going on is a keyframe"
+            );
+        }
     }
 
     #[test]

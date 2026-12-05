@@ -4,7 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/chat/voice/voice_recorder_state.dart';
+import 'package:opencord/features/desktop/cisco_openh264.dart';
+import 'package:opencord/features/desktop/cisco_openh264_warning.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/soundboard/soundboard_picker.dart';
 import 'package:opencord/features/voice/camera_menu.dart';
 import 'package:opencord/features/voice/connection_info.dart';
@@ -54,6 +57,15 @@ class VoiceConnectedPanel extends ConsumerWidget {
     // Rebuilt when the bars change, not with every report.
     final bars = ref.watch(voiceStatsProvider.select((stats) => stats?.bars));
     final quality = bars == null ? null : connectionQuality(bars);
+    // The live call shows in every tab (voice tabs spec §3.6): say so where
+    // another tab holds it, and mute the title when it isn't heard.
+    final (elsewhere, heard) = ref.watch(
+      voiceCallsProvider.select((calls) {
+        final live = calls.live;
+        if (live == null) return (false, true);
+        return (live.tabId != calls.frontTab, calls.hears(live));
+      }),
+    );
     final rounded = BorderRadius.circular(8);
     return IgnorePointer(
       // On its way out it only shows the channel it was in.
@@ -65,13 +77,20 @@ class VoiceConnectedPanel extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (ref.watch(ciscoOpenH264BlocksVideoProvider)) ...[
+              const CiscoOpenH264Warning(),
+              const SizedBox(height: 8),
+            ],
             Row(
               children: [
                 Expanded(
                   child: Hoverable(
-                    onTap: () => ref
-                        .read(navigationProvider.notifier)
-                        .openChannel(server, chId),
+                    onTap: () async {
+                      if (await goToCall(ref, server, chId)) return;
+                      ref
+                          .read(navigationProvider.notifier)
+                          .openChannel(server, chId);
+                    },
                     onSecondaryTap: (pos) => showPopover<void>(
                       context: context,
                       anchor: Rect.fromLTWH(pos.dx, pos.dy, 1, 1),
@@ -97,6 +116,7 @@ class VoiceConnectedPanel extends ConsumerWidget {
                             status: status,
                             detail: detail,
                             quality: quality,
+                            heard: heard,
                           ),
                           const SizedBox(height: 1),
                           Semantics(
@@ -114,6 +134,17 @@ class VoiceConnectedPanel extends ConsumerWidget {
                               ),
                             ),
                           ),
+                          if (elsewhere)
+                            Text(
+                              'In another tab',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: OcText.meta.copyWith(
+                                fontSize: 12.5,
+                                height: 1.35,
+                                color: colors.textMuted,
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -276,11 +307,15 @@ class _ConnectionStatusRow extends ConsumerWidget {
     required this.status,
     this.detail,
     required this.quality,
+    this.heard = true,
   });
 
   final String status;
   final String? detail;
   final (IconData, String)? quality;
+
+  /// Whether the user hears the call; the title is muted when not.
+  final bool heard;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -309,7 +344,9 @@ class _ConnectionStatusRow extends ConsumerWidget {
             children: [
               _SignalBarsIcon(quality: quality),
               const SizedBox(width: 6),
-              Flexible(child: _StatusText(status, detail: detail)),
+              Flexible(
+                child: _StatusText(status, detail: detail, heard: heard),
+              ),
             ],
           ),
         ),
@@ -320,10 +357,11 @@ class _ConnectionStatusRow extends ConsumerWidget {
 
 /// The connection's phase, with more about it on hover when there is more.
 class _StatusText extends StatelessWidget {
-  const _StatusText(this.status, {this.detail});
+  const _StatusText(this.status, {this.detail, this.heard = true});
 
   final String status;
   final String? detail;
+  final bool heard;
 
   @override
   Widget build(BuildContext context) {
@@ -335,7 +373,7 @@ class _StatusText extends StatelessWidget {
         fontSize: 13,
         fontWeight: FontWeight.w600,
         height: 1.35,
-        color: context.oc.text,
+        color: heard ? context.oc.text : context.oc.textMuted,
       ),
     );
     return switch (detail) {

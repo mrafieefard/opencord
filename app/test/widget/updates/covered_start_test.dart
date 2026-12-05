@@ -9,6 +9,7 @@ import 'package:opencord/core/mock/mock_world.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/rust/update_core.dart';
 import 'package:opencord/features/desktop/installation.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/updates/launcher_process.dart';
 import 'package:opencord/features/updates/restart_handoff.dart';
 import 'package:opencord/features/updates/restart_note.dart';
@@ -51,6 +52,8 @@ void main() {
     Duration age = Duration.zero,
     VoiceNote? voice,
     bool cover = true,
+    List<TabNote> tabs = const [],
+    int front = 0,
   }) {
     files.writeNote(
       RestartNote(
@@ -58,6 +61,8 @@ void main() {
         to: to,
         at: DateTime.now().subtract(age).millisecondsSinceEpoch,
         voice: voice,
+        tabs: tabs,
+        front: front,
         window: cover
             ? const WindowNote(x: 0, y: 0, width: 1280, height: 800)
             : null,
@@ -293,6 +298,49 @@ void main() {
     expect(session.muted, isTrue);
     expect(logs.join('\n'), contains('rejoined voice'));
     await app.read(voiceSessionProvider.notifier).leave();
+    await app.dispose(tester);
+  });
+
+  testWidgets('a covered start brings back every tab and its call', (
+    tester,
+  ) async {
+    // Fails if the restore changes providers while the start is still
+    // building (it begins in a widget's initState): adding the second tab
+    // then throws, and neither call comes back.
+    final garage = VoiceNote(
+      serverKey: 'homelab.local:7710',
+      channelId: buildMockWorld(DateTime.now()).servers
+          .firstWhere((s) => s.key == 'homelab.local:7710')
+          .channels
+          .values
+          .firstWhere((c) => c.name == 'Garage')
+          .id,
+    );
+    restartedOnto(
+      _installed,
+      tabs: [
+        TabNote(call: general(), live: true),
+        TabNote(call: garage),
+      ],
+    );
+    final app = await start(tester);
+    await untilUncovered(tester, app);
+    for (
+      var i = 0;
+      i < 200 && app.read(voiceCallsProvider).byTab.length < 2;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    final calls = app.read(voiceCallsProvider);
+    expect(app.read(voiceTabsProvider).tabs, hasLength(2));
+    expect(
+      {for (final call in calls.byTab.values) call.serverKey},
+      {_dev, 'homelab.local:7710'},
+    );
+    expect(calls.live?.serverKey, _dev);
+    await app.read(voiceCallsProvider.notifier).leaveAll();
     await app.dispose(tester);
   });
 

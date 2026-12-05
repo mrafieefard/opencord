@@ -38,6 +38,7 @@ gh run download <run-id> -n opencord-server-windows-x64.zip -D C:\oc\server
 | 4 | #23 | `feat/private-message-keys` |
 | 5 to 7 | #25, #26 | `feat/media-viewer-player` (it carries #22, #24 and #25) |
 | 8 | #28, #29 | `fix/compact-full-width`, `fix/private-chat-scroll` |
+| 9 | #59, #60 | `fix/no-video-encoder`, `feat/openh264-download` (Cisco's OpenH264) |
 
 ### 0.2 Two clients on one PC
 
@@ -82,7 +83,7 @@ Also create a voice channel, and two channels with long histories (200+ messages
 
 ### 0.5 How to report
 
-Tick each box that passes. For each one that fails, write what happened, with a screenshot. Section 10 says where the report goes.
+Tick each box that passes. For each one that fails, write what happened, with a screenshot. Section 12 says where the report goes.
 
 ## 1. The title bar (#22) and private messages' title bar (#21)
 
@@ -287,10 +288,21 @@ Nothing in these is Windows code. A short pass is enough.
   - the same for a private chat, and each chat keeps its own place;
   - quit from the tray, start again: both the channel and the chat open where you left them, even far back in the history.
 
-## 9. Not in this list yet
+## 9. Video encoders (#59, #60)
 
-- **Notifications on Windows** (through the tray icon's balloon): planned, not built. Their checks will be added here.
-- **Windows 11 only:** sharing a screen's sound needs build 20348 or later. It was never live-tested, because this PC runs Windows 10 (`docs/plans/windows.md`).
+A PC whose only graphics card is an AMD RX 580 shared its screen and camera as black (a session log from 2026-11-30). No H.264 encoder opened there:
+- NVENC: no NVIDIA card;
+- Quick Sync: the Intel graphics were off or missing;
+- AMF: "Internal bug, should not have happened";
+- OpenH264: Cisco's DLL is not fetched.
+
+Windows had no software encoder in `Backend::ALL`, because W3 measured Media Foundation holding 16 pictures back. That measurement was made without FFmpeg's low-delay flag, which is what turns on the encoder's low-latency mode, and this branch now sets it. This branch also puts FFmpeg's own error lines into the "an encoder did not open" log line, and stops a layer from retrying every encoder with every picture.
+
+- [ ] **Media Foundation, now after the graphics card's encoders.** Share a screen on a PC where none of those opens. The log has `an encoder's first picture came out backend=MediaFoundation held=N`. N must be 0; report it either way. From the branch, `cargo test -p opencord-media --lib codec::encoder -- --nocapture` must pass with no "MediaFoundation cannot be tested here".
+- [ ] **Its cost:** `cargo test -p opencord-media --test codec_costs_windows -- --ignored --nocapture`. Compare Media Foundation's line with W3's (720p30: 1.48 ms, 1380 kbit/s).
+- [ ] **No change where a GPU encoder works:** share a screen for 30 s and turn the camera on. The session log says `encoder chosen backend=Nvenc` (or `Qsv`), and a second client sees both.
+- [ ] **Cisco's OpenH264 (#60, D100).** Start the app once with the internet on. The session log says `Cisco's OpenH264 downloaded` with `version=Some((2, 6))`, and `%APPDATA%\dev.opencord\Opencord\openh264\` holds `openh264-2.6.0-win64.dll` (under `profiles\<name>\` for a profile). Start it again: the log says `Cisco's OpenH264 is already here`. Then, to check the fallback itself, share a screen on a PC where nothing else opens, Media Foundation included (a Windows N edition without the Media Feature Pack, no GPU): the log says `encoder chosen backend=OpenH264` and a second client sees the screen. Settings → Voice & audio shows "OpenH264 Video Codec provided by Cisco Systems, Inc." with a switch; turn it off and save, share again, and the log has `an encoder did not open backend=OpenH264`.
+- [ ] **An AMD PC:** share a screen and send the session log. It says which settings AMF opened with (`AMF opened settings=…`), or has an `AMF did not open` line for each attempt, with the driver's own words in brackets.
 
 ## 10. Background updates (#56)
 
@@ -309,7 +321,12 @@ The app downloads updates in the background, the launcher (`--prepare`) unpacks 
 - [ ] **A failed prepare** (rename the downloaded archive in `downloads/` while it says "Checking…"): no square, and Settings doesn't say "up to date".
 - [ ] **An old launcher with a new app:** start the new `opencord.exe` from an install whose launcher is from before #56 (copy an old `opencord-launcher.exe` over). No square ever appears, Settings shows the old "Check for updates now / Restarts Opencord" row, and no second Opencord starts.
 
-## 11. Report
+## 11. Not in this list yet
+
+- **Notifications on Windows** (through the tray icon's balloon): planned, not built. Their checks will be added here.
+- **Windows 11 only:** sharing a screen's sound needs build 20348 or later. It was never live-tested, because this PC runs Windows 10 (`docs/plans/windows.md`).
+
+## 12. Report
 
 - Post the ticked list in the batch's thread, with the failures, screenshots and session logs.
 - Fixes for Windows-only problems go in a pull request from a branch off the one under test, into `beta` (see the top of this file). Name the step each fix is for.

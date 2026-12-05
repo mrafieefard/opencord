@@ -43,6 +43,11 @@ pub async fn update_voice_state(
             flags,
         )?;
         let previous = voice_states.get(ctx.user_id).cloned();
+        // Going live is CreateStream; a move ends the stream.
+        let streaming = voice_states
+            .streams
+            .of(ctx.user_id)
+            .is_some_and(|stream| stream.channel_id == channel_id);
         let joined = VoiceState {
             user_id: ctx.user_id,
             channel_id,
@@ -50,11 +55,11 @@ pub async fn update_voice_state(
             self_mute: flags.mute,
             self_deaf: flags.deaf,
             self_video: flags.video,
-            // Going live is CreateStream; a move ends the stream.
-            self_stream: voice_states
-                .streams
-                .of(ctx.user_id)
-                .is_some_and(|stream| stream.channel_id == channel_id),
+            self_stream: streaming,
+            // A pause is only kept for a camera that is on and a stream
+            // that is live.
+            self_video_paused: flags.video && request.self_video_paused,
+            self_stream_paused: streaming && request.self_stream_paused,
             suppress: suppressed(&guild, ctx.user_id, channel_id),
         };
         let connecting = previous.as_ref().is_none_or(|previous| {

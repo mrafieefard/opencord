@@ -9,6 +9,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use opencord_media::attenuation::Attenuator;
+use opencord_media::audio::engine::CallSlot;
 
 use crate::api::types::AudioSettings;
 
@@ -19,8 +20,8 @@ const RELEASE: Duration = Duration::from_secs(1);
 #[derive(Default)]
 pub(crate) struct Ducking {
     attenuator: Option<Attenuator>,
-    /// Others speaking in the call.
-    others: HashSet<i64>,
+    /// Others speaking in the calls heard, by call and user.
+    others: HashSet<(CallSlot, i64)>,
     talking: bool,
     /// The level other apps were lowered to.
     lowered: Option<f32>,
@@ -28,11 +29,11 @@ pub(crate) struct Ducking {
 }
 
 impl Ducking {
-    pub fn others_speaking(&mut self, user_id: i64, speaking: bool) {
+    pub fn others_speaking(&mut self, who: (CallSlot, i64), speaking: bool) {
         if speaking {
-            self.others.insert(user_id);
+            self.others.insert(who);
         } else {
-            self.others.remove(&user_id);
+            self.others.remove(&who);
         }
     }
 
@@ -40,7 +41,7 @@ impl Ducking {
         self.talking = talking;
     }
 
-    /// The call ended: nobody is speaking.
+    /// The calls ended: nobody is speaking.
     pub fn clear(&mut self) {
         self.others.clear();
         self.talking = false;
@@ -160,7 +161,7 @@ mod tests {
         ducking.update(&on, start);
         assert!(ducking.release_at().is_some());
 
-        ducking.others_speaking(7, true);
+        ducking.others_speaking((CallSlot(0), 7), true);
         ducking.update(&on, start + Duration::from_millis(500));
 
         assert_eq!(ducking.release_at(), None);

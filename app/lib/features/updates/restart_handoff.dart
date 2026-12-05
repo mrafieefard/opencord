@@ -11,6 +11,7 @@ import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/rust/update_core.dart';
 import 'package:opencord/features/desktop/installation.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/updates/restart_note.dart';
 import 'package:opencord/features/updates/update_cover.dart';
 import 'package:opencord/features/updates/update_service.dart';
@@ -180,7 +181,13 @@ class RestartHandoff {
     held.set(true);
     try {
       final voice = _voice();
-      final leaving = voice == null ? Future<void>.value() : _leaveVoice();
+      final (:tabs, :front) = tabNotesOf(
+        _ref.read(voiceTabsProvider),
+        _ref.read(voiceCallsProvider),
+      );
+      final leaving = tabs.any((tab) => tab.call != null)
+          ? _leaveVoice()
+          : Future<void>.value();
       await cover.cover(squareRect: squareRect ?? Rect.zero);
       await leaving;
       // A prepare that ends after the note would leave the launcher a
@@ -195,6 +202,10 @@ class RestartHandoff {
           to: to,
           at: DateTime.now().millisecondsSinceEpoch,
           voice: voice,
+          tabs: tabs.length > 1 || tabs.any((tab) => tab.call != null)
+              ? tabs
+              : const [],
+          front: front,
           window: bounds == null
               ? null
               : WindowNote(
@@ -247,7 +258,8 @@ class RestartHandoff {
 
   Future<void> _leaveVoice() async {
     try {
-      await _ref.read(voiceSessionProvider.notifier).leave();
+      // Every call, not only the live one.
+      await _ref.read(voiceCallsProvider.notifier).leaveAll();
     } on RepoException catch (error) {
       appLog(
         "couldn't leave voice for the update: ${error.message}",
@@ -303,9 +315,11 @@ class RestartHandoff {
     final files = HandoffFiles(installation.root);
     final cover = _ref.read(updateCoverControllerProvider);
     final updated = installation.version == note.to;
-    // Alongside the cover: it waits for the call's server, not for it.
-    if (note.voice case final voice?) {
-      unawaited(_ref.read(voiceRejoinProvider).rejoin(voice));
+    // Alongside the cover: it waits for the calls' servers, not for them.
+    if (note.allTabs case final tabs when tabs.isNotEmpty) {
+      unawaited(
+        _ref.read(voiceRejoinProvider).restoreTabs(tabs, front: note.front),
+      );
     }
     Stopwatch? taken;
     try {

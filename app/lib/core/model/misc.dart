@@ -61,6 +61,8 @@ class VoiceParticipant {
     this.serverMuted = false,
     this.serverDeafened = false,
     this.suppressed = false,
+    this.cameraPaused = false,
+    this.screenPaused = false,
   });
 
   final int userId;
@@ -78,6 +80,11 @@ class VoiceParticipant {
   /// Cannot speak here: no Speak permission, or the AFK channel.
   final bool suppressed;
 
+  /// The camera (screen share) is on but paused: this call isn't the one
+  /// in front on their device.
+  final bool cameraPaused;
+  final bool screenPaused;
+
   /// Whether nobody hears them, for any reason.
   bool get silenced => muted || deafened || serverMuted || suppressed;
 
@@ -89,6 +96,8 @@ class VoiceParticipant {
     bool? serverMuted,
     bool? serverDeafened,
     bool? suppressed,
+    bool? cameraPaused,
+    bool? screenPaused,
   }) => VoiceParticipant(
     userId: userId,
     muted: muted ?? this.muted,
@@ -98,6 +107,8 @@ class VoiceParticipant {
     serverMuted: serverMuted ?? this.serverMuted,
     serverDeafened: serverDeafened ?? this.serverDeafened,
     suppressed: suppressed ?? this.suppressed,
+    cameraPaused: cameraPaused ?? this.cameraPaused,
+    screenPaused: screenPaused ?? this.screenPaused,
   );
 
   @override
@@ -110,7 +121,9 @@ class VoiceParticipant {
       other.screensharing == screensharing &&
       other.serverMuted == serverMuted &&
       other.serverDeafened == serverDeafened &&
-      other.suppressed == suppressed;
+      other.suppressed == suppressed &&
+      other.cameraPaused == cameraPaused &&
+      other.screenPaused == screenPaused;
 
   @override
   int get hashCode => Object.hash(
@@ -122,6 +135,8 @@ class VoiceParticipant {
     serverMuted,
     serverDeafened,
     suppressed,
+    cameraPaused,
+    screenPaused,
   );
 }
 

@@ -75,7 +75,12 @@ String permissionName(Permissions permission) =>
 
 final musicAccessProvider = Provider.autoDispose
     .family<MusicAccess, MusicChannel>((ref, channel) {
-      final voice = ref.watch(voiceSessionProvider);
+      // In the music's channel in any tab: the server counts it as there.
+      final connected = ref.watch(
+        voiceCallsProvider.select(
+          (calls) => calls.inChannel(channel.server, channel.channel) != null,
+        ),
+      );
       final (permissions, selfId, manageServer) = ref.watch(
         serverProvider(channel.server).select(
           (state) => (
@@ -86,9 +91,7 @@ final musicAccessProvider = Provider.autoDispose
         ),
       );
       return MusicAccess(
-        connected:
-            voice.serverKey == channel.server &&
-            voice.channelId == channel.channel,
+        connected: connected,
         permissions: permissions,
         selfId: selfId,
         manageServer: manageServer,

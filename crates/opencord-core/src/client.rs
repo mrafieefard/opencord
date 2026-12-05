@@ -29,7 +29,7 @@ use crate::api::types::{
     ScreenShareRequest, ScreenShareStarted, ScreenStream, Server, ServerChanges, ServerInfo,
     SharedServer, SoundDraft, SoundSelection, SoundboardSound, SoundboardSoundChanges, StorageInfo,
     StorageTestResult, StorageTestTarget, StreamSourceKind, UploadSettings, User, VideoWant,
-    VoiceCue, VoiceDraft, VoiceSettings, VoiceSettingsChanges, VoiceState,
+    VoiceCue, VoiceDraft, VoiceFocus, VoiceSettings, VoiceSettingsChanges, VoiceState,
 };
 use crate::artwork::ArtworkCache;
 use crate::attachments::cache::{self, MediaCache};
@@ -44,7 +44,7 @@ use crate::connection::{
 use crate::convert;
 use crate::http::{HttpResponse, MediaHttp};
 use crate::identity::Identity;
-use crate::media::{self, Media, MediaOptions, MediaTarget};
+use crate::media::{self, Media, MediaNotice, MediaOptions};
 use crate::music_listening::MusicListening;
 use crate::now_playing::{NowPlaying, Player};
 use crate::private::actions;
@@ -62,6 +62,10 @@ use opencord_media::hotkeys::Hotkeys;
 use proto::private_payload::Body as PayloadBody;
 
 /// Voice server updates kept for a slow listener.
+mod calls;
+
+use calls::{Call, MAX_FOCUS_CALLS, Voice};
+
 const VOICE_SERVER_BACKLOG: usize = 16;
 /// A rejoin told to slow down tries this many times in all, waiting at
 /// least [`REJOIN_WAIT`] between tries.
@@ -163,11 +167,7 @@ impl ViewTransport for ClientTransport {
             return false;
         };
         let client = Client { inner };
-        let voice = client.lock_voice();
-        voice
-            .target
-            .as_ref()
-            .is_some_and(|(target, channel)| target == key && *channel == channel_id)
+        client.lock_voice().in_call(key, channel_id)
     }
 }
 
@@ -225,48 +225,6 @@ impl Transport for ClientTransport {
 /// The app's id, as its desktop file names it; the system's portals ask for
 /// it.
 const APP_ID: &str = "dev.opencord.opencord";
-
-/// This device's voice: at most one channel across all servers (Phase 2
-/// plan §3.5), and the self flags it joins with.
-#[derive(Debug, Default)]
-struct Voice {
-    /// The server and channel this device is in, or is getting back into.
-    target: Option<(String, i64)>,
-    mute: bool,
-    deaf: bool,
-    /// This device's camera is on.
-    video: bool,
-    /// The server's side of this device's voice state.
-    server_mute: bool,
-    server_deaf: bool,
-    suppress: bool,
-    /// The user's id on each server, from its last `Ready`.
-    self_ids: HashMap<String, i64>,
-    /// The portal's token for the last screen shared, so sharing it again
-    /// can skip the picker.
-    screen_restore_token: Option<String>,
-    /// The self flags changed since they were last sent.
-    self_dirty: bool,
-    /// A task is sending them until the server holds them.
-    self_syncing: bool,
-}
-
-impl Voice {
-    /// This device's self mute, deafen and camera, as it wants them.
-    fn self_flags(&self) -> (bool, bool, bool) {
-        (self.mute, self.deaf, self.video)
-    }
-
-    /// What voice media needs to know.
-    fn media_target(&self) -> Option<MediaTarget> {
-        self.target.as_ref().map(|(key, channel_id)| MediaTarget {
-            server_key: key.clone(),
-            channel_id: *channel_id,
-            muted: self.mute || self.server_mute || self.suppress,
-            deafened: self.deaf || self.server_deaf,
-        })
-    }
-}
 
 impl From<StoreError> for CoreError {
     fn from(error: StoreError) -> Self {
@@ -1814,7 +1772,8 @@ impl Client {
         options: MediaOptions,
     ) -> Option<mpsc::UnboundedReceiver<MediaEvent>> {
         let (events, receiver) = mpsc::unbounded_channel();
-        let media = Media::new(self.inner.runtime.clone(), options, events);
+        let (notices, mut notices_received) = mpsc::unbounded_channel();
+        let media = Media::new(self.inner.runtime.clone(), options, events, notices);
         media.set_music_listening(
             *self
                 .inner
@@ -1842,9 +1801,45 @@ impl Client {
                 }
             }
         });
+        let watcher = Arc::downgrade(&self.inner);
+        self.inner.runtime.spawn(async move {
+            while let Some(notice) = notices_received.recv().await {
+                let Some(inner) = watcher.upgrade() else {
+                    return;
+                };
+                Self { inner }.on_media_notice(notice);
+            }
+        });
         self.sync_media();
         self.spawn_idle_reports();
         Some(receiver)
+    }
+
+    /// What voice media says the servers or the app should hear.
+    fn on_media_notice(&self, notice: MediaNotice) {
+        match notice {
+            MediaNotice::PauseChanged {
+                server_key,
+                camera,
+                screen,
+            } => {
+                let changed = self.lock_voice().set_paused(&server_key, camera, screen);
+                if changed {
+                    self.send_self_flags(&server_key);
+                }
+            }
+            MediaNotice::CameraOff { server_key } => self.set_voice_video_in(&server_key, false),
+            MediaNotice::TalkKeyNeedsRelease {
+                server_key,
+                channel_id,
+            } => {
+                tracing::info!(target: "opencord_core::voice", server = %crate::log::alias::server(&server_key), channel = %crate::log::alias::channel(channel_id), "the talk key needs a fresh press");
+                self.emit(
+                    &server_key,
+                    CoreEventPayload::TalkKeyNeedsRelease { channel_id },
+                );
+            }
+        }
     }
 
     /// Notices the computer waking up: the wall clock runs on while it
@@ -1884,39 +1879,51 @@ impl Client {
         }
     }
 
-    /// While in voice, tells the server when this device has been idle
-    /// past [`opencord_media::idle::THRESHOLD`] and when it is in use
-    /// again, so it can move the user to the AFK channel (§12).
+    /// While in voice, tells each server with a call when this device has
+    /// been idle past [`opencord_media::idle::THRESHOLD`] and when it is in
+    /// use again, so it can move the user to the AFK channel (§12).
     fn spawn_idle_reports(&self) {
         let watcher = Arc::downgrade(&self.inner);
         self.inner.runtime.spawn(async move {
             let mut every = tokio::time::interval(IDLE_CHECK_EVERY);
-            let mut sent: Option<IdleReport> = None;
+            // What each server with a call was told last.
+            let mut sent: HashMap<String, IdleReport> = HashMap::new();
             loop {
                 every.tick().await;
                 let Some(inner) = watcher.upgrade() else {
                     return;
                 };
                 let client = Self { inner };
-                let target = client.lock_voice().target.clone();
-                let Some(target) = target else {
-                    sent = None;
+                let targets: Vec<(String, i64)> = client
+                    .lock_voice()
+                    .calls
+                    .iter()
+                    .map(|(key, call)| (key.clone(), call.channel_id))
+                    .collect();
+                sent.retain(|key, _| targets.iter().any(|(target, _)| target == key));
+                if targets.is_empty() {
                     continue;
-                };
+                }
                 let Some(idle) = opencord_media::idle::idle_time().await else {
                     continue;
                 };
-                let Some(input_idle_ms) = idle_report(sent.as_ref(), &target, idle) else {
-                    continue;
-                };
-                let request =
-                    Request::UpdateVoiceActivity(proto::UpdateVoiceActivity { input_idle_ms });
-                if client.request(&target.0, request).await.is_ok() {
-                    sent = Some(IdleReport {
-                        target,
-                        away: input_idle_ms.is_some(),
-                        at: std::time::Instant::now(),
-                    });
+                for target in targets {
+                    let Some(input_idle_ms) = idle_report(sent.get(&target.0), &target, idle)
+                    else {
+                        continue;
+                    };
+                    let request =
+                        Request::UpdateVoiceActivity(proto::UpdateVoiceActivity { input_idle_ms });
+                    if client.request(&target.0, request).await.is_ok() {
+                        sent.insert(
+                            target.0.clone(),
+                            IdleReport {
+                                target,
+                                away: input_idle_ms.is_some(),
+                                at: std::time::Instant::now(),
+                            },
+                        );
+                    }
                 }
             }
         });
@@ -2009,148 +2016,255 @@ impl Client {
         let _ = self.request(key, request).await;
     }
 
-    /// Tells voice media where this device's voice is now.
+    /// Tells voice media where this device's voice is now: every call,
+    /// which are heard and which one gets the microphone.
     fn sync_media(&self) {
         let Some(media) = self.inner.media.get() else {
             return;
         };
-        let target = self.lock_voice().media_target();
-        media.on_target(self, target);
+        let focus = self.lock_voice().media_focus();
+        media.on_focus(self, focus);
     }
 
-    /// Joins a voice channel, leaving any other one first, on any server.
+    /// Joins a voice channel, leaving every other call first, on any
+    /// server; the focus goes back to the one call (the phone apps' way).
     pub async fn voice_join(&self, key: &str, channel_id: i64) -> Result<VoiceState, CoreError> {
-        let elsewhere = {
-            let voice = self.lock_voice();
-            voice
-                .target
-                .as_ref()
-                .filter(|(target_key, _)| target_key != key)
-                .map(|(target_key, _)| target_key.clone())
-        };
-        if let Some(other) = elsewhere {
-            let _ = self.request(&other, leave_voice()).await;
-            {
-                let mut voice = self.lock_voice();
-                if voice
-                    .target
-                    .as_ref()
-                    .is_some_and(|(target, _)| *target == other)
-                {
-                    voice.target = None;
-                    voice.video = false;
-                }
+        let elsewhere: Vec<String> = self
+            .lock_voice()
+            .calls
+            .keys()
+            .filter(|target_key| *target_key != key)
+            .cloned()
+            .collect();
+        {
+            let mut voice = self.lock_voice();
+            for other in &elsewhere {
+                voice.remove(other);
             }
-            self.sync_media();
+            voice.focus = None;
         }
+        self.sync_media();
+        for other in elsewhere {
+            if let Err(error) = self.request(&other, leave_voice()).await {
+                // Not connected there: its voice state goes with the
+                // session.
+                tracing::debug!(target: "opencord_core::voice", server = %crate::log::alias::server(&other), %error, "leaving a call on the way to another");
+            }
+        }
+        let joining = {
+            let voice = self.lock_voice();
+            let (mute, deaf) = (voice.mute, voice.deaf);
+            let video = voice.calls.get(key).is_some_and(|call| call.video);
+            Call {
+                video,
+                ..Call::joined(channel_id, mute, deaf)
+            }
+        };
+        self.join_call(key, joining).await
+    }
+
+    /// Joins a voice channel on `key` with these self flags, keeping the
+    /// calls on other servers (voice tabs). A call there already moves,
+    /// keeping its camera. The microphone stays where it was, and the new
+    /// call isn't heard, until a focus names it.
+    pub async fn voice_join_call(
+        &self,
+        key: &str,
+        channel_id: i64,
+        muted: bool,
+        deafened: bool,
+    ) -> Result<VoiceState, CoreError> {
+        let joining = {
+            let mut voice = self.lock_voice();
+            voice.keep_focus_for_join();
+            match voice.calls.get(key) {
+                Some(call) => Call {
+                    channel_id,
+                    mute: muted,
+                    deaf: deafened,
+                    ..call.clone()
+                },
+                None => Call::joined(channel_id, muted, deafened),
+            }
+        };
+        self.join_call(key, joining).await
+    }
+
+    /// Asks `key`'s server for `joining`'s channel and flags; once it says
+    /// yes, the call is this device's.
+    async fn join_call(&self, key: &str, joining: Call) -> Result<VoiceState, CoreError> {
+        let channel_id = joining.channel_id;
         let channel = crate::log::alias::channel(channel_id);
         tracing::info!(target: "opencord_core::voice", server = %crate::log::alias::server(key), %channel, "voice joining");
-        let request = self.voice_update(channel_id);
+        let request = Request::UpdateVoiceState(joining.update());
         let state = expect_voice_state(self.request(key, request).await?)
             .inspect_err(|error| tracing::warn!(target: "opencord_core::voice", %channel, %error, "voice join refused"))?;
         tracing::info!(target: "opencord_core::voice", %channel, "voice joined");
-        let changed_meanwhile = {
-            let mut voice = self.lock_voice();
-            voice.target = Some((key.to_owned(), channel_id));
-            (state.self_mute, state.self_deaf, state.self_video) != voice.self_flags()
-        };
+        let changed_meanwhile = !self.lock_voice().joined(key, joining).held_by(&state);
         self.sync_media();
         // Muted or unmuted while joining: the join carried the flags from
         // before.
         if changed_meanwhile {
-            self.send_self_flags();
+            self.send_self_flags(key);
         }
         Ok(convert::voice_state(state.clone(), &state.session_id))
     }
 
-    /// Leaves voice, wherever this device is.
+    /// Leaves voice on every server.
     pub async fn voice_leave(&self) -> Result<(), CoreError> {
         // Leaving stops the camera (the media session does), so the next
         // join must not say it's on.
-        let target = {
+        let left: Vec<String> = {
             let mut voice = self.lock_voice();
-            voice.video = false;
-            voice.target.take()
+            let keys: Vec<String> = voice.calls.keys().cloned().collect();
+            for key in &keys {
+                voice.remove(key);
+            }
+            voice.focus = None;
+            keys
         };
         self.sync_media();
-        match target {
-            Some((key, _)) => self.request(&key, leave_voice()).await.map(|_| ()),
-            None => Ok(()),
+        let mut first_error = None;
+        for key in left {
+            if let Err(error) = self.request(&key, leave_voice()).await {
+                first_error.get_or_insert(error);
+            }
         }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    /// Leaves the call on `key`, keeping the others.
+    pub async fn voice_leave_call(&self, key: &str) -> Result<(), CoreError> {
+        let left = self.lock_voice().remove(key).is_some();
+        self.sync_media();
+        if !left {
+            return Ok(());
+        }
+        self.request(key, leave_voice()).await.map(|_| ())
+    }
+
+    /// The app's focus (voice tabs, spec §3.5): each call's self flags and
+    /// whether it is heard, and the call with the microphone. Each server
+    /// hears only its own flags, and a camera or screen share pausing or
+    /// going on rides in the same update.
+    pub fn voice_set_focus(&self, focus: VoiceFocus) -> Result<(), CoreError> {
+        if focus.calls.len() > MAX_FOCUS_CALLS {
+            return Err(CoreError::InvalidInput {
+                message: format!("a focus names at most {MAX_FOCUS_CALLS} calls"),
+            });
+        }
+        tracing::info!(target: "opencord_core::voice", "voice focus: {}", calls::describe_focus(&focus));
+        let mut changed = self.lock_voice().set_focus(focus);
+        self.sync_media();
+        for key in self.pull_pauses() {
+            if !changed.contains(&key) {
+                changed.push(key);
+            }
+        }
+        for key in changed {
+            self.send_self_flags(&key);
+        }
+        Ok(())
+    }
+
+    /// What media has paused in each call now, after a focus; the servers
+    /// whose flags changed.
+    fn pull_pauses(&self) -> Vec<String> {
+        let Some(media) = self.inner.media.get() else {
+            return Vec::new();
+        };
+        let keys: Vec<String> = self.lock_voice().calls.keys().cloned().collect();
+        keys.into_iter()
+            .filter(|key| {
+                let (camera, screen) = media.video().paused(key);
+                self.lock_voice().set_paused(key, camera, screen)
+            })
+            .collect()
     }
 
     /// Self mute and deafen. They hold outside voice too, for the next
-    /// join; in voice, the server hears about them in the background.
+    /// join; without a focus, the one call's server hears about them in
+    /// the background. With one, the focus gives each call its own.
     pub fn set_voice_self(&self, mute: Option<bool>, deaf: Option<bool>) {
-        let (changed, target) = {
-            let mut voice = self.lock_voice();
-            let before = (voice.mute, voice.deaf);
-            voice.mute = mute.unwrap_or(voice.mute);
-            voice.deaf = deaf.unwrap_or(voice.deaf);
-            (before != (voice.mute, voice.deaf), voice.target.clone())
-        };
+        let changed = self.lock_voice().set_self(mute, deaf);
         self.sync_media();
         // Unchanged, nothing to tell: each update counts against the
         // server's voice state limit (10 in 10 s).
-        if changed && target.is_some() {
-            self.send_self_flags();
+        for key in changed {
+            self.send_self_flags(&key);
         }
     }
 
-    /// Tells the server whether this device's camera is on.
+    /// Tells the microphone's call's server whether this device's camera
+    /// is on there. Other calls keep their own.
     pub fn set_voice_video(&self, on: bool) {
-        let in_voice = {
-            let mut voice = self.lock_voice();
-            if voice.video == on {
-                return;
-            }
-            voice.video = on;
-            voice.target.is_some()
-        };
-        if in_voice {
-            self.send_self_flags();
+        let key = self.lock_voice().mic().map(str::to_owned);
+        if let Some(key) = key {
+            self.set_voice_video_in(&key, on);
         }
     }
 
-    /// Sends this device's self flags to the server it is in voice on,
-    /// again until the server holds them (D98). The node forwards a voice
-    /// only when the server has it unmuted, so an update refused for
-    /// coming too often, or lost with the connection, left everyone unable
-    /// to hear this device while it showed unmuted here, until it joined
-    /// again. Changes while one is on its way go together in the next.
-    fn send_self_flags(&self) {
+    /// Tells `key`'s server whether this device's camera is on there.
+    pub(crate) fn set_voice_video_in(&self, key: &str, on: bool) {
         {
             let mut voice = self.lock_voice();
-            voice.self_dirty = true;
-            if voice.self_syncing {
+            let Some(call) = voice.calls.get_mut(key) else {
+                return;
+            };
+            if call.video == on {
                 return;
             }
-            voice.self_syncing = true;
+            call.video = on;
+            if !on {
+                call.video_paused = false;
+            }
         }
-        let client = self.clone();
-        self.inner
-            .runtime
-            .spawn(async move { client.sync_self_flags().await });
+        self.send_self_flags(key);
     }
 
-    async fn sync_self_flags(&self) {
+    /// Sends `key`'s call's self flags to its server, again until the
+    /// server holds them (D98). The node forwards a voice only when the
+    /// server has it unmuted, so an update refused for coming too often, or
+    /// lost with the connection, left everyone unable to hear this device
+    /// while it showed unmuted here, until it joined again. Changes while
+    /// one is on its way go together in the next. Each server has its own.
+    fn send_self_flags(&self, key: &str) {
+        {
+            let mut voice = self.lock_voice();
+            let Some(call) = voice.calls.get_mut(key) else {
+                return;
+            };
+            call.self_dirty = true;
+            if call.self_syncing {
+                return;
+            }
+            call.self_syncing = true;
+        }
+        let client = self.clone();
+        let key = key.to_owned();
+        self.inner
+            .runtime
+            .spawn(async move { client.sync_self_flags(&key).await });
+    }
+
+    async fn sync_self_flags(&self, key: &str) {
         let mut pause = SELF_SYNC_MIN;
         loop {
-            let (key, channel_id, wanted) = {
+            let wanted = {
                 let mut voice = self.lock_voice();
-                let target = voice.target.clone().filter(|_| voice.self_dirty);
-                let Some((key, channel_id)) = target else {
-                    voice.self_syncing = false;
+                let Some(call) = voice.calls.get_mut(key) else {
                     return;
                 };
-                voice.self_dirty = false;
-                (key, channel_id, voice.self_flags())
+                if !call.self_dirty {
+                    call.self_syncing = false;
+                    return;
+                }
+                call.self_dirty = false;
+                call.clone()
             };
-            let request = self.voice_update(channel_id);
-            let wait = match self.request(&key, request).await {
-                Ok(Response::VoiceState(state))
-                    if (state.self_mute, state.self_deaf, state.self_video) == wanted =>
-                {
+            let request = Request::UpdateVoiceState(wanted.update());
+            let wait = match self.request(key, request).await {
+                Ok(Response::VoiceState(state)) if wanted.held_by(&state) => {
                     pause = SELF_SYNC_MIN;
                     continue;
                 }
@@ -2166,7 +2280,9 @@ impl Client {
                 // Refused for good (not in voice there any more): the
                 // voice state says what happened.
                 Err(CoreError::Server { .. }) => {
-                    self.lock_voice().self_syncing = false;
+                    if let Some(call) = self.lock_voice().calls.get_mut(key) {
+                        call.self_syncing = false;
+                    }
                     return;
                 }
                 // Not connected, or no answer: when it is back.
@@ -2175,7 +2291,10 @@ impl Client {
                     pause
                 }
             };
-            self.lock_voice().self_dirty = true;
+            match self.lock_voice().calls.get_mut(key) {
+                Some(call) => call.self_dirty = true,
+                None => return,
+            }
             tokio::time::sleep(wait).await;
             pause = (pause * 2).min(SELF_SYNC_MAX);
         }
@@ -2202,7 +2321,10 @@ impl Client {
     ) -> Result<CameraStarted, CoreError> {
         let media = self.inner.media.get().ok_or(CoreError::NotInitialized)?;
         let started = media.video().start_camera(device_id).await?;
-        self.set_voice_video(true);
+        // The call it started in: the microphone may have moved since.
+        if let Some(key) = media.video().camera_call(&started.track_id) {
+            self.set_voice_video_in(&key, true);
+        }
         Ok(started)
     }
 
@@ -2211,6 +2333,13 @@ impl Client {
             media.video().stop_camera();
         }
         self.set_voice_video(false);
+    }
+
+    /// The camera the user picked: every later start or resume opens it.
+    pub fn camera_choose(&self, device_id: Option<String>) {
+        if let Some(media) = self.inner.media.get() {
+            media.video().choose_camera(device_id);
+        }
     }
 
     /// Goes live: picks the source (the system's picker, or `source_id`
@@ -2227,8 +2356,18 @@ impl Client {
         let media = self.inner.media.get().ok_or(CoreError::NotInitialized)?;
         let not_in_voice =
             || screen::screen_error(ScreenProblem::NotInVoice, "not in a voice channel");
-        let (server_key, channel_id) = self.lock_voice().target.clone().ok_or_else(not_in_voice)?;
-        let token = self.lock_voice().screen_restore_token.clone();
+        let (server_key, channel_id) = self
+            .lock_voice()
+            .mic_call()
+            .map(|(key, call)| (key, call.channel_id))
+            .ok_or_else(not_in_voice)?;
+        // Beside another call's share, the system asks again: the token
+        // would quietly share the same source here too.
+        let token = if media.video().sharing_elsewhere(&server_key) {
+            None
+        } else {
+            self.lock_voice().screen_restore_token.clone()
+        };
         let pending = screen::pick(screen::shape(&request), token, source_id).await?;
         if pending.restore_token.is_some() {
             self.lock_voice().screen_restore_token = pending.restore_token.clone();
@@ -2243,14 +2382,23 @@ impl Client {
                 return Err(error);
             }
         };
-        let started = media
+        let live = media
             .video()
             .publish_screen(pending, server_key.clone(), stream_key.clone(), request)
             .await;
-        if started.is_err() {
-            self.delete_stream(&server_key, &stream_key).await;
+        match live {
+            Ok(live) => {
+                // The stream this call's share replaced is over.
+                if let Some((server_key, stream_key)) = live.replaced {
+                    self.delete_stream(&server_key, &stream_key).await;
+                }
+                Ok(live.started)
+            }
+            Err(error) => {
+                self.delete_stream(&server_key, &stream_key).await;
+                Err(error)
+            }
         }
-        started
     }
 
     /// A new quality: the server checks it against its maximum first.
@@ -2271,7 +2419,7 @@ impl Client {
             Response::Stream(_) => {}
             other => return Err(unexpected(&other)),
         }
-        media.video().reshape_screen(request).await
+        media.video().reshape_screen(&server_key, request).await
     }
 
     pub async fn screen_share_stop(&self) -> Result<(), CoreError> {
@@ -2314,9 +2462,24 @@ impl Client {
         }
     }
 
-    /// Starts or stops watching a stream in this device's voice channel.
+    /// Starts or stops watching a stream in one of this device's calls:
+    /// the one in the stream's channel (`stream:<channel>:<user>`), or the
+    /// microphone's.
     pub async fn stream_watch(&self, stream_key: &str, watching: bool) -> Result<(), CoreError> {
-        let Some((server_key, _)) = self.lock_voice().target.clone() else {
+        let channel = stream_key
+            .split(':')
+            .nth(1)
+            .and_then(|channel| channel.parse::<i64>().ok());
+        let server_key = {
+            let voice = self.lock_voice();
+            let in_channel = voice
+                .calls
+                .iter()
+                .find(|(_, call)| Some(call.channel_id) == channel)
+                .map(|(key, _)| key.clone());
+            in_channel.or_else(|| voice.mic().map(str::to_owned))
+        };
+        let Some(server_key) = server_key else {
             return Err(CoreError::Server {
                 code: ErrorCode::VoiceNotConnected,
                 message: "not in a voice channel".to_owned(),
@@ -2338,7 +2501,7 @@ impl Client {
             .next()
             .and_then(|user| user.parse::<i64>().ok());
         if let (false, Some(user_id), Some(media)) = (watching, streamer, self.inner.media.get()) {
-            media.stop_stream_audio(user_id);
+            media.stop_stream_audio(&server_key, user_id);
         }
         Ok(())
     }
@@ -2544,10 +2707,9 @@ impl Client {
                     let mut voice = self.lock_voice();
                     voice.self_ids.insert(key.clone(), self_id);
                     voice
-                        .target
-                        .as_ref()
-                        .filter(|(target_key, _)| target_key == key)
-                        .map(|(_, channel_id)| *channel_id)
+                        .calls
+                        .get(key)
+                        .map(|call| call.channel_id)
                         .filter(|channel_id| {
                             !snapshot.voice_states.iter().any(|state| {
                                 state.user_id == self_id
@@ -2570,27 +2732,28 @@ impl Client {
                     if voice.self_ids.get(key) != Some(&state.user_id) {
                         return;
                     }
-                    let here = voice
-                        .target
-                        .as_ref()
-                        .is_some_and(|(target_key, _)| target_key == key);
+                    let here = voice.calls.contains_key(key);
                     if state.this_device {
                         match state.channel_id {
                             Some(channel_id) => {
-                                voice.target = Some((key.clone(), channel_id));
-                                voice.server_mute = state.server_mute;
-                                voice.server_deaf = state.server_deaf;
-                                voice.suppress = state.suppress;
+                                // A call the server put this device in
+                                // first, a join still on its way, takes
+                                // the flags the server holds.
+                                let call = voice.calls.entry(key.clone()).or_insert_with(|| {
+                                    Call::joined(channel_id, state.self_mute, state.self_deaf)
+                                });
+                                call.channel_id = channel_id;
+                                call.server_mute = state.server_mute;
+                                call.server_deaf = state.server_deaf;
+                                call.suppress = state.suppress;
                             }
                             None if here => {
-                                voice.target = None;
-                                voice.video = false;
+                                voice.remove(key);
                             }
                             None => {}
                         }
                     } else if here {
-                        voice.target = None;
-                        voice.video = false;
+                        voice.remove(key);
                     }
                 }
                 self.sync_media();
@@ -2605,7 +2768,7 @@ impl Client {
             | CoreEventPayload::PluginActivitiesUpdate(_) => self.inner.views.forget_assets(key),
             CoreEventPayload::StreamDelete { stream_key, .. } => {
                 if let Some(media) = self.inner.media.get() {
-                    media.video().screen_ended_by_server(stream_key);
+                    media.video().screen_ended_by_server(key, stream_key);
                 }
             }
             _ => {}
@@ -2619,7 +2782,9 @@ impl Client {
     async fn rejoin(&self, key: &str, channel_id: i64) {
         let mut tries = 0;
         let (code, message) = loop {
-            let request = self.voice_update(channel_id);
+            let Some(request) = self.voice_update(key) else {
+                return;
+            };
             let Err(CoreError::Server {
                 code,
                 message,
@@ -2636,7 +2801,7 @@ impl Client {
                 Duration::from_millis(u64::from(ms)).max(REJOIN_WAIT)
             });
             tokio::time::sleep(wait).await;
-            if self.lock_voice().target != Some((key.to_owned(), channel_id)) {
+            if !self.lock_voice().in_call(key, channel_id) {
                 return;
             }
         };
@@ -2645,11 +2810,10 @@ impl Client {
         }
         let self_id = {
             let mut voice = self.lock_voice();
-            if voice.target != Some((key.to_owned(), channel_id)) {
+            if !voice.in_call(key, channel_id) {
                 return;
             }
-            voice.target = None;
-            voice.video = false;
+            voice.remove(key);
             voice.self_ids.get(key).copied()
         };
         self.sync_media();
@@ -2674,20 +2838,19 @@ impl Client {
                     suppress: false,
                     self_video: false,
                     self_stream: false,
+                    self_video_paused: false,
+                    self_stream_paused: false,
                 }),
             });
         }
     }
 
-    fn voice_update(&self, channel_id: i64) -> Request {
+    /// The update asking `key`'s server for this device's call there and
+    /// its flags.
+    fn voice_update(&self, key: &str) -> Option<Request> {
         let voice = self.lock_voice();
-        Request::UpdateVoiceState(proto::UpdateVoiceState {
-            channel_id: Some(channel_id),
-            self_mute: voice.mute,
-            self_deaf: voice.deaf,
-            self_video: voice.video,
-            self_stream: false,
-        })
+        let call = voice.calls.get(key)?;
+        Some(Request::UpdateVoiceState(call.update()))
     }
 
     fn lock_voice(&self) -> MutexGuard<'_, Voice> {

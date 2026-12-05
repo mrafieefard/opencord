@@ -118,12 +118,17 @@ class VoiceReconnectNotifier extends Notifier<VoiceDrop?> {
     );
   }
 
-  void rejoinFailed(VoiceRejoinFailed event) => state = VoiceDrop(
-    serverKey: event.serverKey,
-    channelId: event.channelId,
-    reason: VoiceDropReason.refused,
-    message: event.message,
-  );
+  /// The bar is for the live call: a background call that can't get back
+  /// in only loses its tab's call.
+  void rejoinFailed(VoiceRejoinFailed event) {
+    if (ref.read(voiceSessionProvider).serverKey != event.serverKey) return;
+    state = VoiceDrop(
+      serverKey: event.serverKey,
+      channelId: event.channelId,
+      reason: VoiceDropReason.refused,
+      message: event.message,
+    );
+  }
 
   /// Joins the call again, taking it back from another device if need be.
   /// A refusal throws [RepoException] and the offer stays.

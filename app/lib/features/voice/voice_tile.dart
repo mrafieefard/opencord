@@ -30,6 +30,7 @@ class VoiceTileView extends StatelessWidget {
     this.deafened = false,
     this.mutedHere = false,
     this.camera = false,
+    this.paused = false,
     this.video,
     this.speaking = false,
     this.sound,
@@ -60,6 +61,10 @@ class VoiceTileView extends StatelessWidget {
   /// Muted on this device only (the per-user menu, desktop UI plan §17.3).
   final bool mutedHere;
   final bool camera;
+
+  /// The camera (or, on a screen tile, the screen share) is on but paused:
+  /// its call isn't the one in front on their device (voice tabs §3.9).
+  final bool paused;
 
   /// Their camera's video, when there is some to draw.
   final VideoFeed? video;
@@ -99,9 +104,9 @@ class VoiceTileView extends StatelessWidget {
   static const double _avatarOfHeight = 0.61;
 
   String get _semanticLabel => [
-    screen ? "$name's screen, live" : name,
+    screen ? "$name's screen, ${paused ? 'paused' : 'live'}" : name,
     if (screen && mutedHere) 'sound muted by you',
-    if (!screen && camera) 'camera on',
+    if (!screen && camera) paused ? 'camera paused' : 'camera on',
     if (!screen && deafened) 'deafened' else if (!screen && muted) 'muted',
     if (!screen && mutedHere) 'muted by you',
     if (!screen && speaking) 'speaking',
@@ -173,6 +178,12 @@ class VoiceTileView extends StatelessWidget {
                       ),
                     ),
                   ),
+                // A stream not watched yet keeps its Watch prompt; its
+                // badge says it's paused.
+                if (paused && (screen ? onWatch == null : camera))
+                  PausedVideoOverlay(
+                    label: screen ? 'Screen share paused' : 'Camera paused',
+                  ),
                 Positioned(
                   left: small ? OcSpace.s4 : OcSpace.s8,
                   right: small ? OcSpace.s4 : OcSpace.s8,
@@ -195,10 +206,10 @@ class VoiceTileView extends StatelessWidget {
                   ),
                 ),
                 if (screen && !small)
-                  const Positioned(
+                  Positioned(
                     top: _liveInset,
                     right: _liveInset,
-                    child: _LivePill(),
+                    child: _LivePill(paused: paused),
                   ),
                 if (viewers case final count? when !small)
                   Positioned(
@@ -430,9 +441,46 @@ class _ViewersPill extends StatelessWidget {
   }
 }
 
-/// The inverted LIVE mark of a screenshare tile.
+/// Over a paused camera or screen share (voice tabs spec §3.9): the last
+/// frame stays, dimmed to 40 %, with [label] on a pill in the middle.
+class PausedVideoOverlay extends StatelessWidget {
+  const PausedVideoOverlay({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.oc;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(color: colors.scrim.withValues(alpha: 0.6)),
+        Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+            decoration: BoxDecoration(
+              color: colors.elevated,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: OcText.meta.copyWith(color: colors.text),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The inverted LIVE mark of a screenshare tile; PAUSED, quiet, while the
+/// stream is paused.
 class _LivePill extends StatelessWidget {
-  const _LivePill();
+  const _LivePill({this.paused = false});
+
+  final bool paused;
 
   static const double _fontSize = 10.5, _padding = 1;
 
@@ -449,15 +497,15 @@ class _LivePill extends StatelessWidget {
         vertical: _padding,
       ),
       decoration: BoxDecoration(
-        color: colors.accent,
+        color: paused ? colors.selected : colors.accent,
         borderRadius: BorderRadius.circular(5),
       ),
       child: Text(
-        'LIVE',
+        paused ? 'PAUSED' : 'LIVE',
         style: OcText.label.copyWith(
           fontSize: _fontSize,
           letterSpacing: 0.4,
-          color: colors.onAccent,
+          color: paused ? colors.textMuted : colors.onAccent,
         ),
       ),
     );

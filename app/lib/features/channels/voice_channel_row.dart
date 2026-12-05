@@ -12,6 +12,7 @@ import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/channels/channel_row.dart';
 import 'package:opencord/features/members/member_actions.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/soundboard/soundboard_ring.dart';
 import 'package:opencord/features/voice/voice_controls.dart';
 import 'package:opencord/features/voice/voice_focus.dart';
@@ -64,6 +65,9 @@ class VoiceChannelRow extends ConsumerWidget {
   }
 
   Future<void> _join(BuildContext context, WidgetRef ref) async {
+    // A call another tab holds: go there instead of joining.
+    if (await goToCall(ref, serverKey, channel.id)) return;
+    if (!context.mounted) return;
     ref.read(navigationProvider.notifier).openChannel(serverKey, channel.id);
     await joinVoice(context, ref, serverKey, channel.id);
   }
@@ -276,9 +280,9 @@ class _Participant extends ConsumerWidget {
   /// Clicking LIVE joins the channel if needed and watches the stream
   /// (§9.5).
   Future<void> _watch(BuildContext context, WidgetRef ref) async {
-    ref.read(navigationProvider.notifier).openChannel(serverKey, channelId);
-    final voice = ref.read(voiceSessionProvider);
-    if (voice.serverKey != serverKey || voice.channelId != channelId) {
+    if (!await goToCall(ref, serverKey, channelId)) {
+      if (!context.mounted) return;
+      ref.read(navigationProvider.notifier).openChannel(serverKey, channelId);
       await joinVoice(context, ref, serverKey, channelId);
     }
     if (!context.mounted) return;
@@ -411,7 +415,8 @@ class _Participant extends ConsumerWidget {
                 onTap: () => _watch(context, ref),
                 semanticLabel: 'Watch $name',
                 focusRadius: BorderRadius.circular(5),
-                builder: (context, state) => const LivePill(),
+                builder: (context, state) =>
+                    LivePill(paused: participant.screenPaused),
               ),
             ],
           ],

@@ -22,6 +22,7 @@ class AppSettings {
     required this.mentionsOnly,
     required this.messageSound,
     required this.flashTaskbar,
+    required this.ciscoOpenH264,
   });
 
   factory AppSettings.defaults(TargetPlatform platform) => AppSettings(
@@ -36,6 +37,7 @@ class AppSettings {
     mentionsOnly: false,
     messageSound: true,
     flashTaskbar: true,
+    ciscoOpenH264: true,
   );
 
   /// Reads saved settings; anything missing or unreadable keeps its default.
@@ -76,6 +78,7 @@ class AppSettings {
       mentionsOnly: pick('mentionsOnly', defaults.mentionsOnly),
       messageSound: pick('messageSound', defaults.messageSound),
       flashTaskbar: pick('flashTaskbar', defaults.flashTaskbar),
+      ciscoOpenH264: pick('ciscoOpenH264', defaults.ciscoOpenH264),
     );
   }
 
@@ -100,6 +103,11 @@ class AppSettings {
   final bool messageSound;
   final bool flashTaskbar;
 
+  /// Cisco's OpenH264 may be downloaded and used for video when the
+  /// graphics card has no encoder that opens (D100). Cisco's licence asks
+  /// for this switch.
+  final bool ciscoOpenH264;
+
   /// Factor applied to every text style.
   double get textScale => fontSize / defaultFontSize;
 
@@ -115,6 +123,7 @@ class AppSettings {
     bool? mentionsOnly,
     bool? messageSound,
     bool? flashTaskbar,
+    bool? ciscoOpenH264,
   }) {
     return AppSettings(
       theme: theme ?? this.theme,
@@ -129,6 +138,7 @@ class AppSettings {
       mentionsOnly: mentionsOnly ?? this.mentionsOnly,
       messageSound: messageSound ?? this.messageSound,
       flashTaskbar: flashTaskbar ?? this.flashTaskbar,
+      ciscoOpenH264: ciscoOpenH264 ?? this.ciscoOpenH264,
     );
   }
 
@@ -144,6 +154,7 @@ class AppSettings {
     'mentionsOnly': mentionsOnly,
     'messageSound': messageSound,
     'flashTaskbar': flashTaskbar,
+    'ciscoOpenH264': ciscoOpenH264,
   };
 
   @override

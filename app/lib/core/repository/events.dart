@@ -287,6 +287,15 @@ final class VoiceConnectionChanged extends RepoEvent {
   final VoiceConnectionStatus status;
 }
 
+/// The push-to-talk key was held when the microphone moved to the call in
+/// [channelId] on [serverKey]: nothing is sent there until the key is let
+/// go and pressed again.
+final class TalkKeyNeedsRelease extends RepoEvent {
+  const TalkKeyNeedsRelease(super.serverKey, this.channelId);
+
+  final int channelId;
+}
+
 /// The microphones and speakers plugged in changed.
 final class AudioDevicesChanged extends RepoEvent {
   const AudioDevicesChanged(this.devices) : super('');
@@ -395,17 +404,19 @@ final class VideoTrackRemoved extends RepoEvent {
   final String trackId;
 }
 
-/// This device's camera: its preview while on, null once off.
+/// This device's camera in the call on [serverKey]: its preview while on,
+/// null once off. A pause isn't sent here: it shows in
+/// [VoiceParticipant.cameraPaused].
 final class OwnCameraChanged extends RepoEvent {
-  const OwnCameraChanged(this.feed) : super('');
+  const OwnCameraChanged(super.serverKey, this.feed);
 
   final VideoFeed? feed;
 }
 
-/// This device's camera stopped by itself: unplugged, failed, or the server
-/// no longer allows it.
+/// This device's camera in the call on [serverKey] stopped by itself:
+/// unplugged, failed, or the server no longer allows it.
 final class CameraStopped extends RepoEvent {
-  const CameraStopped(this.message) : super('');
+  const CameraStopped(super.serverKey, this.message);
 
   final String message;
 }
@@ -439,9 +450,11 @@ final class StreamViewersChanged extends RepoEvent {
   final List<int> viewerIds;
 }
 
-/// This device's screen share: live with its preview, or null once over.
+/// This device's screen share in the call on [serverKey]: live with its
+/// preview, or null once over. A pause isn't sent here: it shows in
+/// [VoiceParticipant.screenPaused].
 final class OwnScreenShareChanged extends RepoEvent {
-  const OwnScreenShareChanged(this.share) : super('');
+  const OwnScreenShareChanged(super.serverKey, this.share);
 
   final OwnScreenShare? share;
 }

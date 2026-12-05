@@ -41,11 +41,10 @@ class VoiceView extends ConsumerWidget {
     if (!ref.read(repositoryProvider).capabilities.voice) {
       return _ComingSoon(channel: channel);
     }
+    // A call in another tab counts: this channel's call is the user's.
     final connected = ref.watch(
-      voiceSessionProvider.select(
-        (voice) =>
-            voice.serverKey == channel.server &&
-            voice.channelId == channel.channel,
+      voiceCallsProvider.select(
+        (calls) => calls.inChannel(channel.server, channel.channel) != null,
       ),
     );
     final participants = ref.watch(
@@ -120,14 +119,14 @@ class _StageState extends ConsumerState<_Stage> {
   @override
   void dispose() {
     final wants = _wants;
-    WidgetsBinding.instance.addPostFrameCallback((_) => wants.set(const []));
+    WidgetsBinding.instance.addPostFrameCallback((_) => wants.remove(this));
     super.dispose();
   }
 
   /// After layout, when every tile's size is known.
   void _report(List<VideoWant> wants) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _wants.set(wants);
+      if (mounted) _wants.set(this, wants);
     });
   }
 
@@ -262,6 +261,9 @@ class _StageState extends ConsumerState<_Stage> {
               ? watched && streamMutedHere.contains(id.userId)
               : mutedHere.contains(id.userId),
           camera: participant?.camera ?? false,
+          paused: id.screen
+              ? participant?.screenPaused ?? false
+              : participant?.cameraPaused ?? false,
           video: video,
           speaking: speaking.contains(id.userId),
           sound: id.screen ? null : sounds[id.userId],
