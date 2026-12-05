@@ -120,7 +120,8 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
   |---|---|
   | `createArea(areaId, config: { storageId, origin, entryUrl, initScript, devTools }): Promise<void>` | Makes an area's web view |
   | `post(areaId, json)` | Sends a message to the page |
-  | `respond(areaId, requestId, status, headersJson, body: Uint8Array)` | Answers a file request |
+  | `respond(areaId, requestId, status, headersJson, body: Uint8Array \| null, filePath: string \| null)` | Answers a file request: bytes, or a file the native part streams in 256 KB chunks (W1's "Big files never pass through memory whole"; JavaScript never holds a big file) |
+  | `answerClipboardRead`… | (none: the clipboard modal is React Native's; the text goes back as the `clipboard` message) |
   | `reload(areaId)` | Reloads the page |
   | `destroyArea(areaId)` | Removes the area |
   | `clearStorage(storageId): Promise<void>` | Deletes a plugin's web storage; only called with no open area of that storage id |
@@ -146,7 +147,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - `mobile/src/test/fakeWeb.ts`: records calls, `deliver(areaId, json, sincePressMs?)`, `requestFile(areaId, url)` and `kill(areaId)`.
 - Requests are answered by `viewSession` through `core.webAppFetch`. A request unanswered after 30 s is ended by the native side with a network error.
 
-- [ ] **Failing tests:** `the_module_forwards_events_to_listeners`, `a_file_request_is_answered_from_the_core`, `an_unavailable_module_does_nothing`, `unmounting_the_view_keeps_the_area`, `an_unanswered_dialog_is_answered_once_on_destroy`.
+- [ ] **Failing tests:** `the_module_forwards_events_to_listeners`, `a_file_request_is_answered_from_the_core`, `a_file_answer_passes_a_path_not_bytes`, `an_unavailable_module_does_nothing`, `unmounting_the_view_keeps_the_area`, `an_unanswered_dialog_is_answered_once_on_destroy`.
 - [ ] **Implement, pass** (`yarn typecheck && yarn test`).
 - [ ] **Mutation:** drop the headers from `respond` → `a_file_request_is_answered_from_the_core` fails.
 - [ ] **Commit** `feat(mobile): the plugin-web module's TypeScript side`.
@@ -159,7 +160,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 
 **What it does:**
 - **One `WebView` per area.**
-- **Serving:** `shouldInterceptRequest` sends a `fetch` event and blocks only that worker thread until `respond` or 30 s. Requests to any other host get an empty 403.
+- **Serving:** `shouldInterceptRequest` sends a `fetch` event and blocks only that worker thread until `respond` or 30 s; a file answer becomes a `FileInputStream`. Requests to any other host get an empty 403.
 - **Messages:** a `WebMessageListener` named `opencord`, with the allowed-origin rule set to the area's own origin, and checked for the main frame.
 - **At document start, in every frame,** the bridge (W1) and the WebRTC lock.
 - **Navigation:** `shouldOverrideUrlLoading` allows only the own origin; `http(s)` navigations and new windows (`onCreateWindow`) become `openLink`.
@@ -194,7 +195,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 **Owner:** Opus. **Score:** 5.
 
 **What it does:**
-- **One `WKWebView` per area**, with a `WKURLSchemeHandler` for `opencord-plugin` that answers through `fetch`/`respond` with the policy header.
+- **One `WKWebView` per area**, with a `WKURLSchemeHandler` for `opencord-plugin` that answers through `fetch`/`respond` with the policy header; a file answer is sent in 256 KB `didReceive` chunks, read off the main thread.
 - **Storage:** `WKWebsiteDataStore(forIdentifier:)` per storage id on iOS 17+. Otherwise the default store, cleared per origin.
 - **Messages:** a script message handler `opencord`, accepting only main-frame messages from the own origin.
 - **Document-start scripts** (all frames) for the bridge and the WebRTC lock.
@@ -225,10 +226,11 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 **Owner:** Sonnet. **Score:** 3.
 
 **What it does:**
-- **`viewSession.ts`** opens through `core.viewOpen`. On `Web`, it asks `core.webAppInitScript(viewId, themeJson)`, then calls `createArea`, and answers `fetch` through `core.webAppFetch`. It routes messages by the W1 bridge table, the same as desktop:
+- **`viewSession.ts`** opens through `core.viewOpen`. On `Web`, it asks `core.webAppInitScript(viewId, startJson)` (`fileInputs` is `engine` on Android, `bridge` on iPhone), then calls `createArea`, and answers `fetch` through `core.webAppFetch`. It routes messages by the W1 bridge table, the same as desktop:
   - `send` and `error` → `core.viewInput` (`error` also shows an error strip when `showErrors`);
   - `upload_*` → a temporary file, `core.viewUpload`, then `uploaded`, with W1 Task 9's limits (refused above the server's upload limit, aborted past the declared size, one at a time per view, deleted after the answer, on close and at start);
-  - `pick_files` → the system picker, `core.webAppPick` per file (over 100 MB left out, with W1's toast), then `picked`;
+  - `pick_files` (iPhone only; Android's hook goes to `chooseFiles`) → the system picker, `core.webAppPick` per file, then `picked`;
+  - `read_clipboard` → only with `sincePressMs` ≤ 1000: the clipboard modal (W1's copy) through the phone's dialog host, then `clipboard`;
   - `fullscreen` → an activity moves to its page;
   - core outputs `event` → `post`; `state` → a reload or the closed state.
 - **After `loaded`, and on every theme change,** `theme` goes to the page.
@@ -259,6 +261,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - `an_upload_past_its_declared_size_is_aborted`
 - `turned_off_dialogs_answer_at_once`
 - `a_picked_file_reaches_the_page`
+- `reading_the_clipboard_asks_first`
 - `an_upload_reaches_the_server_and_answers`
 - `a_link_without_a_press_is_dropped`
 - `a_dead_web_process_reloads_once_then_errors`
