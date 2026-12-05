@@ -68,7 +68,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 | 3 | Android native web view | 5 | Opus |
 | 4 | iOS native web view, and the Mac's check document | 5 | Opus |
 | 5 | Plugin area, activity tile and page on `plugin-web`: states, bridge actions, keyboard, back, pause | 3 | Sonnet |
-| 6 | The popup as a sheet; "Plugin websites" in the You tab | 3 | Sonnet |
+| 6 | The popup as a sheet; "Plugin websites" in the You tab; web domains in the phone's plugin reviews (with #55) | 3 | Sonnet |
 | 7 | Remove Flutter from the phone; `opencord_blocks` goes; CI; docs; D108 | 2 | Sonnet |
 | CP2 | | | |
 | 8 | Merge the native track; the phone on the real modules | 3 | Sonnet |
@@ -264,6 +264,7 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
   - lists the agreements;
   - `Remove` forgets the agreement, closes that plugin's open views and clears its storage (`clearStorage` for each of `core.webAppStorageIds`).
 - **Leaving a server, or a plugin's uninstall,** clears the storage too.
+- **The phone's plugin reviews** (from #55, "managing plugins"): under the permissions, `Websites this plugin's screens connect to` with a switch per domain and `New` tags; the confirm sends `granted_domains` (the phone crate's `confirm_plugin_review` gains it); the plugin's page saves changes through `SetPluginWebDomains` (W1 Task 2). Until W2, a review confirmed on the phone approves no domains, and a desktop admin approves them on the plugin's page.
 
 **Tests:**
 - `the_sheet_shows_the_websites_and_the_ip_text`
@@ -272,6 +273,7 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
 - `starting_an_activity_asks_first`
 - `remove_closes_the_open_view_and_clears_storage`
 - `leaving_a_server_clears_its_web_storage`
+- `the_review_shows_domains_and_sends_the_ticked_ones`
 
 - [ ] **Commit** `feat(mobile): agree to a plugin's websites before opening it`.
 
@@ -285,7 +287,7 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
 - `mobile/plugins/withPluginArea.ts` and its test, and its entry in `app.config.ts`;
 - `src/test/fakeArea.ts`;
 - `src/app/dev/plugin-area.tsx`;
-- `app/packages/opencord_blocks/`;
+- `app/packages/opencord_blocks/`, with what only its tests read: `opencord_plugins::{blocks, view}`, `crates/opencord-plugins/tests/patches.rs` and `tests/fixtures/patches/` (check `crates/opencord-server/tests/plugins/definitions.rs` first);
 - `.github/check.sh`'s `blocks analyze` and `blocks test`;
 - the Flutter steps of the `mobile-android` and `mobile-ios` jobs in `cicd.yml`;
 - the core's phone `too_old` shortcut, if Task 1 left any trace.

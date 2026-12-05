@@ -226,7 +226,11 @@ first checks on each system.
 
 The install and update reviews (old §9.1–§9.2) list the web app's domains
 under "Websites this plugin's screens connect to". New domains on an
-update start unapproved.
+update start unapproved. The plugin's page has the same switches, so an
+admin can approve or withdraw a domain later.
+
+A page's policy lists only domains that are approved **and** agreed to by
+the viewer: a domain approved while a view opens doesn't reach that page.
 
 ### 7.3 The viewer's popup
 
