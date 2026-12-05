@@ -13,7 +13,7 @@
 
 **Tech Stack:** Rust (`opencord-mobile`, UniFFI through `ubrn`), React Native with Expo modules (Kotlin, Swift), TypeScript, Jest.
 
-**Spec:** `docs/superpowers/specs/2026-12-03-plugins-web-apps-design.md` (§9.2, §16 item 2; "§" below means its sections). W1's plan, `docs/superpowers/plans/2026-12-03-plugin-web-apps.md`, defines the shared rules this plan reuses: its Global Constraints "Origin and URLs", "Content policy", "Bridge messages", "Domains" and "Exact copy" apply here word for word.
+**Spec:** `docs/superpowers/specs/2026-12-03-plugins-web-apps-design.md` (§8, §9.2, §16 item 2, and the owner's 2026-12-05 decisions in §2; "§" below means its sections). W1's plan, `docs/superpowers/plans/2026-12-03-plugin-web-apps.md`, defines the shared rules this plan reuses: its Global Constraints "Origin and URLs", "Content policy", "`window.opencord`", "Bridge messages", "`bridge.js` also", "Domains" and "Exact copy" apply here word for word. `bridge.js` is the same file.
 
 ## Global Constraints
 
@@ -48,9 +48,9 @@
 
 ## Review Focus
 
-1. **The keyboard over a plugin's text box:** the field stays visible above the keyboard on both phones, and the page's insets update. Tested in Task 5 (`the_keyboard_resizes_the_area_and_sends_insets`) and by hand on real phones.
-2. **Back while the page is busy:** the back gesture first asks the page (`back`, answered by `back_handled` within 300 ms, or React Native acts), and a page that never answers can't trap the viewer. Tested in Task 5 (`a_page_that_never_answers_back_lets_the_viewer_leave`).
-3. **The app going to the background with a page open:** `pause` reaches the page; on return, `resume`. If the system killed the web view's process meanwhile, the area reloads instead of staying blank. Tested in Task 3 and 4 (`a_killed_web_process_reloads_the_area`).
+1. **The keyboard over a plugin's text box:** the field stays visible above the keyboard on both phones (the web view resizes; the page sees a smaller viewport). Tested by hand on real phones (Task 9) from the check documents.
+2. **Back in a page with its own history:** the back gesture goes back in the page's history (`history.pushState` entries) first, then leaves the plugin; a page can't trap the viewer, because back never waits for the page. Tested in Task 5 (`back_goes_through_page_history_then_leaves`).
+3. **The app going to the background with a page open:** the page's `visibilitychange` fires (hidden, then visible). If the system killed the web view's process meanwhile, the area reloads instead of staying blank. Tested in Task 3 and 4 (`a_killed_web_process_reloads_the_area`).
 4. **A message from a frame or another origin on Android:** ignored. Tested in Task 3 (`messages_from_other_origins_are_ignored`).
 5. **The network canary on both phones:** nothing reaches an unlisted address. Task 9.
 
@@ -67,8 +67,8 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 | CP1 | | | |
 | 3 | Android native web view | 5 | Opus |
 | 4 | iOS native web view, and the Mac's check document | 5 | Opus |
-| 5 | Plugin area, activity tile and page on `plugin-web`: states, bridge actions, keyboard, back, pause | 3 | Sonnet |
-| 6 | The popup as a sheet; "Plugin websites" in the You tab; web domains in the phone's plugin reviews (with #55) | 3 | Sonnet |
+| 5 | Plugin area, activity tile and page on `plugin-web`: states, bridge messages, dialogs, files, links, back | 3 | Sonnet |
+| 6 | The popup as a sheet; "Plugins" in the You tab; plugin storage in Storage; web domains in the phone's plugin reviews (with #55) | 3 | Sonnet |
 | 7 | Remove Flutter from the phone; `opencord_blocks` goes; CI; docs; D108 | 2 | Sonnet |
 | CP2 | | | |
 | 8 | Merge the native track; the phone on the real modules | 3 | Sonnet |
@@ -81,7 +81,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - `crates/opencord-mobile/src/api/plugins.rs`, `types.rs`, `views.rs`: Task 1. `mobile/src/core/api.ts`, `mobile/src/core/native.ts` (and the generated bindings), `mobile/src/core/fake/FakeCore.ts`: Task 1.
 - `mobile/modules/plugin-web/` (new: `expo-module.config.json`, `package.json`, `src/`, `android/`, `ios/`): TypeScript and fake (Task 2), `android/` (Task 3), `ios/` (Task 4).
 - `mobile/src/features/plugins/`: `viewSession.ts`, `usePluginSession.ts`, `PluginArea.tsx`, `ActivityTile.tsx`, `ActivityPage.tsx`, `ActivityPicker.tsx`, `hostCalls.ts`, `phoneHost.ts`, `areaSetup.ts`, `keyboardOverlap.ts`, `swipeBack.ts`, `callInput.ts`, `viewPump.ts`. Removed: `warmUp.ts`, `limits.ts` if only the engine used them, `src/test/fakeArea.ts`, `src/app/dev/plugin-area.tsx`. Task 5.
-- `mobile/src/features/plugins/WebsitesSheet.tsx` (new), `mobile/src/app/(tabs)/you/` (a new "Plugin websites" row and screen; the phone has no Privacy screen): Task 6.
+- `mobile/src/features/plugins/WebsitesSheet.tsx` (new), `mobile/src/app/(tabs)/you/` (a new "Plugins" row and screen; the phone has no Privacy screen), `mobile/src/features/you/StoragePage.tsx` (from #55): Task 6.
 - Deleted in Task 7: `mobile/flutter_module/`, `mobile/modules/plugin-area/`, `mobile/plugins/withPluginArea.ts` and its test, `app/packages/opencord_blocks/`, and the core's phone `too_old` shortcut. Changed: `mobile/app.config.ts`, `.github/workflows/cicd.yml` (the Flutter steps of `mobile-android` and `mobile-ios`), `.github/check.sh` (`blocks analyze` / `blocks test`), `docs/mobile.md`, `docs/plugins.md`, `docs/decisions.md`.
 
 ---
@@ -91,10 +91,10 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 **Owner:** Sonnet. **Score:** 3.
 
 **Interfaces** (UniFFI exports in `crates/opencord-mobile/src/api/plugins.rs`, wrapping W1's core functions one to one):
-- `view_open(server_key, channel_id) -> ViewOpenRecord` and `view_open_activity(server_key, session_id, channel_id, activity_key) -> ViewOpenRecord`. The context argument goes. `ViewOpenRecord` is a UniFFI enum: `Web { view_id, storage_id, origin, entry_url, show_errors, dev }`, `NeedsAgreement { info: WebAppInfoRecord, new_domains }`, `TooOld { view_id }`, `NeedsUpdate { view_id }`.
+- `view_open(server_key, channel_id) -> ViewOpenRecord` and `view_open_activity(server_key, session_id, channel_id, activity_key) -> ViewOpenRecord`. The context argument goes. `ViewOpenRecord` is a UniFFI enum: `Web { view_id, storage_id, origin, entry_url, show_errors, dev }`, `NeedsAgreement { info: WebAppInfoRecord, changed: bool }`, `TooOld { view_id }`, `NeedsUpdate { view_id }`.
 - `web_app_fetch(view_id, url) -> WebAppResponseRecord { status: u16, headers: Vec<HeaderRecord { name, value }>, body: Vec<u8> }`.
-- `web_app_init_script(view_id, context_json) -> String`.
-- The agreement functions: `web_app_agreement(server_key, plugin_id) -> AgreementRecord`, `web_app_agree(server_key, plugin_id, domains)`, `web_app_agreements() -> Vec<WebsiteAgreementRecord>`, `web_app_forget(server_key, plugin_id)`, `web_app_storage_ids(server_key, plugin_id: Option<String>) -> Vec<String>`.
+- `web_app_init_script(view_id) -> String`; `web_app_pick(view_id, path) -> PickedFileRecord { token, name, type, size }`.
+- The settings functions (W1 Task 4): `web_app_agreement(server_key, plugin_id) -> AgreementRecord`, `web_app_agree(server_key, plugin_id, domains)`, `web_app_plugin_settings() -> Vec<PluginSettingRecord>`, `web_app_forget(server_key, plugin_id)`, `web_app_set_dialogs_allowed(server_key, plugin_id, allowed)`, `web_app_storages() -> Vec<WebStorageRecord>`, `web_app_forget_storage(storage_id)`.
 - **Kept:** `plugin_asset_file` (`PluginIcon.tsx` shows channel type and activity icons with it). **Removed:** `plugin_image_file` (and from the core if nothing else uses it), and `view_upload`'s `node_id` (it becomes `view_upload(view_id, path) -> UploadRecord { name, size }`, as the page's `pick_file` needs).
 - The core's phone platform stops sending `too_old` for every view; it opens web apps as on desktop.
 - `mobile/src/core/api.ts` and `native.ts` gain the same calls with TypeScript types. The fake core (`mobile/src/core/fake/FakeCore.ts`) answers each.
@@ -123,11 +123,19 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
   | `destroyArea(areaId)` | Removes the area |
   | `clearStorage(storageId): Promise<void>` | Deletes a plugin's web storage |
   | `support(): Promise<'ok' \| 'webview_too_old'>` | Says whether this phone can show plugins (on Android, all three WebView features) |
+  | `answerDialog(areaId, requestId, ok, text)` | Answers a `dialog` event |
+  | `answerFiles(areaId, requestId, uris)` | Answers a `chooseFiles` event (Android's own file chooser hook) |
+  | `goBack(areaId): Promise<boolean>` | Goes back in the page's history; false when there's none |
+  | `storageSize(storageId): Promise<number \| null>` | The plugin's web storage in bytes, null where the system can't tell |
 - Events:
 
   | Event | Fields |
   |---|---|
   | `fetch` | `areaId`, `requestId`, `url` |
+  | `loaded` | `areaId` |
+  | `dialog` | `areaId`, `requestId`, `kind`, `message`, `defaultText` |
+  | `chooseFiles` | `areaId`, `requestId`, `accept`, `multiple` |
+  | `openLink` | `areaId`, `url`, `sincePressMs` |
   | `message` | `areaId`, `json`, `sincePressMs` |
   | `loadFailed` | `areaId`, `message` |
   | `processGone` | `areaId` |
@@ -136,7 +144,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - `mobile/src/test/fakeWeb.ts`: records calls, `deliver(areaId, json, sincePressMs?)`, `requestFile(areaId, url)` and `kill(areaId)`.
 - Requests are answered by `viewSession` through `core.webAppFetch`. A request unanswered after 30 s is ended by the native side with a network error.
 
-- [ ] **Failing tests:** `the_module_forwards_events_to_listeners`, `a_file_request_is_answered_from_the_core`, `an_unavailable_module_does_nothing`, `unmounting_the_view_keeps_the_area`.
+- [ ] **Failing tests:** `the_module_forwards_events_to_listeners`, `a_file_request_is_answered_from_the_core`, `an_unavailable_module_does_nothing`, `unmounting_the_view_keeps_the_area`, `an_unanswered_dialog_is_answered_once_on_destroy`.
 - [ ] **Implement, pass** (`yarn typecheck && yarn test`).
 - [ ] **Mutation:** drop the headers from `respond` → `a_file_request_is_answered_from_the_core` fails.
 - [ ] **Commit** `feat(mobile): the plugin-web module's TypeScript side`.
@@ -152,10 +160,12 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - **Serving:** `shouldInterceptRequest` sends a `fetch` event and blocks only that worker thread until `respond` or 30 s. Requests to any other host get an empty 403.
 - **Messages:** a `WebMessageListener` named `opencord`, with the allowed-origin rule set to the area's own origin, and checked for the main frame.
 - **At document start, in every frame,** the bridge (W1) and the WebRTC lock.
-- **Navigation:** `shouldOverrideUrlLoading` allows only the own origin.
+- **Navigation:** `shouldOverrideUrlLoading` allows only the own origin; `http(s)` navigations and new windows (`onCreateWindow`) become `openLink`.
+- **Dialogs:** `onJsAlert`, `onJsConfirm` and `onJsPrompt` send `dialog` and keep the `JsResult` until `answerDialog`; `onJsBeforeUnload` is cancelled.
+- **The file chooser:** `onShowFileChooser` sends `chooseFiles` and passes `answerFiles`' URIs to its callback. `bridge.js` catches most file inputs first.
+- **Fullscreen:** `onShowCustomView` is ignored; the bridge's in-page fullscreen applies.
+- **`loaded`** on `onPageFinished` for the main frame. **`goBack`** uses `canGoBack`/`goBack`. **`storageSize`** is the profile folder's size.
 - **Refused:**
-  - new windows;
-  - script dialogs (`onJsAlert`, `onJsConfirm`, `onJsPrompt` cancel), the file chooser (`onShowFileChooser` returns false) and fullscreen (`onShowCustomView` ignored);
   - permission requests (camera, microphone, location, MIDI, protected media);
   - file access and content access;
   - geolocation;
@@ -186,8 +196,11 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - **Storage:** `WKWebsiteDataStore(forIdentifier:)` per storage id on iOS 17+. Otherwise the default store, cleared per origin.
 - **Messages:** a script message handler `opencord`, accepting only main-frame messages from the own origin.
 - **Document-start scripts** (all frames) for the bridge and the WebRTC lock.
-- **Navigation:** a navigation delegate allows only the own origin, and refuses new windows.
-- **No script dialogs** (the UI delegate shows nothing) and no element fullscreen. A file input still opens the system picker on iPhone (it can't be refused there); the file stays in the page.
+- **Navigation:** a navigation delegate allows only the own origin; `http(s)` navigations and new windows become `openLink`.
+- **Dialogs:** the UI delegate's alert, confirm and prompt panels send `dialog` and keep the completion handler until `answerDialog`.
+- **Files:** iOS has no file chooser hook, so `bridge.js` catches file inputs; one it misses opens the system picker, and the file stays in the page.
+- **Fullscreen:** element fullscreen off; the bridge's in-page fullscreen applies.
+- **`loaded`** on `didFinish`. **`goBack`** uses `canGoBack`/`goBack`. **`storageSize`** from the data store's folder on iOS 17+, else null.
 - **Media:** no media capture. `allowsInlineMediaPlayback` on; autoplay needs a gesture.
 - **Developer tools:** `isInspectable` only for dev plugins (iOS 16.4+).
 - **The content process ending** (`webViewWebContentProcessDidTerminate`) sends `processGone`.
@@ -210,44 +223,46 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 **Owner:** Sonnet. **Score:** 3.
 
 **What it does:**
-- **`viewSession.ts`** opens through `core.viewOpen`. On `Web`, it builds the context and asks `core.webAppInitScript`, then calls `createArea`. It routes every message by the W1 bridge table:
-  - `send` and `error` → `core.viewInput`;
-  - `ready`, `close`, `open_link` (the confirm `phoneHost.ts` uses for links today), `open_channel`, `copy` (only when `sincePressMs` ≤ 1000), `pick_file` (the system picker, then `core.viewUpload`, then `picked`) and `back_handled` → React Native;
-  - core outputs `event` and `state` → `post`, or a reload.
-
-  The context holds: viewer, server, place, theme, platform `phone`, input `touch`, locale, text scale and safe-area insets.
+- **`viewSession.ts`** opens through `core.viewOpen`. On `Web`, it asks `core.webAppInitScript(viewId)`, then calls `createArea`, and answers `fetch` through `core.webAppFetch`. It routes messages by the W1 bridge table, the same as desktop:
+  - `send` and `error` → `core.viewInput` (`error` also shows an error strip when `showErrors`);
+  - `upload_*` → a temporary file, `core.viewUpload`, then `uploaded`;
+  - `pick_files` → the system picker, `core.webAppPick` per file, then `picked`;
+  - `fullscreen` → an activity moves to its page;
+  - core outputs `event` → `post`; `state` → a reload or the closed state.
+- **After `loaded`, and on every theme change,** `theme` goes to the page.
+- **`dialog`:** one at a time across the app, through the phone's dialog host, centred, with W1's copy and `Don't show dialogs from {Plugin}`; answered at once when the plugin's dialogs are off.
+- **`chooseFiles`** (Android's hook): the same system picker, answered with `answerFiles`.
+- **`openLink`:** only with `sincePressMs` ≤ 1000, through the confirm `phoneHost.ts` uses for links today, then the system browser.
 - **`PluginArea.tsx`** shows these states, with W1's copy:
-  - loading until `ready` (15 s, then `This plugin is taking too long`);
+  - loading until `loaded` (15 s, then `This plugin is taking too long`);
   - error with Reload;
   - `This plugin needs an update`;
   - too old;
+  - `This plugin has no screen`;
   - `This plugin closed its view`;
   - declined (Task 6);
   - `Update Android System WebView`.
-- **Host events to the page:**
-  - `theme`;
-  - `insets`, including the keyboard's height;
-  - `pause` and `resume`, from `AppState` and when the area is hidden;
-  - `connection`;
-  - `call_members` and `speaking`, for activities, from the voice state;
-  - `back`: the swipe or button asks the page with an `id`. `back_handled {handled: true}` within 300 ms keeps the viewer on the page; otherwise React Native closes the top sheet or leaves.
+- **Back:** the swipe or button calls `goBack`; when it returns false, React Native closes the top sheet or leaves. It never waits on the page.
+- **Hiding the area** (another screen on top, or the app in the background) keeps the web view but lets the engine fire `visibilitychange`.
 - **`processGone`** reloads the area once. A second one within a minute shows the error state.
 - **The activity tile, page and picker** use the same session.
-- **Removed:** the engine warm-up (`warmUp.ts`) and its tests.
+- **Removed:** the engine warm-up (`warmUp.ts`), `hostCalls.ts`' block host calls, and their tests.
 
 **Tests** (Jest, on the fake module and core):
-- `the_area_shows_loading_until_ready`
+- `the_area_shows_loading_until_loaded`
 - `messages_route_to_the_core_and_actions_to_the_app`
-- `the_keyboard_resizes_the_area_and_sends_insets`
-- `a_page_that_never_answers_back_lets_the_viewer_leave`
-- `back_handled_keeps_the_viewer`
-- `pause_and_resume_follow_the_app`
+- `back_goes_through_page_history_then_leaves`
+- `dialogs_queue_one_at_a_time`
+- `turned_off_dialogs_answer_at_once`
+- `a_picked_file_reaches_the_page`
+- `an_upload_reaches_the_server_and_answers`
+- `a_link_without_a_press_is_dropped`
 - `a_dead_web_process_reloads_once_then_errors`
 - `an_api_1_plugin_shows_needs_update`
 - `an_old_webview_shows_the_update_message`
 - `an_activity_opens_its_own_view`
 
-Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `viewSession.test.ts`, `hostCalls.test.ts` and `phoneHost.test.ts`; delete `warmUp.test.ts` and `viewPump.test.ts` if their files go.
+Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `viewSession.test.ts` and `phoneHost.test.ts`; delete `warmUp.test.ts`, `hostCalls.test.ts` and `viewPump.test.ts` if their files go.
 
 - [ ] **Commit** `feat(mobile): plugin areas are web apps`.
 
@@ -256,14 +271,13 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
 **Owner:** Sonnet. **Score:** 3 (the owner's consent popup).
 
 **What it does:**
-- **`WebsitesSheet.tsx`** is the popup of design §7.3 as a bottom sheet, with W1's exact copy: the plugin's icon, name, author and Verified badge; the IP text; an expandable list of websites with wildcards and `New` tags; `Cancel` and `Open`. It's shown:
+- **`WebsitesSheet.tsx`** is the popup of design §7.3 as a bottom sheet, with W1's exact copy: the plugin's icon, name, author and Verified badge; the IP text; an expandable list of websites with wildcards; `Cancel` and `Open`; the `changed` title. It's shown:
   - on `NeedsAgreement`;
   - before starting an activity (`core.webAppAgreement`).
 - **Declined area:** `{Plugin} needs to connect to other websites`, with `Review`.
-- **You tab → "Plugin websites"** (a new row and screen under `(tabs)/you`):
-  - lists the agreements;
-  - `Remove` forgets the agreement, closes that plugin's open views and clears its storage (`clearStorage` for each of `core.webAppStorageIds`).
-- **Leaving a server, or a plugin's uninstall,** clears the storage too.
+- **You tab → "Plugins"** (a new row and screen under `(tabs)/you`): each `core.webAppPluginSettings()` row; `Remove` forgets the agreement and closes that plugin's open views; `Allow dialogs` switches its dialogs.
+- **Storage** (the "Storage and logs" page from #55, beside the media cache): `Plugin storage`, each `core.webAppStorages()` row with `storageSize` and `Clear` (`clearStorage`, then `core.webAppForgetStorage`). If #55 isn't in yet, the section goes on the new "Plugins" screen instead.
+- **Leaving a server, or a plugin's uninstall,** clears its storage the same way.
 - **The phone's plugin reviews** (from #55, "managing plugins"): under the permissions, `Websites this plugin's screens connect to` with a switch per domain and `New` tags; the confirm sends `granted_domains` (the phone crate's `confirm_plugin_review` gains it); the plugin's page saves changes through `SetPluginWebDomains` (W1 Task 2). Until W2, a review confirmed on the phone approves no domains, and a desktop admin approves them on the plugin's page.
 
 **Tests:**
@@ -271,7 +285,9 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
 - `declining_loads_nothing`
 - `agreeing_reopens_the_view`
 - `starting_an_activity_asks_first`
-- `remove_closes_the_open_view_and_clears_storage`
+- `remove_closes_the_open_view`
+- `the_storage_section_lists_sizes_and_clears`
+- `a_changed_list_shows_the_changed_title`
 - `leaving_a_server_clears_its_web_storage`
 - `the_review_shows_domains_and_sends_the_ticked_ones`
 
@@ -323,10 +339,10 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
 - **Real phones** (the owner for Android, the Mac agent for iPhone, from `docs/plans/web-apps-check-{android,ios}.md`):
   - typing in several keyboards, including Persian;
   - the keyboard over fields;
-  - the back gesture;
+  - the back gesture with and without page history;
   - background and return;
   - a killed web process;
-  - the popup sheet.
+  - the popup sheet, a plugin dialog, a file input, fullscreen, a link.
 - **Live check** on the dev server with several members at mixed latency: tickets and paint on the phone and desktop together; an activity shared between a phone and a desktop.
 - **Final whole-branch review,** then the fix pass.
 

@@ -1,6 +1,6 @@
 # Plugins: web apps instead of blocks
 
-**Status:** the owner answered the open questions on 2026-12-03 (§17); the design stands with those answers. Nothing is built yet.
+**Status:** the owner answered the open questions on 2026-12-03 and 2026-12-05 (§2, §17); the design stands with those answers. Nothing is built yet.
 
 **Changes:** `2026-11-07-plugins-design.md` (the approved plugin design).
 This document replaces its §11 (client runtime), §12 (blocks), §13.1 and
@@ -23,8 +23,13 @@ This document replaces its §11 (client runtime), §12 (blocks), §13.1 and
   nothing beyond the viewer's own device.
 - **Before a plugin with domains opens,** the viewer sees a popup. It says
   that those websites will see their IP address, and it can be expanded to
-  list the websites. The answer is remembered, and a new domain asks again
+  list the websites. The device remembers a hash of the list it agreed to;
+  when an update changes the list, the popup says the websites have changed
   (§3, item 10).
+- **The page talks to Opencord through `window.opencord`,** which holds only
+  what a page needs to reach its plugin's server script. Everything else is
+  the standard web platform, with Opencord standing in where a browser
+  would show its own UI: dialogs, fullscreen, file choosing and links (§8).
 - **The ideas come from Telegram's mini apps** on desktop, Android and
   iPhone: one small message bridge between the page and the app, a private
   origin and storage per app, links leaving through the system browser, and
@@ -53,6 +58,23 @@ and 3D that the old design put off possible without new blocks.
    test stay (§4).
 9. The popup asks once per plugin and list of domains (§3, item 10).
 
+On 2026-12-05:
+
+10. **WebAssembly stays on,** as on Telegram's mini apps and Discord's
+    activities, which both run Unity's WebAssembly builds.
+11. **`alert`, `confirm` and `prompt` open Opencord's own dialog** in the
+    centre of the screen, which the viewer can turn off for that plugin.
+12. **Fullscreen fills the plugin's area,** never the screen.
+13. **A file input opens Opencord's file picker,** and the chosen file goes
+    to the page, all inside the page's sandbox.
+14. **The device keeps a hash of the agreed domain list.** When an update
+    changes it, the popup says the websites have changed instead of asking
+    as if for the first time.
+15. **`window.opencord` holds only what the page needs to contact the
+    server.** UI functions can be added later.
+16. **Each plugin's storage shows in the app's storage settings,** beside
+    the media cache, with its size and Clear.
+
 ## 3. Claude's calls (items 1, 2, 4 and 10 confirmed by the owner)
 
 1. **Web apps replace blocks and Lua client scripts.** They don't sit
@@ -66,31 +88,37 @@ and 3D that the old design put off possible without new blocks.
 3. **The page is never a website,** unlike Telegram's mini apps. It's
    always the package's `web/` folder, served by the core.
 4. **The viewer's agreement is kept on the device,** per server and
-   plugin, for the exact list of domains. An IP address belongs to the
+   plugin, as a hash of the domain list (owner, 2026-12-05). An IP address belongs to the
    device and its network, so each device asks. *(Confirmed.)*
 5. **The admin approves domains too.** Domains show in the install review.
    An update that adds a domain waits for the admin, like a new
    permission. Until then the web view gets only the domains already
    approved.
-6. **No browser dialogs, no fullscreen.** `alert`, `confirm` and `prompt`
-   do nothing, and fullscreen requests are refused. Plugins draw their own
-   dialogs inside their area, so nothing that looks like Opencord appears
-   over the rest of the app (anti-goal, §5 of the old design).
-7. **Files are picked through Opencord.** `opencord.pickFile` replaces
-   `<input type="file">`. It works the same on all five systems, and the
-   file goes through Opencord's upload path and checks. The system's own
-   file chooser is refused where the engine lets Opencord refuse it
-   (Linux, macOS, Android). On Windows and iPhone it may still open; the
-   file then stays inside the page, and leaves only to a website the viewer
-   agreed to.
+6. **Browser dialogs become Opencord's dialogs** (owner, 2026-12-05).
+   `alert`, `confirm` and `prompt` open a dialog in the centre of the
+   screen, headed with the plugin's icon and name so it can't pass for
+   Opencord's own. It has "Don't show dialogs from {Plugin}"; once ticked,
+   that plugin's dialogs answer at once (`alert` returns, `confirm` is
+   false, `prompt` is null) until the viewer turns them back on in the
+   plugin's settings row. One dialog shows at a time across the app.
+   **Fullscreen fills the plugin's area** (owner, 2026-12-05): the page's
+   fullscreen element covers the area, never the window or the screen. An
+   activity in a small tile moves to its large view first.
+7. **Files are chosen through Opencord** (owner, 2026-12-05). A file input
+   (`<input type="file">`, its label, `click()` or `showPicker()`) opens
+   Opencord's file picker. The files the viewer picks reach the page as
+   ordinary `File` objects; the page sees nothing else of the disk. Where
+   the engine has its own file chooser hook (Linux, macOS, Android), it
+   leads to the same picker. A file reaches the plugin's server script only
+   if the page sends it with `opencord.upload`.
 8. **Developer tools are on only for dev plugins.** That means plugins
    pushed with a dev token, for admins and the token's holder.
 9. **Hot reload reloads the page.** `sessionStorage` survives the reload,
    so a developer can keep state. This replaces `migrate` (old §11.6).
 10. **The popup is asked once, not on every open.** It's asked once per
     device, server, plugin and list of domains. After that the plugin opens
-    straight away, until an update adds a domain or the viewer removes the
-    agreement. *(Confirmed.)*
+    straight away, until the list changes (its hash differs) or the viewer
+    removes the agreement. *(Confirmed.)*
 
 ## 4. What stays, what goes
 
@@ -124,7 +152,7 @@ and 3D that the old design put off possible without new blocks.
 ```
 manifest.lua
 server/…            unchanged
-web/…               the web app: html, css, js, mjs, json, images
+web/…               the web app: html, css, js, mjs, json, wasm, data, images
                     (png, jpg, webp, gif, svg), fonts (woff2, woff, ttf,
                     otf), sounds (ogg, mp3, wav, m4a), video (mp4, webm)
 assets/…            unchanged (icons for channel types and activities)
@@ -193,7 +221,8 @@ it:
 
 1. **The content policy header on every response.**
    - Allowed sources:
-     - scripts: the origin only, from the package;
+     - scripts: the origin only, from the package, plus WebAssembly
+       (owner, 2026-12-05);
      - styles: the origin and inline;
      - images, media and fonts: the origin, `data:` and `blob:`, plus the
        domains;
@@ -207,8 +236,8 @@ it:
    - New windows refused, and the main frame can't leave the origin.
    - No DNS prefetching.
    - Camera, microphone, location, notifications and downloads refused.
-   - Links leave only through `opencord.openLink`, after the viewer
-     confirms.
+   - Links leave only after a press in the page and the viewer's
+     confirmation in Opencord's "Leave Opencord?" dialog (§8).
 3. **A canary test** on each platform (§12) that proves both layers.
 
 | | Linux: WebKitGTK 4.1 | Windows: WebView2 | macOS, iPhone: WKWebView | Android: WebView |
@@ -234,10 +263,11 @@ the viewer: a domain approved while a view opens doesn't reach that page.
 
 ### 7.3 The viewer's popup
 
-**When:** before a plugin channel or an activity opens, if the plugin's
-approved domains include any the viewer hasn't agreed to on this device.
-That covers the first open, and the first open after an update adds a
-domain.
+**When:** before a plugin channel or an activity opens, if the plugin has
+approved domains and this device hasn't agreed to exactly that list. The
+device keeps a hash of the list it agreed to (SHA-256 of the domains,
+sorted and joined by line breaks), not the list itself. Any change gives a
+different hash, so it asks again.
 - Plugins without domains never show it.
 - For an activity, the person starting it sees it before starting, and
   each person opening the tile sees it before opening.
@@ -255,8 +285,10 @@ domain.
 
 - **Expanded,** it lists each domain. A `*.` domain reads "any address
   ending in .cdn.example.com".
-- **After an update,** the title becomes "{Plugin} now connects to more
-  websites", and the new domains are marked "New".
+- **When the hash changed** (an update changed the list), the title is
+  "{Plugin}'s websites have changed", and the expander lists the new list.
+  The device can't tell which domains are new, since it keeps only the
+  hash.
 - The plugin's name, icon, author and "Verified" badge (old §9.4) show at
   the top, so the viewer knows who's asking.
 
@@ -264,37 +296,61 @@ domain.
 websites", with **Review** reopening the popup. Nothing loads, and nothing
 is fetched.
 
-**Taking it back:** User settings → Privacy → "Plugin websites" lists each
-server and plugin the viewer agreed to, with **Remove**. Remove closes any
-open view of that plugin.
+**Taking it back:** User settings → Privacy → "Plugins" lists each server
+and plugin the viewer agreed to or turned dialogs off for: **Remove** forgets
+the agreement and closes any open view of that plugin, and a switch turns
+its dialogs back on.
 
 ## 8. The bridge
 
-The core puts a small script at the start of the page that defines
-`window.opencord`. It's the page's only way to Opencord.
+The core puts a small script at the start of every page. It defines
+`window.opencord`, with only what a page needs to reach its plugin's server
+script (owner, 2026-12-05). Nothing needs importing:
 
-**Messages** pass both ways as JSON. A message is accepted only from the
-page's main frame and its own origin, on every system. On Android, that
-needs the WebView message listener with an origin rule. An Android
-WebView too old to have it shows "Update Android System WebView" rather
-than falling back.
-
-| Area | Calls and events |
+| Call | What it does |
 |---|---|
-| Starting | `opencord.ready()` hides the loading spinner. Until then, the area shows the loading state (old §14.3). |
-| Context | `opencord.context`: viewer `{id, name}`, server name, the place (a channel, or an activity session and its call), theme `{mode, colors}`, platform (`desktop` or `phone`), input (`mouse` or `touch`), locale, text scale, safe-area insets |
-| Server | `opencord.send(name, data)` and `opencord.on(name, fn)`: the view events of old §11.4, with the same limits (§10) |
-| Surroundings | `opencord.host.on(event, fn)` for `theme`, `insets`, `connection` (lost, back), `pause` and `resume` (hidden, minimised, phone in the background), `call_members` and `speaking` (activities), `back` (phone; return `true` when handled) |
-| Actions | `opencord.close()`, `opencord.openLink(url)` (the viewer confirms; the system browser opens it), `opencord.openChannel(id)`, `opencord.copy(text)` (only within a second of a press in the page), `opencord.pickFile({accept})`, which uploads through Opencord: the server script gets `file_uploaded`, and the page gets `{name, size}` or an error |
-| Errors | Uncaught errors and rejected promises go to the plugin's log as view errors (old §14.3). Admins and dev token holders see them in an error strip. |
+| `opencord.send(name, data)` | Sends a view event to the server script (old §11.4's events and limits, §10) |
+| `opencord.on(name, fn)` | Listens for the server script's events to this view; returns a function that stops listening |
+| `opencord.upload(file)` | Sends a `File` or `Blob` through Opencord's upload path; the server script gets `file_uploaded`, and the promise gives `{name, size}` |
 
-**The theme** also arrives as CSS custom properties (`--opencord-bg`,
-`--opencord-text`, `--opencord-accent`, …), and `prefers-color-scheme`
-follows the app's mode.
+UI functions may be added later. Everything else is the standard web
+platform, with Opencord standing in where a browser would show its own UI:
 
-**Storage:** `localStorage` and IndexedDB work, kept per plugin and
-server by the private origin. They're deleted when the plugin is
-uninstalled, or the viewer leaves the server.
+| Standard | What happens |
+|---|---|
+| `alert`, `confirm`, `prompt` | Opencord's dialog (§3, item 6) |
+| `requestFullscreen()` | The element fills the plugin's area (§3, item 6) |
+| `<input type="file">` | Opencord's file picker (§3, item 7) |
+| A link or `window.open` to `https://…` | After a press in the page, Opencord's "Leave Opencord?" dialog, then the system browser. Without a recent press, nothing |
+| `history.pushState`, `history.back()` | Normal; the phone's back gesture goes back in the page's history first, then leaves the plugin |
+| `visibilitychange` | Fires when the area is hidden, minimised, or the phone goes to the background |
+| `prefers-color-scheme`, `data-opencord-theme` on `<html>`, `--opencord-*` CSS variables | The app's theme, updated live |
+| `navigator.clipboard.writeText` | Allowed right after a press, where the engine allows it; reading is refused |
+| `localStorage`, IndexedDB, `sessionStorage` | Kept per plugin and server by the private origin (§6) |
+
+**Messages** between the page and the app pass both ways as JSON. A message
+is accepted only from the page's main frame and its own origin, on every
+system. On Android, that needs the WebView message listener with an origin
+rule. An Android WebView too old to have it shows "Update Android System
+WebView" rather than falling back.
+
+**Who's viewing, and where:** the server script knows (old §10's
+`view_open` names the viewer and the place), and tells its page if the page
+needs to know. The page gets nothing about the viewer from Opencord
+directly.
+
+**Errors:** uncaught errors and rejected promises go to the plugin's log
+as view errors, without the page doing anything (old §14.3). Admins and dev
+token holders also see them in an error strip.
+
+**Left for later:** the old client API's call members and speaking events,
+opening a channel, and other UI functions. A server script can already send
+a call's members from its voice events.
+
+**Storage:** each plugin's web storage shows in the app's storage settings
+(the same section as the media cache), with its size and **Clear**. It's
+also deleted when the plugin is uninstalled, or the viewer leaves the
+server.
 
 The server API doesn't change: the server script still gets
 `view_open`, `view_close` and the viewer's events, and still sends to a
@@ -335,8 +391,9 @@ WebView2 on Windows, WKWebView on macOS.
 - **An activity's page moves between its tile and the large view without
   reloading:** the page belongs to the open view, not to the widget showing
   it.
-- **The area's states** from old §14.3 stay: loading, running, error,
-  unavailable and too old. "Declined" (§7.3) is added.
+- **The area's states** from old §14.3 stay: loading (until the page has
+  loaded), running, error, unavailable and too old. "Declined" (§7.3) is
+  added.
 - **WebKitGTK must be installed.** The app loads it while running, and
   never links it when it's built, so the Linux app still starts on a
   machine without it. If the library is missing, the area says "Plugins
@@ -393,8 +450,9 @@ Old §21 stands. These are new or changed:
 | One plugin reads another's storage | A private origin per plugin and server (§6) |
 | The page uses Opencord's credentials | The core fetches Opencord media; tokens never enter the page (§6) |
 | A frame or another origin drives the bridge | Main frame and origin checks, and no frames (§8) |
-| The page passes for Opencord | It's confined to its area, has no browser dialogs, no new windows and no fullscreen (§3, item 6) |
-| The page changes after review | Scripts only from the signed package (§3, item 2); no blob workers, no WebAssembly (§17, question 6) |
+| The page passes for Opencord | It's confined to its area; its dialogs are headed with its own icon and name, one at a time, and can be turned off; no new windows; fullscreen stays inside its area (§3, item 6) |
+| The page reads the disk | It gets only files the viewer picks in Opencord's picker (§3, item 7) |
+| The page changes after review | JavaScript only from the signed package, no blob workers (§3, item 2). WebAssembly can come from a listed website: the owner accepted this, as Telegram and Discord do (§2, item 10) |
 | A listed domain is later pointed at the viewer's own network | Not fully preventable from a web view. Special-use names are refused (§5), and the viewer agreed to that name. Noted as a known limit. |
 
 **The canary test,** on each system:
@@ -460,7 +518,11 @@ Plasma, on Wayland and through XWayland:
 - **The bridge:**
   - each call and event;
   - messages from a frame or another origin are refused;
-  - `opencord.ready` and the loading state.
+  - the loading state until the page has loaded;
+  - dialogs, fullscreen, file inputs and links going through Opencord, and
+    a plugin's dialogs turned off and on again;
+  - the hash: an unchanged list opens at once, any change asks again with
+    "websites have changed".
 - **The popup:**
   - shown only with domains;
   - remembered per device, server, plugin and domain list;
@@ -469,6 +531,8 @@ Plasma, on Wayland and through XWayland:
   - Remove closes open views.
 - **The admin review:** domains shown, and new domains unapproved until
   the admin approves them.
+- **Storage settings:** each plugin's storage listed with its size;
+  Clear empties it.
 - **Desktop:**
   - the area follows its widget;
   - the picture swap under menus, dialogs and panels;
@@ -501,7 +565,7 @@ Plasma, on Wayland and through XWayland:
 Between W1 and W2, the phone shows plugin channels and activities as
 "needs an update". Only `beta` has them so far.
 
-## 17. The owner's answers (2026-12-03), and one open question
+## 17. The owner's answers (2026-12-03 and 2026-12-05)
 
 1. Web apps replace blocks and Lua client scripts: yes.
 2. Scripts only from the package.
@@ -509,7 +573,6 @@ Between W1 and W2, the phone shows plugin channels and activities as
 4. The 50 idea test plugins are retired.
 5. The popup asks once per plugin and list of domains.
 
-**Open, question 6: WebAssembly.** The policy can't limit WebAssembly to
-bytes from the package: a plugin could download it from a listed website
-and run it, which your answer 2 rules out. Left out for now, so web games
-run on JavaScript only. Allowing it later is one line in the policy.
+6. WebAssembly stays on (2026-12-05), as on Telegram's mini apps and
+   Discord's activities. A listed website could therefore supply
+   WebAssembly code; JavaScript still comes only from the package.
