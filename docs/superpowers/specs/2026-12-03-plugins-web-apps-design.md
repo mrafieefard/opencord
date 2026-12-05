@@ -72,13 +72,17 @@ and 3D that the old design put off possible without new blocks.
    An update that adds a domain waits for the admin, like a new
    permission. Until then the web view gets only the domains already
    approved.
-6. **No browser dialogs.** `alert`, `confirm` and `prompt` do nothing.
-   Plugins draw their own dialogs inside their area, so nothing that looks
-   like Opencord appears over the rest of the app (anti-goal, §5 of the
-   old design).
+6. **No browser dialogs, no fullscreen.** `alert`, `confirm` and `prompt`
+   do nothing, and fullscreen requests are refused. Plugins draw their own
+   dialogs inside their area, so nothing that looks like Opencord appears
+   over the rest of the app (anti-goal, §5 of the old design).
 7. **Files are picked through Opencord.** `opencord.pickFile` replaces
    `<input type="file">`. It works the same on all five systems, and the
-   file goes through Opencord's upload path and checks.
+   file goes through Opencord's upload path and checks. The system's own
+   file chooser is refused where the engine lets Opencord refuse it
+   (Linux, macOS, Android). On Windows and iPhone it may still open; the
+   file then stays inside the page, and leaves only to a website the viewer
+   agreed to.
 8. **Developer tools are on only for dev plugins.** That means plugins
    pushed with a dev token, for admins and the token's holder.
 9. **Hot reload reloads the page.** `sessionStorage` survives the reload,
@@ -109,7 +113,6 @@ and 3D that the old design put off possible without new blocks.
 | The core's Lua client runtime (`crates/opencord-core/src/views/`, apart from the view service and file cache) | most of 9,800 |
 | The block schema and tree diff (`opencord-plugins` `blocks.rs`, view code) | about 2,700 |
 | `opencord_blocks`, the Flutter renderer | 7,400, plus 5,900 of tests |
-| `opencord_plugin_host` | 780 |
 | The phone's Flutter module, and its native wrapper and Expo config plugin | about 1,700 |
 | The Flutter toolchain in the phone's builds and CI | — |
 | The client half of `opencord.d.luau`, and the client chapters of `docs/plugins.md` | — |
@@ -277,8 +280,8 @@ than falling back.
 | Starting | `opencord.ready()` hides the loading spinner. Until then, the area shows the loading state (old §14.3). |
 | Context | `opencord.context`: viewer `{id, name}`, server name, the place (a channel, or an activity session and its call), theme `{mode, colors}`, platform (`desktop` or `phone`), input (`mouse` or `touch`), locale, text scale, safe-area insets |
 | Server | `opencord.send(name, data)` and `opencord.on(name, fn)`: the view events of old §11.4, with the same limits (§10) |
-| Surroundings | `opencord.host.on(event, fn)` for `theme`, `insets`, `connection` (lost, back), `pause` and `resume` (hidden, minimised, phone in the background), `call-members` and `speaking` (activities), `back` (phone; return `true` when handled) |
-| Actions | `opencord.close()`, `opencord.openLink(url)` (the viewer confirms; the system browser opens it), `opencord.openChannel(id)`, `opencord.copy(text)` (only during a press), `opencord.pickFile({accept})`, which uploads through Opencord: the server script gets `file_uploaded`, and the page gets `{name, size}` or an error |
+| Surroundings | `opencord.host.on(event, fn)` for `theme`, `insets`, `connection` (lost, back), `pause` and `resume` (hidden, minimised, phone in the background), `call_members` and `speaking` (activities), `back` (phone; return `true` when handled) |
+| Actions | `opencord.close()`, `opencord.openLink(url)` (the viewer confirms; the system browser opens it), `opencord.openChannel(id)`, `opencord.copy(text)` (only within a second of a press in the page), `opencord.pickFile({accept})`, which uploads through Opencord: the server script gets `file_uploaded`, and the page gets `{name, size}` or an error |
 | Errors | Uncaught errors and rejected promises go to the plugin's log as view errors (old §14.3). Admins and dev token holders see them in an error strip. |
 
 **The theme** also arrives as CSS custom properties (`--opencord-bg`,
@@ -312,7 +315,7 @@ WebView2 on Windows, WKWebView on macOS.
   | System | How the web view sits in the window | Flutter over it? |
   |---|---|---|
   | Linux | A GTK overlay child above the Flutter view (Flutter has no platform views on Linux) | No (§13) |
-  | Windows | Either a child window of the Flutter window, or drawn into a Flutter texture with input passed through (WebView2's composition mode). The first Windows task picks one. | No as a child window, yes as a texture |
+  | Windows | A child window of the Flutter window. WebView2's composition mode (drawn into a Flutter texture) only if the child window fails its checks | No |
   | macOS | Flutter's own platform view (`AppKitView`, hybrid composition) | Expected yes; the first macOS task checks |
 
   Where it can't, the web view is swapped for a still picture of itself
@@ -325,6 +328,9 @@ WebView2 on Windows, WKWebView on macOS.
 - **App shortcuts still work** while the page has focus. The native view
   hands the app's shortcuts to Flutter and the rest to the page.
   Push-to-talk and the global keys already work without focus.
+- **An activity's page moves between its tile and the large view without
+  reloading:** the page belongs to the open view, not to the widget showing
+  it.
 - **The area's states** from old §14.3 stay: loading, running, error,
   unavailable and too old. "Declined" (§7.3) is added.
 - **WebKitGTK must be installed.** The app loads it while running, and
@@ -365,8 +371,9 @@ Old §21 stands. These are new or changed:
 - `opencord-plugin dev` pushes changed files as it does now. Open views
   reload their page within about a second.
 - Developer tools open for dev plugins (§3, item 8).
-- The terminal's live log also shows the page's errors and
-  `console.error`.
+- The terminal's live log also shows the page's uncaught errors and
+  rejected promises, within the server's view error limit (one report per
+  view every 10 seconds).
 
 ## 12. Security
 
@@ -433,6 +440,10 @@ Plasma, on Wayland and through XWayland:
 - No new `Identify` feature: an app from before W1 already shows "too
   old" for a plugin whose `api` is above its own (old §11.7). The phone
   shows it for every plugin view until W2.
+- A new request, `GetPluginWebApp`, tells the app a plugin's approved
+  domains before it opens a view. A W1 app on a server from before W1
+  (which answers that it doesn't know the request) shows "This plugin
+  needs an update": such a server only has `api = 1` plugins.
 - The core's view stream to the app changes from drawing batches to
   bridge messages. The server's `ViewMessage` and `SendViewEvent` are
   unchanged.
@@ -477,7 +488,7 @@ Plasma, on Wayland and through XWayland:
    - Windows and macOS code is written here and checked by the per-OS
      agent.
    - **About the size of milestone 2.**
-2. **W2, the phone.**
+2. **W2, the phone.** Starts once W1's two tracks are merged (W1's Task 15).
    - The `plugin-web` module for Android and iPhone, and the popup sheet.
    - Removing the Flutter module and the Flutter toolchain from the phone.
    - Real-phone checks.

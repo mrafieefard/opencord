@@ -21,8 +21,9 @@
 
   | Track | Branch | Worktree | Pull request |
   |---|---|---|---|
-  | Sonnet | `feat/plugin-web-apps-phone`, from `feat/plugin-web-apps` at its Task 15 commit | `/home/amin/dev/opencord-webapps-phone` | A **draft** PR at CP1 into `feat/plugin-web-apps`; retargeted to `beta` once W1 merges |
-  | Opus | `feat/plugin-web-apps-phone-native`, from CP1 | `/home/amin/dev/opencord-webapps-phone-native` | None; Sonnet merges it in at Task 8 |
+  | Sonnet | `feat/plugin-web-apps-phone`, from `feat/plugin-web-apps` at its Task 15 commit | `/home/amin/dev/opencord-webapps-phone` | A **draft** PR into `beta` at CP1. CI only runs on pull requests into `beta`, `canary` and `main`, so it targets `beta` from the start; its diff includes W1 until W1 merges |
+  | Opus | `feat/plugin-web-apps-phone-native`, from CP1 | `/home/amin/dev/opencord-webapps-phone-native` | A draft PR into `beta` titled `ci: phone web views (do not merge)`, only for CI (the `mobile-ios` job builds iOS). Closed after Task 8 |
+- **The phone's catch-up work (#55, `feat/mobile-features`)** changes `mobile/` heavily. If it's merged before W2 starts, Task 1 begins by merging `origin/beta`. If it's still open, stop and ask the owner which goes first: the two touch the same screens.
 - **Commands:** every `yarn`, `npx`, `ubrn`, `adb`, `emulator` and Gradle command starts with `source mobile/scripts/env.sh &&`; every `cargo` command with `source .superpowers/sdd/media/env.sh &&` (both by absolute path to the main working copy). Run `df -h /` before builds; stop below 5 GB.
 - **Bindings:** after changing `crates/opencord-mobile/src/api/`, regenerate the React Native bindings with `source mobile/scripts/env.sh && mobile/scripts/build-core.sh` (it runs `ubrn generate`), and commit them with the change.
 - **iOS:**
@@ -33,16 +34,17 @@
     - `isInspectable` is iOS 16.4+.
 - **Android:**
   - `minSdkVersion` stays 26.
-  - `androidx.webkit` provides the message listener with an allowed-origin rule (`WEB_MESSAGE_LISTENER`) and the document-start script (`DOCUMENT_START_SCRIPT`).
-  - A WebView without both shows `Update Android System WebView` with the body `Opencord needs a newer Android System WebView to open plugins. Update it from Google Play, then try again.` There's no fallback.
+  - `androidx.webkit` provides the message listener with an allowed-origin rule (`WEB_MESSAGE_LISTENER`), the document-start script (`DOCUMENT_START_SCRIPT`) and a storage profile per plugin (`MULTI_PROFILE`).
+  - A WebView without all three shows `Update Android System WebView` with the body `Opencord needs a newer Android System WebView to open plugins. Update it from Google Play, then try again.` There's no fallback.
 - **Android's origin:**
   - pages load from `https://<origin host>.opencord.invalid/…`, answered by `shouldInterceptRequest`;
   - `.invalid` never resolves, so nothing reaches the network;
-  - the content policy is the same as W1's, with `'self'` meaning that origin.
+  - the content policy is the same as W1's, with `'self'` meaning that origin;
+  - the native part maps `opencord-plugin://<host>/<p>` to `https://<host>.opencord.invalid/<p>` when loading, and back when it sends `fetch`, so the core and TypeScript only ever see the `opencord-plugin://` form. The docs tell developers not to hard-code `location.origin`.
 - **No input injected into the owner's desktop.** Emulator input through `adb shell input` goes to the emulator only, and is allowed.
 - **Standing rules for Sonnet** as in W1 (the `GEMINI.md` sections, the ledger, mutations, commits). Ledger: `/home/amin/dev/opencord/.superpowers/sdd/plugin-web-apps-phone/ledger.md`.
 - **UI:** the phone's own design system and its sheet component (`mobile/src/ui/`). Apple and Material feel, no desktop copy (owner, 2026-10-29).
-- **Decisions entry: D103.**
+- **Decisions entry: D108** (D107 is W1's; check `beta` and open pull requests at Task 7 and take the next free number if it's gone).
 
 ## Review Focus
 
@@ -67,7 +69,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 | 4 | iOS native web view, and the Mac's check document | 5 | Opus |
 | 5 | Plugin area, activity tile and page on `plugin-web`: states, bridge actions, keyboard, back, pause | 3 | Sonnet |
 | 6 | The popup as a sheet; "Plugin websites" in the You tab | 3 | Sonnet |
-| 7 | Remove Flutter from the phone; `opencord_blocks` goes; CI; docs; D103 | 2 | Sonnet |
+| 7 | Remove Flutter from the phone; `opencord_blocks` goes; CI; docs; D108 | 2 | Sonnet |
 | CP2 | | | |
 | 8 | Merge the native track; the phone on the real modules | 3 | Sonnet |
 | CP3 | | | |
@@ -76,10 +78,10 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 
 ## File Map
 
-- `crates/opencord-mobile/src/api/plugins.rs`, `types.rs`, `views.rs`: Task 1. `mobile/src/core/api.ts` (and the generated bindings), `mobile/src/test/` fakes: Task 1.
+- `crates/opencord-mobile/src/api/plugins.rs`, `types.rs`, `views.rs`: Task 1. `mobile/src/core/api.ts`, `mobile/src/core/native.ts` (and the generated bindings), `mobile/src/core/fake/FakeCore.ts`: Task 1.
 - `mobile/modules/plugin-web/` (new: `expo-module.config.json`, `package.json`, `src/`, `android/`, `ios/`): TypeScript and fake (Task 2), `android/` (Task 3), `ios/` (Task 4).
 - `mobile/src/features/plugins/`: `viewSession.ts`, `usePluginSession.ts`, `PluginArea.tsx`, `ActivityTile.tsx`, `ActivityPage.tsx`, `ActivityPicker.tsx`, `hostCalls.ts`, `phoneHost.ts`, `areaSetup.ts`, `keyboardOverlap.ts`, `swipeBack.ts`, `callInput.ts`, `viewPump.ts`. Removed: `warmUp.ts`, `limits.ts` if only the engine used them, `src/test/fakeArea.ts`, `src/app/dev/plugin-area.tsx`. Task 5.
-- `mobile/src/features/plugins/WebsitesSheet.tsx` (new), `mobile/src/app/(tabs)/you/` (a "Plugin websites" screen): Task 6.
+- `mobile/src/features/plugins/WebsitesSheet.tsx` (new), `mobile/src/app/(tabs)/you/` (a new "Plugin websites" row and screen; the phone has no Privacy screen): Task 6.
 - Deleted in Task 7: `mobile/flutter_module/`, `mobile/modules/plugin-area/`, `mobile/plugins/withPluginArea.ts` and its test, `app/packages/opencord_blocks/`, and the core's phone `too_old` shortcut. Changed: `mobile/app.config.ts`, `.github/workflows/cicd.yml` (the Flutter steps of `mobile-android` and `mobile-ios`), `.github/check.sh` (`blocks analyze` / `blocks test`), `docs/mobile.md`, `docs/plugins.md`, `docs/decisions.md`.
 
 ---
@@ -89,13 +91,13 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 **Owner:** Sonnet. **Score:** 3.
 
 **Interfaces** (UniFFI exports in `crates/opencord-mobile/src/api/plugins.rs`, wrapping W1's core functions one to one):
-- `view_open(server_key, channel_id) -> ViewOpenRecord` and `view_open_activity(server_key, session_id) -> ViewOpenRecord`. The context argument goes. `ViewOpenRecord` is a UniFFI enum: `Web { view_id, storage_id, origin, entry_url, show_errors, dev }`, `NeedsAgreement { info: WebAppInfoRecord, new_domains }`, `TooOld { view_id }`, `NeedsUpdate { view_id }`.
+- `view_open(server_key, channel_id) -> ViewOpenRecord` and `view_open_activity(server_key, session_id, channel_id, activity_key) -> ViewOpenRecord`. The context argument goes. `ViewOpenRecord` is a UniFFI enum: `Web { view_id, storage_id, origin, entry_url, show_errors, dev }`, `NeedsAgreement { info: WebAppInfoRecord, new_domains }`, `TooOld { view_id }`, `NeedsUpdate { view_id }`.
 - `web_app_fetch(view_id, url) -> WebAppResponseRecord { status: u16, headers: Vec<HeaderRecord { name, value }>, body: Vec<u8> }`.
 - `web_app_init_script(view_id, context_json) -> String`.
 - The agreement functions: `web_app_agreement(server_key, plugin_id) -> AgreementRecord`, `web_app_agree(server_key, plugin_id, domains)`, `web_app_agreements() -> Vec<WebsiteAgreementRecord>`, `web_app_forget(server_key, plugin_id)`, `web_app_storage_ids(server_key, plugin_id: Option<String>) -> Vec<String>`.
-- Removed: `plugin_asset_file`, `plugin_image_file`, `view_upload`'s `node_id` (it becomes `view_upload(view_id, path) -> UploadRecord { name, size }`, as the page's `pick_file` needs).
+- **Kept:** `plugin_asset_file` (`PluginIcon.tsx` shows channel type and activity icons with it). **Removed:** `plugin_image_file` (and from the core if nothing else uses it), and `view_upload`'s `node_id` (it becomes `view_upload(view_id, path) -> UploadRecord { name, size }`, as the page's `pick_file` needs).
 - The core's phone platform stops sending `too_old` for every view; it opens web apps as on desktop.
-- `mobile/src/core/api.ts` gains the same calls with TypeScript types. The fake core (`mobile/src/test/`) answers each.
+- `mobile/src/core/api.ts` and `native.ts` gain the same calls with TypeScript types. The fake core (`mobile/src/core/fake/FakeCore.ts`) answers each.
 
 - [ ] **Step 1: Failing tests:** Rust `a_phone_view_opens_a_web_app` (the core on the phone platform answers `Web`, not `too_old`), `the_records_carry_every_field`; Jest `the_core_api_maps_view_open`, `fetch_returns_bytes_and_headers`.
 - [ ] **Step 2: Run them** and paste the RED.
@@ -109,7 +111,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 **Owner:** Sonnet. **Score:** 3 (every later task builds on these shapes).
 
 **Interfaces** (the native tasks implement the same names):
-- `PluginWebView` component, props `{ areaId: string; style?: ViewStyle }`.
+- `PluginWebView` component, props `{ areaId: string; style?: ViewStyle }`. It hosts the area's web view; unmounting it only detaches the view, and only `destroyArea` destroys it, so an activity's page moves between its tile and its page without reloading.
 - Module functions:
 
   | Function | What it does |
@@ -120,7 +122,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
   | `reload(areaId)` | Reloads the page |
   | `destroyArea(areaId)` | Removes the area |
   | `clearStorage(storageId): Promise<void>` | Deletes a plugin's web storage |
-  | `support(): Promise<'ok' \| 'webview_too_old'>` | Says whether this phone can show plugins |
+  | `support(): Promise<'ok' \| 'webview_too_old'>` | Says whether this phone can show plugins (on Android, all three WebView features) |
 - Events:
 
   | Event | Fields |
@@ -134,7 +136,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - `mobile/src/test/fakeWeb.ts`: records calls, `deliver(areaId, json, sincePressMs?)`, `requestFile(areaId, url)` and `kill(areaId)`.
 - Requests are answered by `viewSession` through `core.webAppFetch`. A request unanswered after 30 s is ended by the native side with a network error.
 
-- [ ] **Failing tests:** `the_module_forwards_events_to_listeners`, `a_file_request_is_answered_from_the_core`, `an_unavailable_module_does_nothing`.
+- [ ] **Failing tests:** `the_module_forwards_events_to_listeners`, `a_file_request_is_answered_from_the_core`, `an_unavailable_module_does_nothing`, `unmounting_the_view_keeps_the_area`.
 - [ ] **Implement, pass** (`yarn typecheck && yarn test`).
 - [ ] **Mutation:** drop the headers from `respond` → `a_file_request_is_answered_from_the_core` fails.
 - [ ] **Commit** `feat(mobile): the plugin-web module's TypeScript side`.
@@ -153,6 +155,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - **Navigation:** `shouldOverrideUrlLoading` allows only the own origin.
 - **Refused:**
   - new windows;
+  - script dialogs (`onJsAlert`, `onJsConfirm`, `onJsPrompt` cancel), the file chooser (`onShowFileChooser` returns false) and fullscreen (`onShowCustomView` ignored);
   - permission requests (camera, microphone, location, MIDI, protected media);
   - file access and content access;
   - geolocation;
@@ -160,7 +163,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - **Mixed content:** blocked.
 - **Safe Browsing:** stays on.
 - **Developer tools:** remote debugging only for dev plugins in debug builds.
-- **Storage:** with `MULTI_PROFILE`, a profile per storage id. Otherwise origins already keep storage apart, and `clearStorage` uses `WebStorage.deleteOrigin` for the origin.
+- **Storage:** a `MULTI_PROFILE` profile per storage id; `clearStorage` deletes the profile.
 - **The renderer process dying** (`onRenderProcessGone`) sends `processGone` and returns true, so the app survives and the area reloads.
 - **Presses:** a touch-down listener tracks them for `sincePressMs`.
 - **Keyboard:** `adjustResize` behaviour inside the area.
@@ -171,6 +174,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
   - `the_page_cannot_leave_its_origin`
   - `a_killed_web_process_reloads_the_area` (`adb shell am crash` on the renderer, or `chrome://crash`)
   - `storage_is_per_storage_id`
+- [ ] **Write `docs/plans/web-apps-check-android.md`:** the canary; typing with Gboard in English and Persian; the keyboard over a field; the back gesture and button; background and return; a killed renderer; storage per plugin; a phone whose WebView lacks a feature (an emulator image with an old WebView).
 - [ ] **Commit** `feat(mobile): plugin web views on Android`.
 
 ### Task 4: iOS native web view
@@ -183,6 +187,7 @@ As W1's Working Rules 1–7, with these checkpoints: CP1 after Task 2; CP2 after
 - **Messages:** a script message handler `opencord`, accepting only main-frame messages from the own origin.
 - **Document-start scripts** (all frames) for the bridge and the WebRTC lock.
 - **Navigation:** a navigation delegate allows only the own origin, and refuses new windows.
+- **No script dialogs** (the UI delegate shows nothing) and no element fullscreen. A file input still opens the system picker on iPhone (it can't be refused there); the file stays in the page.
 - **Media:** no media capture. `allowsInlineMediaPlayback` on; autoplay needs a gesture.
 - **Developer tools:** `isInspectable` only for dev plugins (iOS 16.4+).
 - **The content process ending** (`webViewWebContentProcessDidTerminate`) sends `processGone`.
@@ -255,7 +260,7 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
   - on `NeedsAgreement`;
   - before starting an activity (`core.webAppAgreement`).
 - **Declined area:** `{Plugin} needs to connect to other websites`, with `Review`.
-- **You tab → Privacy → "Plugin websites"** (a new screen under `(tabs)/you`):
+- **You tab → "Plugin websites"** (a new row and screen under `(tabs)/you`):
   - lists the agreements;
   - `Remove` forgets the agreement, closes that plugin's open views and clears its storage (`clearStorage` for each of `core.webAppStorageIds`).
 - **Leaving a server, or a plugin's uninstall,** clears the storage too.
@@ -288,9 +293,9 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
 **Checks:**
 - The greps `grep -rn "flutter_module\|plugin-area\|opencord_blocks\|withPluginArea" mobile app .github docs --include=*` come back empty, apart from the decisions history.
 - `docs/mobile.md` and `docs/plugins.md` describe the phone's web apps from the code.
-- `docs/decisions.md` has **D103**: why the engine left, the Android WebView requirement, and how files reach the native views.
+- `docs/decisions.md` has **D108**: why the engine left, the Android WebView requirement, and how files reach the native views.
 
-- [ ] **Commit** `refactor(mobile): the Flutter engine leaves the phone`, then `docs: the phone shows plugins as web apps; D103`.
+- [ ] **Commit** `refactor(mobile): the Flutter engine leaves the phone`, then `docs: the phone shows plugins as web apps; D108`.
 
 **CP2** (Sonnet).
 
@@ -298,7 +303,7 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
 
 **Owner:** Sonnet. **Score:** 3.
 
-- **Merge** `feat/plugin-web-apps-phone-native` (a merge commit).
+- **Merge** `feat/plugin-web-apps-phone-native` (a merge commit), and close its `do not merge` pull request.
 - **Build the Android app** with the real module: `yarn android` on the emulator.
 - **iOS:** goes through CI and the Mac.
 - **Run all Jest and Kotlin tests.**
@@ -313,7 +318,7 @@ Update `PluginArea.test.tsx`, `PluginPane.test.tsx`, `activities.test.tsx`, `vie
 **Owner:** Opus. **Score:** 5.
 
 - **W1's canary plugin** on the Android emulator and on an iPhone (through the Mac agent). It passes only if nothing reaches an unlisted address and the listed site works.
-- **Real phones** (owner or the Mac agent, from the check documents):
+- **Real phones** (the owner for Android, the Mac agent for iPhone, from `docs/plans/web-apps-check-{android,ios}.md`):
   - typing in several keyboards, including Persian;
   - the keyboard over fields;
   - the back gesture;
