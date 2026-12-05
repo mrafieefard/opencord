@@ -75,8 +75,9 @@ On 2026-12-05:
 16. **Each plugin's storage shows in the app's storage settings,** beside
     the media cache, with its size and Clear.
 17. **`opencord.readClipboard()`** lets a page read the clipboard after the
-    viewer allows it in Opencord's modal, which shows what the page would
-    see.
+    viewer allows it in Opencord's modal. The modal doesn't show the
+    clipboard's text, and Opencord reads the clipboard only after **Allow**
+    (owner, 2026-12-05).
 18. **Files don't pass through memory whole.** An upload from the page
     goes into a temporary file reserved for it, chunk by chunk (the owner's
     way). A file going to the page is streamed from disk in chunks: a
@@ -322,7 +323,7 @@ script (owner, 2026-12-05). Nothing needs importing:
 | `opencord.send(name, data)` | Sends a view event to the server script (old §11.4's events and limits, §10) |
 | `opencord.on(name, fn)` | Listens for the server script's events to this view; returns a function that stops listening |
 | `opencord.upload(file)` | Sends a `File` or `Blob` through Opencord's upload path; the server script gets `file_uploaded`, and the promise gives `{name, size}` |
-| `opencord.readClipboard()` | Right after a press in the page, Opencord's modal shows the clipboard's text and asks; the text comes back after **Allow**, otherwise null |
+| `opencord.readClipboard()` | Right after a press in the page, Opencord's modal asks, without showing the clipboard; the text is read and comes back only after **Allow**, otherwise null |
 
 UI functions may be added later. Everything else is the standard web
 platform, with Opencord standing in where a browser would show its own UI:
