@@ -360,6 +360,7 @@ end)
             granted: vec![],
             config: vec![],
             accept_license: true,
+            granted_domains: vec![],
         }))
         .await;
 

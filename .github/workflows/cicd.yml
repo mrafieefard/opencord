@@ -418,6 +418,14 @@ jobs:
           flutter analyze
           flutter test
 
+      # A plugin's web app in the system's web view (app/packages).
+      - name: Analyze and test the web area package
+        working-directory: app/packages/opencord_web_area
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
       # The phone's plugin area module (mobile/flutter_module).
       - name: Analyze and test the phone's Flutter module
         working-directory: mobile/flutter_module

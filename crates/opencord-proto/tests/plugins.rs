@@ -3,16 +3,17 @@
 use opencord_proto::v1::{
     Channel, ChannelKind, CloseView, ConfirmPluginReview, CreateChannel, CreatePluginDevToken,
     CreateUpload, CreatedPluginDevToken, DiscardPluginReview, ErrorCode, Event,
-    FetchPluginDevTokens, FetchPluginLog, FetchPluginReviews, FetchPlugins, GithubCheck, Identify,
-    OpenView, Plugin, PluginChannelState, PluginChannelType, PluginChannelTypesUpdate,
-    PluginConfigField, PluginConfigKind, PluginConfigValue, PluginDevToken, PluginDevTokens,
-    PluginFileRef, PluginLog, PluginLogLevel, PluginLogLine, PluginPermissionGrant, PluginRemove,
-    PluginReview, PluginReviewRemove, PluginReviewUpdate, PluginReviews, PluginSignature,
-    PluginState, PluginUpdate, PluginUser, PluginUsersUpdate, Plugins, Ready, ReportViewError,
-    Request, Response, RestartPlugin, RevokePluginDevToken, Role, SendViewEvent, SetPluginConfig,
-    SetPluginPermissions, SetPluginRunning, UninstallPlugin, ViewCloseReason, ViewClosed,
-    ViewMessage, ViewOpened, ViewPlace, ViewScriptsUpdate, WatchPluginLog, event, request,
-    response, view_place,
+    FetchPluginDevTokens, FetchPluginLog, FetchPluginReviews, FetchPlugins, GetPluginWebApp,
+    GithubCheck, Identify, OpenView, Plugin, PluginChannelState, PluginChannelType,
+    PluginChannelTypesUpdate, PluginConfigField, PluginConfigKind, PluginConfigValue,
+    PluginDevToken, PluginDevTokens, PluginFileRef, PluginLog, PluginLogLevel, PluginLogLine,
+    PluginPermissionGrant, PluginRemove, PluginReview, PluginReviewRemove, PluginReviewUpdate,
+    PluginReviews, PluginSignature, PluginState, PluginUpdate, PluginUser, PluginUsersUpdate,
+    PluginWebApp, Plugins, Ready, ReportViewError, Request, Response, RestartPlugin,
+    RevokePluginDevToken, Role, SendViewEvent, SetPluginConfig, SetPluginPermissions,
+    SetPluginRunning, SetPluginWebDomains, UninstallPlugin, ViewCloseReason, ViewClosed,
+    ViewMessage, ViewOpened, ViewPlace, ViewScriptsUpdate, WatchPluginLog, WebDomainGrant, event,
+    request, response, view_place,
 };
 use prost::Message as _;
 
@@ -112,6 +113,10 @@ fn plugin_messages_round_trip() {
         memory_bytes: 1024 * 1024,
         database_bytes: 4096,
         files_bytes: 8192,
+        web_domains: vec![WebDomainGrant {
+            domain: "api.example.com".into(),
+            granted: true,
+        }],
     };
 
     let encoded_plugin = plugin.encode_to_vec();
@@ -126,6 +131,7 @@ fn plugin_messages_round_trip() {
         license_needs_acceptance: false,
         expires_at_ms: 5000,
         dev: false,
+        new_web_domains: vec!["*.cdn.example.com".into()],
     };
     let encoded_review = review.encode_to_vec();
     let decoded_review = PluginReview::decode(&encoded_review[..]).unwrap();
@@ -192,9 +198,17 @@ fn plugin_messages_round_trip() {
             granted: vec!["send_messages".into()],
             config: vec![],
             accept_license: true,
+            granted_domains: vec!["api.example.com".into()],
         }),
         request::Kind::DiscardPluginReview(DiscardPluginReview {
             review_id: "rev-1".into(),
+        }),
+        request::Kind::GetPluginWebApp(GetPluginWebApp {
+            plugin_id: "tickets".into(),
+        }),
+        request::Kind::SetPluginWebDomains(SetPluginWebDomains {
+            plugin_id: "tickets".into(),
+            granted: vec!["api.example.com".into()],
         }),
         request::Kind::SetPluginPermissions(SetPluginPermissions {
             plugin_id: "tickets".into(),
@@ -380,6 +394,8 @@ fn plugin_channels_and_views_round_trip() {
         entry: "client/main.luau".into(),
         files: vec![file_ref.clone()],
         show_errors: true,
+        web_domains: vec!["api.example.com".into()],
+        dev: true,
     };
     let resp = Response {
         result: Some(response::Result::ViewOpened(view_opened)),
@@ -387,6 +403,21 @@ fn plugin_channels_and_views_round_trip() {
     let resp_encoded = resp.encode_to_vec();
     let resp_decoded = Response::decode(&resp_encoded[..]).unwrap();
     assert_eq!(resp, resp_decoded);
+
+    let web_app = Response {
+        result: Some(response::Result::PluginWebApp(PluginWebApp {
+            plugin_id: "tickets".into(),
+            name: "Tickets".into(),
+            author: "Amin".into(),
+            icon_hash: "ab".into(),
+            verified: true,
+            api: 2,
+            domains: vec!["api.example.com".into()],
+            entry: "web/index.html".into(),
+        })),
+    };
+    let decoded = Response::decode(&web_app.encode_to_vec()[..]).unwrap();
+    assert_eq!(web_app, decoded);
 
     // Events
     let events = vec![

@@ -1499,6 +1499,9 @@ impl Client {
                 })
                 .collect(),
             accept_license,
+            // The core's plugin API doesn't carry web app websites, so a
+            // review confirmed here approves none of them.
+            granted_domains: Vec::new(),
         });
         match self.request(key, request).await? {
             Response::Plugin(plugin) => Ok(convert::plugin(plugin)),

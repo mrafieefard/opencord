@@ -13,6 +13,7 @@ import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/settings/server/plugins/plugin_config_fields.dart';
 import 'package:opencord/features/settings/server/plugins/plugins_page.dart';
 import 'package:opencord/features/settings/server/plugins/review_dialog.dart';
+import 'package:opencord/ui/widgets/badges.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
@@ -135,6 +136,7 @@ class _FakePluginsRepository implements OpencordRepository {
   Duration confirmDelay = Duration.zero;
   String? confirmedReviewId;
   List<PluginConfigValue>? lastConfirmedConfig;
+  List<String>? lastConfirmedDomains;
 
   @override
   Stream<RepoEvent> get events => _events.stream;
@@ -189,9 +191,11 @@ class _FakePluginsRepository implements OpencordRepository {
     String reviewId,
     List<String> granted,
     List<PluginConfigValue> config,
-    bool acceptLicense,
-  ) async {
+    bool acceptLicense, {
+    List<String> grantedDomains = const [],
+  }) async {
     lastConfirmedConfig = config;
+    lastConfirmedDomains = grantedDomains;
     if (emitRemovalBeforeConfirm) {
       reviews.remove(reviewId);
       _events.add(PluginReviewRemoved(serverKey, reviewId));
@@ -770,6 +774,77 @@ void main() {
     expect(find.text('Open Dialog'), findsOneWidget);
   });
 
+  testWidgets('review_lists_web_domains_with_new_tags', (tester) async {
+    final review = _websitesReview();
+    final repo = _FakePluginsRepository(initialReviews: [review]);
+    await tester.pumpWidget(
+      _wrap(
+        ReviewDialog(serverKey: _devKey, review: review),
+        repository: repo,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(
+        RegExp(
+          "^websites this plugin's screens connect to\$",
+          caseSensitive: false,
+        ),
+      ),
+      findsOne,
+    );
+    final rows = tester.widgetList<WebDomainRow>(find.byType(WebDomainRow));
+    expect(
+      [for (final r in rows) (r.domain, r.granted, r.isNew)],
+      [
+        ('api.support.example.com', true, false),
+        ('cdn.example.net', false, true),
+      ],
+    );
+    // The tag is the permissions' own New tag.
+    expect(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('cdn.example.net'),
+          matching: find.byType(WebDomainRow),
+        ),
+        matching: find.byType(NewBadge),
+      ),
+      findsOne,
+    );
+  });
+
+  testWidgets('confirming_sends_the_ticked_domains', (tester) async {
+    final review = _websitesReview();
+    final repo = _FakePluginsRepository(initialReviews: [review]);
+    await tester.pumpWidget(
+      _wrap(
+        ReviewDialog(serverKey: _devKey, review: review),
+        repository: repo,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Untick the approved one, tick the new one.
+    for (final domain in ['api.support.example.com', 'cdn.example.net']) {
+      await tester.tap(
+        find.descendant(
+          of: find.ancestor(
+            of: find.text(domain),
+            matching: find.byType(WebDomainRow),
+          ),
+          matching: find.byType(OcSwitch),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.widgetWithText(OcButton, 'Update'));
+    await tester.pumpAndSettle();
+
+    expect(repo.lastConfirmedDomains, ['cdn.example.net']);
+  });
+
   testWidgets('an_untouched_choice_sends_what_it_shows', (tester) async {
     final plugin = _samplePlugin().copyWith(
       configFields: const [
@@ -1171,6 +1246,30 @@ void main() {
       );
     });
 
+    for (final (width, size) in [('', 800.0), ('narrow_', 540.0)]) {
+      testWidgets('review dialog websites ${width}in $name', (tester) async {
+        tester.view.physicalSize = Size(size, 1100);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        final review = _websitesReview();
+        final repo = _FakePluginsRepository(initialReviews: [review]);
+
+        await tester.pumpWidget(
+          _wrap(
+            ReviewDialog(serverKey: _devKey, review: review),
+            repository: repo,
+            colors: colors,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await expectLater(
+          find.byType(ReviewDialog),
+          matchesGoldenFile('goldens/review_dialog_websites_$width$name.png'),
+        );
+      });
+    }
+
     testWidgets('review dialog narrow in $name', (tester) async {
       tester.view.physicalSize = const Size(540, 1000);
       tester.view.devicePixelRatio = 1.0;
@@ -1200,4 +1299,26 @@ void main() {
       );
     });
   }
+}
+
+/// An update whose web app keeps one approved website and adds one.
+PluginReview _websitesReview() {
+  final installed = _samplePlugin(id: 'new-plugin').copyWith(
+    webDomains: const [
+      WebDomainGrant(domain: 'api.support.example.com', granted: true),
+    ],
+  );
+  final base = _sampleReview(reviewId: 'rev-web');
+  return PluginReview(
+    reviewId: base.reviewId,
+    plugin: base.plugin.copyWith(
+      webDomains: const [
+        WebDomainGrant(domain: 'api.support.example.com', granted: true),
+        WebDomainGrant(domain: 'cdn.example.net', granted: false),
+      ],
+    ),
+    installed: installed,
+    newWebDomains: const ['cdn.example.net'],
+    expiresAt: base.expiresAt,
+  );
 }

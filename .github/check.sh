@@ -46,6 +46,8 @@ if [[ $which == all || $which == client ]]; then
     run "blocks test" bash -c 'cd app/packages/opencord_blocks && flutter test'
     run "plugin host analyze" bash -c 'cd app/packages/opencord_plugin_host && flutter analyze'
     run "plugin host test" bash -c 'cd app/packages/opencord_plugin_host && flutter test'
+    run "web area analyze" bash -c 'cd app/packages/opencord_web_area && flutter analyze'
+    run "web area test" bash -c 'cd app/packages/opencord_web_area && flutter test'
     run "flutter module analyze" bash -c 'cd mobile/flutter_module && flutter analyze'
     run "flutter module test" bash -c 'cd mobile/flutter_module && flutter test'
 fi

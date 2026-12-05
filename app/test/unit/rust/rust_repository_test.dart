@@ -692,14 +692,13 @@ void main() {
         'board',
       );
       await harness.repository.endActivity(_server, 902);
-      final viewId = await harness.repository.openActivityView(
-        _server,
-        started,
-        '{"theme":"dark"}',
+      // Opening waits for the core's web app API (web apps plan Task 15).
+      await expectLater(
+        harness.repository.openActivityView(_server, started),
+        _webAppsLater,
       );
 
       expect(started, activitySessionFrom(session()));
-      expect(viewId, 'activity_view_901');
       expect(
         harness.core.calls.where(
           (call) =>
@@ -707,11 +706,7 @@ void main() {
               call.startsWith('endActivity:') ||
               call.startsWith('viewOpenActivity:'),
         ),
-        [
-          'startActivity:$_server:20:paint:board',
-          'endActivity:$_server:902',
-          'viewOpenActivity:$_server:901:20:board:{"theme":"dark"}',
-        ],
+        ['startActivity:$_server:20:paint:board', 'endActivity:$_server:902'],
       );
     });
 
@@ -734,9 +729,9 @@ void main() {
       );
     });
 
-    // The first batch can come before the open's reply; it waits for the
-    // view, as a channel's does.
-    test('an activity view gets the batch that came before its id', () async {
+    // Until the core opens web app views (web apps plan Task 15), a view
+    // isn't opened, and a batch for it stays held.
+    test('an activity view waits for the native track', () async {
       final harness = await _Harness.start();
       final outputs = <ViewOutput>[];
       harness.repository.viewOutputs.listen(outputs.add);
@@ -744,18 +739,42 @@ void main() {
         const core.ViewOutput(viewId: 'activity_view_901', json: '{"seq":1}'),
       );
       await harness.settle();
-      expect(outputs, isEmpty);
 
-      await harness.repository.openActivityView(
-        _server,
-        activitySessionFrom(session()),
-        '{}',
+      await expectLater(
+        harness.repository.openActivityView(
+          _server,
+          activitySessionFrom(session()),
+        ),
+        _webAppsLater,
       );
       await harness.settle();
 
-      expect(outputs, [
-        const ViewOutput(viewId: 'activity_view_901', json: '{"seq":1}'),
-      ]);
+      expect(outputs, isEmpty);
+      expect(
+        harness.core.calls.where((c) => c.startsWith('viewOpenActivity:')),
+        isEmpty,
+      );
+    });
+
+    test('web app calls and websites wait for the native track', () async {
+      final harness = await _Harness.start();
+      for (final call in <Future<Object?> Function()>[
+        () => harness.repository.openView(_server, 20),
+        () => harness.repository.setPluginWebDomains(_server, 'p', ['a.com']),
+        () => harness.repository.confirmPluginReview(
+          _server,
+          'r',
+          const [],
+          const [],
+          false,
+          grantedDomains: ['a.com'],
+        ),
+        () => harness.repository.viewUpload('v', '/a.png'),
+        () => harness.repository.fetchForView('v', 'u'),
+        () => harness.repository.websiteAgreement(_server, 'p'),
+      ]) {
+        await expectLater(call(), _webAppsLater);
+      }
     });
   });
 
@@ -2166,3 +2185,13 @@ void main() {
     );
   });
 }
+
+/// What the web app calls throw until the native track (web apps plan
+/// Task 3).
+final _webAppsLater = throwsA(
+  isA<RepoException>().having(
+    (error) => error.message,
+    'message',
+    'Web apps arrive with the native track',
+  ),
+);

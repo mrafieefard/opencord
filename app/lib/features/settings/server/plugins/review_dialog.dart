@@ -66,6 +66,10 @@ class _ReviewDialogState extends ConsumerState<ReviewDialog> {
   String? _error;
   bool _licenseAccepted = false;
   final Map<String, bool> _granted = {};
+
+  /// The web app's websites, ticked or not; a first install's start ticked,
+  /// an update's new ones unticked (the server says which).
+  final Map<String, bool> _grantedDomains = {};
   final Map<String, String> _configValues = {};
   Timer? _expiryTimer;
 
@@ -83,6 +87,9 @@ class _ReviewDialogState extends ConsumerState<ReviewDialog> {
   void _initFromReview(PluginReview rev) {
     for (final p in rev.plugin.permissions) {
       _granted[p.name] = p.grantable ? p.granted : false;
+    }
+    for (final d in rev.plugin.webDomains) {
+      _grantedDomains[d.domain] = d.granted;
     }
     for (final field in rev.plugin.configFields) {
       final existing = rev.plugin.config.where((c) => c.key == field.key);
@@ -187,6 +194,10 @@ class _ReviewDialogState extends ConsumerState<ReviewDialog> {
             grantedList,
             configValues,
             _licenseAccepted,
+            grantedDomains: [
+              for (final d in rev.plugin.webDomains)
+                if (_grantedDomains[d.domain] ?? false) d.domain,
+            ],
           );
       if (mounted) Navigator.of(context).pop();
     } on RepoException catch (e) {
@@ -556,6 +567,23 @@ class _ReviewDialogState extends ConsumerState<ReviewDialog> {
                 const SizedBox(height: OcSpace.s12),
               ],
 
+              // The web app's websites (web apps design §6)
+              if (plugin.webDomains.isNotEmpty) ...[
+                const SectionLabel("Websites this plugin's screens connect to"),
+                const SizedBox(height: OcSpace.s6),
+                for (final d in plugin.webDomains) ...[
+                  WebDomainRow(
+                    domain: d.domain,
+                    isNew: isUpdate && rev.newWebDomains.contains(d.domain),
+                    granted: _grantedDomains[d.domain] ?? false,
+                    onChanged: (val) =>
+                        setState(() => _grantedDomains[d.domain] = val),
+                  ),
+                  Divider(height: 1, color: colors.border),
+                ],
+                const SizedBox(height: OcSpace.s12),
+              ],
+
               // Domains section
               if (plugin.domains.isNotEmpty) ...[
                 const SectionLabel('Domains'),
@@ -634,6 +662,59 @@ class _ReviewDialogState extends ConsumerState<ReviewDialog> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// One website of a plugin's web app, with its switch: in the review and
+/// on the plugin's page.
+class WebDomainRow extends StatelessWidget {
+  const WebDomainRow({
+    super.key,
+    required this.domain,
+    required this.granted,
+    required this.onChanged,
+    this.isNew = false,
+  });
+
+  final String domain;
+  final bool granted;
+  final bool isNew;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.oc;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(OcIcons.dns, size: 14, color: colors.textSecondary),
+          const SizedBox(width: OcSpace.s6),
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    domain,
+                    overflow: TextOverflow.ellipsis,
+                    style: OcText.mono.copyWith(
+                      color: colors.text,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+                if (isNew) ...[
+                  const SizedBox(width: OcSpace.s6),
+                  const NewBadge(),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: OcSpace.s8),
+          OcSwitch(value: granted, onChanged: onChanged),
+        ],
       ),
     );
   }

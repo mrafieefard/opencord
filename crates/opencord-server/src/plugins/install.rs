@@ -15,7 +15,7 @@ use opencord_proto::v1 as proto;
 use super::permissions::{PluginPermission, may_grant};
 use super::review::{self, PendingReview};
 use super::{PluginEvent, identity};
-use crate::db::plugins::{self as rows, ConfigValueRow, PermissionRow, PluginRow};
+use crate::db::plugins::{self as rows, ConfigValueRow, PermissionRow, PluginRow, WebDomainRow};
 use crate::error::ApiError;
 use crate::guild::Guild;
 use crate::permissions::require_base;
@@ -272,6 +272,44 @@ fn grant_rows(
         .collect()
 }
 
+/// The web app websites in `names`, each one the manifest lists, in the
+/// manifest's order.
+fn check_web_domains(manifest: &Manifest, names: &[String]) -> Result<Vec<String>, ApiError> {
+    let listed: Vec<&String> = manifest.web.iter().flat_map(|web| &web.domains).collect();
+    if let Some(name) = names.iter().find(|name| !listed.contains(name)) {
+        return Err(ApiError::invalid_argument(format!(
+            "{name} isn't a website of this plugin"
+        )));
+    }
+    Ok(listed
+        .into_iter()
+        .filter(|domain| names.contains(domain))
+        .cloned()
+        .collect())
+}
+
+/// The rows for `approved`: ones already approved keep who approved them.
+fn web_domain_rows(
+    approved: &[String],
+    old: &[WebDomainRow],
+    caller: i64,
+    now: i64,
+) -> Vec<WebDomainRow> {
+    approved
+        .iter()
+        .map(|domain| {
+            old.iter()
+                .find(|row| &row.domain == domain)
+                .cloned()
+                .unwrap_or_else(|| WebDomainRow {
+                    domain: domain.clone(),
+                    granted_by: caller,
+                    granted_at: now,
+                })
+        })
+        .collect()
+}
+
 pub(crate) fn config_purpose(plugin_id: &str, key: &str) -> String {
     format!("plugin-config:{plugin_id}:{key}")
 }
@@ -423,6 +461,7 @@ struct Install {
     grants: Vec<PermissionRow>,
     config: Vec<ConfigValueRow>,
     icon_hash: Option<String>,
+    web_domains: Vec<WebDomainRow>,
 }
 
 /// The version an update replaces, as it was.
@@ -433,6 +472,7 @@ struct Previous {
     grants: Vec<PermissionRow>,
     config: Vec<ConfigValueRow>,
     avatar_hash: Option<String>,
+    web_domains: Vec<WebDomainRow>,
 }
 
 /// `ConfirmPluginReview`: installs or updates the plugin, and starts it.
@@ -467,6 +507,7 @@ pub async fn confirm(
                 license_accepted_by: rows::license_accepted_by(&mut conn, &id).await?,
                 grants: rows::permission_rows(&mut conn, &id).await?,
                 config: rows::config_values(&mut conn, &id).await?,
+                web_domains: rows::web_domain_rows(&mut conn, &id).await?,
                 avatar_hash,
                 row,
             })
@@ -478,6 +519,7 @@ pub async fn confirm(
         .flat_map(|previous| previous.grants.iter().map(|grant| grant.name.clone()))
         .collect();
     let granted = check_grants(state, caller, manifest, &request.granted, &held)?;
+    let approved = check_web_domains(manifest, &request.granted_domains)?;
     let stored = previous
         .as_ref()
         .map_or(&[][..], |previous| &previous.config);
@@ -526,6 +568,9 @@ pub async fn confirm(
     let old_grants = previous
         .as_ref()
         .map_or(&[][..], |previous| &previous.grants);
+    let old_web_domains = previous
+        .as_ref()
+        .map_or(&[][..], |previous| &previous.web_domains);
     let install = Install {
         row: PluginRow {
             id: id.clone(),
@@ -563,6 +608,7 @@ pub async fn confirm(
         granted,
         config,
         icon_hash,
+        web_domains: web_domain_rows(&approved, old_web_domains, caller, now),
     };
     let result = match previous {
         None => install_new(state, &pending.manifest, caller, install).await,
@@ -603,6 +649,7 @@ async fn install_new(
         rows::insert_plugin(&mut tx, &row, install.license_accepted_by).await?;
         rows::replace_permissions(&mut tx, &row.id, &install.grants).await?;
         rows::replace_config(&mut tx, &row.id, &install.config).await?;
+        rows::replace_web_domains(&mut tx, &row.id, &install.web_domains).await?;
         rows::delete_leftover(&mut tx, &row.id).await?;
         tx.commit().await
     };
@@ -639,6 +686,7 @@ async fn update(
     rows::update_plugin(&mut tx, &row, install.license_accepted_by).await?;
     rows::replace_permissions(&mut tx, &row.id, &install.grants).await?;
     rows::replace_config(&mut tx, &row.id, &install.config).await?;
+    rows::replace_web_domains(&mut tx, &row.id, &install.web_domains).await?;
     tx.commit().await?;
     let started = async {
         identity::rename(state, &row.id, &manifest.name, install.icon_hash.as_deref())
@@ -687,6 +735,7 @@ async fn roll_back(state: &Arc<AppState>, previous: Previous) {
         rows::update_plugin(&mut tx, &previous.row, previous.license_accepted_by).await?;
         rows::replace_permissions(&mut tx, &id, &previous.grants).await?;
         rows::replace_config(&mut tx, &id, &previous.config).await?;
+        rows::replace_web_domains(&mut tx, &id, &previous.web_domains).await?;
         tx.commit().await
     };
     if let Err(error) = restored.await {
@@ -857,6 +906,48 @@ pub async fn set_permissions(
             && state.commands.remove_for_plugin(&id)
         {
             crate::commands::announce(state);
+        }
+    }
+    super::announce(state, &id).await;
+    shown(state, &id, caller).await
+}
+
+/// `SetPluginWebDomains`: the plugin's approved websites become exactly
+/// `granted`, each one its manifest lists. Open views keep what they were
+/// opened with; the next view gets the new list.
+pub async fn set_web_domains(
+    state: &Arc<AppState>,
+    caller: i64,
+    request: proto::SetPluginWebDomains,
+) -> Result<proto::Plugin, ApiError> {
+    require_manager(state, caller)?;
+    let id = request.plugin_id;
+    let _changes = state.plugins.changes.lock().await;
+    let row = installed_row(state, &id).await?;
+    let manifest = saved_manifest(&row)?;
+    let approved = check_web_domains(&manifest, &request.granted)?;
+    let old = rows::web_domain_rows(&mut *state.db.acquire().await?, &id).await?;
+    let new = web_domain_rows(&approved, &old, caller, now_ms());
+    let mut tx = state.db.begin().await?;
+    rows::replace_web_domains(&mut tx, &id, &new).await?;
+    tx.commit().await?;
+    if let Some(handle) = state.plugins.get(&id) {
+        handle.set_web_domains(approved.clone());
+        let admin = crate::music::display_name(state, caller);
+        for domain in approved
+            .iter()
+            .filter(|domain| !old.iter().any(|row| &row.domain == *domain))
+        {
+            handle.log().push(
+                proto::PluginLogLevel::Action,
+                &format!("{admin} approved the website {domain}"),
+            );
+        }
+        for row in old.iter().filter(|row| !approved.contains(&row.domain)) {
+            handle.log().push(
+                proto::PluginLogLevel::Action,
+                &format!("{admin} withdrew the website {}", row.domain),
+            );
         }
     }
     super::announce(state, &id).await;

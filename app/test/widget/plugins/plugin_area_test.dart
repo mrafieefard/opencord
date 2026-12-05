@@ -380,10 +380,9 @@ void main() {
     await pluginAreaState.blocksHost.upload(1, '/test/file.png');
 
     expect(app.repository.uploadedViews, isNotEmpty);
-    final (uploadedViewId, nodeId, path) = app.repository.uploadedViews.first;
+    final (uploadedViewId, path) = app.repository.uploadedViews.first;
     expect(uploadedViewId, startsWith('mock_view_'));
     expect(uploadedViewId, isNot(equals('view_$ticketsId')));
-    expect(nodeId, 1);
     expect(path, '/test/file.png');
 
     await app.dispose(tester);

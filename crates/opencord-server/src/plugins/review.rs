@@ -216,6 +216,23 @@ pub async fn to_proto(
     viewer: i64,
 ) -> Result<proto::PluginReview, ApiError> {
     let installed = super::describe(state, &review.manifest.id, Some(viewer)).await?;
+    let approved: Vec<String> = match &installed {
+        Some(_) => {
+            let rows = crate::db::plugins::web_domain_rows(
+                &mut *state.db.acquire().await?,
+                &review.manifest.id,
+            )
+            .await?;
+            rows.into_iter().map(|row| row.domain).collect()
+        }
+        None => Vec::new(),
+    };
+    // The websites the installed version listed: the others are new.
+    let listed: Vec<&str> = installed
+        .iter()
+        .flat_map(|plugin| &plugin.web_domains)
+        .map(|grant| grant.domain.as_str())
+        .collect();
     let held: HashMap<&str, bool> = installed
         .iter()
         .flat_map(|plugin| &plugin.permissions)
@@ -248,6 +265,20 @@ pub async fn to_proto(
             .collect(),
         None => Vec::new(),
     };
+    // A first install's websites start approved, as its permissions do; an
+    // update keeps each one's approval, and a new one starts unapproved.
+    let web_domains = super::web_domain_grants(&review.manifest, |domain| match &installed {
+        Some(_) => approved.iter().any(|kept| kept == domain),
+        None => true,
+    });
+    let new_web_domains = match &installed {
+        Some(_) => web_domains
+            .iter()
+            .filter(|grant| !listed.contains(&grant.domain.as_str()))
+            .map(|grant| grant.domain.clone())
+            .collect(),
+        None => Vec::new(),
+    };
     let (signature, key_fingerprint) = match review.signature {
         SignatureState::Unsigned if review.dev => (proto::PluginSignature::Dev, String::new()),
         SignatureState::Unsigned => (proto::PluginSignature::Unsigned, String::new()),
@@ -260,6 +291,7 @@ pub async fn to_proto(
             key_fingerprint,
             github_check: review.github_check as i32,
             permissions,
+            web_domains,
             ..super::manifest_plugin(&review.manifest)
         }),
         installed,
@@ -267,6 +299,7 @@ pub async fn to_proto(
         license_needs_acceptance: license_needs_acceptance(&review.manifest.license),
         expires_at_ms: review.expires_at_ms,
         dev: review.dev,
+        new_web_domains,
     })
 }
 
