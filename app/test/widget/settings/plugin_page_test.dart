@@ -9,6 +9,8 @@ import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/settings/server/plugins/plugin_page.dart';
+import 'package:opencord/features/settings/server/plugins/review_dialog.dart'
+    show WebDomainRow;
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
@@ -105,6 +107,7 @@ class _FakePluginPageRepository implements OpencordRepository {
   bool? uninstalledDeleteData;
   List<PluginConfigValue>? lastSavedConfig;
   List<String>? lastSavedPermissions;
+  List<String>? lastSavedWebDomains;
   int? revokedTokenId;
   int? createdTokenDays;
   bool fetchLogShouldFail = false;
@@ -133,6 +136,23 @@ class _FakePluginPageRepository implements OpencordRepository {
   }) async {
     uninstalledDeleteData = deleteData;
     _events.add(PluginRemoved(serverKey, pluginId));
+  }
+
+  @override
+  Future<Plugin> setPluginWebDomains(
+    String serverKey,
+    String pluginId,
+    List<String> granted,
+  ) async {
+    lastSavedWebDomains = granted;
+    plugin = plugin.copyWith(
+      webDomains: [
+        for (final d in plugin.webDomains)
+          WebDomainGrant(domain: d.domain, granted: granted.contains(d.domain)),
+      ],
+    );
+    _events.add(PluginUpdated(serverKey, plugin));
+    return plugin;
   }
 
   @override
@@ -424,6 +444,76 @@ void main() {
     expect(repo.lastSavedPermissions, contains('send_messages'));
   });
 
+  testWidgets('the_plugin_page_switches_domains', (tester) async {
+    final plugin = _samplePlugin().copyWith(webDomains: _webDomains);
+    final repo = _FakePluginPageRepository(plugin: plugin);
+    await tester.pumpWidget(
+      _wrap(
+        PluginPage(
+          serverKey: _devKey,
+          pluginId: plugin.id,
+          initialTab: PluginPageTab.permissions,
+        ),
+        repository: repo,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(
+        RegExp(
+          "^websites this plugin's screens connect to\$",
+          caseSensitive: false,
+        ),
+      ),
+      findsOne,
+    );
+    bool on(String domain) => tester
+        .widget<WebDomainRow>(
+          find.ancestor(
+            of: find.text(domain),
+            matching: find.byType(WebDomainRow),
+          ),
+        )
+        .granted;
+    Future<void> flip(String domain) async {
+      await tester.tap(
+        find.descendant(
+          of: find.ancestor(
+            of: find.text(domain),
+            matching: find.byType(WebDomainRow),
+          ),
+          matching: find.byType(OcSwitch),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    expect(
+      (on('api.tickets.example.com'), on('cdn.example.net')),
+      (true, false),
+    );
+
+    // Discard puts the switch back and sends nothing.
+    await flip('api.tickets.example.com');
+    expect(on('api.tickets.example.com'), isFalse);
+    await tester.tap(find.widgetWithText(OcButton, 'Discard'));
+    await tester.pumpAndSettle();
+    expect(on('api.tickets.example.com'), isTrue);
+    expect(repo.lastSavedWebDomains, isNull);
+
+    // Save sends exactly the ticked ones, and not the permissions.
+    await flip('cdn.example.net');
+    await tester.tap(find.widgetWithText(OcButton, 'Save changes'));
+    await tester.pumpAndSettle();
+    expect(repo.lastSavedWebDomains, [
+      'api.tickets.example.com',
+      'cdn.example.net',
+    ]);
+    expect(repo.lastSavedPermissions, isNull);
+    expect(find.widgetWithText(OcButton, 'Save changes'), findsNothing);
+  });
+
   testWidgets('a_kept_secret_is_sent_empty', (tester) async {
     final plugin = _samplePlugin();
     final repo = _FakePluginPageRepository(plugin: plugin);
@@ -698,6 +788,35 @@ void main() {
       );
     });
 
+    for (final (width, size) in [('', 1000.0), ('narrow_', 540.0)]) {
+      testWidgets('plugin page websites ${width}in $name', (tester) async {
+        tester.view.physicalSize = Size(size, 900);
+        tester.view.devicePixelRatio = 1.0;
+        // Both, or the next golden draws at this test's pixel ratio.
+        addTearDown(tester.view.reset);
+        final plugin = _samplePlugin().copyWith(webDomains: _webDomains);
+        final repo = _FakePluginPageRepository(plugin: plugin);
+
+        await tester.pumpWidget(
+          _wrap(
+            PluginPage(
+              serverKey: _devKey,
+              pluginId: plugin.id,
+              initialTab: PluginPageTab.permissions,
+            ),
+            repository: repo,
+            colors: colors,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await expectLater(
+          find.byType(PluginPage),
+          matchesGoldenFile('goldens/plugin_page_websites_$width$name.png'),
+        );
+      });
+    }
+
     testWidgets('plugin page settings in $name', (tester) async {
       final plugin = _samplePlugin();
       final repo = _FakePluginPageRepository(plugin: plugin);
@@ -722,3 +841,9 @@ void main() {
     });
   }
 }
+
+/// A web app's websites: one approved, one not.
+const _webDomains = [
+  WebDomainGrant(domain: 'api.tickets.example.com', granted: true),
+  WebDomainGrant(domain: 'cdn.example.net', granted: false),
+];

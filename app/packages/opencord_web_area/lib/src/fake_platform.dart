@@ -1,0 +1,145 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+
+import 'platform.dart';
+
+/// One area the fake made.
+class FakeWebArea {
+  FakeWebArea(this.area, this.config, this.host, this.shortcuts);
+
+  final int area;
+  final WebAreaConfig config;
+  final WebAreaHost host;
+  List<SingleActivator> shortcuts;
+  Rect? frame;
+  bool visible = false;
+  final posted = <String>[];
+  bool disposed = false;
+}
+
+/// Web areas without a system web view, for tests: it records each call
+/// and lets a test act as the page.
+class FakeWebAreaPlatform extends WebAreaPlatform {
+  FakeWebAreaPlatform({this.unavailable});
+
+  /// When set, every `create` fails this way.
+  WebAreaAvailability? unavailable;
+
+  /// Each call, like `create:1`, `setFrame:1:0,0,200,100:visible`,
+  /// `post:1:{...}`, `dispose:1`.
+  final calls = <String>[];
+  final areas = <int, FakeWebArea>{};
+
+  /// What [snapshot] gives back; a test sets it, and may set
+  /// [snapshotDelay] to make it late.
+  Uint8List? picture;
+  Duration snapshotDelay = Duration.zero;
+
+  /// Bytes per storage id, for [sizeOf]; a storage not here is null.
+  final storageSizes = <String, int>{};
+
+  FakeWebArea _area(int area) =>
+      areas[area] ?? (throw StateError('no area $area'));
+
+  @override
+  Future<void> create(
+    int area,
+    WebAreaConfig config,
+    List<SingleActivator> shortcuts,
+    WebAreaHost host,
+  ) async {
+    calls.add('create:$area');
+    if (unavailable case final why?) throw WebAreaUnavailable(why);
+    areas[area] = FakeWebArea(area, config, host, shortcuts);
+  }
+
+  @override
+  Future<void> setFrame(int area, Rect frame, {required bool visible}) async {
+    final fake = _area(area)
+      ..frame = frame
+      ..visible = visible;
+    calls.add(
+      'setFrame:$area:${frame.left.round()},${frame.top.round()},'
+      '${frame.width.round()},${frame.height.round()}:'
+      '${visible ? 'visible' : 'hidden'}',
+    );
+    assert(!fake.disposed);
+  }
+
+  @override
+  Future<void> post(int area, String json) async {
+    calls.add('post:$area:$json');
+    _area(area).posted.add(json);
+  }
+
+  @override
+  Future<void> reload(int area) async => calls.add('reload:$area');
+
+  @override
+  Future<void> focus(int area) async => calls.add('focus:$area');
+
+  @override
+  Future<Uint8List?> snapshot(int area) async {
+    calls.add('snapshot:$area');
+    if (snapshotDelay > Duration.zero) await Future.delayed(snapshotDelay);
+    return picture;
+  }
+
+  @override
+  Future<void> setShortcuts(int area, List<SingleActivator> shortcuts) async {
+    calls.add('setShortcuts:$area:${shortcuts.length}');
+    _area(area).shortcuts = shortcuts;
+  }
+
+  @override
+  Future<void> dispose(int area) async {
+    calls.add('dispose:$area');
+    _area(area).disposed = true;
+  }
+
+  @override
+  Future<int?> sizeOf(String storageId) async {
+    calls.add('storageSize:$storageId');
+    return storageSizes[storageId];
+  }
+
+  @override
+  Future<void> clear(String storageId) async {
+    calls.add('clearStorage:$storageId');
+    storageSizes.remove(storageId);
+  }
+
+  // As the page ---------------------------------------------------------
+
+  /// The page sends a bridge message.
+  void deliver(int area, String json, {int? sincePressMs}) =>
+      _area(area).host.message(json, sincePressMs);
+
+  /// The page finished loading.
+  void load(int area) => _area(area).host.loaded();
+
+  /// The page failed to load.
+  void fail(int area, String message) => _area(area).host.loadFailed(message);
+
+  void pressShortcut(int area, int index) => _area(area).host.shortcut(index);
+
+  Future<({bool ok, String? text})> askDialog(
+    int area,
+    String kind,
+    String message, {
+    String? defaultText,
+  }) => _area(area).host.dialog(kind, message, defaultText);
+
+  Future<List<String>> chooseFiles(
+    int area, {
+    List<String> accept = const [],
+    bool multiple = false,
+  }) => _area(area).host.chooseFiles(accept, multiple);
+
+  void clickLink(int area, String url, int? sincePressMs) =>
+      _area(area).host.openLink(url, sincePressMs);
+
+  /// The page asks for [url]; served by the area's [WebAreaFiles].
+  Future<WebAreaResponse> fetch(int area, String url) =>
+      _area(area).host.fetch(url);
+}

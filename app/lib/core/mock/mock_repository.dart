@@ -27,6 +27,7 @@ import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord_web_area/opencord_web_area.dart' show WebAreaResponse;
 
 export 'package:opencord/core/mock/mock_world.dart' show mockMutedServers;
 
@@ -5689,8 +5690,9 @@ class MockRepository implements OpencordRepository {
     String reviewId,
     List<String> granted,
     List<PluginConfigValue> config,
-    bool acceptLicense,
-  ) async {
+    bool acceptLicense, {
+    List<String> grantedDomains = const [],
+  }) async {
     final server = _server(serverKey);
     final review = server.pluginReviews.remove(reviewId);
     if (review == null) {
@@ -5699,6 +5701,7 @@ class MockRepository implements OpencordRepository {
     final plugin = review.plugin.copyWith(
       state: PluginState.running,
       config: config,
+      webDomains: _grantWebDomains(review.plugin, grantedDomains),
     );
     server.plugins[plugin.id] = plugin;
     server.pluginUsers[plugin.userId] = PluginUser(
@@ -5743,6 +5746,44 @@ class MockRepository implements OpencordRepository {
             grantable: p.grantable,
           ),
       ],
+    );
+    server.plugins[pluginId] = updated;
+    _emit(PluginUpdated(serverKey, updated));
+    return updated;
+  }
+
+  /// [plugin]'s websites with exactly [granted] approved; refuses one it
+  /// doesn't list, as the server does.
+  List<WebDomainGrant> _grantWebDomains(Plugin plugin, List<String> granted) {
+    for (final domain in granted) {
+      if (!plugin.webDomains.any((d) => d.domain == domain)) {
+        throw RepoException(
+          RepoErrorKind.invalidArgument,
+          "$domain isn't a website of this plugin",
+        );
+      }
+    }
+    return [
+      for (final d in plugin.webDomains)
+        WebDomainGrant(domain: d.domain, granted: granted.contains(d.domain)),
+    ];
+  }
+
+  @override
+  Future<Plugin> setPluginWebDomains(
+    String serverKey,
+    String pluginId,
+    List<String> granted,
+  ) async {
+    final server = _server(serverKey);
+    final plugin =
+        server.plugins[pluginId] ??
+        (throw RepoException(
+          RepoErrorKind.notFound,
+          'plugin not found: $pluginId',
+        ));
+    final updated = plugin.copyWith(
+      webDomains: _grantWebDomains(plugin, granted),
     );
     server.plugins[pluginId] = updated;
     _emit(PluginUpdated(serverKey, updated));
@@ -5881,15 +5922,152 @@ class MockRepository implements OpencordRepository {
   Stream<ViewOutput> get viewOutputs => _viewOutputsController.stream;
 
   @override
-  Future<String> openView(
-    String serverKey,
-    int channelId,
-    String contextJson,
-  ) async {
+  Future<ViewOpen> openView(String serverKey, int channelId) async {
     final server = _server(serverKey);
-    final channel = server.channels[channelId];
-    return _openMockView(channel?.pluginId ?? 'counter');
+    final pluginId = server.channels[channelId]?.pluginId ?? 'counter';
+    return _needsAgreement(serverKey, pluginId) ??
+        _webOpen(pluginId, _openMockView(pluginId));
   }
+
+  /// A mock web app view: its storage and origin are named after the
+  /// plugin, as the core names them after the server and plugin.
+  ViewOpenWeb _webOpen(String pluginId, String viewId) => ViewOpenWeb(
+    viewId: viewId,
+    storageId: 'mock-$pluginId',
+    origin: 'opencord-plugin://mock-$pluginId',
+    entryUrl: 'opencord-plugin://mock-$pluginId/web/index.html',
+    showErrors: true,
+  );
+
+  /// The websites this device agreed to, per server and plugin.
+  final agreedWebsites = <(String, String), List<String>>{};
+
+  /// Plugins whose page dialogs this device turned off.
+  final dialogsOff = <(String, String)>{};
+
+  /// Web app data on this device; tests add to it.
+  final storedWebApps = <WebStorage>[];
+
+  /// What [readClipboardText] gives.
+  String? clipboardText;
+
+  ViewOpenNeedsAgreement? _needsAgreement(String serverKey, String pluginId) =>
+      switch (_agreement(serverKey, pluginId)) {
+        AgreementNeeded(:final info, :final changed) => ViewOpenNeedsAgreement(
+          info,
+          changed,
+        ),
+        AgreementCovered() => null,
+      };
+
+  /// A plugin with approved websites needs this device to agree to exactly
+  /// those; one with none needs nothing.
+  AgreementState _agreement(String serverKey, String pluginId) {
+    final plugin = _server(serverKey).plugins[pluginId];
+    final approved = [
+      for (final d in plugin?.webDomains ?? const <WebDomainGrant>[])
+        if (d.granted) d.domain,
+    ];
+    if (plugin == null || approved.isEmpty) return const AgreementCovered();
+    final agreed = agreedWebsites[(serverKey, pluginId)];
+    if (agreed != null && listEquals(agreed, approved)) {
+      return const AgreementCovered();
+    }
+    return AgreementNeeded(
+      WebAppInfo(
+        pluginId: pluginId,
+        name: plugin.name,
+        author: plugin.author,
+        verified: plugin.githubCheck == GithubCheck.verified,
+        domains: approved,
+      ),
+      agreed != null,
+    );
+  }
+
+  @override
+  Future<AgreementState> websiteAgreement(
+    String serverKey,
+    String pluginId,
+  ) async => _agreement(serverKey, pluginId);
+
+  @override
+  Future<void> agreeToWebsites(
+    String serverKey,
+    String pluginId,
+    List<String> domains,
+  ) async {
+    agreedWebsites[(serverKey, pluginId)] = List.unmodifiable(domains);
+  }
+
+  @override
+  Future<List<PluginSetting>> pluginSettings() async => [
+    for (final key in {...agreedWebsites.keys, ...dialogsOff})
+      PluginSetting(
+        server: key.$1,
+        serverName: _server(key.$1).info.name,
+        pluginId: key.$2,
+        pluginName: _server(key.$1).plugins[key.$2]?.name ?? key.$2,
+        agreed: agreedWebsites.containsKey(key),
+        dialogsAllowed: !dialogsOff.contains(key),
+      ),
+  ];
+
+  @override
+  Future<void> forgetWebsites(String serverKey, String pluginId) async {
+    agreedWebsites.remove((serverKey, pluginId));
+  }
+
+  @override
+  Future<void> setDialogsAllowed(
+    String serverKey,
+    String pluginId,
+    bool allowed,
+  ) async {
+    allowed
+        ? dialogsOff.remove((serverKey, pluginId))
+        : dialogsOff.add((serverKey, pluginId));
+  }
+
+  @override
+  Future<String> webAppInitScript(String viewId, String startJson) async =>
+      'window.__opencordStart = $startJson;';
+
+  @override
+  Future<String?> readClipboardText() async => clipboardText;
+
+  @override
+  Future<PickedFile> webAppPick(String viewId, String path) async {
+    final name = path.split(RegExp(r'[/\\]')).last;
+    return PickedFile(
+      token: 'mock-pick-${++_nextPick}',
+      name: name,
+      type: 'application/octet-stream',
+      size: 0,
+    );
+  }
+
+  int _nextPick = 0;
+
+  @override
+  Future<List<WebStorage>> webStorages() async => List.of(storedWebApps);
+
+  @override
+  Future<void> forgetWebStorage(String storageId) async {
+    storedWebApps.removeWhere((storage) => storage.storageId == storageId);
+  }
+
+  /// What [fetchForView] answers; by default every url is a 404.
+  Future<WebAreaResponse> Function(String viewId, String url)? onFetchForView;
+
+  @override
+  Future<WebAreaResponse> fetchForView(String viewId, String url) async =>
+      await onFetchForView?.call(viewId, url) ??
+      WebAreaResponse.bytes(
+        status: 404,
+        headers: const {},
+        bytes: Uint8List(0),
+      );
 
   /// Starts [pluginId]'s mock script for a new view. Its first batch goes
   /// out in a microtask, once the caller holds the id and could listen.
@@ -6076,10 +6254,9 @@ class MockRepository implements OpencordRepository {
   }
 
   @override
-  Future<String> openActivityView(
+  Future<ViewOpen> openActivityView(
     String serverKey,
     ActivitySession session,
-    String contextJson,
   ) async {
     final server = _server(serverKey);
     final running =
@@ -6094,10 +6271,13 @@ class MockRepository implements OpencordRepository {
         'join the call to open this activity',
       );
     }
+    if (_needsAgreement(serverKey, running.pluginId) case final needs?) {
+      return needs;
+    }
     final viewId = _openMockView(running.pluginId);
     _activityViews[viewId] = (server: serverKey, session: running.id);
     _setViewer(server, running.id, viewing: true);
-    return viewId;
+    return _webOpen(running.pluginId, viewId);
   }
 
   /// Adds the current user to a session's viewers, or takes them off, and
@@ -6165,7 +6345,7 @@ class MockRepository implements OpencordRepository {
 
   String Function(String serverKey, String pluginId, String path)?
   onPluginAssetFile;
-  final List<(String, int, String)> uploadedViews = [];
+  final List<(String, String)> uploadedViews = [];
 
   @override
   Future<String> pluginAssetFile(
@@ -6184,8 +6364,9 @@ class MockRepository implements OpencordRepository {
   ) async => null;
 
   @override
-  Future<void> viewUpload(String viewId, int nodeId, String path) async {
-    uploadedViews.add((viewId, nodeId, path));
+  Future<UploadedFile> viewUpload(String viewId, String path) async {
+    uploadedViews.add((viewId, path));
+    return UploadedFile(name: path.split(RegExp(r'[/\\]')).last, size: 0);
   }
 
   @override

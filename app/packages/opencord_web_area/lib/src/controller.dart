@@ -1,0 +1,284 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'platform.dart';
+
+/// How long [WebAreaController.snapshot] waits: a page paused by its own
+/// dialog may never draw.
+const webAreaSnapshotWait = Duration(milliseconds: 300);
+
+/// Something a web area tells the app.
+sealed class WebAreaEvent {
+  const WebAreaEvent();
+}
+
+/// The page finished loading.
+class WebAreaLoaded extends WebAreaEvent {
+  const WebAreaLoaded();
+}
+
+class WebAreaLoadFailed extends WebAreaEvent {
+  const WebAreaLoadFailed(this.message);
+  final String message;
+}
+
+/// The engine's process for the page ended.
+class WebAreaGone extends WebAreaEvent {
+  const WebAreaGone();
+}
+
+/// The page tried to go somewhere it may not; nothing loaded.
+class WebAreaNavigationBlocked extends WebAreaEvent {
+  const WebAreaNavigationBlocked(this.url);
+  final String url;
+}
+
+/// A link or a new window to an `http(s)` address, refused by the native
+/// side; the app may offer it.
+class WebAreaOpenLink extends WebAreaEvent {
+  const WebAreaOpenLink(this.url, this.sincePressMs);
+  final String url;
+
+  /// Milliseconds since the last press inside the page; null for none.
+  final int? sincePressMs;
+}
+
+class WebAreaDialog extends WebAreaEvent {
+  const WebAreaDialog(this.request);
+  final WebAreaDialogRequest request;
+}
+
+class WebAreaChooseFiles extends WebAreaEvent {
+  const WebAreaChooseFiles(this.request);
+  final WebAreaFileRequest request;
+}
+
+class WebAreaFocus extends WebAreaEvent {
+  const WebAreaFocus(this.focused);
+  final bool focused;
+}
+
+/// One of the app's shortcuts was pressed while the page had focus: its
+/// index in [WebAreaController.shortcuts].
+class WebAreaShortcut extends WebAreaEvent {
+  const WebAreaShortcut(this.index);
+  final int index;
+}
+
+/// A message from the page's bridge.
+class WebAreaMessage {
+  const WebAreaMessage(this.json, this.sincePressMs);
+  final String json;
+
+  /// Milliseconds since the last press inside the page; null for none.
+  final int? sincePressMs;
+}
+
+/// One plugin page. It owns the native view: a [WebArea] only places it,
+/// and only [dispose] destroys it, so the page can move between widgets
+/// without reloading.
+class WebAreaController {
+  WebAreaController(this.config, {WebAreaPlatform? platform})
+    : _platform = platform ?? WebAreaPlatform.instance,
+      area = _nextArea++ {
+    _created = _create();
+  }
+
+  static int _nextArea = 1;
+
+  final WebAreaConfig config;
+  final WebAreaPlatform _platform;
+
+  /// This area's id on the platform.
+  final int area;
+  late final Future<void> _created;
+  final _messages = StreamController<WebAreaMessage>.broadcast(sync: true);
+  final _events = StreamController<WebAreaEvent>.broadcast(sync: true);
+  final _availability = ValueNotifier(WebAreaAvailability.checking);
+  final _dialogs = <WebAreaDialogRequest>{};
+  final _fileRequests = <WebAreaFileRequest>{};
+  List<SingleActivator> _shortcuts = const [];
+  bool _disposed = false;
+
+  /// The [WebArea] that placed the view last: only it may hide the view
+  /// when it unmounts, so moving the page to another one keeps it shown.
+  Object? placedBy;
+
+  /// What the page sends, as the bridge wrote it.
+  Stream<String> get messages =>
+      _messages.stream.map((message) => message.json);
+
+  /// [messages] with how long ago the page was last pressed, for what may
+  /// only follow a press (opening a link, reading the clipboard).
+  Stream<WebAreaMessage> get messagesWithPress => _messages.stream;
+  Stream<WebAreaEvent> get events => _events.stream;
+  ValueListenable<WebAreaAvailability> get availability => _availability;
+  WebAreaPlatform get platform => _platform;
+
+  Future<void> _create() async {
+    try {
+      await _platform.create(area, config, _shortcuts, _Host(this));
+      if (!_disposed) _availability.value = WebAreaAvailability.ready;
+    } on WebAreaUnavailable catch (error) {
+      if (!_disposed) _availability.value = error.availability;
+    }
+  }
+
+  bool get _ready =>
+      !_disposed && _availability.value == WebAreaAvailability.ready;
+
+  /// Sends the page a bridge message.
+  void post(String json) {
+    unawaited(_whenReady(() => _platform.post(area, json)));
+  }
+
+  Future<void> reload() => _whenReady(() => _platform.reload(area));
+
+  Future<void> focus() => _whenReady(() => _platform.focus(area));
+
+  /// Places the view; [WebArea] calls it on every layout change.
+  Future<void> setFrame(Rect frame, {required bool visible}) =>
+      _whenReady(() => _platform.setFrame(area, frame, visible: visible));
+
+  /// A picture of the page, or null if none came within
+  /// [webAreaSnapshotWait].
+  Future<ui.Image?> snapshot() async {
+    if (!_ready) return null;
+    final Uint8List? png;
+    try {
+      png = await _platform.snapshot(area).timeout(webAreaSnapshotWait);
+    } on TimeoutException {
+      return null;
+    }
+    if (png == null || _disposed) return null;
+    final codec = await ui.instantiateImageCodec(png);
+    final frame = await codec.getNextFrame();
+    return frame.image;
+  }
+
+  /// The app's shortcuts: the native view reports these instead of giving
+  /// them to the page.
+  List<SingleActivator> get shortcuts => _shortcuts;
+  set shortcuts(List<SingleActivator> value) {
+    _shortcuts = List.unmodifiable(value);
+    unawaited(_whenReady(() => _platform.setShortcuts(area, _shortcuts)));
+  }
+
+  Future<void> _whenReady(Future<void> Function() call) async {
+    await _created;
+    if (_ready) await call();
+  }
+
+  /// Destroys the native view. Dialogs and file requests still waiting are
+  /// answered as cancelled.
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    for (final request in _dialogs) {
+      request.answer(ok: false);
+    }
+    for (final request in _fileRequests) {
+      request.answer(const []);
+    }
+    _dialogs.clear();
+    _fileRequests.clear();
+    await _created;
+    final wasReady = _availability.value == WebAreaAvailability.ready;
+    await _messages.close();
+    await _events.close();
+    _availability.dispose();
+    if (wasReady) await _platform.dispose(area);
+  }
+
+  void _emit(WebAreaEvent event) {
+    if (!_disposed) _events.add(event);
+  }
+}
+
+/// The native view's calls, for one controller.
+class _Host implements WebAreaHost {
+  _Host(this.controller);
+
+  final WebAreaController controller;
+
+  @override
+  Future<WebAreaResponse> fetch(String url) =>
+      controller.config.files.fetch(url);
+
+  @override
+  void loaded() => controller._emit(const WebAreaLoaded());
+
+  @override
+  void loadFailed(String message) =>
+      controller._emit(WebAreaLoadFailed(message));
+
+  @override
+  void processGone() => controller._emit(const WebAreaGone());
+
+  @override
+  void navigationBlocked(String url) =>
+      controller._emit(WebAreaNavigationBlocked(url));
+
+  @override
+  void openLink(String url, int? sincePressMs) =>
+      controller._emit(WebAreaOpenLink(url, sincePressMs));
+
+  @override
+  void message(String json, int? sincePressMs) {
+    if (!controller._disposed) {
+      controller._messages.add(WebAreaMessage(json, sincePressMs));
+    }
+  }
+
+  @override
+  Future<({bool ok, String? text})> dialog(
+    String kind,
+    String message,
+    String? defaultText,
+  ) {
+    final request = WebAreaDialogRequest(
+      kind: kind,
+      message: message,
+      defaultText: defaultText,
+    );
+    if (controller._disposed || !controller._events.hasListener) {
+      request.answer(ok: false);
+    } else {
+      controller._dialogs.add(request);
+      unawaited(
+        request.answered.then((_) => controller._dialogs.remove(request)),
+      );
+      controller._emit(WebAreaDialog(request));
+    }
+    return request.answered;
+  }
+
+  @override
+  Future<List<String>> chooseFiles(List<String> accept, bool multiple) {
+    final request = WebAreaFileRequest(accept: accept, multiple: multiple);
+    if (controller._disposed || !controller._events.hasListener) {
+      request.answer(const []);
+    } else {
+      controller._fileRequests.add(request);
+      unawaited(
+        request.answered.then((_) => controller._fileRequests.remove(request)),
+      );
+      controller._emit(WebAreaChooseFiles(request));
+    }
+    return request.answered;
+  }
+
+  @override
+  void focus(bool focused) => controller._emit(WebAreaFocus(focused));
+
+  @override
+  void shortcut(int index) {
+    if (index >= 0 && index < controller._shortcuts.length) {
+      controller._emit(WebAreaShortcut(index));
+    }
+  }
+}

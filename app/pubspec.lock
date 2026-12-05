@@ -657,6 +657,13 @@ packages:
       relative: true
     source: path
     version: "0.0.1"
+  opencord_web_area:
+    dependency: "direct main"
+    description:
+      path: "packages/opencord_web_area"
+      relative: true
+    source: path
+    version: "0.0.1"
   package_config:
     dependency: transitive
     description:

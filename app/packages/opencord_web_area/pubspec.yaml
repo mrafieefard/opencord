@@ -1,0 +1,19 @@
+name: opencord_web_area
+description: "Shows a plugin's web app in the system's web view (web apps design §9.1)."
+# The native parts (Linux, Windows, macOS) come with their own tasks; until
+# then the package declares no plugin platforms, so desktop builds don't
+# look for them.
+publish_to: 'none'
+version: 0.0.1
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

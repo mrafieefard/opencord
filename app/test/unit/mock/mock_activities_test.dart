@@ -194,8 +194,8 @@ void main() {
         if (output.viewId == openedId) batchAfterId = true;
       });
       world.repo
-          .openActivityView(_server, session, '{}')
-          .then((id) => openedId = id);
+          .openActivityView(_server, session)
+          .then((opened) => openedId = (opened as ViewOpenWeb).viewId);
       world.async.flushMicrotasks();
       listening.cancel();
       expect(batchAfterId, isTrue);
@@ -230,14 +230,14 @@ void main() {
       world.run(world.repo.joinVoice(_server, world.pairing));
 
       expect(
-        () => world.run(world.repo.openActivityView(_server, session, '{}')),
+        () => world.run(world.repo.openActivityView(_server, session)),
         _refused(RepoErrorKind.forbidden),
       );
 
       world.run(world.repo.joinVoice(_server, world.general));
       world.run(world.repo.endActivity(_server, session.id));
       expect(
-        () => world.run(world.repo.openActivityView(_server, session, '{}')),
+        () => world.run(world.repo.openActivityView(_server, session)),
         _refused(RepoErrorKind.notFound),
       );
     });
@@ -247,9 +247,10 @@ void main() {
     _withMock((world) {
       world.run(world.repo.joinVoice(_server, world.general));
       final session = world.start();
-      final viewId = world.run(
-        world.repo.openActivityView(_server, session, '{}'),
-      );
+      final viewId =
+          (world.run(world.repo.openActivityView(_server, session))
+                  as ViewOpenWeb)
+              .viewId;
 
       world.run(world.repo.endActivity(_server, session.id));
 
@@ -320,9 +321,10 @@ void main() {
     _withMock((world) {
       world.run(world.repo.joinVoice(_server, world.general));
       final session = world.start();
-      final viewId = world.run(
-        world.repo.openActivityView(_server, session, '{}'),
-      );
+      final viewId =
+          (world.run(world.repo.openActivityView(_server, session))
+                  as ViewOpenWeb)
+              .viewId;
 
       world.run(world.repo.leaveVoice());
 

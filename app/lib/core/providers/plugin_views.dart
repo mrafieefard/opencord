@@ -192,7 +192,9 @@ final pluginViewProvider = Provider.autoDispose
         });
 
         try {
-          final contextJson = await contextCompleter.future;
+          // The renderer's context still marks it ready; opening a view no
+          // longer sends it (web apps plan Task 3).
+          await contextCompleter.future;
           if (disposed) return;
 
           outputSub = repository.viewOutputs.listen((output) {
@@ -204,15 +206,59 @@ final pluginViewProvider = Provider.autoDispose
             }
           });
 
-          final viewId = await switch (place) {
+          final opened = await switch (place) {
             ChannelPlace(:final server, :final channel) => repository.openView(
               server,
               channel,
-              contextJson,
             ),
             ActivityPlace(:final server, :final session) =>
-              repository.openActivityView(server, session, contextJson),
+              repository.openActivityView(server, session),
           };
+          // Until the plugin area shows web apps (web apps plan Task 9), a
+          // web view goes on drawing blocks, and the other answers show as
+          // the view's error.
+          final String viewId;
+          final String? refused;
+          switch (opened) {
+            case ViewOpenWeb(viewId: final id):
+              viewId = id;
+              refused = null;
+            case ViewOpenTooOld(viewId: final id):
+              viewId = id;
+              refused = 'This plugin needs a newer version of Opencord.';
+            case ViewOpenNeedsUpdate(viewId: final id):
+              viewId = id;
+              refused = 'This plugin needs an update before it can open here.';
+            case ViewOpenNeedsAgreement():
+              await outputSub?.cancel();
+              outputSub = null;
+              earlyOutputs.clear();
+              if (!disposed) {
+                controller.reportError(
+                  "Agree to this plugin's websites to open it.",
+                );
+              }
+              return;
+          }
+          if (refused != null) {
+            await outputSub?.cancel();
+            outputSub = null;
+            earlyOutputs.clear();
+            if (disposed) {
+              unawaited(
+                repository
+                    .closeView(viewId)
+                    .catchError(
+                      (Object e) =>
+                          appLog('close view failed: $e', name: 'views'),
+                    ),
+              );
+            } else {
+              openViewId = viewId;
+              controller.reportError(refused);
+            }
+            return;
+          }
           if (disposed) {
             unawaited(
               repository

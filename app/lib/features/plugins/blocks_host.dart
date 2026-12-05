@@ -221,6 +221,6 @@ class OpencordBlocksHost implements BlocksHost {
         viewId.removeListener(listener);
       }
     }
-    await ref.read(repositoryProvider).viewUpload(id, nodeId, path);
+    await ref.read(repositoryProvider).viewUpload(id, path);
   }
 }

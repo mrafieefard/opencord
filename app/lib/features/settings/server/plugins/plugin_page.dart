@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -509,6 +510,15 @@ class _PermissionsTabState extends ConsumerState<_PermissionsTab>
       .toList();
   late List<String> _draft = List.of(_saved);
 
+  /// The web app's approved websites, saved and as edited.
+  late Set<String> _savedDomains = _approvedDomains(widget.plugin);
+  late Set<String> _draftDomains = Set.of(_savedDomains);
+
+  static Set<String> _approvedDomains(Plugin plugin) => {
+    for (final d in plugin.webDomains)
+      if (d.granted) d.domain,
+  };
+
   @override
   void didUpdateWidget(_PermissionsTab oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -518,26 +528,57 @@ class _PermissionsTabState extends ConsumerState<_PermissionsTab>
           .map((p) => p.name)
           .toList();
       _draft = List.of(_saved);
+      _savedDomains = _approvedDomains(widget.plugin);
+      _draftDomains = Set.of(_savedDomains);
+    }
+  }
+
+  bool get _permissionsChanged =>
+      _draft.length != _saved.length ||
+      !_draft.every((item) => _saved.contains(item));
+
+  bool get _domainsChanged => !setEquals(_draftDomains, _savedDomains);
+
+  @override
+  bool get unsavedChanges => _permissionsChanged || _domainsChanged;
+
+  @override
+  Future<void> saveChanges() async {
+    final repository = ref.read(repositoryProvider);
+    if (_permissionsChanged) {
+      final draft = _draft;
+      await repository.setPluginPermissions(
+        widget.serverKey,
+        widget.plugin.id,
+        draft,
+      );
+      _saved = draft;
+    }
+    if (_domainsChanged) {
+      final draft = Set.of(_draftDomains);
+      await repository.setPluginWebDomains(widget.serverKey, widget.plugin.id, [
+        for (final d in widget.plugin.webDomains)
+          if (draft.contains(d.domain)) d.domain,
+      ]);
+      _savedDomains = draft;
     }
   }
 
   @override
-  bool get unsavedChanges =>
-      _draft.length != _saved.length ||
-      !_draft.every((item) => _saved.contains(item));
-
-  @override
-  Future<void> saveChanges() async {
-    final draft = _draft;
-    await ref
-        .read(repositoryProvider)
-        .setPluginPermissions(widget.serverKey, widget.plugin.id, draft);
-    _saved = draft;
+  void discardChanges() {
+    if (mounted) {
+      setState(() {
+        _draft = List.of(_saved);
+        _draftDomains = Set.of(_savedDomains);
+      });
+    }
   }
 
-  @override
-  void discardChanges() {
-    if (mounted) setState(() => _draft = List.of(_saved));
+  void _toggleDomain(String domain, bool on) {
+    setState(
+      () => on ? _draftDomains.add(domain) : _draftDomains.remove(domain),
+    );
+    changesEdited();
   }
 
   void _toggle(String name, bool on) {
@@ -599,6 +640,26 @@ class _PermissionsTabState extends ConsumerState<_PermissionsTab>
                 ),
             ],
           ),
+        if (widget.plugin.webDomains.isNotEmpty) ...[
+          const SizedBox(height: OcSpace.s16),
+          SettingsSection(
+            title: "Websites this plugin's screens connect to",
+            children: [
+              for (final d in widget.plugin.webDomains)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: OcSpace.s16,
+                    vertical: OcSpace.s8,
+                  ),
+                  child: WebDomainRow(
+                    domain: d.domain,
+                    granted: _draftDomains.contains(d.domain),
+                    onChanged: (on) => _toggleDomain(d.domain, on),
+                  ),
+                ),
+            ],
+          ),
+        ],
         if (widget.plugin.domains.isNotEmpty) ...[
           const SizedBox(height: OcSpace.s16),
           SettingsSection(
