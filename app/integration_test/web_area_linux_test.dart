@@ -1,0 +1,588 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:opencord_web_area/opencord_web_area.dart';
+
+// The Linux web area (web apps plan Task 5): WebKitGTK in the runner's
+// overlay, through the `opencord/web_area` channel, run in Xvfb by CI
+// (`xvfb-run -a flutter test integration_test/web_area_linux_test.dart -d
+// linux`). Typing and clicking use `xdotool` inside that display; where it
+// isn't installed, those tests skip with a note. Nothing here touches a
+// real desktop session: without Xvfb's DISPLAY the xdotool tests skip too.
+
+/// The policy the core sends for a plugin without websites.
+const _policy =
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+    "media-src 'self' data: blob:; font-src 'self' data:; "
+    "connect-src 'self'; worker-src 'self'; frame-src 'none'; "
+    "child-src 'none'; object-src 'none'; form-action 'none'; "
+    "base-uri 'none'; manifest-src 'none'; frame-ancestors 'none'";
+
+/// The bridge's way out, enough for these tests (the real bridge is the
+/// canary test's).
+const _initScript = '''
+window.ocPost = function (m) {
+  window.webkit.messageHandlers.opencord.postMessage(JSON.stringify(m));
+};
+window.__opencordReceive = function (m) {
+  window.ocPost({t: 'echo', got: m});
+  if (m && m.t === 'event' && typeof window.onOpencord === 'function') {
+    window.onOpencord(m);
+  }
+};
+''';
+
+const _wait = Duration(seconds: 20);
+
+/// A page's files, by path: strings or a file on disk.
+class _Files implements WebAreaFiles {
+  _Files(this.origin, this.files);
+
+  final String origin;
+  final Map<String, Object> files;
+  final asked = <String>[];
+
+  @override
+  Future<WebAreaResponse> fetch(String url) async {
+    asked.add(url);
+    final path = url.startsWith(origin) ? url.substring(origin.length) : '';
+    final file = files[path.split('?').first];
+    final type = path.endsWith('.js')
+        ? 'text/javascript; charset=utf-8'
+        : path.endsWith('.html')
+        ? 'text/html; charset=utf-8'
+        : 'application/octet-stream';
+    final headers = {
+      'Content-Security-Policy': _policy,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Type': type,
+    };
+    return switch (file) {
+      final String text => WebAreaResponse.bytes(
+        status: 200,
+        headers: headers,
+        bytes: Uint8List.fromList(utf8.encode(text)),
+      ),
+      final File disk => WebAreaResponse.file(
+        status: 200,
+        headers: headers,
+        path: disk.path,
+      ),
+      _ => WebAreaResponse.bytes(
+        status: 404,
+        headers: headers,
+        bytes: Uint8List(0),
+      ),
+    };
+  }
+}
+
+/// `<html>` with `app.js` as its only script.
+String _page({String body = ''}) =>
+    '<!doctype html><html><head><meta charset="utf-8">'
+    '<style>html,body{margin:0;height:100%;background:#c02020}</style>'
+    '<script>window.inlineRan = true;</script>'
+    '<script src="app.js"></script></head>'
+    // Something to see: a picture of a page all one colour counts as none.
+    '<body><h1 style="color:#fff">Web area</h1>$body</body></html>';
+
+late Directory _root;
+var _storageCount = 0;
+
+/// A controller for a page made of [files] in storage [storage].
+({WebAreaController controller, _Files files}) _area(
+  Map<String, Object> files, {
+  String? storage,
+}) {
+  final id = storage ?? 'plugin--${(_storageCount++).toRadixString(16)}';
+  final origin = 'opencord-plugin://$id';
+  final served = _Files(origin, files);
+  final controller = WebAreaController(
+    WebAreaConfig(
+      storageId: id,
+      origin: origin,
+      entryUrl: '$origin/index.html',
+      initScript: _initScript,
+      devTools: false,
+      files: served,
+    ),
+  );
+  return (controller: controller, files: served);
+}
+
+/// Shows [controller] at [frame] in a plain app.
+Future<void> _show(
+  WidgetTester tester,
+  WebAreaController controller, {
+  Rect frame = const Rect.fromLTWH(40, 40, 400, 300),
+  bool covered = false,
+}) async {
+  await tester.pumpWidget(
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: Stack(
+        children: [
+          Positioned.fromRect(
+            rect: frame,
+            child: WebArea(controller: controller, covered: covered),
+          ),
+        ],
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
+/// Pumps until [done] or [_wait].
+Future<void> _until(
+  WidgetTester tester,
+  String what,
+  bool Function() done,
+) async {
+  final end = DateTime.now().add(_wait);
+  while (!done()) {
+    if (DateTime.now().isAfter(end)) fail('timed out waiting for $what');
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+/// The page's messages, decoded.
+List<Map<String, Object?>> _collect(WebAreaController controller) {
+  final seen = <Map<String, Object?>>[];
+  controller.messages.listen(
+    (json) => seen.add(jsonDecode(json) as Map<String, Object?>),
+  );
+  return seen;
+}
+
+bool _xdotool() =>
+    Platform.environment['DISPLAY'] != null &&
+    Process.runSync('sh', ['-c', 'command -v xdotool']).exitCode == 0;
+
+/// Runs xdotool on the app's window.
+Future<void> _xdo(List<String> args) async {
+  final result = await Process.run('xdotool', args);
+  if (result.exitCode != 0) {
+    fail('xdotool ${args.join(' ')}: ${result.stderr}');
+  }
+}
+
+Future<String> _window() async {
+  final found = await Process.run('xdotool', [
+    'search',
+    '--onlyvisible',
+    '--pid',
+    '$pid',
+  ]);
+  final ids = (found.stdout as String).trim().split('\n');
+  if (ids.first.isEmpty) fail('no window of this process');
+  return ids.last;
+}
+
+int _residentBytes() {
+  final status = File('/proc/self/status').readAsLinesSync();
+  final line = status.firstWhere((l) => l.startsWith('VmRSS:'));
+  return int.parse(line.split(RegExp(r'\s+'))[1]) * 1024;
+}
+
+/// Adds the clip keys to `setFrame` (web apps CP1 finding 3) while
+/// [clip] is set; the app's own side of it comes with Task 11.
+class _ClipPlatform extends ChannelWebAreaPlatform {
+  _ClipPlatform({required super.storageRoot});
+
+  static Rect? clip;
+
+  @override
+  Future<void> setFrame(int area, Rect frame, {required bool visible}) {
+    final shown = clip;
+    if (shown == null) return super.setFrame(area, frame, visible: visible);
+    return channel.invokeMethod<void>('setFrame', {
+      'area': area,
+      'x': frame.left,
+      'y': frame.top,
+      'width': frame.width,
+      'height': frame.height,
+      'clipX': shown.left,
+      'clipY': shown.top,
+      'clipWidth': shown.width,
+      'clipHeight': shown.height,
+      'visible': visible,
+    });
+  }
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    _root = Directory.systemTemp.createTempSync('web-area-');
+    WebAreaPlatform.instance = _ClipPlatform(storageRoot: _root.path);
+  });
+
+  tearDownAll(() {
+    if (_root.existsSync()) _root.deleteSync(recursive: true);
+  });
+
+  // Fails if the page isn't loaded from the app's answers, or the policy
+  // header doesn't apply (the inline script and `eval` would run).
+  testWidgets('it_loads_a_page_with_its_policy_header', (tester) async {
+    final (:controller, :files) = _area({
+      '/index.html': _page(),
+      '/app.js': '''
+        var evalRan = false;
+        try { eval('evalRan = true'); } catch (e) {}
+        ocPost({t: 'ran', inline: window.inlineRan === true, eval: evalRan});
+      ''',
+    });
+    final seen = _collect(controller);
+    var loaded = false;
+    controller.events.listen((e) => loaded |= e is WebAreaLoaded);
+    await _show(tester, controller);
+
+    await _until(tester, 'the page', () => loaded && seen.isNotEmpty);
+
+    expect(controller.availability.value, WebAreaAvailability.ready);
+    expect(seen.first, {'t': 'ran', 'inline': false, 'eval': false});
+    expect(files.asked.first, endsWith('/index.html'));
+    await controller.dispose();
+  });
+
+  // Fails if a page paused by its own dialog has no picture: WebKit's
+  // snapshot waits for the web process, which waits for the dialog.
+  testWidgets('a_paused_page_still_has_a_picture', (tester) async {
+    final (:controller, files: _) = _area({
+      '/index.html': _page(),
+      '/app.js': '''
+        window.onOpencord = function () { alert('paused'); };
+        ocPost({t: 'ready'});
+      ''',
+    });
+    final seen = _collect(controller);
+    WebAreaDialogRequest? dialog;
+    controller.events.listen((e) {
+      if (e is WebAreaDialog) dialog = e.request;
+    });
+    await _show(tester, controller);
+    await _until(tester, 'the page', () => seen.isNotEmpty);
+    // Let it draw once.
+    await tester.pump(const Duration(milliseconds: 500));
+
+    controller.post('{"t":"event","name":"go","data":null}');
+    await _until(tester, 'the alert', () => dialog != null);
+    final began = DateTime.now();
+    final picture = await controller.snapshot();
+    final took = DateTime.now().difference(began);
+
+    expect(dialog!.kind, 'alert');
+    expect(dialog!.message, 'paused');
+    expect(picture, isNotNull, reason: 'no picture after $took');
+    expect(took, lessThan(webAreaSnapshotWait));
+    picture?.dispose();
+    dialog!.answer(ok: true);
+    await controller.dispose();
+  });
+
+  // Fails if a file answer is read into memory whole instead of streamed
+  // from disk: the app's resident memory would grow by the file's size.
+  testWidgets('a_large_file_streams_without_filling_memory', (tester) async {
+    final big = File('${_root.path}/big.bin');
+    final out = big.openSync(mode: FileMode.write);
+    final block = Uint8List(1 << 20);
+    for (var i = 0; i < 300; i++) {
+      out.writeFromSync(block);
+    }
+    out.closeSync();
+    final (:controller, files: _) = _area({
+      '/index.html': _page(),
+      '/big.bin': big,
+      '/app.js': '''
+        (async function () {
+          const reader = (await fetch('big.bin')).body.getReader();
+          let total = 0;
+          for (;;) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            const before = total;
+            total += value.length;
+            if ((before >> 25) !== (total >> 25)) ocPost({t: 'progress', total: total});
+          }
+          ocPost({t: 'read', total: total});
+        })();
+      ''',
+    });
+    final seen = _collect(controller);
+    final before = _residentBytes();
+    await _show(tester, controller);
+
+    var peak = before;
+    final end = DateTime.now().add(const Duration(seconds: 120));
+    while (!seen.any((m) => m['t'] == 'read')) {
+      if (DateTime.now().isAfter(end)) {
+        fail('the file never arrived (${seen.lastOrNull})');
+      }
+      await tester.pump(const Duration(milliseconds: 100));
+      final now = _residentBytes();
+      if (now > peak) peak = now;
+    }
+
+    expect(seen.last, {'t': 'read', 'total': 300 << 20});
+    expect(peak - before, lessThan(50 << 20));
+    await controller.dispose();
+    big.deleteSync();
+  });
+
+  // Fails if the engine's file chooser doesn't go through the app, or the
+  // page doesn't get the picked file from disk.
+  testWidgets('a_picked_file_is_a_disk_backed_file', (tester) async {
+    if (!_xdotool()) {
+      markTestSkipped('xdotool or DISPLAY missing: picking needs a click');
+      return;
+    }
+    final picked = File('${_root.path}/notes.txt')..writeAsStringSync('hello');
+    final (:controller, files: _) = _area({
+      '/index.html': _page(
+        body:
+            '<input id="f" type="file" '
+            'style="position:fixed;left:0;top:0;width:100%;height:100%">',
+      ),
+      '/app.js': '''
+        document.addEventListener('DOMContentLoaded', function () {
+          const input = document.getElementById('f');
+          input.addEventListener('change', async function () {
+            const file = input.files[0];
+            ocPost({t: 'picked', name: file.name, size: file.size,
+                    text: await file.text()});
+          });
+          ocPost({t: 'ready'});
+        });
+      ''',
+    });
+    final seen = _collect(controller);
+    WebAreaFileRequest? request;
+    controller.events.listen((e) {
+      if (e is WebAreaChooseFiles) request = e.request;
+    });
+    const frame = Rect.fromLTWH(40, 40, 400, 300);
+    await _show(tester, controller, frame: frame);
+    await _until(tester, 'the page', () => seen.isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final window = await _window();
+    await _xdo(['mousemove', '--window', window, '200', '150']);
+    await _xdo(['click', '1']);
+    await _until(tester, 'the chooser', () => request != null);
+    request!.answer([picked.path]);
+    await _until(tester, 'the picked file', () => seen.length > 1);
+
+    expect(seen[1], {
+      't': 'picked',
+      'name': 'notes.txt',
+      'size': 5,
+      'text': 'hello',
+    });
+    await controller.dispose();
+  });
+
+  // Fails if typing (an accented letter too) doesn't reach the page, or an
+  // app shortcut reaches it instead of the app.
+  testWidgets('keystrokes_reach_the_page_and_app_shortcuts_do_not', (
+    tester,
+  ) async {
+    if (!_xdotool()) {
+      markTestSkipped('xdotool or DISPLAY missing: typing needs it');
+      return;
+    }
+    final (:controller, files: _) = _area({
+      '/index.html': _page(
+        body:
+            '<input id="t" style="position:fixed;left:0;top:0;'
+            'width:100%;height:100%">',
+      ),
+      '/app.js': '''
+        document.addEventListener('DOMContentLoaded', function () {
+          const input = document.getElementById('t');
+          const keys = [];
+          input.addEventListener('keydown', function (e) {
+            keys.push((e.ctrlKey ? 'ctrl+' : '') + e.key);
+          });
+          input.addEventListener('input', function () {
+            ocPost({t: 'typed', value: input.value, keys: keys.join(' ')});
+          });
+          window.onOpencord = function () {
+            ocPost({t: 'keys', value: input.value, keys: keys.join(' ')});
+          };
+          ocPost({t: 'ready'});
+        });
+      ''',
+    });
+    controller.shortcuts = const [
+      SingleActivator(LogicalKeyboardKey.keyK, control: true),
+    ];
+    final seen = _collect(controller);
+    final shortcuts = <int>[];
+    controller.events.listen((e) {
+      if (e is WebAreaShortcut) shortcuts.add(e.index);
+    });
+    await _show(tester, controller);
+    await _until(tester, 'the page', () => seen.isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final window = await _window();
+    await _xdo(['mousemove', '--window', window, '200', '150']);
+    await _xdo(['click', '1']);
+    await _xdo(['type', '--delay', '50', 'hé']);
+    await _xdo(['key', 'ctrl+k']);
+    await _until(tester, 'the shortcut', () => shortcuts.isNotEmpty);
+    controller.post('{"t":"event","name":"report","data":null}');
+    await _until(tester, 'the report', () => seen.any((m) => m['t'] == 'keys'));
+
+    final report = seen.lastWhere((m) => m['t'] == 'keys');
+    expect(report['value'], 'hé');
+    expect(report['keys'], isNot(contains('ctrl+k')));
+    expect(shortcuts, [0]);
+    await controller.dispose();
+  });
+
+  // Fails if two storage ids share `localStorage`, or a storage loses it
+  // when its context goes and comes back.
+  testWidgets('storage_is_per_storage_id', (tester) async {
+    Map<String, Object> files() => {
+      '/index.html': _page(),
+      '/app.js': '''
+        const before = localStorage.getItem('x');
+        localStorage.setItem('x', 'kept');
+        ocPost({t: 'storage', before: before});
+      ''',
+    };
+    Future<Object?> visit(String storage) async {
+      final (:controller, files: _) = _area(files(), storage: storage);
+      final seen = _collect(controller);
+      await _show(tester, controller);
+      await _until(tester, 'the page', () => seen.isNotEmpty);
+      // localStorage reaches the disk shortly after the write.
+      await tester.pump(const Duration(seconds: 1));
+      await controller.dispose();
+      await tester.pumpWidget(const SizedBox());
+      return seen.first['before'];
+    }
+
+    expect(await visit('plugin--aaaaaaaaaaaa'), isNull);
+    expect(await visit('plugin--bbbbbbbbbbbb'), isNull);
+    expect(await visit('plugin--aaaaaaaaaaaa'), 'kept');
+    expect(
+      await WebAreaPlatform.storageSize('plugin--aaaaaaaaaaaa'),
+      greaterThan(0),
+    );
+    await WebAreaPlatform.clearStorage('plugin--aaaaaaaaaaaa');
+    expect(await WebAreaPlatform.storageSize('plugin--aaaaaaaaaaaa'), 0);
+    expect(await visit('plugin--aaaaaaaaaaaa'), isNull);
+  });
+
+  // Fails if the native view doesn't take its widget's size when the
+  // widget moves and grows.
+  testWidgets('the_area_follows_its_widget', (tester) async {
+    final (:controller, files: _) = _area({
+      '/index.html': _page(),
+      '/app.js': '''
+        function size() {
+          ocPost({t: 'size', w: window.innerWidth, h: window.innerHeight});
+        }
+        window.addEventListener('resize', size);
+        size();
+      ''',
+    });
+    final seen = _collect(controller);
+    await _show(
+      tester,
+      controller,
+      frame: const Rect.fromLTWH(40, 40, 400, 300),
+    );
+    await _until(
+      tester,
+      'the first size',
+      () => seen.any((m) => m['w'] == 400 && m['h'] == 300),
+    );
+
+    await _show(
+      tester,
+      controller,
+      frame: const Rect.fromLTWH(200, 120, 500, 260),
+    );
+
+    await _until(
+      tester,
+      'the new size',
+      () => seen.any((m) => m['w'] == 500 && m['h'] == 260),
+    );
+    await controller.dispose();
+  });
+
+  // Fails if a covered area doesn't show a picture of the page in its
+  // place (a menu over it would show a hole).
+  // Fails if a clipped area reflows to the clip instead of keeping its
+  // size, or shows (and takes clicks) outside the clip.
+  testWidgets('a_clipped_area_is_cropped_not_reflowed', (tester) async {
+    final (:controller, files: _) = _area({
+      '/index.html': _page(),
+      '/app.js': '''
+        document.addEventListener('mousedown', function (e) {
+          ocPost({t: 'press', x: e.clientX});
+        });
+        ocPost({t: 'size', w: window.innerWidth, h: window.innerHeight});
+      ''',
+    });
+    final seen = _collect(controller);
+    const frame = Rect.fromLTWH(40, 40, 400, 300);
+    _ClipPlatform.clip = const Rect.fromLTWH(40, 40, 200, 300);
+    addTearDown(() => _ClipPlatform.clip = null);
+    await _show(tester, controller, frame: frame);
+    await _until(tester, 'the size', () => seen.isNotEmpty);
+
+    expect(seen.first, {'t': 'size', 'w': 400, 'h': 300});
+    if (_xdotool()) {
+      final window = await _window();
+      // Outside the clip: nothing reaches the page.
+      await _xdo(['mousemove', '--window', window, '340', '150']);
+      await _xdo(['click', '1']);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(seen.where((m) => m['t'] == 'press'), isEmpty);
+      // Inside it: the page gets the press where it is.
+      await _xdo(['mousemove', '--window', window, '140', '150']);
+      await _xdo(['click', '1']);
+      await _until(
+        tester,
+        'the press',
+        () => seen.any((m) => m['t'] == 'press'),
+      );
+      expect(seen.lastWhere((m) => m['t'] == 'press')['x'], 100);
+    } else {
+      markTestSkipped(
+        'xdotool or DISPLAY missing: the crop is checked by a click',
+      );
+    }
+    await controller.dispose();
+  });
+
+  testWidgets('a_covered_area_shows_a_picture', (tester) async {
+    final (:controller, files: _) = _area({
+      '/index.html': _page(),
+      '/app.js': "ocPost({t: 'ready'});",
+    });
+    final seen = _collect(controller);
+    await _show(tester, controller);
+    await _until(tester, 'the page', () => seen.isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await _show(tester, controller, covered: true);
+    await _until(tester, 'the picture', () {
+      final images = tester.widgetList<RawImage>(find.byType(RawImage));
+      return images.any((image) => image.image != null);
+    });
+    await controller.dispose();
+  });
+}
