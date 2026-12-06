@@ -47,6 +47,7 @@ const SHOWN_CHARS: usize = 256;
 pub fn is_ignored_root_file(name: &str) -> bool {
     name.starts_with('.')
         || name == "opencord.d.luau"
+        || name == "opencord.d.ts"
         || name.ends_with(".zip")
         || name == "signing.key"
 }
