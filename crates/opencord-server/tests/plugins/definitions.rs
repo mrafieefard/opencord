@@ -189,16 +189,16 @@ fn activities_docs_and_definitions() {
     });
     let docs_content = docs_content.replace("\r\n", "\n");
 
-    // 1. Must contain "## Activities" section after "## Client Scripts and Custom Channels"
+    // 1. Must contain "## Activities" section after "## Web Apps and Custom Channels"
     let channels_pos = docs_content
-        .find("## Client Scripts and Custom Channels")
-        .expect("docs/plugins.md missing '## Client Scripts and Custom Channels'");
+        .find("## Web Apps and Custom Channels")
+        .expect("docs/plugins.md missing '## Web Apps and Custom Channels'");
     let activities_pos = docs_content
         .find("## Activities")
         .expect("docs/plugins.md missing '## Activities' section");
     assert!(
         activities_pos > channels_pos,
-        "'## Activities' section must appear after '## Client Scripts and Custom Channels'"
+        "'## Activities' section must appear after '## Web Apps and Custom Channels'"
     );
 
     // 2. ui.register_activity and register_activities permission
@@ -258,19 +258,13 @@ fn activities_docs_and_definitions() {
         "docs/plugins.md missing ui.send_place"
     );
 
-    // 8. app.call and listeners
-    assert!(
-        docs_content.contains("app.call"),
-        "docs/plugins.md missing app.call"
-    );
-    assert!(
-        docs_content.contains("call_members_change"),
-        "docs/plugins.md missing call_members_change"
-    );
-    assert!(
-        docs_content.contains("speaking_change"),
-        "docs/plugins.md missing speaking_change"
-    );
+    // 8. Who has an activity open: the server script's events, not a client API.
+    for needed in ["view_open", "view_close", "viewers"] {
+        assert!(
+            docs_content.contains(needed),
+            "docs/plugins.md missing {needed} for an activity's viewers"
+        );
+    }
 
     // 9. Limits
     assert!(
@@ -281,15 +275,73 @@ fn activities_docs_and_definitions() {
         docs_content.contains("4") && docs_content.contains("Activity sessions"),
         "docs/plugins.md missing 4 activity sessions limit"
     );
-    assert!(
-        docs_content.contains("1,000") && docs_content.contains("call"),
-        "docs/plugins.md missing 1,000 call ids limit"
-    );
 
     // 10. Paint example
     assert!(
         docs_content.contains("examples/plugins/paint")
             || docs_content.contains("examples/plugins/paint/"),
         "docs/plugins.md missing paint example reference"
+    );
+}
+
+/// The names of the client scripts web apps replaced (the blocks, `app`, the
+/// client entry point). The docs describe a plugin's page as a web app, so
+/// none of these may remain; `decisions.md` is the history and is not read.
+#[test]
+fn no_docs_mention_removed_client_lua() {
+    const REMOVED: &[&str] = &[
+        "client/main.luau",
+        "client = \"client",
+        "Client Scripts and Custom Channels",
+        "Block Catalog",
+        "BlockNode",
+        "ui.column",
+        "ui.row(",
+        "ui.stack",
+        "ui.text(",
+        "ui.text_input",
+        "ui.button",
+        "ui.canvas",
+        "ui.modal",
+        "ui.image(",
+        "ui.list(",
+        "app.set(",
+        "app.send(",
+        "app.on(",
+        "app.listen",
+        "app.modal",
+        "app.state",
+        "app.call",
+        "app.breakpoint",
+        "app.platform",
+        "app.viewer",
+        "call_members_change",
+        "speaking_change",
+        "function render(",
+        "function init(ctx",
+        "image_picker",
+        "file_picker",
+        "on_frame",
+    ];
+    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&docs).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.extension().is_none_or(|ext| ext != "md") || name == "decisions.md" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        for removed in REMOVED {
+            if text.contains(removed) {
+                found.push(format!("{name}: {removed}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "docs still mention removed client names: {found:#?}"
     );
 }
