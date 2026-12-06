@@ -130,10 +130,15 @@ class ActivityTile extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _Bar(tile: this, height: _barHeight, onClose: () => _close(ref)),
-            // Its modals cover only this part (§12.5).
             Expanded(
               child: ClipRect(
-                child: PluginArea(place: ActivityPlace(serverKey, session)),
+                child: PluginArea(
+                  place: ActivityPlace(serverKey, session),
+                  // Focused, the tile is the activity's large view: a page
+                  // that fills the screen moves there.
+                  large: focused,
+                  onEnterLarge: focused ? null : onFocus,
+                ),
               ),
             ),
           ],

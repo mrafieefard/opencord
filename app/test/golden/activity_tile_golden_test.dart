@@ -49,6 +49,8 @@ void main() {
         ),
       );
       await _settle(tester);
+      loadPages(app);
+      await _settle(tester);
       await expectLater(
         find.byType(ActivityTile),
         matchesGoldenFile('goldens/activity_tile_opened_$name.png'),
@@ -64,6 +66,8 @@ void main() {
           matching: find.text('Open'),
         ),
       );
+      await _settle(tester);
+      loadPages(app);
       await _settle(tester);
       final person = find.byType(VoiceTileView).first;
       await tester.tapAt(tester.getRect(person).topCenter + const Offset(0, 3));

@@ -216,6 +216,8 @@ void main() {
         await _settle(tester);
         await tester.tap(_inActivity(session.id, find.text('Open')));
         await _settle(tester);
+        loadPages(app);
+        await _settle(tester);
         await expectLater(
           find.byType(VoiceView),
           matchesGoldenFile(
@@ -231,6 +233,8 @@ void main() {
         final session = await startPaint(tester, app);
         await _settle(tester);
         await tester.tap(_inActivity(session.id, find.text('Open')));
+        await _settle(tester);
+        loadPages(app);
         await _settle(tester);
         await _makeLarge(tester, session.id);
         await _hideDock(tester);
@@ -297,6 +301,8 @@ void main() {
             .focus((userId: 0, screen: false, session: sessions.first.id));
         await _settle(tester);
         await tester.tap(_inActivity(sessions.first.id, find.text('Open')));
+        await _settle(tester);
+        loadPages(app);
         await _settle(tester);
         // At 940 the small activity tiles sit past the people in the strip;
         // scroll them into view so the screenshot shows them.

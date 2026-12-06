@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:clock/clock.dart';
@@ -5925,8 +5926,20 @@ class MockRepository implements OpencordRepository {
   Future<ViewOpen> openView(String serverKey, int channelId) async {
     final server = _server(serverKey);
     final pluginId = server.channels[channelId]?.pluginId ?? 'counter';
-    return _needsAgreement(serverKey, pluginId) ??
-        _webOpen(pluginId, _openMockView(pluginId));
+    if (_needsAgreement(serverKey, pluginId) case final needs?) return needs;
+    final viewId = _openMockView(pluginId);
+    return openAs?.call(pluginId, viewId) ?? _webOpen(pluginId, viewId);
+  }
+
+  /// What opening a view gives instead of the plugin's web app, for tests
+  /// of the other answers; null opens the web app.
+  ViewOpen? Function(String pluginId, String viewId)? openAs;
+
+  /// Sends [json] to [viewId]'s page, as the core passes on what the server
+  /// sends a view.
+  void sendToView(String viewId, String json) {
+    if (_viewOutputsController.isClosed) return;
+    _viewOutputsController.add(ViewOutput(viewId: viewId, json: json));
   }
 
   /// A mock web app view: its storage and origin are named after the
@@ -6034,7 +6047,13 @@ class MockRepository implements OpencordRepository {
       'window.__opencordStart = $startJson;';
 
   @override
-  Future<String?> readClipboardText() async => clipboardText;
+  Future<String?> readClipboardText() async {
+    clipboardReads++;
+    return clipboardText;
+  }
+
+  /// How often [readClipboardText] read the clipboard.
+  int clipboardReads = 0;
 
   @override
   Future<PickedFile> webAppPick(String viewId, String path) async {
@@ -6099,8 +6118,12 @@ class MockRepository implements OpencordRepository {
     return viewId;
   }
 
+  /// Every view input, as (view id, json).
+  final viewInputs = <(String, String)>[];
+
   @override
   void viewInput(String viewId, String json) {
+    viewInputs.add((viewId, json));
     final script = _activeMockViews[viewId];
     if (script != null) {
       final batch = script(json);
@@ -6141,25 +6164,16 @@ class MockRepository implements OpencordRepository {
     }
   }
 
-  /// As the core does when the server closes a view: one last batch with
-  /// the `closed` op, then nothing more from its script. The app still
+  /// As the core does when the server closes a view: a `closed` state for
+  /// the page, then nothing more from its script. The app still
   /// calls [closeView] when it lets the view go.
   void _closeViewWith(String viewId, String reason) {
     _activityViews.remove(viewId);
     if (_activeMockViews.remove(viewId) == null) return;
-    final seq = (_viewSeqs.remove(viewId) ?? 0) + 1;
-    if (_viewOutputsController.isClosed) return;
-    _viewOutputsController.add(
-      ViewOutput(
-        viewId: viewId,
-        json: jsonEncode({
-          'view': viewId,
-          'seq': seq,
-          'ops': [
-            {'op': 'closed', 'reason': reason},
-          ],
-        }),
-      ),
+    _viewSeqs.remove(viewId);
+    sendToView(
+      viewId,
+      jsonEncode({'t': 'state', 'state': 'closed', 'reason': reason}),
     );
   }
 
@@ -6277,7 +6291,8 @@ class MockRepository implements OpencordRepository {
     final viewId = _openMockView(running.pluginId);
     _activityViews[viewId] = (server: serverKey, session: running.id);
     _setViewer(server, running.id, viewing: true);
-    return _webOpen(running.pluginId, viewId);
+    return openAs?.call(running.pluginId, viewId) ??
+        _webOpen(running.pluginId, viewId);
   }
 
   /// Adds the current user to a session's viewers, or takes them off, and
@@ -6347,6 +6362,9 @@ class MockRepository implements OpencordRepository {
   onPluginAssetFile;
   final List<(String, String)> uploadedViews = [];
 
+  /// What each uploaded file held when [viewUpload] read it.
+  final uploadedBytes = <List<int>>[];
+
   @override
   Future<String> pluginAssetFile(
     String serverKey,
@@ -6366,6 +6384,8 @@ class MockRepository implements OpencordRepository {
   @override
   Future<UploadedFile> viewUpload(String viewId, String path) async {
     uploadedViews.add((viewId, path));
+    final file = File(path);
+    if (file.existsSync()) uploadedBytes.add(file.readAsBytesSync());
     return UploadedFile(name: path.split(RegExp(r'[/\\]')).last, size: 0);
   }
 

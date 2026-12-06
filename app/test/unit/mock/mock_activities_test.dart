@@ -59,15 +59,16 @@ class _World {
   ActivitySession start([String pluginId = 'paint', String key = 'paint']) =>
       run(repo.startActivity(_server, general, pluginId, key));
 
-  /// The `closed` reason of [viewId]'s last batch, or null.
+  /// The reason of [viewId]'s last output when it is a `closed` state, as
+  /// the core sends it to a page; or null.
   String? closedReason(String viewId) {
-    final batches = outputs.where((output) => output.viewId == viewId);
-    if (batches.isEmpty) return null;
-    final ops = (jsonDecode(batches.last.json) as Map)['ops'] as List;
-    for (final op in ops.cast<Map>()) {
-      if (op['op'] == 'closed') return op['reason'] as String;
-    }
-    return null;
+    final sent = outputs.where((output) => output.viewId == viewId);
+    if (sent.isEmpty) return null;
+    return switch (jsonDecode(sent.last.json)) {
+      {'t': 'state', 'state': 'closed', 'reason': final String reason} =>
+        reason,
+      _ => null,
+    };
   }
 }
 

@@ -1,6 +1,3 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/model/plugins.dart';
@@ -52,14 +49,11 @@ final activitySessionsProvider =
 /// leaving the call too, and pruned when a session ends.
 ///
 /// While an id is in it, its view (`pluginViewProvider(ActivityPlace)`) is
-/// kept, whatever page is shown: paused while no `PluginArea` draws it, and
-/// sent the call's members and speakers (the `call` input) as they change.
+/// kept, whatever page is shown, so its page goes on between the tile and
+/// the large view. Who is in the call reaches the page from the plugin's
+/// server script, not from here (web apps plan Task 14).
 class OpenActivitiesNotifier extends Notifier<Set<int>> {
-  /// At most one `call` input per this, with the newest lists.
-  static const callEvery = Duration(milliseconds: 100);
-
-  final _kept = <int, _KeptView>{};
-  Timer? _callTimer;
+  final _kept = <int, ProviderSubscription<PluginViewController>>{};
 
   /// The call the ids are in.
   String? _server;
@@ -86,11 +80,6 @@ class OpenActivitiesNotifier extends Notifier<Set<int>> {
         ended.forEach(_forget);
         state = state.difference(ended);
       });
-      ref.listen(
-        voiceProvider(server).select((voice) => voice[channel]),
-        (_, _) => _callChanged(),
-      );
-      ref.listen(speakingProvider(server), (_, _) => _callChanged());
     }
     return const {};
   }
@@ -104,12 +93,9 @@ class OpenActivitiesNotifier extends Notifier<Set<int>> {
     }
     final session = ref.read(activitySessionsProvider(server))[sessionId];
     if (session == null || session.channelId != channel) return;
-    final kept = _KeptView();
-    _kept[sessionId] = kept;
-    kept.subscription = ref.listen(
+    _kept[sessionId] = ref.listen(
       pluginViewProvider(ActivityPlace(server, session)),
-      (_, controller) => _follow(kept, controller),
-      fireImmediately: true,
+      (_, _) {},
     );
     state = {...state, sessionId};
   }
@@ -121,98 +107,13 @@ class OpenActivitiesNotifier extends Notifier<Set<int>> {
     state = {...state}..remove(sessionId);
   }
 
-  /// [controller] runs [kept]'s view: the first, or a new one after Reload.
-  void _follow(_KeptView kept, PluginBlocksController controller) {
-    kept.controller = controller;
-    kept.sent = null;
-    controller.keepWithoutArea();
-    void opened() {
-      if (kept.forgotten || !identical(kept.controller, controller)) return;
-      if (controller.viewId.value != null) _sendCall(kept);
-    }
-
-    controller.viewId.addListener(opened);
-    opened();
-  }
-
-  /// The call's members or speakers changed: every opened view hears the
-  /// newest lists once [callEvery] has passed.
-  void _callChanged() {
-    if (_kept.isEmpty || _callTimer != null) return;
-    _callTimer = Timer(callEvery, () {
-      _callTimer = null;
-      if (!ref.mounted) return;
-      for (final kept in [..._kept.values]) {
-        _sendCall(kept);
-      }
-    });
-  }
-
-  /// Sends [kept]'s view the call's lists, when they differ from what it
-  /// was last sent.
-  void _sendCall(_KeptView kept) {
-    final controller = kept.controller;
-    final server = _server;
-    final channel = _channel;
-    if (controller == null || server == null || channel == null) return;
-    if (controller.viewId.value == null) return;
-    final members = <int>{
-      for (final participant
-          in ref.read(voiceProvider(server))[channel] ?? const [])
-        participant.userId,
-    };
-    final call = (
-      members: _decimal(members),
-      speaking: _decimal(
-        ref.read(speakingProvider(server)).where(members.contains),
-      ),
-    );
-    if (kept.sent case final sent?
-        when listEquals(sent.members, call.members) &&
-            listEquals(sent.speaking, call.speaking)) {
-      return;
-    }
-    kept.sent = call;
-    controller.send({
-      'kind': 'call',
-      'members': call.members,
-      'speaking': call.speaking,
-    });
-  }
-
-  void _forget(int sessionId) {
-    final kept = _kept.remove(sessionId);
-    if (kept == null) return;
-    kept.forgotten = true;
-    kept.subscription?.close();
-  }
+  void _forget(int sessionId) => _kept.remove(sessionId)?.close();
 
   void _forgetAll() {
-    _callTimer?.cancel();
-    _callTimer = null;
     for (final sessionId in [..._kept.keys]) {
       _forget(sessionId);
     }
   }
-}
-
-/// Ids as the wire format has them: decimal strings, ascending, once each.
-List<String> _decimal(Iterable<int> ids) => [
-  for (final id in {...ids}.toList()..sort()) '$id',
-];
-
-/// One opened session's view, as [OpenActivitiesNotifier] keeps it.
-class _KeptView {
-  ProviderSubscription<PluginBlocksController>? subscription;
-
-  /// The controller its view runs on now.
-  PluginBlocksController? controller;
-
-  /// The `call` lists it was last sent.
-  ({List<String> members, List<String> speaking})? sent;
-
-  /// Closed: what still reaches it is ignored.
-  bool forgotten = false;
 }
 
 final openActivitiesProvider =

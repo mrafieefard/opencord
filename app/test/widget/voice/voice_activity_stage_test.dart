@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:opencord/core/model/misc.dart';
 import 'package:opencord/core/model/plugins.dart';
 import 'package:opencord/core/providers/providers.dart';
-import 'package:opencord/core/repository/events.dart';
 import 'package:opencord/features/plugins/activity_tile.dart';
 import 'package:opencord/features/plugins/plugin_area.dart';
 import 'package:opencord/features/voice/voice_focus.dart';
 import 'package:opencord/features/voice/voice_tile.dart';
+import 'package:opencord_web_area/opencord_web_area.dart';
 
 import '../../support/activities.dart';
 import '../../support/app.dart';
@@ -26,33 +25,42 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-/// On the voice page in General, joined, with [recordPaint]'s script for
-/// the `paint` plugin.
-Future<(MockApp, PaintRecorder)> _onStage(WidgetTester tester) async {
+/// On the voice page in General, joined.
+Future<MockApp> _onStage(WidgetTester tester) async {
   final app = await MockApp.pump(tester, size: const Size(1440, 900));
-  final paint = recordPaint(app);
   await openVoicePage(SceneDriver(tester));
-  return (app, paint);
+  return app;
 }
 
-/// Presses the tile's Open: the road is ActivityTile → openActivitiesProvider
-/// → pluginViewProvider(ActivityPlace) → MockRepository.openActivityView.
-Future<void> _open(WidgetTester tester, ActivitySession session) async {
+/// Presses the tile's Open, then loads its page: the road is ActivityTile →
+/// openActivitiesProvider → pluginViewProvider(ActivityPlace) →
+/// MockRepository.openActivityView → the page. Returns the page's area.
+Future<int> _open(
+  WidgetTester tester,
+  MockApp app,
+  ActivitySession session,
+) async {
   await tester.tap(_inActivity(session.id, find.text('Open')));
   await _settle(tester);
+  final area = app.webAreas.areas.keys.last;
+  app.webAreas.load(area);
+  await _settle(tester);
+  return area;
 }
+
+/// The activity's page, drawn in its tile.
+Finder _page(int session) => _inActivity(session, find.byType(WebArea));
 
 String _viewIdOf(MockApp app, ActivitySession session) => app
     .read(pluginViewProvider(ActivityPlace(activityServer, session)))
-    .viewId
-    .value!;
+    .viewId!;
 
 void main() {
   // Road: MockRepository.startActivity → ActivitySessionStarted →
   // activitySessionsProvider → voiceTiles → the stage. Fails if the tile
   // goes before the people or doesn't come.
   testWidgets('a session adds a tile after the people', (tester) async {
-    final (app, _) = await _onStage(tester);
+    final app = await _onStage(tester);
     final people = find.byType(VoiceTileView).evaluate().length;
     expect(people, greaterThan(1));
 
@@ -76,21 +84,17 @@ void main() {
   });
 
   // Road: ActivityTile's Open → openActivitiesProvider → PluginArea in the
-  // tile → the mock's view; its button's press goes to the mock's script
-  // and its answer comes back drawn.
+  // tile → the mock's view → its page, drawn once it loads.
   testWidgets('Open draws the plugin\'s screen in the tile', (tester) async {
-    final (app, _) = await _onStage(tester);
+    final app = await _onStage(tester);
     final session = await startPaint(tester, app);
     await _settle(tester);
     expect(_inActivity(session.id, find.byType(PluginArea)), findsNothing);
 
-    await _open(tester, session);
+    await _open(tester, app, session);
 
     expect(app.read(openActivitiesProvider), {session.id});
-    expect(_inActivity(session.id, find.text('Count: 0')), findsOneWidget);
-    await tester.tap(_inActivity(session.id, find.text('Count')));
-    await _settle(tester);
-    expect(_inActivity(session.id, find.text('Count: 1')), findsOneWidget);
+    expect(_page(session.id), findsOneWidget);
     await app.dispose(tester);
   });
 
@@ -99,10 +103,10 @@ void main() {
   testWidgets('Make large focuses it and the strip shows the others', (
     tester,
   ) async {
-    final (app, _) = await _onStage(tester);
+    final app = await _onStage(tester);
     final session = await startPaint(tester, app);
     await _settle(tester);
-    await _open(tester, session);
+    await _open(tester, app, session);
     final call = callOf(app);
 
     await tester.tap(_inActivity(session.id, find.text('Make large')));
@@ -119,7 +123,7 @@ void main() {
     for (final element in find.byType(VoiceTileView).evaluate()) {
       expect((element.widget as VoiceTileView).small, isTrue);
     }
-    expect(_inActivity(session.id, find.text('Count: 0')), findsOneWidget);
+    expect(_page(session.id), findsOneWidget);
 
     await tester.tap(_inActivity(session.id, find.text('Back to grid')));
     await _settle(tester);
@@ -134,17 +138,16 @@ void main() {
   });
 
   // Road: a person's tile focused → the activity's tile goes to the strip
-  // with `small` → no PluginArea, and openActivitiesProvider's view is
-  // told pause; back to the grid it's drawn again and told resume.
+  // with `small` → no PluginArea, while openActivitiesProvider keeps the
+  // view and its page; focused again, the same page is drawn.
   testWidgets('in the strip an opened activity is only its name', (
     tester,
   ) async {
-    final (app, paint) = await _onStage(tester);
+    final app = await _onStage(tester);
     final session = await startPaint(tester, app);
     await _settle(tester);
-    await _open(tester, session);
+    final area = await _open(tester, app, session);
     final viewId = _viewIdOf(app, session);
-    expect(paint.pauses, isEmpty);
 
     final person = find.byType(VoiceTileView).first;
     await tester.tapAt(tester.getRect(person).topCenter + const Offset(0, 3));
@@ -159,7 +162,7 @@ void main() {
     expect(_inActivity(session.id, find.byType(PluginArea)), findsNothing);
     expect(_inActivity(session.id, find.text('Open')), findsNothing);
     expect(_inActivity(session.id, find.text('Close')), findsNothing);
-    expect(paint.pauses, ['pause']);
+    expect(app.webAreas.areas[area]!.disposed, isFalse);
 
     // Pressing it in the strip focuses it, drawn again and running. Near
     // its top: the control bar lies over the bottom of the stage.
@@ -168,8 +171,8 @@ void main() {
     );
     await _settle(tester);
     expect(tester.widget<ActivityTile>(_activity(session.id)).focused, isTrue);
-    expect(_inActivity(session.id, find.text('Count: 0')), findsOneWidget);
-    expect(paint.pauses, ['pause', 'resume']);
+    expect(_page(session.id), findsOneWidget);
+    expect(app.webAreas.areas.keys, [area]);
     expect(_viewIdOf(app, session), viewId);
     expect(app.repository.closedViews, isEmpty);
     await app.dispose(tester);
@@ -179,16 +182,17 @@ void main() {
   // pluginViewProvider disposed → MockRepository.closeView. The session
   // stays in activitySessionsProvider and the tile offers Open again.
   testWidgets('Close closes my view and leaves the tile', (tester) async {
-    final (app, _) = await _onStage(tester);
+    final app = await _onStage(tester);
     final session = await startPaint(tester, app);
     await _settle(tester);
-    await _open(tester, session);
+    final area = await _open(tester, app, session);
     final viewId = _viewIdOf(app, session);
 
     await tester.tap(_inActivity(session.id, find.text('Close')));
     await _settle(tester);
 
     expect(app.repository.closedViews, [viewId]);
+    expect(app.webAreas.areas[area]!.disposed, isTrue);
     expect(app.read(openActivitiesProvider), isEmpty);
     expect(
       app.read(activitySessionsProvider(activityServer)),
@@ -199,105 +203,42 @@ void main() {
     await app.dispose(tester);
   });
 
-  // Review focus 5. Road: openActivitiesProvider keeps the view while the
-  // page shows #general (no PluginArea anywhere), tells it pause there and
-  // resume when the voice page draws it again.
+  // Review focus 5. Road: openActivitiesProvider keeps the view and its
+  // page while the app shows #general (no PluginArea anywhere); the voice
+  // page draws the same page again, never a reloaded one.
   testWidgets('an open activity survives leaving the voice page', (
     tester,
   ) async {
-    final (app, paint) = await _onStage(tester);
+    final app = await _onStage(tester);
     final scene = SceneDriver(tester);
     final session = await startPaint(tester, app);
     await _settle(tester);
-    await _open(tester, session);
+    final area = await _open(tester, app, session);
     final viewId = _viewIdOf(app, session);
-    await tester.tap(_inActivity(session.id, find.text('Count')));
-    await _settle(tester);
-    await tester.tap(_inActivity(session.id, find.text('Count')));
-    await _settle(tester);
-    expect(_inActivity(session.id, find.text('Count: 2')), findsOneWidget);
-    expect(paint.pauses, isEmpty);
 
     await scene.pickInLeft('general');
     await _settle(tester);
     expect(find.byType(PluginArea), findsNothing);
-    expect(paint.pauses, ['pause']);
+    expect(app.webAreas.areas[area]!.disposed, isFalse);
 
     await scene.pickInLeft('General');
     await _settle(tester);
 
     expect(_viewIdOf(app, session), viewId);
-    expect(_inActivity(session.id, find.text('Count: 2')), findsOneWidget);
-    expect(paint.pauses, ['pause', 'resume']);
+    expect(_page(session.id), findsOneWidget);
+    expect(app.webAreas.areas.keys, [area]);
+    expect(app.webAreas.calls.where((c) => c == 'reload:$area'), isEmpty);
     expect(app.repository.closedViews, isEmpty);
-    await app.dispose(tester);
-  });
-
-  // Road: voiceProvider (VoiceChanged) and speakingProvider →
-  // openActivitiesProvider → controller.send → the mock view's script.
-  testWidgets('the call input follows who is in the call and who speaks', (
-    tester,
-  ) async {
-    final (app, paint) = await _onStage(tester);
-    final call = callOf(app);
-    final session = await startPaint(tester, app);
-    await _settle(tester);
-    final before = app.read(voiceProvider(call.server))[call.channel]!;
-    List<String> ids(Iterable<int> ids) => [
-      for (final id in {...ids}.toList()..sort()) '$id',
-    ];
-
-    final members = before.map((participant) => participant.userId).toSet();
-    app.read(speakingProvider(call.server).notifier).set({members.first});
-    await tester.pump();
-
-    await _open(tester, session);
-    expect(paint.calls, [
-      {
-        'kind': 'call',
-        'members': ids(members),
-        'speaking': ids({members.first}),
-      },
-    ]);
-
-    // Someone joins.
-    const joining = 4242;
-    app.repository.emit(
-      VoiceChanged(call.server, call.channel, [
-        ...before,
-        const VoiceParticipant(userId: joining),
-      ]),
-    );
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(paint.calls, hasLength(2));
-    expect(paint.calls.last['members'], ids({...members, joining}));
-    expect(paint.calls.last['speaking'], ids({members.first}));
-
-    // Ten speaking changes in 50 ms: one input, with the last set.
-    final speakers = members.toList();
-    for (var i = 0; i < 10; i++) {
-      app.read(speakingProvider(call.server).notifier).set({
-        speakers[i % speakers.length],
-        if (i.isOdd) joining,
-      });
-      await tester.pump(const Duration(milliseconds: 5));
-    }
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(paint.calls, hasLength(3));
-    expect(
-      paint.calls.last['speaking'],
-      ids({speakers[9 % speakers.length], joining}),
-    );
     await app.dispose(tester);
   });
 
   // Road: VoiceSessionNotifier.leave → openActivitiesProvider emptied →
   // pluginViewProvider disposed → MockRepository.closeView.
   testWidgets('leaving the call closes the opened activities', (tester) async {
-    final (app, _) = await _onStage(tester);
+    final app = await _onStage(tester);
     final session = await startPaint(tester, app);
     await _settle(tester);
-    await _open(tester, session);
+    await _open(tester, app, session);
     final viewId = _viewIdOf(app, session);
 
     await app.read(voiceSessionProvider.notifier).leave();
@@ -314,10 +255,10 @@ void main() {
   testWidgets('an ended activity\'s tile goes, and focus with it', (
     tester,
   ) async {
-    final (app, _) = await _onStage(tester);
+    final app = await _onStage(tester);
     final session = await startPaint(tester, app);
     await _settle(tester);
-    await _open(tester, session);
+    await _open(tester, app, session);
     await tester.tap(_inActivity(session.id, find.text('Make large')));
     await _settle(tester);
     expect(tester.widget<ActivityTile>(_activity(session.id)).focused, isTrue);

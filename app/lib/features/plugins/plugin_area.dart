@@ -1,32 +1,48 @@
+import 'dart:async';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
-import 'package:opencord/features/plugins/blocks_host.dart';
-import 'package:opencord/features/plugins/blocks_theme.dart';
-import 'package:opencord/features/shell/shortcuts.dart';
-import 'package:opencord/features/window/window_providers.dart';
+import 'package:opencord/features/chat/links.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
+import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
+import 'package:opencord/ui/widgets/avatar.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
+import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
-import 'package:opencord_blocks/opencord_blocks.dart';
+import 'package:opencord/ui/widgets/oc_switch.dart';
+import 'package:opencord/ui/widgets/oc_text_field.dart';
+import 'package:opencord_web_area/opencord_web_area.dart';
 
 /// The plugin area for a plugin view: a custom channel's, or an activity's
-/// in a call. Renders BlocksView or state placeholders.
+/// in a call. Shows the plugin's page, or what keeps it from showing.
 class PluginArea extends ConsumerStatefulWidget {
-  const PluginArea({super.key, required this.place, this.paused = false});
+  const PluginArea({
+    super.key,
+    required this.place,
+    this.paused = false,
+    this.large = true,
+    this.onEnterLarge,
+  });
 
   final ViewPlaceRef place;
 
-  /// Whether the view isn't drawn where its user can see it (an activity in
-  /// focus mode's strip). A change is told to the view as `pause` or
-  /// `resume`; the window being hidden pauses it too, and it's resumed only
-  /// when neither holds.
+  /// Not drawn where its user can see it (an activity in focus mode's
+  /// strip): the page is hidden, and its dialogs wait.
   final bool paused;
+
+  /// The area is the view's large view: a channel's area, or a focused
+  /// activity.
+  final bool large;
+
+  /// Moves an activity to its large view, when the page asks to fill the
+  /// screen.
+  final VoidCallback? onEnterLarge;
 
   @override
   ConsumerState<PluginArea> createState() => PluginAreaState();
@@ -34,14 +50,12 @@ class PluginArea extends ConsumerStatefulWidget {
 
 class PluginAreaState extends ConsumerState<PluginArea>
     with WidgetsBindingObserver {
-  late final FocusNode _focusNode;
-  OpencordBlocksHost? _blocksHost;
-
   /// The window is hidden or minimized.
   bool _windowHidden = false;
 
-  /// The controller this area draws, told when it stops drawing it.
-  PluginBlocksController? _attached;
+  /// The view this area shows, listened to for its prompts.
+  PluginViewController? _attached;
+  bool _drainScheduled = false;
 
   ViewPlaceRef get _place => widget.place;
 
@@ -51,49 +65,33 @@ class PluginAreaState extends ConsumerState<PluginArea>
     ActivityPlace() => null,
   };
 
-  /// Whether the view can be told anything: a channel's only while its
-  /// plugin provides it (§14.4); an activity's always.
-  bool get _viewRuns => switch (_place) {
-    ChannelPlace() =>
-      _channel(ref.read(serverProvider(_place.server)).data)?.pluginState ==
-          PluginChannelState.available,
-    ActivityPlace() => true,
-  };
-
-  BlocksHost get blocksHost {
-    final serverData = ref.read(serverProvider(_place.server)).data;
-    final pluginId = switch (_place) {
-      ChannelPlace() => _channel(serverData)?.pluginId ?? '',
-      ActivityPlace(:final session) => session.pluginId,
-    };
-    final controller = ref.read(pluginViewProvider(_place));
-    return _blocksHost ??= OpencordBlocksHost(
-      context: context,
-      ref: ref,
-      serverKey: _place.server,
-      pluginId: pluginId,
-      viewId: controller.viewId,
-    );
-  }
+  /// Whether the person can see this area: its page's prompts wait until
+  /// they can.
+  bool get _visible =>
+      mounted &&
+      !widget.paused &&
+      !_windowHidden &&
+      TickerMode.valuesOf(context).enabled;
 
   @override
   void initState() {
     super.initState();
-    _focusNode = FocusNode(debugLabel: 'plugin_area');
     WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void didUpdateWidget(PluginArea oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.paused != widget.paused) _tellPaused();
+    if (oldWidget.paused != widget.paused) _scheduleDrain();
+    // The large view went while the page filled it: the page leaves its
+    // fullscreen too.
+    if (oldWidget.large && !widget.large) _attached?.exitFullscreen();
   }
 
   @override
   void dispose() {
-    _attached?.detachArea(this);
+    _detach();
     WidgetsBinding.instance.removeObserver(this);
-    _focusNode.dispose();
     super.dispose();
   }
 
@@ -109,68 +107,103 @@ class PluginAreaState extends ConsumerState<PluginArea>
       case AppLifecycleState.detached:
         return;
     }
-    _tellPaused();
+    _scheduleDrain();
   }
 
-  /// Draws [controller]'s view from now on: a new one after Reload or a
+  /// Shows [controller]'s view from now on: a new one after Reload or a
   /// new place, the same one on every other build.
-  void _attach(PluginBlocksController controller) {
+  void _attach(PluginViewController controller) {
     if (identical(controller, _attached)) return;
-    _attached?.detachArea(this);
+    _detach();
     _attached = controller;
-    controller.attachArea(this);
-    _tellPaused();
+    controller.addListener(_scheduleDrain);
+    controller.pageFullscreen.addListener(_fullscreenChanged);
+    _scheduleDrain();
   }
 
-  /// Whether this area holds the view paused: the window hidden, or
-  /// [PluginArea.paused]. The controller tells the view `pause` or `resume`
-  /// once per change, whichever of its holders caused it.
-  void _tellPaused() {
+  void _detach() {
     final controller = _attached;
-    if (controller == null || !_viewRuns) return;
-    controller.setPausedBy(this, paused: _windowHidden || widget.paused);
+    if (controller == null) return;
+    _attached = null;
+    if (controller.isDisposed) return;
+    controller.removeListener(_scheduleDrain);
+    controller.pageFullscreen.removeListener(_fullscreenChanged);
   }
 
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent &&
-        event is! KeyUpEvent &&
-        event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
+  void _fullscreenChanged() {
+    final controller = _attached;
+    if (controller == null || !controller.pageFullscreen.value) return;
+    if (!widget.large) widget.onEnterLarge?.call();
+  }
+
+  void _scheduleDrain() {
+    if (_drainScheduled) return;
+    _drainScheduled = true;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        _drainScheduled = false;
+        _drain();
+      })
+      ..ensureVisualUpdate();
+  }
+
+  /// Hands the page's waiting prompts to the app's queue, while the person
+  /// can see this area.
+  void _drain() {
+    final controller = _attached;
+    if (controller == null || controller.isDisposed || !_visible) return;
+    for (final prompt in controller.takePrompts()) {
+      unawaited(
+        ref
+            .read(pluginPromptQueueProvider)
+            .run(() => _show(controller, prompt)),
+      );
     }
+  }
 
-    if (!_focusNode.hasPrimaryFocus) {
-      return KeyEventResult.ignored;
+  Future<void> _show(
+    PluginViewController controller,
+    PluginPrompt prompt,
+  ) async {
+    if (controller.isDisposed) return;
+    // Hidden while it waited its turn: it waits for an area that shows.
+    if (!_visible) {
+      controller.returnPrompt(prompt);
+      return;
     }
-
-    // Check if any shell shortcut matches this event
-    final shortcuts = shellShortcuts(Theme.of(context).platform);
-    for (final activator in shortcuts.keys) {
-      if (activator.accepts(event, HardwareKeyboard.instance)) {
-        return KeyEventResult.ignored;
-      }
+    switch (prompt) {
+      case PluginDialogPrompt(:final request):
+        if (request.isAnswered) return;
+        if (!controller.dialogsAllowed) {
+          request.answer(ok: request.kind == 'alert');
+          return;
+        }
+        final answer = await showOcDialog<_DialogAnswer>(
+          context: context,
+          builder: (context) => _PageDialog(
+            pluginId: controller.pluginId,
+            pluginName: controller.pluginName,
+            request: request,
+          ),
+        );
+        if ((answer?.stop ?? false) && !controller.isDisposed) {
+          await controller.setDialogsAllowed(false);
+        }
+        request.answer(ok: answer?.ok ?? false, text: answer?.text);
+      case PluginClipboardPrompt():
+        final allowed = await showOcDialog<bool>(
+          context: context,
+          builder: (context) => _ClipboardDialog(
+            pluginId: controller.pluginId,
+            pluginName: controller.pluginName,
+          ),
+        );
+        if (controller.isDisposed) return;
+        await controller.answerClipboard(prompt, allowed ?? false);
+      case PluginLinkPrompt(:final url):
+        if (!mounted) return;
+        await openMessageLink(context, ref, url);
     }
-
-    final controller = ref.read(pluginViewProvider(_place));
-
-    final keyboard = HardwareKeyboard.instance;
-    final char = event.character;
-    final keyLabel = (char != null && char.isNotEmpty && char.trim().isNotEmpty)
-        ? char
-        : event.logicalKey.keyLabel;
-    final code = event.physicalKey.debugName?.replaceAll(' ', '') ?? '';
-
-    controller.send({
-      'kind': 'key',
-      'event': event is KeyUpEvent ? 'key_up' : 'key_down',
-      'key': keyLabel,
-      'code': code,
-      'shift': keyboard.isShiftPressed,
-      'ctrl': keyboard.isControlPressed,
-      'alt': keyboard.isAltPressed,
-      'meta': keyboard.isMetaPressed,
-      'repeat': event is KeyRepeatEvent,
-    });
-    return KeyEventResult.handled;
   }
 
   Widget _stateMessage(
@@ -178,31 +211,40 @@ class PluginAreaState extends ConsumerState<PluginArea>
     required String message,
     IconData icon = OcIcons.info,
     Widget? action,
+    String? body,
     String? details,
   }) {
     final colors = context.oc;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(OcSpace.s24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, size: 48, color: colors.textMuted),
-              const SizedBox(height: 16),
+              const SizedBox(height: OcSpace.s16),
               Text(
                 message,
                 textAlign: TextAlign.center,
                 style: OcText.header.copyWith(fontSize: 16, color: colors.text),
               ),
+              if (body != null) ...[
+                const SizedBox(height: OcSpace.s8),
+                Text(
+                  body,
+                  textAlign: TextAlign.center,
+                  style: OcText.body.copyWith(color: colors.textSecondary),
+                ),
+              ],
               if (details != null && details.isNotEmpty) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: OcSpace.s12),
                 Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(OcSpace.s12),
                   decoration: BoxDecoration(
                     color: colors.surface,
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(OcRadius.input),
                     border: Border.all(color: colors.border),
                   ),
                   child: SelectableText(
@@ -214,7 +256,10 @@ class PluginAreaState extends ConsumerState<PluginArea>
                   ),
                 ),
               ],
-              if (action != null) ...[const SizedBox(height: 20), action],
+              if (action != null) ...[
+                const SizedBox(height: OcSpace.s20),
+                action,
+              ],
             ],
           ),
         ),
@@ -222,28 +267,18 @@ class PluginAreaState extends ConsumerState<PluginArea>
     );
   }
 
+  Widget _reload() => OcButton.primary(
+    label: 'Reload',
+    onPressed: () => ref.invalidate(pluginViewProvider(_place)),
+  );
+
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
     final serverData = ref.watch(serverProvider(_place.server)).data;
     final channel = _channel(serverData);
 
-    // Window focus lifecycle monitoring
-    ref.listen(windowStatusProvider.select((s) => s.focused), (
-      before,
-      focused,
-    ) {
-      if (!_viewRuns) return;
-      final controller = ref.read(pluginViewProvider(_place));
-      if (focused) {
-        controller.send({'kind': 'lifecycle', 'event': 'focus'});
-      } else {
-        controller.send({'kind': 'lifecycle', 'event': 'blur'});
-      }
-    });
-
-    // 1. Channel model unavailable states (§14.4); an activity has none
-    // (its channel is null here).
+    // A channel's own unavailable states (§14.4); an activity has none.
     if (channel?.pluginState == PluginChannelState.typeGone) {
       return _stateMessage(
         context,
@@ -259,87 +294,354 @@ class PluginAreaState extends ConsumerState<PluginArea>
       );
     }
 
-    final place = _place;
-    final controller = ref.watch(pluginViewProvider(place));
+    final controller = ref.watch(pluginViewProvider(_place));
     _attach(controller);
+    // The first theme opens the view; a change reaches the page.
+    controller.setTheme(pluginPageTheme(colors, Theme.of(context).brightness));
+    final canSeeDetails =
+        serverData?.isOwner == true ||
+        serverData?.can(Permissions.administrator) == true ||
+        serverData?.can(Permissions.managePlugins) == true;
 
     return ListenableBuilder(
       listenable: controller,
-      builder: (context, _) {
-        // 2. Closed by server (§14.3)
-        if (controller.closed case final reason?) {
-          // Its viewer left the call: the activity's tile is going.
-          if (reason == 'left_call') return const SizedBox.shrink();
-          final message = switch (reason) {
-            'plugin_stopped' => 'This plugin stopped',
-            'lost_access' => 'You can no longer see this channel',
-            'channel_deleted' => 'This channel was deleted',
-            'activity_ended' => 'This activity ended',
-            _ => 'This channel is unavailable',
-          };
-          return _stateMessage(
+      builder: (context, _) => ColoredBox(
+        color: colors.chat,
+        child: switch (controller.state) {
+          PluginViewLoading() => const Center(child: OcSpinner()),
+          PluginViewOpen(controller: final web) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // The page floats over this part; nothing of Flutter's may
+              // be drawn under it.
+              Expanded(
+                child: widget.paused
+                    ? const SizedBox.expand()
+                    : WebArea(controller: web),
+              ),
+              if (controller.showErrors && controller.pageError != null)
+                _ErrorStrip(message: controller.pageError!),
+            ],
+          ),
+          PluginViewNeedsAgreement(:final info) ||
+          PluginViewDeclined(:final info) => _stateMessage(
             context,
-            message: message,
+            message: '${info.name} needs to connect to other websites',
             icon: OcIcons.extension,
-          );
-        }
-
-        // 3. Too old state
-        if (controller.tooOld) {
-          return _stateMessage(
+            action: OcButton.primary(
+              label: 'Review',
+              onPressed: () => ref.invalidate(pluginViewProvider(_place)),
+            ),
+          ),
+          PluginViewNeedsUpdate() => _stateMessage(
+            context,
+            message: 'This plugin needs an update',
+            icon: OcIcons.warning,
+          ),
+          PluginViewTooOld() => _stateMessage(
             context,
             message: 'Update Opencord to open this',
             icon: OcIcons.warning,
-          );
-        }
-
-        // 4. Error state
-        if (controller.error case final err?) {
-          final canSeeDetails =
-              serverData?.isOwner == true ||
-              serverData?.can(Permissions.administrator) == true ||
-              serverData?.can(Permissions.managePlugins) == true;
-          return _stateMessage(
+          ),
+          PluginViewNoScreen() => _stateMessage(
             context,
-            message: 'This plugin hit an error',
+            message: 'This plugin has no screen',
+            icon: OcIcons.extension,
+          ),
+          PluginViewError(:final message, :final details) => _stateMessage(
+            context,
+            message: message,
             icon: OcIcons.error,
-            details: canSeeDetails ? err.details : null,
-            action: OcButton.primary(
-              label: 'Reload',
-              onPressed: () {
-                ref.invalidate(pluginViewProvider(place));
-              },
+            details: canSeeDetails ? details : null,
+            action: _reload(),
+          ),
+          // Its viewer left the call: the activity's tile is going.
+          PluginViewClosed(reason: 'left_call') => const SizedBox.shrink(),
+          PluginViewClosed(:final reason) => switch (reason) {
+            'plugin_stopped' => _stateMessage(
+              context,
+              message: 'This plugin stopped',
+              icon: OcIcons.extension,
             ),
-          );
-        }
+            'lost_access' => _stateMessage(
+              context,
+              message: 'You can no longer see this channel',
+              icon: OcIcons.extension,
+            ),
+            'channel_deleted' => _stateMessage(
+              context,
+              message: 'This channel was deleted',
+              icon: OcIcons.extension,
+            ),
+            'activity_ended' => _stateMessage(
+              context,
+              message: 'This activity ended',
+              icon: OcIcons.extension,
+            ),
+            'unavailable' => _stateMessage(
+              context,
+              message: 'This channel is unavailable',
+              icon: OcIcons.extension,
+            ),
+            _ => _stateMessage(
+              context,
+              message: 'This plugin closed its view',
+              icon: OcIcons.extension,
+              action: _reload(),
+            ),
+          },
+          PluginViewWebkitMissing() => _stateMessage(
+            context,
+            message: 'Plugins need WebKitGTK 4.1',
+            icon: OcIcons.warning,
+            body:
+                'Install libwebkit2gtk-4.1-0 (Debian, Ubuntu) or '
+                'webkit2gtk-4.1 (Arch, Fedora), then restart Opencord.',
+          ),
+          PluginViewWebview2Missing() => _stateMessage(
+            context,
+            message: 'Plugins need Microsoft Edge WebView2',
+            icon: OcIcons.warning,
+            body:
+                'Install the WebView2 Runtime from Microsoft, then restart '
+                'Opencord.',
+          ),
+        },
+      ),
+    );
+  }
+}
 
-        // 5. Loading and Running state
-        final host = blocksHost;
-        final theme = buildBlocksTheme(
-          colors,
-          brightness: Theme.of(context).brightness,
-        );
+/// The theme a plugin page gets: its mode and the `--opencord-*` values.
+Map<String, Object?> pluginPageTheme(OcColors colors, Brightness brightness) =>
+    {
+      'mode': brightness == Brightness.dark ? 'dark' : 'light',
+      'vars': {
+        '--opencord-bg': _css(colors.chat),
+        '--opencord-surface': _css(colors.surface),
+        '--opencord-surface-raised': _css(colors.elevated),
+        '--opencord-text': _css(colors.text),
+        '--opencord-text-muted': _css(colors.textMuted),
+        '--opencord-accent': _css(colors.accent),
+        '--opencord-on-accent': _css(colors.onAccent),
+        '--opencord-border': _css(colors.border),
+        // The app has no danger or success colour of its own: recording's
+        // red and the voice blue stand in.
+        '--opencord-danger': _css(colors.recording),
+        '--opencord-success': _css(colors.voice),
+        '--opencord-warning': _css(colors.warning),
+        '--opencord-radius': '${OcRadius.input.round()}px',
+        '--opencord-font':
+            "'${OcText.fontFamily}', system-ui, -apple-system, 'Segoe UI', "
+            'sans-serif',
+      },
+    };
 
-        return GestureDetector(
-          onTapDown: (_) => _focusNode.requestFocus(),
-          behavior: HitTestBehavior.translucent,
-          child: Focus(
-            focusNode: _focusNode,
-            onKeyEvent: _handleKeyEvent,
-            child: ColoredBox(
-              color: colors.chat,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  BlocksView(controller: controller, host: host, theme: theme),
-                  if (controller.roots == null)
-                    const Center(child: OcSpinner()),
-                ],
+String _css(Color color) {
+  final argb = color.toARGB32();
+  final alpha = (argb >> 24) & 0xff;
+  if (alpha == 0xff) {
+    return '#${(argb & 0xffffff).toRadixString(16).padLeft(6, '0')}';
+  }
+  return 'rgba(${(argb >> 16) & 0xff}, ${(argb >> 8) & 0xff}, '
+      '${argb & 0xff}, ${(alpha / 255).toStringAsFixed(3)})';
+}
+
+/// The page's last error, for those who see errors, under the page.
+class _ErrorStrip extends StatelessWidget {
+  const _ErrorStrip({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.oc;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: OcSpace.s12,
+        vertical: OcSpace.s6,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.border)),
+      ),
+      child: Row(
+        children: [
+          Icon(OcIcons.error, size: 14, color: colors.recording),
+          const SizedBox(width: OcSpace.s8),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: OcText.mono.copyWith(
+                fontSize: 12,
+                color: colors.textSecondary,
               ),
             ),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
+}
+
+/// A plugin's icon in its dialogs' title row.
+Widget _pluginIcon(String pluginId, String pluginName) =>
+    OcAvatar(id: pluginId, name: pluginName, size: 24, borderRadius: 6);
+
+/// How the person answered a page's dialog.
+typedef _DialogAnswer = ({bool ok, String? text, bool stop});
+
+/// A page's `alert`, `confirm` or `prompt`, headed with its plugin.
+class _PageDialog extends StatefulWidget {
+  const _PageDialog({
+    required this.pluginId,
+    required this.pluginName,
+    required this.request,
+  });
+
+  final String pluginId;
+  final String pluginName;
+  final WebAreaDialogRequest request;
+
+  /// A page's message is shown up to this long.
+  static const messageLimit = 2000;
+
+  @override
+  State<_PageDialog> createState() => _PageDialogState();
+}
+
+class _PageDialogState extends State<_PageDialog> {
+  late final _text = TextEditingController(
+    text: widget.request.defaultText ?? '',
+  );
+  var _stop = false;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _answer(bool ok) => Navigator.pop<_DialogAnswer>(context, (
+    ok: ok,
+    text: ok && widget.request.kind == 'prompt' ? _text.text : null,
+    stop: _stop,
+  ));
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.oc;
+    final request = widget.request;
+    final message = request.message.length > _PageDialog.messageLimit
+        ? request.message.substring(0, _PageDialog.messageLimit)
+        : request.message;
+    final stopLabel = "Don't show dialogs from ${widget.pluginName}";
+    return OcDialog(
+      title: widget.pluginName,
+      leading: _pluginIcon(widget.pluginId, widget.pluginName),
+      actions: [
+        if (request.kind != 'alert')
+          OcButton(label: 'Cancel', onPressed: () => _answer(false)),
+        OcButton.primary(
+          label: 'OK',
+          autofocus: request.kind != 'prompt',
+          onPressed: () => _answer(true),
+        ),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Plain text: nothing in it is a link or markup.
+          Text(message, style: OcText.body.copyWith(color: colors.text)),
+          if (request.kind == 'prompt') ...[
+            const SizedBox(height: OcSpace.s12),
+            OcTextField(
+              controller: _text,
+              autofocus: true,
+              onSubmitted: (_) => _answer(true),
+            ),
+          ],
+          const SizedBox(height: OcSpace.s16),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _stop = !_stop),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    stopLabel,
+                    style: OcText.body.copyWith(color: colors.textSecondary),
+                  ),
+                ),
+                OcSwitch(
+                  value: _stop,
+                  semanticLabel: stopLabel,
+                  onChanged: (value) => setState(() => _stop = value),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Asks before a page reads the clipboard. Nothing of the clipboard shows.
+class _ClipboardDialog extends StatelessWidget {
+  const _ClipboardDialog({required this.pluginId, required this.pluginName});
+
+  final String pluginId;
+  final String pluginName;
+
+  @override
+  Widget build(BuildContext context) => OcDialog(
+    title: '$pluginName wants to read your clipboard',
+    leading: _pluginIcon(pluginId, pluginName),
+    actions: [
+      OcButton(
+        label: "Don't allow",
+        onPressed: () => Navigator.pop(context, false),
+      ),
+      OcButton.primary(
+        label: 'Allow',
+        onPressed: () => Navigator.pop(context, true),
+      ),
+    ],
+    child: const Text('It will see whatever you last copied.'),
+  );
+}
+
+/// The app's file picker for a plugin page: [accept] as the page gave it
+/// (`.png`, `image/*`), [multiple] or one file. Empty when nothing was
+/// picked.
+Future<List<String>> pickFilesForPage({
+  required bool multiple,
+  required List<String> accept,
+}) async {
+  final extensions = [
+    for (final type in accept)
+      if (type.startsWith('.') && type.length > 1) type.substring(1),
+  ];
+  final mimeTypes = [
+    for (final type in accept)
+      if (type.contains('/')) type,
+  ];
+  final group = XTypeGroup(
+    label: 'files',
+    extensions: extensions.isEmpty ? null : extensions,
+    mimeTypes: mimeTypes.isEmpty ? null : mimeTypes,
+  );
+  final groups = extensions.isEmpty && mimeTypes.isEmpty
+      ? const <XTypeGroup>[]
+      : [group];
+  if (multiple) {
+    final files = await openFiles(acceptedTypeGroups: groups);
+    return [for (final file in files) file.path];
+  }
+  final file = await openFile(acceptedTypeGroups: groups);
+  return file == null ? const [] : [file.path];
 }

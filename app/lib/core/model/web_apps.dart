@@ -58,6 +58,13 @@ final class ViewOpenNeedsAgreement extends ViewOpen {
   final bool changed;
 }
 
+/// A plugin without a page: its manifest names no `web.entry`. The core
+/// sends no `OpenView` for it (Opus, CP1 review: cross-track decision 1).
+final class ViewOpenNoScreen extends ViewOpen {
+  const ViewOpenNoScreen(this.viewId);
+  final String viewId;
+}
+
 /// The plugin's API is newer than this app knows.
 final class ViewOpenTooOld extends ViewOpen {
   const ViewOpenTooOld(this.viewId);
