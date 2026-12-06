@@ -518,7 +518,10 @@ Future<void> confirmLeaveServer(
         'can add it again later.',
     action: 'Leave server',
   );
-  if (leave) await ref.read(repositoryProvider).removeServer(serverKey);
+  if (!leave) return;
+  // Its plugins' pages close and their storage on this device goes first.
+  await ref.read(pluginWebDataProvider).clearServer(serverKey);
+  await ref.read(repositoryProvider).removeServer(serverKey);
 }
 
 /// One rail item (§5.2), separate from its data so every state can be

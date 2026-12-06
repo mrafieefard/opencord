@@ -4,9 +4,12 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/model/channel.dart';
+import 'package:opencord/core/logs/app_log.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
+import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/chat/links.dart';
+import 'package:opencord/features/plugins/website_agreement.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -203,6 +206,51 @@ class PluginAreaState extends ConsumerState<PluginArea>
       case PluginLinkPrompt(:final url):
         if (!mounted) return;
         await openMessageLink(context, ref, url);
+      case PluginAgreementPrompt(:final info, :final changed):
+        await _askAgreement(controller, info, changed);
+    }
+  }
+
+  /// The popup, before the plugin's page may reach other websites. Asks
+  /// the core again first: another view may have been agreed to meanwhile.
+  Future<void> _askAgreement(
+    PluginViewController controller,
+    WebAppInfo info,
+    bool changed,
+  ) async {
+    final repository = ref.read(repositoryProvider);
+    try {
+      final state = await repository.websiteAgreement(
+        _place.server,
+        controller.pluginId,
+      );
+      if (controller.isDisposed || !mounted) return;
+      if (state is AgreementCovered) {
+        await controller.reopen();
+        return;
+      }
+      if (state case AgreementNeeded(info: final now, changed: final c)) {
+        info = now;
+        changed = c;
+      }
+    } on RepoException catch (error) {
+      appLog('website agreement failed: $error', name: 'views');
+    }
+    if (controller.isDisposed || !mounted) return;
+    final serverName =
+        ref.read(serverProvider(_place.server)).data?.info.name ??
+        _place.server;
+    final agreed = await askWebsiteAgreement(
+      context,
+      info: info,
+      changed: changed,
+      serverName: serverName,
+    );
+    if (controller.isDisposed) return;
+    if (agreed) {
+      await controller.agree(info);
+    } else {
+      controller.decline(info);
     }
   }
 
@@ -323,14 +371,15 @@ class PluginAreaState extends ConsumerState<PluginArea>
                 _ErrorStrip(message: controller.pageError!),
             ],
           ),
-          PluginViewNeedsAgreement(:final info) ||
+          // The popup asks once the area can be seen.
+          PluginViewNeedsAgreement() => const Center(child: OcSpinner()),
           PluginViewDeclined(:final info) => _stateMessage(
             context,
             message: '${info.name} needs to connect to other websites',
             icon: OcIcons.extension,
             action: OcButton.primary(
               label: 'Review',
-              onPressed: () => ref.invalidate(pluginViewProvider(_place)),
+              onPressed: () => unawaited(controller.reopen()),
             ),
           ),
           PluginViewNeedsUpdate() => _stateMessage(
@@ -382,6 +431,12 @@ class PluginAreaState extends ConsumerState<PluginArea>
               context,
               message: 'This channel is unavailable',
               icon: OcIcons.extension,
+            ),
+            'storage_cleared' => _stateMessage(
+              context,
+              message: "${controller.pluginName}'s storage was cleared",
+              icon: OcIcons.extension,
+              action: _reload(),
             ),
             _ => _stateMessage(
               context,

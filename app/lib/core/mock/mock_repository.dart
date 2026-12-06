@@ -5924,12 +5924,19 @@ class MockRepository implements OpencordRepository {
 
   @override
   Future<ViewOpen> openView(String serverKey, int channelId) async {
+    viewOpens++;
     final server = _server(serverKey);
     final pluginId = server.channels[channelId]?.pluginId ?? 'counter';
     if (_needsAgreement(serverKey, pluginId) case final needs?) return needs;
     final viewId = _openMockView(pluginId);
     return openAs?.call(pluginId, viewId) ?? _webOpen(pluginId, viewId);
   }
+
+  /// How many times a view was asked to open, channel or activity.
+  int viewOpens = 0;
+
+  /// The urls [fetchForView] was asked for, in order.
+  final viewFetches = <String>[];
 
   /// What opening a view gives instead of the plugin's web app, for tests
   /// of the other answers; null opens the web app.
@@ -6080,13 +6087,15 @@ class MockRepository implements OpencordRepository {
   Future<WebAreaResponse> Function(String viewId, String url)? onFetchForView;
 
   @override
-  Future<WebAreaResponse> fetchForView(String viewId, String url) async =>
-      await onFetchForView?.call(viewId, url) ??
-      WebAreaResponse.bytes(
-        status: 404,
-        headers: const {},
-        bytes: Uint8List(0),
-      );
+  Future<WebAreaResponse> fetchForView(String viewId, String url) async {
+    viewFetches.add(url);
+    return await onFetchForView?.call(viewId, url) ??
+        WebAreaResponse.bytes(
+          status: 404,
+          headers: const {},
+          bytes: Uint8List(0),
+        );
+  }
 
   /// Starts [pluginId]'s mock script for a new view. Its first batch goes
   /// out in a microtask, once the caller holds the id and could listen.
@@ -6272,6 +6281,7 @@ class MockRepository implements OpencordRepository {
     String serverKey,
     ActivitySession session,
   ) async {
+    viewOpens++;
     final server = _server(serverKey);
     final running =
         server.activitySessions[session.id] ??

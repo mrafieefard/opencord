@@ -177,6 +177,14 @@ final class PluginClipboardPrompt extends PluginPrompt {
 }
 
 /// A link the page opened after a press.
+/// The plugin's websites need the person's agreement before its page
+/// opens (the popup).
+final class PluginAgreementPrompt extends PluginPrompt {
+  const PluginAgreementPrompt(this.info, this.changed);
+  final WebAppInfo info;
+  final bool changed;
+}
+
 final class PluginLinkPrompt extends PluginPrompt {
   const PluginLinkPrompt(this.url);
   final String url;
@@ -198,6 +206,7 @@ class PluginViewController extends ChangeNotifier {
     required this._repository,
     required this._environment,
     required this._uploadLimit,
+    required this._registry,
   });
 
   final ViewPlaceRef place;
@@ -206,6 +215,7 @@ class PluginViewController extends ChangeNotifier {
   final OpencordRepository _repository;
   final WebAppsEnvironment Function() _environment;
   final int Function() _uploadLimit;
+  final PluginViewRegistry _registry;
 
   PluginViewState get state => _state;
   PluginViewState _state = const PluginViewLoading();
@@ -236,6 +246,14 @@ class PluginViewController extends ChangeNotifier {
   bool _disposed = false;
 
   final _theme = Completer<Map<String, Object?>>();
+
+  /// Counts the opens: an open that a close or a reopen overtook stops at
+  /// its next step.
+  int _gen = 0;
+
+  /// The page's storage, once it opened.
+  String? get storageId => _storageId;
+  String? _storageId;
   String? _themeSent;
   bool _loaded = false;
   Timer? _loadTimer;
@@ -286,7 +304,12 @@ class PluginViewController extends ChangeNotifier {
   }
 
   Future<void> _open(Map<String, Object?> theme) async {
+    final gen = _gen;
     _lastTheme = theme;
+    // Its storage may be being cleared: the engines can't empty storage in
+    // use, so nothing opens on it until that's done.
+    await _registry.whenOpenAllowed(place.server, pluginId);
+    if (_disposed || gen != _gen) return;
     _outputs = _repository.viewOutputs.listen((output) {
       if (_viewId == null) {
         _early.add(output);
@@ -303,15 +326,17 @@ class PluginViewController extends ChangeNotifier {
         ActivityPlace(:final server, :final session) =>
           _repository.openActivityView(server, session),
       };
-      if (_disposed) {
+      if (_disposed || gen != _gen) {
         if (_openedId(opened) case final id?) _close(id);
         return;
       }
       switch (opened) {
         case ViewOpenNeedsAgreement(:final info, :final changed):
-          // No view: nothing of the server's is for this area.
+          // No view: nothing of the server's is for this area. The popup
+          // asks once the area can be seen.
           _stopListening();
           _set(PluginViewNeedsAgreement(info, changed));
+          _ask(PluginAgreementPrompt(info, changed));
         case ViewOpenTooOld(:final viewId):
           _viewId = viewId;
           _early.clear();
@@ -325,19 +350,85 @@ class PluginViewController extends ChangeNotifier {
           _early.clear();
           _set(const PluginViewNoScreen());
         case final ViewOpenWeb web:
-          await _start(web, theme);
+          await _start(web, theme, gen);
       }
     } on RepoException catch (error) {
       appLog('open view failed: $error', name: 'views');
+      if (gen != _gen) return;
       if (_viewId == null) _stopListening();
       _set(PluginViewError('This plugin hit an error', details: error.message));
     } on StateError catch (error) {
       // No web views on this device (the environment isn't set).
       appLog('open view failed: $error', name: 'views');
+      if (gen != _gen) return;
       if (_viewId == null) _stopListening();
       _set(PluginViewError('This plugin hit an error', details: '$error'));
     }
   }
+
+  /// Closes the view and its page and shows [then], as for a removed
+  /// agreement or cleared storage. Done once the page is gone and the view
+  /// closed: only then may its storage be emptied.
+  Future<void> shutDown(PluginViewState then) async {
+    if (_disposed) return;
+    _gen++;
+    _loadTimer?.cancel();
+    _loaded = false;
+    _themeSent = null;
+    for (final subscription in _subscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _subscriptions.clear();
+    _stopListening();
+    _beforeLoad.clear();
+    _prompts.clear();
+    final upload = _upload;
+    _upload = null;
+    upload
+      ?..finish()
+      ..delete();
+    _pageError = null;
+    _pageFullscreen.value = false;
+    final web = _web;
+    _web = null;
+    if (web != null) {
+      web.availability.removeListener(_availabilityChanged);
+      await web.dispose();
+    }
+    if (_viewId case final viewId?) {
+      _viewId = null;
+      try {
+        await _repository.closeView(viewId);
+      } on RepoException catch (error) {
+        appLog('close view failed: $error', name: 'views');
+      }
+    }
+    _set(then);
+  }
+
+  /// Opens the view again: after the person agreed, or pressed Review.
+  Future<void> reopen() async {
+    await shutDown(const PluginViewLoading());
+    final theme = _lastTheme;
+    if (_disposed || theme == null) return;
+    await _open(theme);
+  }
+
+  /// The person agreed to [info]'s websites: every view of this plugin on
+  /// this server that waited for it opens.
+  Future<void> agree(WebAppInfo info) async {
+    try {
+      await _repository.agreeToWebsites(place.server, pluginId, info.domains);
+    } on RepoException catch (error) {
+      appLog('agreeing to websites failed: $error', name: 'views');
+      _set(PluginViewError('This plugin hit an error', details: error.message));
+      return;
+    }
+    await _registry.reopenWaiting(place.server, pluginId);
+  }
+
+  /// The person said no: nothing loads, and Review asks again.
+  void decline(WebAppInfo info) => _set(PluginViewDeclined(info));
 
   /// With no view id to match, every view's output would be held here.
   void _stopListening() {
@@ -354,8 +445,13 @@ class PluginViewController extends ChangeNotifier {
     ViewOpenNeedsAgreement() => null,
   };
 
-  Future<void> _start(ViewOpenWeb opened, Map<String, Object?> theme) async {
+  Future<void> _start(
+    ViewOpenWeb opened,
+    Map<String, Object?> theme,
+    int gen,
+  ) async {
     _viewId = opened.viewId;
+    _storageId = opened.storageId;
     _showErrors = opened.showErrors;
     if (opened.entryUrl.isEmpty) {
       _set(const PluginViewNoScreen());
@@ -368,7 +464,7 @@ class PluginViewController extends ChangeNotifier {
     });
     final initScript = await _repository.webAppInitScript(opened.viewId, start);
     _dialogsAllowed = await _loadDialogsAllowed();
-    if (_disposed) return;
+    if (_disposed || gen != _gen) return;
     final web = WebAreaController(
       WebAreaConfig(
         storageId: opened.storageId,
@@ -714,7 +810,7 @@ class PluginViewController extends ChangeNotifier {
 
   /// Turns the plugin's dialogs off on this device, or back on.
   Future<void> setDialogsAllowed(bool allowed) async {
-    _dialogsAllowed = allowed;
+    _registry.dialogsChanged(place.server, pluginId, allowed);
     try {
       await _repository.setDialogsAllowed(place.server, pluginId, allowed);
     } on RepoException catch (error) {
@@ -870,6 +966,196 @@ final pluginPromptQueueProvider = Provider<PluginPromptQueue>(
   (ref) => PluginPromptQueue(),
 );
 
+/// Every plugin view alive in the app, shown or kept (an activity opened
+/// on another page, an area under the settings): what Remove, Clear and
+/// an agreement act on.
+class PluginViewRegistry {
+  final _live = <PluginViewController>{};
+  final _held = <(String, String), Completer<void>>{};
+
+  /// The views of [pluginId] on [server].
+  List<PluginViewController> of(String server, String pluginId) => [
+    for (final controller in _live)
+      if (controller.place.server == server && controller.pluginId == pluginId)
+        controller,
+  ];
+
+  /// Waits while [pluginId]'s views on [server] may not open.
+  Future<void> whenOpenAllowed(String server, String pluginId) async {
+    for (
+      var held = _held[(server, pluginId)];
+      held != null;
+      held = _held[(server, pluginId)]
+    ) {
+      await held.future;
+    }
+  }
+
+  /// Runs [body] while no view of [pluginId] on [server] may open.
+  Future<T> holding<T>(
+    String server,
+    String pluginId,
+    Future<T> Function() body,
+  ) async {
+    await whenOpenAllowed(server, pluginId);
+    final held = Completer<void>();
+    _held[(server, pluginId)] = held;
+    try {
+      return await body();
+    } finally {
+      _held.remove((server, pluginId));
+      held.complete();
+    }
+  }
+
+  /// Closes every view of [pluginId] on [server] and its page; each then
+  /// shows what [then] gives. Done when all of them are closed.
+  Future<void> closeAll(
+    String server,
+    String pluginId,
+    PluginViewState Function(PluginViewController controller) then,
+  ) => Future.wait([
+    for (final controller in of(server, pluginId))
+      controller.shutDown(then(controller)),
+  ]);
+
+  /// Opens again each view of [pluginId] on [server] that waited for the
+  /// person to agree to its websites.
+  Future<void> reopenWaiting(String server, String pluginId) => Future.wait([
+    for (final controller in of(server, pluginId))
+      if (controller.state is PluginViewNeedsAgreement ||
+          controller.state is PluginViewDeclined)
+        controller.reopen(),
+  ]);
+
+  /// The plugin's dialogs were turned on or off: open pages follow at once.
+  void dialogsChanged(String server, String pluginId, bool allowed) {
+    for (final controller in of(server, pluginId)) {
+      controller._dialogsAllowed = allowed;
+    }
+  }
+}
+
+final pluginViewRegistryProvider = Provider<PluginViewRegistry>(
+  (ref) => PluginViewRegistry(),
+);
+
+/// This device's data for plugins' web apps: agreements, dialogs and
+/// storage, kept in step with the views open now.
+class PluginWebData {
+  PluginWebData(this._repository, this._registry, this._environment);
+
+  final OpencordRepository _repository;
+  final PluginViewRegistry _registry;
+  final WebAppsEnvironment Function() _environment;
+
+  /// Forgets the agreement to [pluginId]'s websites on [server], and closes
+  /// its open views: they ask again when opened.
+  Future<void> forgetWebsites(String server, String pluginId) async {
+    await _repository.forgetWebsites(server, pluginId);
+    await _registry.closeAll(
+      server,
+      pluginId,
+      (controller) => PluginViewDeclined(
+        WebAppInfo(pluginId: pluginId, name: controller.pluginName, author: ''),
+      ),
+    );
+  }
+
+  Future<void> setDialogsAllowed(
+    String server,
+    String pluginId,
+    bool allowed,
+  ) async {
+    await _repository.setDialogsAllowed(server, pluginId, allowed);
+    _registry.dialogsChanged(server, pluginId, allowed);
+  }
+
+  /// How much [storageId] holds, or null where the system can't tell.
+  Future<int?> sizeOf(String storageId) =>
+      _environment().platform.sizeOf(storageId);
+
+  /// Empties [storage]: its plugin's open views on its server close first
+  /// (the engines can't empty storage in use), and none opens until done.
+  Future<void> clear(WebStorage storage) =>
+      _registry.holding(storage.server, storage.pluginId, () async {
+        await _registry.closeAll(
+          storage.server,
+          storage.pluginId,
+          (_) => const PluginViewClosed('storage_cleared'),
+        );
+        await _environment().platform.clear(storage.storageId);
+        await _repository.forgetWebStorage(storage.storageId);
+      });
+
+  /// Empties every storage of [server]'s plugins, as the server is left.
+  Future<void> clearServer(String server) =>
+      _clearWhere((storage) => storage.server == server);
+
+  /// Empties [pluginId]'s storage on [server], as it's uninstalled.
+  Future<void> clearPlugin(String server, String pluginId) => _clearWhere(
+    (storage) => storage.server == server && storage.pluginId == pluginId,
+  );
+
+  Future<void> _clearWhere(bool Function(WebStorage storage) test) async {
+    final List<WebStorage> storages;
+    try {
+      storages = await _repository.webStorages();
+    } on RepoException catch (error) {
+      appLog('listing plugin storage failed: $error', name: 'views');
+      return;
+    }
+    for (final storage in storages.where(test)) {
+      try {
+        await clear(storage);
+      } on Object catch (error) {
+        appLog('clearing plugin storage failed: $error', name: 'views');
+      }
+    }
+  }
+}
+
+final pluginWebDataProvider = Provider<PluginWebData>(
+  (ref) => PluginWebData(
+    ref.watch(repositoryProvider),
+    ref.watch(pluginViewRegistryProvider),
+    () => ref.read(webAppsEnvironmentProvider),
+  ),
+);
+
+/// Clears a plugin's storage on this device when it's uninstalled: its
+/// plugin user stops being installed, or goes. Kept alive by the shell.
+final webStorageJanitorProvider = Provider<void>((ref) {
+  final watched = <String>{};
+  void watch(String server) {
+    if (!watched.add(server)) return;
+    ref.listen(serverProvider(server).select((s) => s.data?.pluginUsers), (
+      before,
+      now,
+    ) {
+      // Not connected, either side: nothing to compare.
+      if (before == null || now == null) return;
+      final installed = {
+        for (final user in now.values)
+          if (user.installed) user.pluginId,
+      };
+      for (final user in before.values) {
+        if (user.installed && !installed.contains(user.pluginId)) {
+          unawaited(
+            ref.read(pluginWebDataProvider).clearPlugin(server, user.pluginId),
+          );
+        }
+      }
+    });
+  }
+
+  ref.listen(serverListProvider, (_, servers) {
+    for (final server in servers) {
+      watch(server.key);
+    }
+  }, fireImmediately: true);
+});
+
 /// One plugin view's controller: opens the view once an area gives it a
 /// theme, runs its page, and closes it when nothing shows it any more.
 final pluginViewProvider = Provider.autoDispose
@@ -880,10 +1166,12 @@ final pluginViewProvider = Provider.autoDispose
         ChannelPlace(:final channel) => data?.channels[channel]?.pluginId ?? '',
         ActivityPlace(:final session) => session.pluginId,
       };
+      final registry = ref.watch(pluginViewRegistryProvider);
       final controller = PluginViewController(
         place: place,
         pluginId: pluginId,
         pluginName: _pluginName(data, place, pluginId),
+        registry: registry,
         repository: repository,
         environment: () => ref.read(webAppsEnvironmentProvider),
         uploadLimit: () {
@@ -892,7 +1180,11 @@ final pluginViewProvider = Provider.autoDispose
               (now?.uploadSettings ?? UploadSettings.fallback).maxFileBytes;
         },
       );
-      ref.onDispose(controller.dispose);
+      registry._live.add(controller);
+      ref.onDispose(() {
+        registry._live.remove(controller);
+        controller.dispose();
+      });
       return controller;
     });
 
