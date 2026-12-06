@@ -277,14 +277,18 @@ void main() {
     final began = DateTime.now();
     final picture = await controller.snapshot();
     final took = DateTime.now().difference(began);
+    // Even when an expectation fails: a page left paused in its dialog
+    // would hold up the tests after this one.
+    addTearDown(() async {
+      picture?.dispose();
+      dialog!.answer(ok: true);
+      await controller.dispose();
+    });
 
     expect(dialog!.kind, 'alert');
     expect(dialog!.message, 'paused');
     expect(picture, isNotNull, reason: 'no picture after $took');
     expect(took, lessThan(webAreaSnapshotWait));
-    picture?.dispose();
-    dialog!.answer(ok: true);
-    await controller.dispose();
   });
 
   // Fails if a file answer is read into memory whole instead of streamed
@@ -302,7 +306,9 @@ void main() {
       '/big.bin': big,
       '/app.js': '''
         (async function () {
-          const reader = (await fetch('big.bin')).body.getReader();
+          const response = await fetch('big.bin');
+          ocPost({t: 'response', status: response.status});
+          const reader = response.body.getReader();
           let total = 0;
           for (;;) {
             const {done, value} = await reader.read();
@@ -312,7 +318,7 @@ void main() {
             if ((before >> 25) !== (total >> 25)) ocPost({t: 'progress', total: total});
           }
           ocPost({t: 'read', total: total});
-        })();
+        })().catch(function (e) { ocPost({t: 'failed', error: String(e)}); });
       ''',
     });
     final seen = _collect(controller);
@@ -320,10 +326,14 @@ void main() {
     await _show(tester, controller);
 
     var peak = before;
-    final end = DateTime.now().add(const Duration(seconds: 120));
+    // Standalone, WebKitGTK streams the 300 MB in 10-18 s under Xvfb; in
+    // the app the GTK main loop shares its time with Flutter's software
+    // rendering there, and a loaded machine took over 120 s. The point is
+    // the memory, not the speed.
+    final end = DateTime.now().add(const Duration(seconds: 400));
     while (!seen.any((m) => m['t'] == 'read')) {
       if (DateTime.now().isAfter(end)) {
-        fail('the file never arrived (${seen.lastOrNull})');
+        fail('the file never arrived ($seen)');
       }
       await tester.pump(const Duration(milliseconds: 100));
       final now = _residentBytes();
