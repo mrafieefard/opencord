@@ -2,13 +2,16 @@ import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/logs/app_log.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/core/settings/keybinds.dart';
 import 'package:opencord/features/chat/links.dart';
+import 'package:opencord/features/shell/shortcuts.dart';
 import 'package:opencord/features/plugins/website_agreement.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
@@ -59,6 +62,13 @@ class PluginAreaState extends ConsumerState<PluginArea>
 
   /// The view this area shows, listened to for its prompts.
   PluginViewController? _attached;
+
+  /// The page whose shortcut presses this area runs, and what each index
+  /// in its shortcut list means.
+  WebAreaController? _shortcutsFor;
+  StreamSubscription<WebAreaEvent>? _shortcutPresses;
+  List<Intent> _shortcutIntents = const [];
+  String _shortcutsSent = '';
   bool _drainScheduled = false;
 
   ViewPlaceRef get _place => widget.place;
@@ -95,6 +105,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
   @override
   void dispose() {
     _detach();
+    unawaited(_shortcutPresses?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -123,6 +134,63 @@ class PluginAreaState extends ConsumerState<PluginArea>
     controller.addListener(_scheduleDrain);
     controller.pageFullscreen.addListener(_fullscreenChanged);
     _scheduleDrain();
+  }
+
+  /// Gives [web] the app's shortcuts: the native view has the keyboard, so
+  /// it reports these presses instead of Flutter hearing them. Keys with no
+  /// modifier stay the page's (Escape closes its own modals), and so do
+  /// the editing keys. Keybinds, push-to-talk and the global hotkeys run
+  /// from the system's hook and need nothing here.
+  void _syncShortcuts(WebAreaController web) {
+    if (!identical(web, _shortcutsFor)) {
+      unawaited(_shortcutPresses?.cancel());
+      _shortcutsFor = web;
+      _shortcutsSent = '';
+      _shortcutPresses = web.events.listen((event) {
+        if (event is! WebAreaShortcut || !mounted) return;
+        if (event.index < 0 || event.index >= _shortcutIntents.length) return;
+        Actions.maybeInvoke(context, _shortcutIntents[event.index]);
+      });
+    }
+    final bound = ref.watch(keybindsProvider.select((k) => k.bound));
+    final entries = [
+      for (final MapEntry(:key, :value) in leavingKeybinds(
+        shellShortcuts(Theme.of(context).platform),
+        bound,
+      ).entries)
+        if (key is SingleActivator && _pageMayLose(key)) (key, value),
+    ];
+    final signature = entries
+        .map(
+          (e) =>
+              '${e.$1.trigger.keyId}:${e.$1.control}${e.$1.alt}'
+              '${e.$1.shift}${e.$1.meta}',
+        )
+        .join(',');
+    if (signature == _shortcutsSent) return;
+    _shortcutsSent = signature;
+    _shortcutIntents = [for (final e in entries) e.$2];
+    web.shortcuts = [for (final e in entries) e.$1];
+  }
+
+  static final _editingKeys = {
+    LogicalKeyboardKey.keyA,
+    LogicalKeyboardKey.keyC,
+    LogicalKeyboardKey.keyV,
+    LogicalKeyboardKey.keyX,
+    LogicalKeyboardKey.keyY,
+    LogicalKeyboardKey.keyZ,
+  };
+
+  /// Whether the app may take [shortcut] from the page.
+  static bool _pageMayLose(SingleActivator shortcut) {
+    final modified =
+        shortcut.control || shortcut.meta || shortcut.alt || shortcut.shift;
+    if (!modified) return false;
+    final primary = shortcut.control || shortcut.meta;
+    return !(primary &&
+        !shortcut.alt &&
+        _editingKeys.contains(shortcut.trigger));
   }
 
   void _detach() {
@@ -323,6 +391,25 @@ class PluginAreaState extends ConsumerState<PluginArea>
     onPressed: () => ref.invalidate(pluginViewProvider(_place)),
   );
 
+  /// The open page, with the app's shortcuts handed to it.
+  Widget _openPage(PluginViewController controller, WebAreaController web) {
+    _syncShortcuts(web);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // The page floats over this part; nothing of Flutter's may be drawn
+        // under it.
+        Expanded(
+          child: widget.paused
+              ? const SizedBox.expand()
+              : CoverableWebArea(controller: web),
+        ),
+        if (controller.showErrors && controller.pageError != null)
+          _ErrorStrip(message: controller.pageError!),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
@@ -360,20 +447,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
         color: colors.chat,
         child: switch (controller.state) {
           PluginViewLoading() => const Center(child: OcSpinner()),
-          PluginViewOpen(controller: final web) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // The page floats over this part; nothing of Flutter's may
-              // be drawn under it.
-              Expanded(
-                child: widget.paused
-                    ? const SizedBox.expand()
-                    : CoverableWebArea(controller: web),
-              ),
-              if (controller.showErrors && controller.pageError != null)
-                _ErrorStrip(message: controller.pageError!),
-            ],
-          ),
+          PluginViewOpen(controller: final web) => _openPage(controller, web),
           // The popup asks once the area can be seen.
           PluginViewNeedsAgreement() => const Center(child: OcSpinner()),
           PluginViewDeclined(:final info) => _stateMessage(
