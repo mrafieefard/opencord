@@ -166,7 +166,7 @@ class _PluginStorageSectionState extends ConsumerState<PluginStorageSection> {
       title: 'Plugin storage',
       footer:
           'What plugins keep on this device for their pages. Leaving a '
-          'server or uninstalling a plugin clears it.',
+          'server clears its plugins\' storage.',
       children: [
         if (_error case final error?)
           InlineError(error)

@@ -218,6 +218,8 @@ class PluginAreaState extends ConsumerState<PluginArea>
     WebAppInfo info,
     bool changed,
   ) async {
+    // Another view's Open already reopened this one.
+    if (controller.state is! PluginViewNeedsAgreement) return;
     final repository = ref.read(repositoryProvider);
     try {
       final state = await repository.websiteAgreement(

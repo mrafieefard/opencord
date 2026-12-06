@@ -122,9 +122,14 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
     return storageSizes[storageId];
   }
 
+  /// Awaited by [clear] before it empties the storage, so a test can hold
+  /// a clear half done.
+  Future<void> Function(String storageId)? onClear;
+
   @override
   Future<void> clear(String storageId) async {
     calls.add('clearStorage:$storageId');
+    await onClear?.call(storageId);
     storageSizes.remove(storageId);
   }
 

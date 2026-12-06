@@ -1,5 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/model/plugins.dart';
 import 'package:opencord/core/model/web_apps.dart';
@@ -488,6 +490,65 @@ void main() {
 
     expect(app.webAreas.calls, contains('clearStorage:$_storage'));
     expect(app.repository.storedWebApps, isEmpty);
+    await app.dispose(tester);
+  });
+  // Fails if turning dialogs back on in Privacy leaves a page that's
+  // already open answering its dialogs at once.
+  testWidgets('allowing_dialogs_reaches_open_pages', (tester) async {
+    final app = await MockApp.pump(tester, size: const Size(1440, 1000));
+    _withWebsites(app);
+    app.repository.dialogsOff.add((_serverKey, _plugin));
+    final opened = await _openAgreed(tester, app);
+    await _openSettings(tester, 'Privacy');
+
+    await tester.tap(
+      _inSettings(
+        find.descendant(
+          of: find.ancestor(
+            of: find.text('Allow dialogs'),
+            matching: find.byType(SettingsSwitchRow),
+          ),
+          matching: find.byType(OcSwitch),
+        ),
+      ),
+    );
+    await _pumpFor(tester, 300);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _pumpFor(tester, 400);
+    expect(find.byType(SettingsDialog), findsNothing);
+
+    final answer = app.webAreas.askDialog(opened.area, 'alert', 'Ticket saved');
+    await _pumpFor(tester);
+    expect(find.text('Ticket saved'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OcButton, 'OK'));
+    await _pumpFor(tester);
+    expect(await answer, (ok: true, text: null));
+    await app.dispose(tester);
+  });
+
+  // Fails if a view opens on a plugin's storage while it is being cleared.
+  testWidgets('nothing_opens_while_storage_clears', (tester) async {
+    final app = await MockApp.pump(tester, size: const Size(1440, 1000));
+    _withWebsites(app);
+    final opened = await _openAgreed(tester, app);
+    final gate = Completer<void>();
+    app.webAreas.onClear = (_) => gate.future;
+
+    final clearing = app.read(pluginWebDataProvider).clear(_ticketsStorage());
+    await _pumpFor(tester);
+    expect(find.text("Support Tickets's storage was cleared"), findsOneWidget);
+    final opens = app.repository.viewOpens;
+
+    await tester.tap(find.widgetWithText(OcButton, 'Reload'));
+    await _pumpFor(tester);
+    expect(app.repository.viewOpens, opens);
+    expect(app.webAreas.areas.keys, [opened.area]);
+
+    gate.complete();
+    await clearing;
+    await _pumpFor(tester);
+    expect(app.repository.viewOpens, opens + 1);
+    expect(app.webAreas.areas, hasLength(2));
     await app.dispose(tester);
   });
 }
