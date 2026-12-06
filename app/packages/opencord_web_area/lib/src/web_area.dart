@@ -27,7 +27,12 @@ class WebArea extends StatefulWidget {
 
 class _WebAreaState extends State<WebArea> {
   Rect? _reported;
+  Rect? _reportedClip;
   bool? _reportedVisible;
+
+  /// The page had the keyboard when the cover came: hiding the native view
+  /// takes it away, so it gets it back once it shows again.
+  bool _refocus = false;
   ui.Image? _picture;
 
   /// Whether the native view should show: false while covered, and until
@@ -48,7 +53,9 @@ class _WebAreaState extends State<WebArea> {
     if (old.controller != widget.controller) {
       _hide(old.controller);
       _reported = null;
+      _reportedClip = null;
       _reportedVisible = null;
+      _refocus = false;
     }
     if (widget.covered != old.covered) {
       widget.covered ? _coverWith() : _uncover();
@@ -57,6 +64,7 @@ class _WebAreaState extends State<WebArea> {
 
   void _coverWith() {
     final cover = ++_cover;
+    _refocus = widget.controller.pageFocused;
     unawaited(
       widget.controller.snapshot().then((picture) {
         if (!mounted || cover != _cover || !widget.covered) {
@@ -96,12 +104,46 @@ class _WebAreaState extends State<WebArea> {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize || !box.attached) return;
     final frame = box.localToGlobal(Offset.zero) & box.size;
-    final visible = _showView && TickerMode.valuesOf(context).enabled;
-    if (frame == _reported && visible == _reportedVisible) return;
+    final clip = _clip(box, frame);
+    final visible =
+        _showView && TickerMode.valuesOf(context).enabled && clip != null;
+    if (frame == _reported &&
+        clip == _reportedClip &&
+        visible == _reportedVisible) {
+      return;
+    }
     _reported = frame;
+    _reportedClip = clip;
     _reportedVisible = visible;
     widget.controller.placedBy = this;
-    unawaited(widget.controller.setFrame(frame, visible: visible));
+    unawaited(widget.controller.setFrame(frame, visible: visible, clip: clip));
+    if (visible && _refocus) {
+      _refocus = false;
+      unawaited(widget.controller.focus());
+    }
+  }
+
+  /// The part of [frame] that Flutter would draw: cut by every ancestor
+  /// that clips (a scrolled list, a tile's rounded frame) and by the
+  /// window. Null when none of it shows.
+  Rect? _clip(RenderBox box, Rect frame) {
+    var clip = frame;
+    RenderObject child = box;
+    for (var parent = box.parent; parent != null; parent = parent.parent) {
+      final local = parent.describeApproximatePaintClip(child);
+      if (local != null) {
+        clip = clip.intersect(
+          MatrixUtils.transformRect(parent.getTransformTo(null), local),
+        );
+      }
+      child = parent;
+    }
+    if (View.maybeOf(context) case final view?) {
+      clip = clip.intersect(
+        Offset.zero & (view.physicalSize / view.devicePixelRatio),
+      );
+    }
+    return clip.width > 0 && clip.height > 0 ? clip : null;
   }
 
   void _hide(WebAreaController controller) {

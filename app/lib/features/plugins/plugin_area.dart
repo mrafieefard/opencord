@@ -21,6 +21,7 @@ import 'package:opencord/ui/widgets/oc_spinner.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 
 /// The plugin area for a plugin view: a custom channel's, or an activity's
 /// in a call. Shows the plugin's page, or what keeps it from showing.
@@ -367,7 +368,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
               Expanded(
                 child: widget.paused
                     ? const SizedBox.expand()
-                    : WebArea(controller: web),
+                    : CoverableWebArea(controller: web),
               ),
               if (controller.showErrors && controller.pageError != null)
                 _ErrorStrip(message: controller.pageError!),

@@ -1,0 +1,197 @@
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:opencord_web_area/opencord_web_area.dart';
+
+/// What is drawn over plugin pages now. A plugin's page is a native view
+/// floating above Flutter, so anything Flutter draws over it has to say
+/// so: the page then hides behind a picture of itself (web apps design
+/// §6). Popup routes (dialogs, menus, popovers) and see-through pages
+/// cover every page; a [WebAreaCover] covers the pages under it.
+class WebAreaCovers extends ChangeNotifier {
+  final _routes = <Route<Object?>>{};
+  final _rects = <Object, Rect>{};
+  bool _notifying = false;
+
+  /// A dialog, menu or other route that draws over the app is open.
+  bool get routeOpen => _routes.isNotEmpty;
+
+  /// Where [WebAreaCover]s are, in global logical pixels.
+  Iterable<Rect> get rects => _rects.values;
+
+  /// Whether a page at [area] must hide.
+  bool covers(Rect area) =>
+      routeOpen || _rects.values.any((rect) => rect.overlaps(area));
+
+  /// Routes that draw over what's under them: every [PopupRoute], and a
+  /// page that isn't opaque (the media viewer).
+  static bool drawsOver(Route<Object?> route) =>
+      route is PopupRoute || (route is ModalRoute && !route.opaque);
+
+  void _addRoute(Route<Object?> route) {
+    if (drawsOver(route) && _routes.add(route)) _changed();
+  }
+
+  void _removeRoute(Route<Object?>? route) {
+    if (route != null && _routes.remove(route)) _changed();
+  }
+
+  /// Sets where [owner]'s cover is; null takes it away.
+  void setCover(Object owner, Rect? rect) {
+    if (_rects[owner] == rect) return;
+    if (rect == null) {
+      _rects.remove(owner);
+    } else {
+      _rects[owner] = rect;
+    }
+    _changed();
+  }
+
+  /// Covers change during builds and route pushes: listeners hear it once,
+  /// after the frame.
+  void _changed() {
+    if (_notifying) return;
+    _notifying = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _notifying = false;
+      notifyListeners();
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+}
+
+final webAreaCoversProvider = Provider<WebAreaCovers>((ref) {
+  final covers = WebAreaCovers();
+  ref.onDispose(covers.dispose);
+  return covers;
+});
+
+/// The covers of the app around [context]; null outside the app (a widget
+/// shown on its own), where nothing is covered.
+WebAreaCovers? _coversOf(BuildContext context) {
+  try {
+    return ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(webAreaCoversProvider);
+  } on StateError {
+    return null;
+  }
+}
+
+/// Tells [WebAreaCovers] which routes are open on the app's navigator.
+class WebAreaCoverObserver extends NavigatorObserver {
+  WebAreaCoverObserver(this.covers);
+
+  final WebAreaCovers covers;
+
+  @override
+  void didPush(Route<Object?> route, Route<Object?>? previousRoute) =>
+      covers._addRoute(route);
+
+  @override
+  void didPop(Route<Object?> route, Route<Object?>? previousRoute) =>
+      covers._removeRoute(route);
+
+  @override
+  void didRemove(Route<Object?> route, Route<Object?>? previousRoute) =>
+      covers._removeRoute(route);
+
+  @override
+  void didReplace({Route<Object?>? newRoute, Route<Object?>? oldRoute}) {
+    covers._removeRoute(oldRoute);
+    if (newRoute != null) covers._addRoute(newRoute);
+  }
+}
+
+/// Something Flutter draws over the app outside a route (a toast, a hover
+/// bar, a drawer): plugin pages under it hide while it's there.
+class WebAreaCover extends StatefulWidget {
+  const WebAreaCover({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<WebAreaCover> createState() => _WebAreaCoverState();
+}
+
+class _WebAreaCoverState extends State<WebAreaCover> {
+  WebAreaCovers? _covers;
+
+  @override
+  void initState() {
+    super.initState();
+    _covers = _coversOf(context);
+    if (_covers != null) _watch();
+  }
+
+  /// It may move without rebuilding (a hover bar follows its message).
+  void _watch() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final box = context.findRenderObject();
+      if (box is RenderBox && box.hasSize && box.attached) {
+        _covers?.setCover(this, box.localToGlobal(Offset.zero) & box.size);
+      }
+      _watch();
+    });
+  }
+
+  @override
+  void dispose() {
+    _covers?.setCover(this, null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// A [WebArea] that hides its page while anything covers it.
+class CoverableWebArea extends StatefulWidget {
+  const CoverableWebArea({super.key, required this.controller});
+
+  final WebAreaController controller;
+
+  @override
+  State<CoverableWebArea> createState() => _CoverableWebAreaState();
+}
+
+class _CoverableWebAreaState extends State<CoverableWebArea> {
+  WebAreaCovers? _covers;
+  bool _covered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _covers = _coversOf(context)?..addListener(_check);
+    _watch();
+  }
+
+  void _watch() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _check();
+      _watch();
+    });
+  }
+
+  void _check() {
+    if (!mounted) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || !box.attached) return;
+    final covered =
+        _covers?.covers(box.localToGlobal(Offset.zero) & box.size) ?? false;
+    if (covered != _covered) setState(() => _covered = covered);
+  }
+
+  @override
+  void dispose() {
+    _covers?.removeListener(_check);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      WebArea(controller: widget.controller, covered: _covered);
+}

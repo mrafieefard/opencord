@@ -12,6 +12,9 @@ class FakeWebArea {
   final WebAreaHost host;
   List<SingleActivator> shortcuts;
   Rect? frame;
+
+  /// The part of [frame] that shows; the whole frame when nothing cuts it.
+  Rect? clip;
   bool visible = false;
   final posted = <String>[];
   bool disposed = false;
@@ -63,14 +66,23 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   }
 
   @override
-  Future<void> setFrame(int area, Rect frame, {required bool visible}) async {
+  Future<void> setFrame(
+    int area,
+    Rect frame, {
+    required bool visible,
+    Rect? clip,
+  }) async {
     final fake = _area(area)
       ..frame = frame
+      ..clip = clip ?? frame
       ..visible = visible;
+    String rect(Rect r) =>
+        '${r.left.round()},${r.top.round()},'
+        '${r.width.round()},${r.height.round()}';
     calls.add(
-      'setFrame:$area:${frame.left.round()},${frame.top.round()},'
-      '${frame.width.round()},${frame.height.round()}:'
-      '${visible ? 'visible' : 'hidden'}',
+      'setFrame:$area:${rect(frame)}:'
+      '${visible ? 'visible' : 'hidden'}'
+      '${clip == null || clip == frame ? '' : ':clip=${rect(clip)}'}',
     );
     _fail();
     assert(!fake.disposed);

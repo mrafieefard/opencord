@@ -191,4 +191,121 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await controller.dispose();
   });
+  // CP1 review, finding 3. Fails if a partly scrolled area reports no clip
+  // (the native view would show its whole page over what's beside it), or
+  // the clip moves the page instead of cutting it.
+  testWidgets('a_scrolled_area_shows_only_its_visible_part', (tester) async {
+    await start(tester);
+    final scroll = ScrollController();
+    await tester.pumpWidget(
+      _app(
+        Padding(
+          padding: const EdgeInsets.only(top: 40),
+          child: SizedBox(
+            width: 400,
+            height: 300,
+            child: ListView(
+              controller: scroll,
+              children: [
+                const SizedBox(height: 50),
+                SizedBox(height: 200, child: WebArea(controller: controller)),
+                const SizedBox(height: 600),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(view().clip, const Rect.fromLTWH(0, 90, 400, 200));
+
+    // Half of it scrolled above the list: laid out whole, cut to the list.
+    scroll.jumpTo(150);
+    await tester.pump();
+    await tester.pump();
+    expect(view().frame, const Rect.fromLTWH(0, -60, 400, 200));
+    expect(view().clip, const Rect.fromLTWH(0, 40, 400, 100));
+    expect(view().visible, isTrue);
+    expect(
+      platform.calls.last,
+      'setFrame:${controller.area}:0,-60,400,200:visible:clip=0,40,400,100',
+    );
+
+    // All of it gone: hidden.
+    scroll.jumpTo(260);
+    await tester.pump();
+    await tester.pump();
+    expect(view().visible, isFalse);
+  });
+
+  // Fails if a clip that changes while the frame stays put isn't sent
+  // (the list it's in got shorter: the page stays, less of it shows).
+  testWidgets('a_shorter_list_cuts_more_of_the_page', (tester) async {
+    await start(tester);
+    var height = 300.0;
+    late StateSetter setHeight;
+    await tester.pumpWidget(
+      _app(
+        StatefulBuilder(
+          builder: (context, setState) {
+            setHeight = setState;
+            return SizedBox(
+              width: 400,
+              height: height,
+              child: ListView(
+                children: [
+                  const SizedBox(height: 50),
+                  SizedBox(height: 200, child: WebArea(controller: controller)),
+                  const SizedBox(height: 600),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(view().clip, const Rect.fromLTWH(0, 50, 400, 200));
+
+    setHeight(() => height = 120);
+    await tester.pump();
+    await tester.pump();
+    expect(view().frame, const Rect.fromLTWH(0, 50, 400, 200));
+    expect(view().clip, const Rect.fromLTWH(0, 50, 400, 70));
+  });
+
+  // Fails if a page that had focus before a menu covered it doesn't get it
+  // back: hiding the native view takes its focus away, so it has to be
+  // remembered when the cover starts.
+  testWidgets('the_page_keeps_focus_after_a_cover', (tester) async {
+    await start(tester);
+    Widget area(bool covered) => _app(
+      SizedBox(
+        width: 200,
+        height: 100,
+        child: WebArea(controller: controller, covered: covered),
+      ),
+    );
+    await tester.pumpWidget(area(false));
+    await tester.pump();
+    platform.areas[controller.area]!.host.focus(true);
+
+    await tester.pumpWidget(area(true));
+    await tester.pump();
+    // The native view, hidden, loses focus.
+    platform.areas[controller.area]!.host.focus(false);
+    platform.calls.clear();
+
+    await tester.pumpWidget(area(false));
+    await tester.pump();
+    expect(platform.calls, contains('focus:${controller.area}'));
+
+    // Not focused when covered: nothing is focused after.
+    await tester.pumpWidget(area(true));
+    await tester.pump();
+    platform.calls.clear();
+    await tester.pumpWidget(area(false));
+    await tester.pump();
+    expect(platform.calls, isNot(contains('focus:${controller.area}')));
+  });
 }

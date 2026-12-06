@@ -94,6 +94,10 @@ void main() {
           'width': 300.0,
           'height': 200.0,
           'visible': true,
+          'clipX': 10.0,
+          'clipY': 20.0,
+          'clipWidth': 300.0,
+          'clipHeight': 200.0,
         },
       ],
       [

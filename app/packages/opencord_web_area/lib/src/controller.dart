@@ -116,6 +116,10 @@ class WebAreaController {
   /// only follow a press (opening a link, reading the clipboard).
   Stream<WebAreaMessage> get messagesWithPress => _messages.stream;
   Stream<WebAreaEvent> get events => _events.stream;
+
+  /// Whether the page has the keyboard, as the native view last said.
+  bool get pageFocused => _pageFocused;
+  bool _pageFocused = false;
   ValueListenable<WebAreaAvailability> get availability => _availability;
   WebAreaPlatform get platform => _platform;
 
@@ -141,8 +145,10 @@ class WebAreaController {
   Future<void> focus() => _whenReady(() => _platform.focus(area));
 
   /// Places the view; [WebArea] calls it on every layout change.
-  Future<void> setFrame(Rect frame, {required bool visible}) =>
-      _whenReady(() => _platform.setFrame(area, frame, visible: visible));
+  Future<void> setFrame(Rect frame, {required bool visible, Rect? clip}) =>
+      _whenReady(
+        () => _platform.setFrame(area, frame, visible: visible, clip: clip),
+      );
 
   /// A picture of the page, or null if none came within
   /// [webAreaSnapshotWait].
@@ -299,7 +305,10 @@ class _Host implements WebAreaHost {
   }
 
   @override
-  void focus(bool focused) => controller._emit(WebAreaFocus(focused));
+  void focus(bool focused) {
+    controller._pageFocused = focused;
+    controller._emit(WebAreaFocus(focused));
+  }
 
   @override
   void shortcut(int index) {

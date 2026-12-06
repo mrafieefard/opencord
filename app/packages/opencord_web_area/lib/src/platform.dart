@@ -162,8 +162,15 @@ abstract class WebAreaPlatform {
     WebAreaHost host,
   );
 
-  /// Places the view, in logical pixels of the Flutter view.
-  Future<void> setFrame(int area, Rect frame, {required bool visible});
+  /// Places the view, in logical pixels of the Flutter view. The page is
+  /// laid out at [frame]; only the part inside [clip] shows (the whole
+  /// frame when null), so a page scrolled half away is cut, not squeezed.
+  Future<void> setFrame(
+    int area,
+    Rect frame, {
+    required bool visible,
+    Rect? clip,
+  });
   Future<void> post(int area, String json);
   Future<void> reload(int area);
   Future<void> focus(int area);

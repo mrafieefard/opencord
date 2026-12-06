@@ -68,15 +68,26 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
   }
 
   @override
-  Future<void> setFrame(int area, Rect frame, {required bool visible}) =>
-      channel.invokeMethod<void>('setFrame', {
-        'area': area,
-        'x': frame.left,
-        'y': frame.top,
-        'width': frame.width,
-        'height': frame.height,
-        'visible': visible,
-      });
+  Future<void> setFrame(
+    int area,
+    Rect frame, {
+    required bool visible,
+    Rect? clip,
+  }) {
+    final shown = clip ?? frame;
+    return channel.invokeMethod<void>('setFrame', {
+      'area': area,
+      'x': frame.left,
+      'y': frame.top,
+      'width': frame.width,
+      'height': frame.height,
+      'visible': visible,
+      'clipX': shown.left,
+      'clipY': shown.top,
+      'clipWidth': shown.width,
+      'clipHeight': shown.height,
+    });
+  }
 
   @override
   Future<void> post(int area, String json) =>
