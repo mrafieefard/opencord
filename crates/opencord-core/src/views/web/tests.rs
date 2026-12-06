@@ -1390,3 +1390,22 @@ async fn an_upload_answers_and_removes_only_its_temporary_file() {
     assert!(mine.exists());
     assert_eq!(server.uploads.lock().unwrap().len(), 2);
 }
+
+/// Not a check: the canary test (web apps plan Task 8, `tests/canary/`)
+/// runs this to get the real content policy and bridge, so the page it
+/// loads gets exactly what the core gives a plugin page. Writes
+/// `policy.txt` (for the one domain in `OPENCORD_CANARY_DOMAIN`) and
+/// `init.js` into `OPENCORD_CANARY_OUT`.
+#[test]
+#[ignore = "run by tests/canary/run.sh"]
+fn write_canary_files() {
+    let out = std::env::var("OPENCORD_CANARY_OUT").expect("OPENCORD_CANARY_OUT");
+    let domain = std::env::var("OPENCORD_CANARY_DOMAIN").expect("OPENCORD_CANARY_DOMAIN");
+    let out = Path::new(&out);
+    std::fs::create_dir_all(out).unwrap();
+    std::fs::write(out.join("policy.txt"), content_policy(&[domain])).unwrap();
+    let script =
+        super::bridge::init_script(r#"{"theme":{"mode":"dark","vars":{}},"fileInputs":"engine"}"#)
+            .unwrap();
+    std::fs::write(out.join("init.js"), script).unwrap();
+}
