@@ -1,7 +1,7 @@
 name: opencord_web_area
 description: "Shows a plugin's web app in the system's web view (web apps design §9.1)."
-# The native parts: Linux (WebKitGTK) now; Windows and macOS come with
-# their own tasks (web apps plan Tasks 5-7).
+# The native parts: Linux (WebKitGTK), Windows (WebView2) and macOS
+# (WKWebView), web apps plan Tasks 5-7.
 publish_to: 'none'
 version: 0.0.1
 
@@ -22,3 +22,5 @@ flutter:
     platforms:
       linux:
         pluginClass: OpencordWebAreaPlugin
+      windows:
+        pluginClass: OpencordWebAreaPluginCApi

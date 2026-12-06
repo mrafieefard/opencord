@@ -647,6 +647,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # The web area on WebView2 (web apps plan Task 6): a page with its
+      # policy header, a message each way, the init script first in every
+      # frame. The runner has the WebView2 runtime.
+      - name: Web area test
+        working-directory: app
+        run: flutter test integration_test/web_area_smoke_test.dart -d windows
+
   client-macos:
     name: Client (macOS)
     needs: version
