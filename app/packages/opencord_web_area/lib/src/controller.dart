@@ -153,11 +153,24 @@ class WebAreaController {
       png = await _platform.snapshot(area).timeout(webAreaSnapshotWait);
     } on TimeoutException {
       return null;
+    } on PlatformException catch (error) {
+      _log('snapshot', error);
+      return null;
+    } on MissingPluginException catch (error) {
+      _log('snapshot', error);
+      return null;
     }
     if (png == null || _disposed) return null;
-    final codec = await ui.instantiateImageCodec(png);
-    final frame = await codec.getNextFrame();
-    return frame.image;
+    try {
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      return frame.image;
+    } on Exception catch (error) {
+      // Not a picture the engine can read: the plain background, then.
+      _log('snapshot', error);
+      return null;
+    }
   }
 
   /// The app's shortcuts: the native view reports these instead of giving
@@ -168,10 +181,23 @@ class WebAreaController {
     unawaited(_whenReady(() => _platform.setShortcuts(area, _shortcuts)));
   }
 
+  /// Runs [call] once the native view exists. A native error (an area the
+  /// native part already dropped) is logged, never thrown: callers don't
+  /// await most of these.
   Future<void> _whenReady(Future<void> Function() call) async {
     await _created;
-    if (_ready) await call();
+    if (!_ready) return;
+    try {
+      await call();
+    } on PlatformException catch (error) {
+      _log('call', error);
+    } on MissingPluginException catch (error) {
+      _log('call', error);
+    }
   }
+
+  void _log(String what, Object error) =>
+      debugPrint('web area $area: $what failed: $error');
 
   /// Destroys the native view. Dialogs and file requests still waiting are
   /// answered as cancelled.

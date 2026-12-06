@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'platform.dart';
@@ -35,6 +35,15 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   Uint8List? picture;
   Duration snapshotDelay = Duration.zero;
 
+  /// When set, the calls on an area (`setFrame`, `post`, `reload`, `focus`,
+  /// `snapshot`, `setShortcuts`) fail with it after they're recorded, as a
+  /// native part does for an area it already dropped.
+  PlatformException? failWith;
+
+  void _fail() {
+    if (failWith case final error?) throw error;
+  }
+
   /// Bytes per storage id, for [sizeOf]; a storage not here is null.
   final storageSizes = <String, int>{};
 
@@ -63,24 +72,33 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
       '${frame.width.round()},${frame.height.round()}:'
       '${visible ? 'visible' : 'hidden'}',
     );
+    _fail();
     assert(!fake.disposed);
   }
 
   @override
   Future<void> post(int area, String json) async {
     calls.add('post:$area:$json');
+    _fail();
     _area(area).posted.add(json);
   }
 
   @override
-  Future<void> reload(int area) async => calls.add('reload:$area');
+  Future<void> reload(int area) async {
+    calls.add('reload:$area');
+    _fail();
+  }
 
   @override
-  Future<void> focus(int area) async => calls.add('focus:$area');
+  Future<void> focus(int area) async {
+    calls.add('focus:$area');
+    _fail();
+  }
 
   @override
   Future<Uint8List?> snapshot(int area) async {
     calls.add('snapshot:$area');
+    _fail();
     if (snapshotDelay > Duration.zero) await Future.delayed(snapshotDelay);
     return picture;
   }
@@ -88,6 +106,7 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   @override
   Future<void> setShortcuts(int area, List<SingleActivator> shortcuts) async {
     calls.add('setShortcuts:$area:${shortcuts.length}');
+    _fail();
     _area(area).shortcuts = shortcuts;
   }
 

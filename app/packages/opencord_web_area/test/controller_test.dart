@@ -95,4 +95,29 @@ void main() {
     await controller.reload();
     await controller.dispose();
   });
+
+  // CP1 review, finding 2. Fails if a native error on an area (one the
+  // native part already dropped) escapes as an unhandled error: every call
+  // here is made the way the app makes it, awaited or not.
+  test('a_native_error_is_logged_not_thrown', () async {
+    final platform = FakeWebAreaPlatform();
+    final controller = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+    platform.failWith = PlatformException(code: 'no_area');
+
+    controller.post('{"to":"page"}');
+    controller.shortcuts = const [];
+    await controller.reload();
+    await controller.focus();
+    await controller.setFrame(Rect.zero, visible: true);
+    expect(await controller.snapshot(), isNull);
+    await pumpEventQueue();
+
+    expect(
+      platform.calls.where((call) => !call.startsWith('create')),
+      hasLength(6),
+    );
+    platform.failWith = null;
+    await controller.dispose();
+  });
 }

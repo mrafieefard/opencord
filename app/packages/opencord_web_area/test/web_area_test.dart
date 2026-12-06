@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Colors;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -164,6 +165,30 @@ void main() {
     expect(find.byType(RawImage), findsNothing);
     expect(view().visible, isFalse);
     await tester.pump(const Duration(seconds: 2));
+    await controller.dispose();
+  });
+
+  // CP1 review, finding 2. Fails if bytes that aren't a picture throw out
+  // of the cover instead of leaving the plain background.
+  testWidgets('a_broken_picture_shows_the_background', (tester) async {
+    await start(tester);
+    platform.picture = Uint8List.fromList([1, 2, 3]);
+    Widget area(bool covered) => _app(
+      SizedBox(
+        width: 200,
+        height: 100,
+        child: WebArea(controller: controller, covered: covered),
+      ),
+    );
+    await tester.pumpWidget(area(false));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await tester.pumpWidget(area(true));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump();
+    expect(find.byType(RawImage), findsNothing);
+    await tester.pumpWidget(const SizedBox());
     await controller.dispose();
   });
 }
