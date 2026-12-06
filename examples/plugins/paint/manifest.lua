@@ -5,12 +5,12 @@ return {
   author = "Opencord",
   description = "A shared whiteboard for everyone in a call.",
   license = "MIT",
-  api = 1,
+  api = 2,
 
   permissions = {
     "register_activities",
   },
 
   server = { "server/main.luau" },
-  client = "client/main.luau",
+  web = { entry = "web/index.html" },
 }

@@ -522,3 +522,38 @@ async fn dev_initial_push_retries_when_server_is_down() {
     let res = dev_task.await.unwrap();
     assert!(res.is_ok());
 }
+
+/// Every example plugin is a valid package: its manifest evaluates, the
+/// files it names are there, and it packs.
+#[test]
+fn the_example_plugins_pack() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+    let mut checked = Vec::new();
+    for entry in fs::read_dir(&examples).unwrap() {
+        let folder = entry.unwrap().path();
+        if !folder.join("manifest.lua").is_file() {
+            continue;
+        }
+        let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+        let out = tempdir().unwrap();
+        let zip = pack::pack(&folder, None, Some(&out.path().join("example.zip")))
+            .unwrap_or_else(|e| panic!("{name} doesn't pack: {e}"));
+        let package = Package::read_zip(&fs::read(zip).unwrap()).unwrap();
+        let parsed =
+            manifest::evaluate(std::str::from_utf8(package.get("manifest.lua").unwrap()).unwrap())
+                .unwrap_or_else(|e| panic!("{name}'s manifest: {e}"));
+        manifest::check_files(&parsed, &package).unwrap_or_else(|e| panic!("{name}'s files: {e}"));
+        // The screens are web apps, with no client script left.
+        assert_eq!(parsed.client, None, "{name} still has a client script");
+        checked.push((name, parsed.web.is_some()));
+    }
+    checked.sort();
+    assert_eq!(
+        checked,
+        [
+            ("paint".to_owned(), true),
+            ("tickets".to_owned(), true),
+            ("welcome-bot".to_owned(), false),
+        ]
+    );
+}

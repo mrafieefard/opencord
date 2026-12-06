@@ -98,6 +98,69 @@ opencord.on("start", function()
     log.info("paint started")
 end)
 
+-- Session id → { [view id] = { id, name } }: who has the board open. A
+-- person with two views counts once.
+local viewers = {}
+
+local function viewers_of(session_id)
+    local seen, list = {}, {}
+    for _, who in pairs(viewers[session_id] or {}) do
+        if not seen[who.id] then
+            seen[who.id] = true
+            table.insert(list, who)
+        end
+    end
+    table.sort(list, function(a, b)
+        return a.id < b.id
+    end)
+    return list
+end
+
+local function send_viewers(session_id)
+    ui.send_place({ session_id = session_id }, "viewers", { viewers = viewers_of(session_id) })
+end
+
+-- The page gets nothing about its viewer unless the script says so.
+local function send_hello(view)
+    view:send("hello", {
+        id = view.user.id,
+        name = view.user.name or "Unknown",
+        roles = view.user.roles or view.user.role_ids or {},
+    })
+end
+
+opencord.on("view_open", function(event)
+    local view = event.view
+    local session_id = session_of(view)
+    if session_id == nil then
+        return
+    end
+    viewers[session_id] = viewers[session_id] or {}
+    viewers[session_id][view.id] = { id = view.user.id, name = view.user.name or "Unknown" }
+    send_hello(view)
+    send_viewers(session_id)
+end)
+
+opencord.on("view_close", function(event)
+    local view = event.view
+    local session_id = session_of(view)
+    if session_id == nil or viewers[session_id] == nil then
+        return
+    end
+    viewers[session_id][view.id] = nil
+    send_viewers(session_id)
+end)
+
+-- A page that loaded after the view opened asks again.
+ui.on("hello", function(view, _data)
+    local session_id = session_of(view)
+    if session_id == nil then
+        return
+    end
+    send_hello(view)
+    view:send("viewers", { viewers = viewers_of(session_id) })
+end)
+
 -- A view asks for the board when it opens.
 ui.on("board", function(view)
     local session_id = session_of(view)
@@ -150,6 +213,7 @@ opencord.on("activity_end", function(event)
     local session_id = event.session.id
     local board = boards[session_id]
     boards[session_id] = nil
+    viewers[session_id] = nil
     if board ~= nil then
         log.info(string.format("the board of session %s is gone (%d strokes)", session_id, #board.strokes))
     end
