@@ -24,3 +24,5 @@ flutter:
         pluginClass: OpencordWebAreaPlugin
       windows:
         pluginClass: OpencordWebAreaPluginCApi
+      macos:
+        pluginClass: OpencordWebAreaPlugin

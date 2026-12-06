@@ -727,6 +727,11 @@ jobs:
           OPENCORD_UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
         run: flutter build macos --release ${CORE:+--build-name="$CORE"} --build-number="$GITHUB_RUN_NUMBER"
 
+      # The web area on WKWebView (web apps plan Task 7), as on Windows.
+      - name: Web area test
+        working-directory: app
+        run: flutter test integration_test/web_area_smoke_test.dart -d macos
+
       - name: Package
         working-directory: app
         run: |
