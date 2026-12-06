@@ -141,6 +141,19 @@ async fn the_ticket_system_works_end_to_end() {
     let _view1 = open_view(&mut admin, channel_id).await;
     let view2 = open_view(&mut member2, channel_id).await;
 
+    // The page learns who is viewing only from the script: a `hello` with
+    // the viewer's id, name and roles.
+    let hello: serde_json::Value =
+        serde_json::from_str(&message(&mut member2, "hello").await.data_json)
+            .expect("valid hello json");
+    assert_eq!(hello["id"], member2_id.to_string());
+    assert!(hello["name"].as_str().is_some_and(|name| !name.is_empty()));
+    let roles = serde_json::to_string(&hello["roles"]).unwrap();
+    assert!(
+        roles.contains(&support_role_id.to_string()),
+        "hello names the viewer's roles: {roles}"
+    );
+
     // 6. Member 2 (support member) creates a ticket from view2
     // Change that must fail it: adding ui.send_role(config.get("support_role"), "ticket.created", ...)
     // in server/main.luau ticket.create causes member 2 to receive duplicate ticket.created.

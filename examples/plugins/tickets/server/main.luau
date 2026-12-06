@@ -64,6 +64,24 @@ local function broadcast_ticket_event(place, event_name, payload, skip_view_id, 
     end
 end
 
+-- The page gets nothing about its viewer unless the script says so.
+local function send_hello(view)
+    view:send("hello", {
+        id = view.user.id,
+        name = view.user.name or "Unknown",
+        roles = view.user.roles or view.user.role_ids or {},
+    })
+end
+
+opencord.on("view_open", function(event)
+    send_hello(event.view)
+end)
+
+-- A page that loaded after the view opened asks again.
+ui.on("hello", function(view, _data)
+    send_hello(view)
+end)
+
 ui.on("ticket.list", function(view, _data)
     local is_support = has_role(view.user, config.get("support_role"))
     local rows

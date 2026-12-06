@@ -1,0 +1,202 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--opencord-bg, #fff);
+  color: var(--opencord-text, #111);
+  font-family: var(--opencord-font, system-ui, sans-serif);
+}
+
+.muted {
+  color: var(--opencord-text-muted, #666);
+  font-size: 12px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-bottom: 1px solid var(--opencord-border, #ddd);
+}
+
+.bar h1 {
+  flex: 1;
+  margin: 0;
+  font-size: 20px;
+}
+
+button {
+  padding: 6px 14px;
+  border: 1px solid var(--opencord-border, #ddd);
+  border-radius: var(--opencord-radius, 6px);
+  background: var(--opencord-surface, #f4f4f4);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.primary {
+  border-color: transparent;
+  background: var(--opencord-accent, #5865f2);
+  color: var(--opencord-on-accent, #fff);
+}
+
+button.danger {
+  border-color: transparent;
+  background: var(--opencord-danger, #d33);
+  color: #fff;
+}
+
+#layout {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+#list {
+  width: 320px;
+  margin: 0;
+  padding: 12px;
+  list-style: none;
+  overflow-y: auto;
+  border-right: 1px solid var(--opencord-border, #ddd);
+}
+
+#list li {
+  padding: 12px;
+  margin-bottom: 8px;
+  border-radius: var(--opencord-radius, 8px);
+  background: var(--opencord-surface, #f4f4f4);
+  cursor: pointer;
+}
+
+#list li[aria-selected="true"] {
+  outline: 2px solid var(--opencord-accent, #5865f2);
+}
+
+#list .top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.badge {
+  flex: none;
+  white-space: nowrap;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--opencord-surface-raised, #e8e8e8);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.badge.open {
+  background: var(--opencord-accent, #5865f2);
+  color: var(--opencord-on-accent, #fff);
+}
+
+#detail {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+#detail .empty {
+  margin: auto;
+  color: var(--opencord-text-muted, #666);
+}
+
+.reply {
+  padding: 8px;
+  margin-bottom: 8px;
+  border-radius: var(--opencord-radius, 6px);
+  background: var(--opencord-surface, #f4f4f4);
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.row.end {
+  justify-content: flex-end;
+}
+
+input,
+textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--opencord-border, #ddd);
+  border-radius: var(--opencord-radius, 6px);
+  background: var(--opencord-bg, #fff);
+  color: inherit;
+  font: inherit;
+}
+
+input[type="radio"] {
+  width: auto;
+}
+
+dialog {
+  width: min(440px, 92vw);
+  border: 1px solid var(--opencord-border, #ddd);
+  border-radius: var(--opencord-radius, 8px);
+  background: var(--opencord-surface-raised, #fff);
+  color: var(--opencord-text, #111);
+}
+
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+dialog label {
+  display: block;
+  margin-bottom: 12px;
+}
+
+fieldset {
+  margin: 0 0 12px;
+  border: 0;
+  padding: 0;
+}
+
+#error {
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--opencord-danger, #d33);
+  color: #fff;
+}
+
+/* Back only makes sense where one pane shows at a time. */
+.back {
+  display: none;
+}
+
+/* A narrow window shows one pane at a time. */
+@media (max-width: 640px) {
+  .back {
+    display: inline-block;
+  }
+
+  #list {
+    width: 100%;
+    border-right: 0;
+  }
+
+  body.has-selection #list,
+  body:not(.has-selection) #detail {
+    display: none;
+  }
+}
