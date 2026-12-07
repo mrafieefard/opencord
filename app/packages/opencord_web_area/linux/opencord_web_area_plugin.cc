@@ -56,6 +56,13 @@ const OcWebApi* api(std::string* why) {
       g_autofree gchar* full = g_build_filename(dir, kLibrary, nullptr);
       path = full;
     }
+    // WebKit's DMA-BUF renderer keeps the page's frames where
+    // gtk_widget_draw can't reach them (a covered area's picture came out
+    // blank), and while the page is paused by its own dialog it holds up
+    // the main loop (the snapshot's fallback ran 846 ms late). The shared
+    // memory renderer has neither problem. Set before WebKit starts; a
+    // value the user set is kept.
+    g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
     void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (handle == nullptr) {
       const char* error = dlerror();

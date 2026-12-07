@@ -749,6 +749,15 @@ void focus(OcWeb* web) { gtk_widget_grab_focus(GTK_WIDGET(web->view)); }
 void snapshot(OcWeb* web, OcWebSnapshotDone done, void* user) {
   auto* shot = new Snapshot{web, done, user, g_cancellable_new(), 0, false, 2};
   web->snapshots.push_back(shot);
+  if (!web->dialogs.empty()) {
+    // The page waits for its own dialog, and its web process can't draw:
+    // WebKit's snapshot would only answer after the dialog. The UI
+    // process's last frame is the picture, at once (only the fallback,
+    // so one reference).
+    shot->refs = 1;
+    snapshot_fallback(shot);
+    return;
+  }
   shot->fallback = g_timeout_add(kSnapshotWaitMs, snapshot_fallback, shot);
   webkit_web_view_get_snapshot(web->view, WEBKIT_SNAPSHOT_REGION_VISIBLE,
                                WEBKIT_SNAPSHOT_OPTIONS_NONE, shot->cancellable,
