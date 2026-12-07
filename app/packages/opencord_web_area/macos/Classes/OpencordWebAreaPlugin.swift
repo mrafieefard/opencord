@@ -482,7 +482,12 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
       task.didFailWithError(URLError(.badURL))
       return
     }
-    plugin?.ask("fetch", ["area": id, "url": url.absoluteString]) { [weak self] reply in
+    var ask: [String: Any?] = ["area": id, "url": url.absoluteString]
+    // The page's `Range`: Dart answers a piece of a file with it.
+    if let range = task.request.value(forHTTPHeaderField: "Range") {
+      ask["range"] = range
+    }
+    plugin?.ask("fetch", ask) { [weak self] reply in
       guard let self, self.alive, self.tasks.contains(key) else { return }
       self.answer(task, url: url, reply: reply as? [String: Any])
     }
@@ -510,7 +515,11 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
       return
     }
     if let path = reply["file"] as? String {
-      stream(task, response: response, path: path)
+      // A piece (`offset`, `length`) is only that slice: WebKit keeps what
+      // the page hasn't read, so a big file goes in pieces (Dart's rule).
+      let offset = (reply["offset"] as? NSNumber)?.uint64Value
+      let length = (reply["length"] as? NSNumber)?.intValue
+      stream(task, response: response, path: path, offset: offset, length: length)
       return
     }
     task.didReceive(response)
@@ -523,18 +532,34 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
 
   /// A file in chunks, read off the main thread: a big file never sits in
   /// memory whole.
-  private func stream(_ task: WKURLSchemeTask, response: HTTPURLResponse, path: String) {
+  private func stream(
+    _ task: WKURLSchemeTask, response: HTTPURLResponse, path: String,
+    offset: UInt64? = nil, length: Int? = nil
+  ) {
     let key = ObjectIdentifier(task)
     guard let handle = FileHandle(forReadingAtPath: path) else {
       tasks.remove(key)
       task.didFailWithError(URLError(.fileDoesNotExist))
       return
     }
+    if let offset {
+      do {
+        try handle.seek(toOffset: offset)
+      } catch {
+        try? handle.close()
+        tasks.remove(key)
+        task.didFailWithError(URLError(.cannotOpenFile))
+        return
+      }
+    }
     task.didReceive(response)
     let queue = DispatchQueue(label: "opencord.web_area.file")
+    var left = length ?? Int.max
     func next() {
       queue.async {
-        let data = (try? handle.read(upToCount: chunk)) ?? Data()
+        let data =
+          left > 0 ? ((try? handle.read(upToCount: min(chunk, left))) ?? Data()) : Data()
+        left -= data.count
         DispatchQueue.main.async { [weak self] in
           guard let self, self.alive, self.tasks.contains(key) else {
             try? handle.close()

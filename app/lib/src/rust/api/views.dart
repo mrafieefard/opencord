@@ -96,8 +96,8 @@ String webAppInitScript({required String viewId, required String startJson}) =>
       startJson: startJson,
     );
 
-/// Hands the view's page a file the viewer picked: served once, to that
-/// page, and forgotten after 10 minutes or when the view closes.
+/// Hands the view's page a file the viewer picked: served to that page,
+/// and forgotten after 10 minutes or when the view closes.
 Future<PickedFile> webAppPick({required String viewId, required String path}) =>
     RustLib.instance.api.crateApiViewsWebAppPick(viewId: viewId, path: path);
 

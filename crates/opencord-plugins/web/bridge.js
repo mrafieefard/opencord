@@ -248,13 +248,32 @@
     );
   }
 
+  // A picked file in pieces: above 64 MB a file comes only with `Range`, a
+  // piece per answer. An answer of the whole file (200) is taken as it is.
+  async function pickedParts(token) {
+    const url = '/_opencord/picked/' + encodeURIComponent(token);
+    const parts = [];
+    let total = 0;
+    let size = null;
+    while (size === null || total < size) {
+      const response = await fetch(url, { headers: { Range: 'bytes=' + total + '-' } });
+      if (response.status === 200) return [await response.blob()];
+      const range = response.headers.get('Content-Range') || '';
+      if (response.status === 416 && total === 0 && range === 'bytes */0') return [];
+      if (response.status !== 206) throw new Error('a picked file could not be read');
+      size = Number(range.split('/')[1]);
+      const part = await response.blob();
+      if (part.size === 0) throw new Error('a picked file could not be read');
+      parts.push(part);
+      total += part.size;
+    }
+    return parts;
+  }
   async function filesFrom(list) {
     const files = [];
     for (const item of list) {
-      const response = await fetch('/_opencord/picked/' + encodeURIComponent(item.token));
-      if (!response.ok) throw new Error('a picked file could not be read');
-      const blob = await response.blob();
-      files.push(new File([blob], item.name, { type: item.type || '' }));
+      const parts = await pickedParts(item.token);
+      files.push(new File(parts, item.name, { type: item.type || '' }));
     }
     return files;
   }

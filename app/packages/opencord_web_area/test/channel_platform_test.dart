@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -246,6 +247,48 @@ void main() {
     await controller.dispose();
   });
 
+  // Fails if the request's `Range` (which the native parts pass as
+  // `range`) isn't answered with a piece, or a big file comes whole.
+  test('a file is answered by the request\'s range', () async {
+    final dir = Directory.systemTemp.createTempSync('channel-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final big = File('${dir.path}/big.bin')
+      ..writeAsBytesSync(Uint8List(webAreaWholeFileBytes + 1));
+    final platform = ChannelWebAreaPlatform(storageRoot: '/data/web-apps');
+    final controller = WebAreaController(
+      config(files: _FileOnly(big.path)),
+      platform: platform,
+    );
+    await pumpEventQueue();
+    final area = controller.area;
+    final whole = await fromNative('fetch', {'area': area, 'url': 'u'});
+    expect(whole, {
+      'status': 416,
+      'headers': {
+        'Accept-Ranges': 'bytes',
+        'Content-Range': 'bytes */${webAreaWholeFileBytes + 1}',
+      },
+      'body': Uint8List(0),
+    });
+    final piece =
+        await fromNative('fetch', {
+              'area': area,
+              'url': 'u',
+              'range': 'bytes=0-',
+            })
+            as Map<Object?, Object?>;
+    expect(piece['status'], 206);
+    expect(piece['body'], isNull);
+    expect(piece['file'], big.path);
+    expect(piece['offset'], 0);
+    expect(piece['length'], webAreaPieceBytes);
+    expect(
+      (piece['headers'] as Map)['Content-Range'],
+      'bytes 0-${webAreaPieceBytes - 1}/${webAreaWholeFileBytes + 1}',
+    );
+    await controller.dispose();
+  });
+
   test('a missing WebView2 reports webview2Missing', () async {
     messenger.setMockMethodCallHandler(channel, (call) async {
       throw PlatformException(code: 'webview2_missing');
@@ -261,10 +304,11 @@ void main() {
 }
 
 class _FileOnly implements WebAreaFiles {
+  _FileOnly([this.path = '/cache/big.mp4']);
+
+  final String path;
+
   @override
-  Future<WebAreaResponse> fetch(String url) async => const WebAreaResponse.file(
-    status: 200,
-    headers: {},
-    path: '/cache/big.mp4',
-  );
+  Future<WebAreaResponse> fetch(String url) async =>
+      WebAreaResponse.file(status: 200, headers: const {}, path: path);
 }

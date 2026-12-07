@@ -17,14 +17,16 @@
 extern "C" {
 #endif
 
-#define OC_WEB_ABI_VERSION 1
+#define OC_WEB_ABI_VERSION 2
 
 typedef struct OcWeb OcWeb;
 
 // What a view tells the plugin. `since_press_ms` is -1 when the view has
 // never been pressed. Ids are answered with the table's `answer_*`.
 typedef struct {
-  void (*fetch)(void* ctx, int64_t area, uint64_t id, const char* url);
+  // `range`: the request's `Range` header, or null.
+  void (*fetch)(void* ctx, int64_t area, uint64_t id, const char* url,
+                const char* range);
   void (*loaded)(void* ctx, int64_t area);
   void (*load_failed)(void* ctx, int64_t area, const char* message);
   void (*process_gone)(void* ctx, int64_t area);
@@ -74,11 +76,13 @@ typedef struct {
   void (*snapshot)(OcWeb* web, OcWebSnapshotDone done, void* user);
   void (*set_shortcuts)(OcWeb* web, const OcWebShortcut* list, int n);
   // `status` < 0 ends the request with an error. Exactly one of `body` and
-  // `file_path` is used: a file is streamed from disk.
+  // `file_path` is used: a file is streamed from disk. `file_offset` >= 0
+  // sends only `file_length` bytes from there (a piece, at most 8 MB).
   void (*answer_fetch)(OcWeb* web, uint64_t id, int status,
                        const char* const* names, const char* const* values,
                        int n_headers, const uint8_t* body, size_t length,
-                       const char* file_path);
+                       const char* file_path, int64_t file_offset,
+                       int64_t file_length);
   void (*answer_dialog)(OcWeb* web, uint64_t id, int ok, const char* text);
   void (*answer_files)(OcWeb* web, uint64_t id, const char* const* paths,
                        int n);

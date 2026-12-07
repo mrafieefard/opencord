@@ -734,10 +734,11 @@ async fn the_settings_file_holds_no_domain_names() {
     }
 }
 
-// Fails if a picked file's token works twice, for another view, or after
-// its view closed.
+// Fails if a picked file's token works for another view or after its view
+// closed, or can't be read again by its own view: a big file is read in
+// pieces, one request each (owner, 2026-12-07).
 #[tokio::test]
-async fn a_picked_file_is_served_once_to_its_view_only() {
+async fn a_picked_file_is_served_to_its_view_only() {
     let dir = tempfile::tempdir().unwrap();
     let views = views_on(FakeServer::new(&[]), dir.path(), &["s"]);
     let (first, origin) = open_web(&views, "s").await;
@@ -753,7 +754,10 @@ async fn a_picked_file_is_served_once_to_its_view_only() {
     let response = views.fetch(&first, &url).await.unwrap();
     assert_eq!(response.status, 200);
     assert_eq!(bytes_of(&response), b"hello");
-    assert_eq!(views.fetch(&first, &url).await.unwrap().status, 404);
+    let again = views.fetch(&first, &url).await.unwrap();
+    assert_eq!(again.status, 200);
+    assert_eq!(bytes_of(&again), b"hello");
+    assert_eq!(views.fetch(&second, &url).await.unwrap().status, 404);
 
     let picked = views.pick(&first, &picked_path.to_string_lossy()).unwrap();
     views.close(&first);
@@ -1334,6 +1338,75 @@ fn file_inputs_follow_the_start_setting() {
         serde_json::json!({
             "posted": [{"t": "pick_files", "id": 1, "accept": ["image/*", ".txt"], "multiple": true}],
             "nativeClicks": 0,
+        })
+    );
+}
+
+// Fails if `bridge.js` reads a picked file whole where it may only have
+// pieces (above 64 MB, owner 2026-12-07), loses or repeats a piece, or
+// breaks on an empty file or an answer of the whole file.
+#[test]
+fn a_picked_file_is_read_in_pieces() {
+    let check = r#"
+        // The app's rule, with 4-byte pieces: Range only.
+        const files = { big: 'abcdefghijklmnopqrstuvw', empty: '', whole: 'xyz' };
+        const asked = [];
+        globalThis.fetch = async (url, init) => {
+          const token = decodeURIComponent(url.split('/').pop());
+          const range = (init && init.headers && init.headers.Range) || null;
+          asked.push(token + ' ' + range);
+          const body = files[token];
+          if (token === 'whole') return new Response(body, { status: 200 });
+          const from = Number(/^bytes=(\d+)-$/.exec(range)[1]);
+          if (from >= body.length) {
+            return new Response(null, {
+              status: 416, headers: { 'Content-Range': 'bytes */' + body.length } });
+          }
+          const to = Math.min(from + 4, body.length) - 1;
+          return new Response(body.slice(from, to + 1), {
+            status: 206,
+            headers: { 'Content-Range': 'bytes ' + from + '-' + to + '/' + body.length },
+          });
+        };
+        globalThis.DataTransfer = class {
+          constructor() { this.list = []; this.items = { add: (f) => this.list.push(f) }; }
+          get files() { return this.list; }
+        };
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.click();
+        window.__opencordReceive({ t: 'picked', id: 1, files: [
+          { token: 'big', name: 'big.bin', type: '' },
+          { token: 'empty', name: 'empty.bin', type: '' },
+          { token: 'whole', name: 'whole.txt', type: 'text/plain' },
+        ] });
+        setTimeout(async () => {
+          const got = [];
+          for (const file of input.files || []) {
+            got.push({ name: file.name, type: file.type, text: await file.text() });
+          }
+          const errors = posted.map((m) => JSON.parse(m)).filter((m) => m.t === 'error');
+          console.log(JSON.stringify({ got, asked, errors }));
+        }, 200);
+    "#;
+    let Some(result) = run_bridge(START_BRIDGE, check) else {
+        return;
+    };
+    assert_eq!(
+        result,
+        serde_json::json!({
+            "got": [
+                {"name": "big.bin", "type": "", "text": "abcdefghijklmnopqrstuvw"},
+                {"name": "empty.bin", "type": "", "text": ""},
+                {"name": "whole.txt", "type": "text/plain", "text": "xyz"},
+            ],
+            "asked": [
+                "big bytes=0-", "big bytes=4-", "big bytes=8-", "big bytes=12-",
+                "big bytes=16-", "big bytes=20-",
+                "empty bytes=0-",
+                "whole bytes=0-",
+            ],
+            "errors": [],
         })
     );
 }

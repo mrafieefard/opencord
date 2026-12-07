@@ -10,6 +10,7 @@
 #include "include/opencord_web_area/opencord_web_area_plugin.h"
 
 #include <dlfcn.h>
+#include <malloc.h>
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
@@ -63,6 +64,12 @@ const OcWebApi* api(std::string* why) {
     // memory renderer has neither problem. Set before WebKit starts; a
     // value the user set is kept.
     g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
+    // A page reads a big file in pieces of up to 8 MB, each a block here
+    // and in WebKit. glibc raises its mmap threshold to the largest block
+    // freed, after which such blocks come from its arenas, which it keeps:
+    // 85 MB after a page read 600 MB in pieces, 23 MB with the threshold
+    // fixed. 1 MB keeps every piece its own mapping, given back when freed.
+    mallopt(M_MMAP_THRESHOLD, 1 << 20);
     void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (handle == nullptr) {
       const char* error = dlerror();
@@ -238,10 +245,14 @@ FlValue* answer_of(GObject* source, GAsyncResult* result) {
   return value != nullptr ? fl_value_ref(value) : nullptr;
 }
 
-void on_fetch(void* ctx, int64_t area, uint64_t id, const char* url) {
+void on_fetch(void* ctx, int64_t area, uint64_t id, const char* url,
+              const char* range) {
   auto* self = plugin_of(ctx);
   FlValue* args = area_map(area);
   fl_value_set_string_take(args, "url", fl_value_new_string(url));
+  if (range != nullptr) {
+    fl_value_set_string_take(args, "range", fl_value_new_string(range));
+  }
   auto* asked = new Asked{self, area, id};
   fl_method_channel_invoke_method(
       self->channel, "fetch", args, nullptr,
@@ -254,7 +265,7 @@ void on_fetch(void* ctx, int64_t area, uint64_t id, const char* url) {
           if (answer == nullptr ||
               fl_value_get_type(answer) != FL_VALUE_TYPE_MAP) {
             table->answer_fetch(web, asked->id, -1, nullptr, nullptr, 0,
-                                nullptr, 0, nullptr);
+                                nullptr, 0, nullptr, -1, 0);
           } else {
             std::vector<std::string> names, values;
             FlValue* headers = lookup(answer, "headers");
@@ -287,7 +298,8 @@ void on_fetch(void* ctx, int64_t area, uint64_t id, const char* url) {
                 web, asked->id, static_cast<int>(int_of(answer, "status", 500)),
                 name_ptrs.data(), value_ptrs.data(),
                 static_cast<int>(names.size()), bytes, length,
-                string_of(answer, "file"));
+                string_of(answer, "file"), int_of(answer, "offset", -1),
+                int_of(answer, "length", 0));
           }
         }
         delete asked;

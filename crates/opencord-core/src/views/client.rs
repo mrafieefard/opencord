@@ -38,8 +38,8 @@
 //!   their server; at most [`MAX_EXPECTED`] at once.
 //! - `opening` (each server's `OpenView`s waiting for their answer): until
 //!   the answer, or the request failing.
-//! - `picked` (one-use tokens for files the viewer picked): when fetched,
-//!   after [`PICKED_FOR`], and when their view goes ([`Shared::remove`]);
+//! - `picked` (tokens for files the viewer picked): after [`PICKED_FOR`],
+//!   and when their view goes ([`Shared::remove`]);
 //!   at most [`MAX_PICKED`].
 //! - `channel_plugins`, `session_plugins`, `avatars`, `server_names`
 //!   (what the server's events say): replaced by each `Ready`, changed by
@@ -582,7 +582,8 @@ impl Views {
     }
 
     /// Hands the page `view_id` a file the viewer picked: a token that
-    /// serves it once, to that view, at `/_opencord/picked/<token>`.
+    /// serves it to that view, at `/_opencord/picked/<token>`, until it's
+    /// [`PICKED_FOR`] old.
     pub(crate) fn pick(&self, view_id: &str, path: &str) -> Result<PickedFile, CoreError> {
         let path = PathBuf::from(path);
         let metadata = std::fs::metadata(&path).map_err(|error| CoreError::Storage {

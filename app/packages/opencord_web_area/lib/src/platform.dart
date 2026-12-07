@@ -4,26 +4,35 @@ import 'package:flutter/widgets.dart';
 
 /// What a web area's page asked for, answered by the app (the core serves
 /// it). Exactly one of [body] and [filePath] is set: a file is streamed
-/// from disk by the native part, never read here whole.
+/// from disk by the native part, never read here whole. With [fileOffset]
+/// and [fileLength], only that slice of the file is sent (a `206`).
 class WebAreaResponse {
   const WebAreaResponse.bytes({
     required this.status,
     required this.headers,
     required Uint8List bytes,
   }) : body = bytes,
-       filePath = null;
+       filePath = null,
+       fileOffset = null,
+       fileLength = null;
 
   const WebAreaResponse.file({
     required this.status,
     required this.headers,
     required String path,
+    int? offset,
+    int? length,
   }) : filePath = path,
+       fileOffset = offset,
+       fileLength = length,
        body = null;
 
   final int status;
   final Map<String, String> headers;
   final Uint8List? body;
   final String? filePath;
+  final int? fileOffset;
+  final int? fileLength;
 }
 
 /// Where a web area's files come from.

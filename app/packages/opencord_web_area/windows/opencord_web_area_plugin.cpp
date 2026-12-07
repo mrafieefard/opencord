@@ -484,6 +484,18 @@ void Area::Wire(const std::string& script, bool dev_tools) {
             ComPtr<ICoreWebView2WebResourceRequestedEventArgs> held(args);
             EncodableMap ask = Args();
             ask[EncodableValue("url")] = EncodableValue(uri.narrow());
+            // The page's `Range`: Dart answers a piece of a file with it.
+            ComPtr<ICoreWebView2HttpRequestHeaders> asked;
+            BOOL has_range = FALSE;
+            if (SUCCEEDED(request->get_Headers(&asked)) && asked &&
+                SUCCEEDED(asked->Contains(L"Range", &has_range)) &&
+                has_range) {
+              CoString range;
+              if (SUCCEEDED(asked->GetHeader(L"Range", range.put())) &&
+                  range.value != nullptr) {
+                ask[EncodableValue("range")] = EncodableValue(range.narrow());
+              }
+            }
             plugin_->Ask("fetch", std::move(ask),
                          [this, held, deferral](const EncodableValue* reply) {
                            if (closed_ || !plugin_->Has(this)) return;
@@ -783,6 +795,26 @@ void Area::Answer(ICoreWebView2WebResourceRequestedEventArgs* args,
                                         FILE_ATTRIBUTE_NORMAL, FALSE, nullptr,
                                         &stream))) {
         status = 404;
+      } else if (IntOf(*map, "offset", -1) >= 0) {
+        // A piece: WebView2 reads the stream to its end and keeps what the
+        // page hasn't taken, so only the piece is read and sent (at most
+        // 8 MB, Dart's rule).
+        LARGE_INTEGER at;
+        at.QuadPart = IntOf(*map, "offset", 0);
+        std::vector<uint8_t> piece(
+            static_cast<size_t>(IntOf(*map, "length", 0)));
+        ULONG got = 0;
+        HRESULT read = stream->Seek(at, STREAM_SEEK_SET, nullptr);
+        if (SUCCEEDED(read) && !piece.empty()) {
+          read = stream->Read(piece.data(), static_cast<ULONG>(piece.size()),
+                              &got);
+        }
+        stream.Reset();
+        if (FAILED(read)) {
+          status = 404;
+        } else {
+          stream.Attach(SHCreateMemStream(piece.data(), got));
+        }
       }
     } else if (bytes != nullptr) {
       stream.Attach(SHCreateMemStream(bytes->data(),
@@ -790,9 +822,12 @@ void Area::Answer(ICoreWebView2WebResourceRequestedEventArgs* args,
     }
   }
   ComPtr<ICoreWebView2WebResourceResponse> response;
-  environment_->CreateWebResourceResponse(
-      stream.Get(), status, status == 200 ? L"OK" : L"", headers.c_str(),
-      &response);
+  const wchar_t* reason = status == 200   ? L"OK"
+                         : status == 206 ? L"Partial Content"
+                         : status == 416 ? L"Range Not Satisfiable"
+                                         : L"";
+  environment_->CreateWebResourceResponse(stream.Get(), status, reason,
+                                          headers.c_str(), &response);
   args->put_Response(response.Get());
   deferral->Complete();
 }

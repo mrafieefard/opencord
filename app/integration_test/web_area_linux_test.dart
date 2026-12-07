@@ -208,6 +208,54 @@ Future<String> _window() async {
   return ids.last;
 }
 
+/// A file of [megabytes] zero MiB under the test's root.
+File _bigFile(String name, int megabytes) {
+  final file = File('${_root.path}/$name');
+  final out = file.openSync(mode: FileMode.write);
+  final block = Uint8List(1 << 20);
+  for (var i = 0; i < megabytes; i++) {
+    out.writeFromSync(block);
+  }
+  out.closeSync();
+  return file;
+}
+
+/// Shows the area, waits for its page's `ready`, lets the app settle, and
+/// gives the app's resident memory then; then tells the page to start.
+Future<int> _readyThenGo(
+  WidgetTester tester,
+  WebAreaController controller,
+  List<Map<String, Object?>> seen,
+) async {
+  await _show(tester, controller);
+  await _until(tester, 'the page', () => seen.any((m) => m['t'] == 'ready'));
+  await tester.pump(const Duration(seconds: 1));
+  final before = _residentBytes();
+  controller.post('{"t":"event","name":"go","data":null}');
+  return before;
+}
+
+/// The app's highest resident memory until [done], pumping; fails after
+/// 400 s. Standalone, WebKitGTK reads 300 MB in 10-18 s under Xvfb; in the
+/// app the GTK main loop shares its time with Flutter's software rendering
+/// there, and a loaded machine is slower still. The point is the memory.
+Future<int> _peakUntil(
+  WidgetTester tester,
+  int start,
+  bool Function() done,
+  List<Map<String, Object?>> seen,
+) async {
+  var peak = start;
+  final end = DateTime.now().add(const Duration(seconds: 400));
+  while (!done()) {
+    if (DateTime.now().isAfter(end)) fail('never finished ($seen)');
+    await tester.pump(const Duration(milliseconds: 100));
+    final now = _residentBytes();
+    if (now > peak) peak = now;
+  }
+  return peak;
+}
+
 int _residentBytes() {
   final status = File('/proc/self/status').readAsLinesSync();
   final line = status.firstWhere((l) => l.startsWith('VmRSS:'));
@@ -315,56 +363,106 @@ void main() {
     expect(took, lessThan(webAreaSnapshotWait));
   });
 
-  // Fails if a file answer is read into memory whole instead of streamed
-  // from disk: the app's resident memory would grow by the file's size.
-  testWidgets('a_large_file_streams_without_filling_memory', (tester) async {
-    final big = File('${_root.path}/big.bin');
-    final out = big.openSync(mode: FileMode.write);
-    final block = Uint8List(1 << 20);
-    for (var i = 0; i < 300; i++) {
-      out.writeFromSync(block);
-    }
-    out.closeSync();
+  // Fails if a big file comes whole without `Range`, a piece is bigger
+  // than one answer, or what a page slower than the disk hasn't read piles
+  // up in the app (owner, 2026-12-07: large files only in pieces). 600 MB:
+  // without the plugin's fixed mmap threshold glibc kept 85 MB here.
+  testWidgets('a_large_file_is_read_in_bounded_pieces', (tester) async {
+    final big = _bigFile('big.bin', 600);
     final (:controller, files: _) = _area({
       '/index.html': _page(),
       '/big.bin': big,
       '/app.js': '''
-        (async function () {
-          const response = await fetch('big.bin');
-          ocPost({t: 'response', status: response.status});
-          const reader = response.body.getReader();
-          let total = 0;
-          for (;;) {
-            const {done, value} = await reader.read();
-            if (done) break;
-            const before = total;
-            total += value.length;
-            if ((before >> 25) !== (total >> 25)) ocPost({t: 'progress', total: total});
+        // Starts on the app's word, once the area is up: the app's memory
+        // is measured from then.
+        window.onOpencord = async function () {
+          const whole = await fetch('big.bin');
+          ocPost({t: 'whole', status: whole.status,
+                  range: whole.headers.get('Content-Range'),
+                  accept: whole.headers.get('Accept-Ranges')});
+          let total = 0, pieces = 0, largest = 0, size = null;
+          while (size === null || total < size) {
+            const piece = await fetch('big.bin', {headers: {Range: 'bytes=' + total + '-'}});
+            if (piece.status !== 206) throw new Error('a piece came as ' + piece.status);
+            size = Number(piece.headers.get('Content-Range').split('/')[1]);
+            const got = (await piece.arrayBuffer()).byteLength;
+            // A page slower than the disk.
+            await new Promise(function (done) { setTimeout(done, 50); });
+            total += got;
+            pieces++;
+            largest = Math.max(largest, got);
           }
-          ocPost({t: 'read', total: total});
-        })().catch(function (e) { ocPost({t: 'failed', error: String(e)}); });
+          ocPost({t: 'read', total: total, pieces: pieces, largest: largest});
+        };
+        ocPost({t: 'ready'});
+        window.addEventListener('unhandledrejection', function (e) {
+          ocPost({t: 'failed', error: String(e.reason)});
+        });
       ''',
     });
     final seen = _collect(controller);
-    final before = _residentBytes();
-    await _show(tester, controller);
+    final before = await _readyThenGo(tester, controller, seen);
+    final peak = await _peakUntil(
+      tester,
+      before,
+      () => seen.any((m) => m['t'] == 'read' || m['t'] == 'failed'),
+      seen,
+    );
 
-    var peak = before;
-    // Standalone, WebKitGTK streams the 300 MB in 10-18 s under Xvfb; in
-    // the app the GTK main loop shares its time with Flutter's software
-    // rendering there, and a loaded machine took over 120 s. The point is
-    // the memory, not the speed.
-    final end = DateTime.now().add(const Duration(seconds: 400));
-    while (!seen.any((m) => m['t'] == 'read')) {
-      if (DateTime.now().isAfter(end)) {
-        fail('the file never arrived ($seen)');
-      }
-      await tester.pump(const Duration(milliseconds: 100));
-      final now = _residentBytes();
-      if (now > peak) peak = now;
-    }
+    expect(seen.firstWhere((m) => m['t'] == 'whole', orElse: () => {}), {
+      't': 'whole',
+      'status': 416,
+      'range': 'bytes */${600 << 20}',
+      'accept': 'bytes',
+    });
+    expect(seen.last, {
+      't': 'read',
+      'total': 600 << 20,
+      'pieces': 75,
+      'largest': webAreaPieceBytes,
+    });
+    expect(peak - before, lessThan(50 << 20));
+    await controller.dispose();
+    big.deleteSync();
+  });
 
-    expect(seen.last, {'t': 'read', 'total': 300 << 20});
+  // Fails if a page that asks for a file and then doesn't read it gets
+  // more than one piece held for it in the app.
+  testWidgets('a_page_that_stops_reading_holds_one_piece', (tester) async {
+    final big = _bigFile('stalled.bin', 300);
+    final (:controller, files: _) = _area({
+      '/index.html': _page(),
+      '/stalled.bin': big,
+      '/app.js': '''
+        window.onOpencord = async function () {
+          const piece = await fetch('stalled.bin', {headers: {Range: 'bytes=0-'}});
+          ocPost({t: 'piece', status: piece.status,
+                  range: piece.headers.get('Content-Range')});
+          window.kept = piece; // Never read.
+        };
+        ocPost({t: 'ready'});
+      ''',
+    });
+    final seen = _collect(controller);
+    final before = await _readyThenGo(tester, controller, seen);
+    await _until(
+      tester,
+      'the answer',
+      () => seen.any((m) => m['t'] == 'piece' || m['t'] == 'failed'),
+    );
+    final watchUntil = DateTime.now().add(const Duration(seconds: 8));
+    final peak = await _peakUntil(
+      tester,
+      before,
+      () => DateTime.now().isAfter(watchUntil),
+      seen,
+    );
+
+    expect(seen.last, {
+      't': 'piece',
+      'status': 206,
+      'range': 'bytes 0-${webAreaPieceBytes - 1}/${300 << 20}',
+    });
     expect(peak - before, lessThan(50 << 20));
     await controller.dispose();
     big.deleteSync();

@@ -9,8 +9,9 @@
 //!   `/_opencord/file-token/<token>`, `/_opencord/image?url=…`: fetched with
 //!   this device's credentials, as bytes, typed only as an image, audio,
 //!   video or font, else plain data.
-//! - `/_opencord/picked/<token>`: a file the viewer picked, once, to its
-//!   own view, as plain data, streamed from where it lies.
+//! - `/_opencord/picked/<token>`: a file the viewer picked, to its own
+//!   view, while the token is fresh (read again for each piece of a big
+//!   file), as plain data, streamed from where it lies.
 //! - Anything else, or a host other than the view's: 404.
 
 use std::time::Instant;
@@ -164,7 +165,8 @@ async fn opencord_path(
     }
 }
 
-/// A picked file: its token is used up, for its own view only.
+/// A picked file, for its own view only, while its token is fresh: a big
+/// file is read in pieces, a request each (owner, 2026-12-07).
 fn picked(shared: &Shared, view_id: &str, page: &Page, token: &str) -> Option<WebAppResponse> {
     let path = {
         let mut state = shared.lock();
@@ -172,12 +174,11 @@ fn picked(shared: &Shared, view_id: &str, page: &Page, token: &str) -> Option<We
         if picked.view_id != view_id {
             return None;
         }
-        let fresh = picked.at.elapsed() < PICKED_FOR;
-        let picked = state.picked.remove(token)?;
-        if !fresh {
+        if picked.at.elapsed() >= PICKED_FOR {
+            state.picked.remove(token);
             return None;
         }
-        picked.path
+        picked.path.clone()
     };
     Some(WebAppResponse {
         status: 200,

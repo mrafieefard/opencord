@@ -139,14 +139,19 @@ void scheme_request(WebKitURISchemeRequest* request, gpointer) {
       });
   web->fetches[id] = Fetch{
       static_cast<WebKitURISchemeRequest*>(g_object_ref(request)), timeout};
+  // The page's `Range`: Dart answers a piece of a file with it.
+  SoupMessageHeaders* asked = webkit_uri_scheme_request_get_http_headers(request);
+  const char* range =
+      asked != nullptr ? soup_message_headers_get_one(asked, "Range") : nullptr;
   web->events->fetch(web->ctx, web->area, id,
-                     webkit_uri_scheme_request_get_uri(request));
+                     webkit_uri_scheme_request_get_uri(request), range);
 }
 
 void answer_fetch(OcWeb* web, uint64_t id, int status,
                   const char* const* names, const char* const* values,
                   int n_headers, const uint8_t* body, size_t length,
-                  const char* file_path) {
+                  const char* file_path, int64_t file_offset,
+                  int64_t file_length) {
   auto found = web->fetches.find(id);
   if (found == web->fetches.end()) return;
   WebKitURISchemeRequest* request = found->second.request;
@@ -169,10 +174,31 @@ void answer_fetch(OcWeb* web, uint64_t id, int status,
       g_object_unref(request);
       return;
     }
-    g_autoptr(GFileInfo) info = g_file_input_stream_query_info(
-        opened, G_FILE_ATTRIBUTE_STANDARD_SIZE, nullptr, nullptr);
-    size = info != nullptr ? g_file_info_get_size(info) : -1;
-    stream = G_INPUT_STREAM(opened);
+    if (file_offset >= 0) {
+      // A piece: WebKit keeps whatever it's given until the page reads it,
+      // so only the piece is sent (at most 8 MB, Dart's rule).
+      g_autoptr(GFileInputStream) whole = opened;
+      gsize got = 0;
+      auto* piece =
+          static_cast<guint8*>(g_malloc(file_length > 0 ? file_length : 1));
+      if (!g_seekable_seek(G_SEEKABLE(whole), file_offset, G_SEEK_SET, nullptr,
+                           &error) ||
+          !g_input_stream_read_all(G_INPUT_STREAM(whole), piece, file_length,
+                                   &got, nullptr, &error)) {
+        g_free(piece);
+        end_request(request, error->message);
+        g_object_unref(request);
+        return;
+      }
+      g_autoptr(GBytes) bytes = g_bytes_new_take(piece, got);
+      stream = g_memory_input_stream_new_from_bytes(bytes);
+      size = static_cast<gint64>(got);
+    } else {
+      g_autoptr(GFileInfo) info = g_file_input_stream_query_info(
+          opened, G_FILE_ATTRIBUTE_STANDARD_SIZE, nullptr, nullptr);
+      size = info != nullptr ? g_file_info_get_size(info) : -1;
+      stream = G_INPUT_STREAM(opened);
+    }
   } else {
     g_autoptr(GBytes) bytes = g_bytes_new(body, length);
     stream = g_memory_input_stream_new_from_bytes(bytes);

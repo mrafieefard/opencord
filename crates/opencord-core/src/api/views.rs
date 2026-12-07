@@ -114,8 +114,8 @@ pub fn web_app_init_script(view_id: String, start_json: String) -> Result<String
     client()?.web_app_init_script(&view_id, &start_json)
 }
 
-/// Hands the view's page a file the viewer picked: served once, to that
-/// page, and forgotten after 10 minutes or when the view closes.
+/// Hands the view's page a file the viewer picked: served to that page,
+/// and forgotten after 10 minutes or when the view closes.
 pub fn web_app_pick(view_id: String, path: String) -> Result<PickedFile, CoreError> {
     client()?.web_app_pick(&view_id, &path)
 }

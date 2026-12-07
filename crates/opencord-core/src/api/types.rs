@@ -194,8 +194,8 @@ pub enum WebAppBody {
     File(String),
 }
 
-/// A file the viewer picked for a page: served once, to that page, at
-/// `/_opencord/picked/<token>`.
+/// A file the viewer picked for a page: served to that page, at
+/// `/_opencord/picked/<token>`, a request for each piece of a big file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickedFile {
     pub token: String,
