@@ -622,7 +622,11 @@ void main() {
     app.webAreas.load(area);
     await pumpFor(tester);
 
-    app.webAreas.deliver(area, '{"t":"fullscreen","on":true}');
+    app.webAreas.deliver(
+      area,
+      '{"t":"fullscreen","on":true}',
+      sincePressMs: 80,
+    );
     await pumpFor(tester);
     expect(entered, 1);
 

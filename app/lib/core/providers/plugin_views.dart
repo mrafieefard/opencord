@@ -673,7 +673,12 @@ class PluginViewController extends ChangeNotifier {
       case 'pick_files':
         unawaited(_pick(viewId, body));
       case 'fullscreen':
-        _pageFullscreen.value = body['on'] == true;
+        // Only a press may take the large view, as a browser's fullscreen
+        // needs one; leaving it needs none.
+        final on = body['on'] == true;
+        if (!on || _pressedJustNow(message.sincePressMs)) {
+          _pageFullscreen.value = on;
+        }
       case 'read_clipboard':
         final prompt = PluginClipboardPrompt(body['id']);
         if (_clipboardAsked || !_pressedJustNow(message.sincePressMs)) {
@@ -952,17 +957,23 @@ class _Upload {
     return _Upload._(id, size, folder, file.openSync(mode: FileMode.write));
   }
 
-  /// [name] without folders or characters a file name can't hold.
+  /// [name] without folders, or anything a file name can't hold on some
+  /// system: Windows drops trailing dots and spaces, and opens a device
+  /// for names like `COM1`, whatever follows them.
   static String _safe(String name) {
     final base = name
         .split(RegExp(r'[/\\]'))
         .last
         .replaceAll(RegExp(r'[\x00-\x1f<>:"|?*]'), '_');
-    final trimmed = base.trim();
-    return trimmed.isEmpty || trimmed == '.' || trimmed == '..'
-        ? 'file'
-        : trimmed;
+    final trimmed = base.trim().replaceFirst(RegExp(r'[. ]+$'), '');
+    if (trimmed.isEmpty) return 'file';
+    return _device.hasMatch(trimmed) ? '_$trimmed' : trimmed;
   }
+
+  static final _device = RegExp(
+    r'^(con|prn|aux|nul|com[0-9]|lpt[0-9]) *(\.|$)',
+    caseSensitive: false,
+  );
 
   final Object? id;
   final int size;

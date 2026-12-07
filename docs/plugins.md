@@ -381,12 +381,12 @@ Everything else is the standard web platform. Where a browser would show its own
 | Standard feature | What happens |
 |---|---|
 | `alert`, `confirm`, `prompt` | Opencord's own dialog. A viewer can turn a plugin's dialogs off for it. |
-| `element.requestFullscreen()` | The element fills the plugin's area; an activity's tile moves to its large view. The page's `<html>` gets the class `opencord-fullscreen`, because the `:fullscreen` selector can't match. |
+| `element.requestFullscreen()` | The element fills the plugin's area. Right after a press (within a second), an activity's tile also moves to its large view. The element gets the class `opencord-fullscreen`, because the `:fullscreen` selector can't match. |
 | `<input type="file">` | Opencord's file picker; the chosen file is streamed from disk to the page, never held whole by Opencord. |
 | A link or `window.open` to `https://…` | After a press in the page, Opencord's "Leave Opencord?" dialog, then the system browser. It asks every time, also for domains the viewer trusts in messages. Without a recent press, or while an earlier link still waits, nothing. |
 | `history.pushState`, `history.back()` | Normal. |
 | `visibilitychange` | Fires when the area is hidden, the window is minimized, or the view is paused. |
-| `prefers-color-scheme`, `data-opencord-theme` on `<html>` | The app's theme, updated live. |
+| `data-opencord-theme` on `<html>` (`dark` or `light`) | The app's theme, updated live. `prefers-color-scheme` follows the system, not the app. |
 | `--opencord-bg`, `--opencord-surface`, `--opencord-surface-raised`, `--opencord-text`, `--opencord-text-muted`, `--opencord-accent`, `--opencord-on-accent`, `--opencord-border`, `--opencord-danger`, `--opencord-success`, `--opencord-warning`, `--opencord-radius`, `--opencord-font` | The app's colors, radius and font, as CSS variables on `<html>`, updated live. |
 | `navigator.clipboard.writeText` | Allowed right after a press, where the engine allows it. Reading goes only through `opencord.readClipboard()`. |
 | `localStorage`, `sessionStorage`, IndexedDB | Kept per plugin and server by the private origin. |

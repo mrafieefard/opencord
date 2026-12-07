@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -759,29 +760,68 @@ class _ClipboardDialog extends StatelessWidget {
   );
 }
 
-/// The app's file picker for a plugin page: [accept] as the page gave it
-/// (`.png`, `image/*`), [multiple] or one file. Empty when nothing was
-/// picked.
-Future<List<String>> pickFilesForPage({
-  required bool multiple,
-  required List<String> accept,
-}) async {
-  final extensions = [
+/// Extensions for the types pages ask for, where the picker filters by
+/// extension only.
+const _extensionsOfType = {
+  'image/*': ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'],
+  'audio/*': ['mp3', 'ogg', 'wav', 'm4a', 'flac'],
+  'video/*': ['mp4', 'webm', 'mov', 'mkv'],
+  'text/*': ['txt', 'csv', 'md', 'html'],
+  'image/png': ['png'],
+  'image/jpeg': ['jpg', 'jpeg'],
+  'image/gif': ['gif'],
+  'image/webp': ['webp'],
+  'image/svg+xml': ['svg'],
+  'audio/mpeg': ['mp3'],
+  'audio/ogg': ['ogg'],
+  'audio/wav': ['wav'],
+  'audio/mp4': ['m4a'],
+  'video/mp4': ['mp4'],
+  'video/webm': ['webm'],
+  'text/plain': ['txt'],
+  'text/csv': ['csv'],
+  'application/json': ['json'],
+  'application/pdf': ['pdf'],
+  'application/zip': ['zip'],
+};
+
+/// The picker's filter for a page's `accept` (`.png`, `image/*`). Empty
+/// shows every file: nothing was asked for, or Windows, which filters by
+/// extension only, was asked for a type with no extension known here.
+List<XTypeGroup> _pageFileTypes(List<String> accept) {
+  final extensions = <String>{
     for (final type in accept)
       if (type.startsWith('.') && type.length > 1) type.substring(1),
-  ];
+  };
   final mimeTypes = [
     for (final type in accept)
       if (type.contains('/')) type,
   ];
-  final group = XTypeGroup(
-    label: 'files',
-    extensions: extensions.isEmpty ? null : extensions,
-    mimeTypes: mimeTypes.isEmpty ? null : mimeTypes,
-  );
-  final groups = extensions.isEmpty && mimeTypes.isEmpty
-      ? const <XTypeGroup>[]
-      : [group];
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    for (final type in mimeTypes) {
+      final known = _extensionsOfType[type.toLowerCase()];
+      if (known == null) return const [];
+      extensions.addAll(known);
+    }
+    mimeTypes.clear();
+  }
+  if (extensions.isEmpty && mimeTypes.isEmpty) return const [];
+  return [
+    XTypeGroup(
+      label: 'files',
+      extensions: extensions.isEmpty ? null : [...extensions],
+      mimeTypes: mimeTypes.isEmpty ? null : mimeTypes,
+    ),
+  ];
+}
+
+/// The app's file picker for a plugin page: [accept] as the page gave it,
+/// [multiple] or one file. Empty when nothing was picked.
+Future<List<String>> pickFilesForPage({
+  required bool multiple,
+  required List<String> accept,
+}) async {
+  final groups = _pageFileTypes(accept);
   if (multiple) {
     final files = await openFiles(acceptedTypeGroups: groups);
     return [for (final file in files) file.path];
