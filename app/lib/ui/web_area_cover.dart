@@ -12,6 +12,7 @@ class WebAreaCovers extends ChangeNotifier {
   final _routes = <Route<Object?>>{};
   final _rects = <Object, Rect>{};
   bool _notifying = false;
+  bool _disposed = false;
 
   /// A dialog, menu or other route that draws over the app is open.
   bool get routeOpen => _routes.isNotEmpty;
@@ -54,9 +55,16 @@ class WebAreaCovers extends ChangeNotifier {
     _notifying = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _notifying = false;
-      notifyListeners();
+      // The app may have gone in the frame that changed a cover.
+      if (!_disposed) notifyListeners();
     });
     SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }
 
