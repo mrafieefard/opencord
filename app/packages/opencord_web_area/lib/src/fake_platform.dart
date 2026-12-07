@@ -125,7 +125,10 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   @override
   Future<void> dispose(int area) async {
     calls.add('dispose:$area');
-    _area(area).disposed = true;
+    // A destroyed view shows nothing.
+    _area(area)
+      ..disposed = true
+      ..visible = false;
   }
 
   @override

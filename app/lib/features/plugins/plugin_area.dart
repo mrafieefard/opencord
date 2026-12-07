@@ -94,6 +94,14 @@ class PluginAreaState extends ConsumerState<PluginArea>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Back in sight (the settings over the app closed): what waited shows.
+    TickerMode.valuesOf(context);
+    _scheduleDrain();
+  }
+
+  @override
   void didUpdateWidget(PluginArea oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.paused != widget.paused) _scheduleDrain();
@@ -274,7 +282,11 @@ class PluginAreaState extends ConsumerState<PluginArea>
         await controller.answerClipboard(prompt, allowed ?? false);
       case PluginLinkPrompt(:final url):
         if (!mounted) return;
-        await openMessageLink(context, ref, url);
+        try {
+          await openPageLink(context, ref, url);
+        } finally {
+          controller.linkAnswered();
+        }
       case PluginAgreementPrompt(:final info, :final changed):
         await _askAgreement(controller, info, changed);
     }

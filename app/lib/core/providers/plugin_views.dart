@@ -266,7 +266,19 @@ class PluginViewController extends ChangeNotifier {
   final _early = <ViewOutput>[];
   final _beforeLoad = <String>[];
   _Upload? _upload;
-  Future<void> _uploadWork = Future.value();
+
+  /// An upload is on its way from here to the server.
+  bool _sending = false;
+
+  /// Counts the pages this view has had: an answer meant for an earlier one
+  /// must not reach the next, which numbers its requests from 1 again.
+  int _page = 0;
+
+  /// One of each may wait for the person at a time, however often a page
+  /// asks.
+  bool _clipboardAsked = false;
+  bool _linkAsked = false;
+  bool _picking = false;
 
   void _set(PluginViewState state) {
     if (_disposed) return;
@@ -382,11 +394,11 @@ class PluginViewController extends ChangeNotifier {
     _stopListening();
     _beforeLoad.clear();
     _prompts.clear();
-    final upload = _upload;
+    _upload?.discard();
     _upload = null;
-    upload
-      ?..finish()
-      ..delete();
+    _page++;
+    _clipboardAsked = false;
+    _linkAsked = false;
     _pageError = null;
     _pageFullscreen.value = false;
     final web = _web;
@@ -481,10 +493,13 @@ class PluginViewController extends ChangeNotifier {
     _subscriptions
       ..add(web.events.listen(_event))
       ..add(web.messagesWithPress.listen(_fromPage));
-    for (final output in _early) {
+    final early = [..._early];
+    _early.clear();
+    for (final output in early) {
       if (output.viewId == opened.viewId) _fromServer(output.json);
     }
-    _early.clear();
+    // The server closed the view before its page was up.
+    if (gen != _gen) return;
     _loadTimer = Timer(pluginLoadWait, () {
       if (!_loaded) {
         _set(const PluginViewError('This plugin is taking too long'));
@@ -538,6 +553,8 @@ class PluginViewController extends ChangeNotifier {
     switch (event) {
       case WebAreaLoaded():
         _loadTimer?.cancel();
+        // A second load: the page reloaded itself.
+        if (_loaded) _pageReplaced();
         _loaded = true;
         if (_state is! PluginViewClosed) {
           _set(PluginViewOpen(_web!, _viewId!));
@@ -559,10 +576,11 @@ class PluginViewController extends ChangeNotifier {
       case WebAreaNavigationBlocked(:final url):
         appLog('a plugin page may not go to $url', name: 'views');
       case WebAreaOpenLink(:final url, :final sincePressMs):
-        if (_pressedJustNow(sincePressMs)) {
-          _ask(PluginLinkPrompt(url));
-        } else {
+        if (!_pressedJustNow(sincePressMs)) {
           appLog('a plugin page opened $url without a press', name: 'views');
+        } else if (!_linkAsked) {
+          _linkAsked = true;
+          _ask(PluginLinkPrompt(url));
         }
       case WebAreaDialog(:final request):
         if (_dialogsAllowed) {
@@ -603,12 +621,16 @@ class PluginViewController extends ChangeNotifier {
     }
     switch (message) {
       case {'t': 'state', 'state': 'reload'}:
-        final web = _web;
-        if (web != null) unawaited(web.reload());
+        if (_web case final web?) {
+          _pageReplaced();
+          unawaited(web.reload());
+        }
       case {'t': 'state', 'state': 'closed'}:
         final reason = (message as Map)['reason'];
-        _loadTimer?.cancel();
-        _set(PluginViewClosed(reason is String ? reason : 'closed'));
+        final closed = PluginViewClosed(reason is String ? reason : 'closed');
+        _set(closed);
+        // Nothing of a closed view goes on: its page, network and sound.
+        unawaited(shutDown(closed));
       case {'t': 'event'}:
         if (_loaded) {
           _post(json);
@@ -642,72 +664,89 @@ class PluginViewController extends ChangeNotifier {
           notifyListeners();
         }
       case 'upload_start' || 'upload_chunk' || 'upload_end':
-        _uploadWork = _uploadWork.then((_) => _uploadStep(viewId, body));
+        try {
+          _uploadStep(viewId, body);
+        } on FileSystemException catch (error) {
+          appLog('saving an upload failed: $error', name: 'views');
+          _abortUpload("The upload couldn't be saved.");
+        }
       case 'pick_files':
         unawaited(_pick(viewId, body));
       case 'fullscreen':
         _pageFullscreen.value = body['on'] == true;
       case 'read_clipboard':
         final prompt = PluginClipboardPrompt(body['id']);
-        if (_pressedJustNow(message.sincePressMs)) {
-          _ask(prompt);
-        } else {
+        if (_clipboardAsked || !_pressedJustNow(message.sincePressMs)) {
           _answerClipboardWith(prompt, null);
+        } else {
+          _clipboardAsked = true;
+          _ask(prompt);
         }
       default:
         appLog('a plugin page sent ${body['t']}', name: 'views');
     }
   }
 
+  /// The page is being replaced (a reload): what the old one left half done
+  /// goes, and the new one needs the theme again.
+  void _pageReplaced() {
+    _loaded = false;
+    _themeSent = null;
+    _abortUpload('The page reloaded.');
+    _page++;
+    _pageFullscreen.value = false;
+  }
+
   Future<void> _pick(String viewId, Map<String, Object?> body) async {
     final id = body['id'];
-    final accept = [
-      for (final type in body['accept'] as List? ?? const [])
-        if (type is String) type,
-    ];
+    final page = _page;
+    void answer(Map<String, Object?> picked) {
+      if (page == _page) {
+        _post(jsonEncode({'t': 'picked', 'id': id, ...picked}));
+      }
+    }
+
+    if (_picking) return answer({'cancelled': true});
+    _picking = true;
+    final raw = body['accept'];
     try {
       final paths = await _environment().pickFiles(
         multiple: body['multiple'] == true,
-        accept: accept,
+        accept: [if (raw is List) ...raw.whereType<String>()],
       );
-      if (paths.isEmpty) {
-        _post(jsonEncode({'t': 'picked', 'id': id, 'cancelled': true}));
-        return;
-      }
+      if (paths.isEmpty) return answer({'cancelled': true});
       final files = [
         for (final path in paths) await _repository.webAppPick(viewId, path),
       ];
-      _post(
-        jsonEncode({
-          't': 'picked',
-          'id': id,
-          'files': [
-            for (final file in files)
-              {
-                'token': file.token,
-                'name': file.name,
-                'type': file.type,
-                'size': file.size,
-              },
-          ],
-        }),
-      );
+      answer({
+        'files': [
+          for (final file in files)
+            {
+              'token': file.token,
+              'name': file.name,
+              'type': file.type,
+              'size': file.size,
+            },
+        ],
+      });
     } on Object catch (error) {
       appLog('picking files failed: $error', name: 'views');
-      _post(jsonEncode({'t': 'picked', 'id': id, 'cancelled': true}));
+      answer({'cancelled': true});
+    } finally {
+      _picking = false;
     }
   }
 
   /// One step of the page's upload, in order: a reserved file under the
   /// uploads folder, its chunks, then the core sends it and it's deleted.
-  Future<void> _uploadStep(String viewId, Map<String, Object?> body) async {
+  void _uploadStep(String viewId, Map<String, Object?> body) {
     final id = body['id'];
     void refuse(String why) =>
         _post(jsonEncode({'t': 'uploaded', 'id': id, 'error': why}));
     switch (body['t']) {
       case 'upload_start':
         final size = body['size'];
-        if (_upload != null) {
+        if (_upload != null || _sending) {
           refuse('Another upload is still going.');
         } else if (size is! int || size < 0) {
           refuse('The upload has no size.');
@@ -745,23 +784,31 @@ class PluginViewController extends ChangeNotifier {
       case 'upload_end':
         final upload = _upload;
         if (upload == null || upload.id != id) return;
-        _upload = null;
         upload.finish();
-        try {
-          final uploaded = await _repository.viewUpload(viewId, upload.path);
-          _post(
-            jsonEncode({
-              't': 'uploaded',
-              'id': id,
-              'name': uploaded.name,
-              'size': uploaded.size,
-            }),
-          );
-        } on RepoException catch (error) {
-          refuse(error.message);
-        } finally {
-          upload.delete();
-        }
+        _upload = null;
+        _sending = true;
+        unawaited(_send(viewId, upload));
+    }
+  }
+
+  /// Gives the core a finished upload, and tells the page that sent it.
+  Future<void> _send(String viewId, _Upload upload) async {
+    final page = _page;
+    Map<String, Object?> answer;
+    try {
+      final uploaded = await _repository.viewUpload(viewId, upload.path);
+      answer = {'name': uploaded.name, 'size': uploaded.size};
+    } on RepoException catch (error) {
+      answer = {'error': error.message};
+    } on Object catch (error) {
+      appLog('sending an upload failed: $error', name: 'views');
+      answer = {'error': "The upload didn't reach the server."};
+    } finally {
+      upload.delete();
+      _sending = false;
+    }
+    if (page == _page) {
+      _post(jsonEncode({'t': 'uploaded', 'id': upload.id, ...answer}));
     }
   }
 
@@ -777,9 +824,7 @@ class PluginViewController extends ChangeNotifier {
     final upload = _upload;
     if (upload == null) return;
     _upload = null;
-    upload
-      ..finish()
-      ..delete();
+    upload.discard();
     _post(jsonEncode({'t': 'uploaded', 'id': upload.id, 'error': why}));
   }
 
@@ -800,6 +845,9 @@ class PluginViewController extends ChangeNotifier {
     _prompts.insert(0, prompt);
     notifyListeners();
   }
+
+  /// The person answered a [PluginLinkPrompt]: the page may ask again.
+  void linkAnswered() => _linkAsked = false;
 
   /// The area lost its large view while the page filled it.
   void exitFullscreen() {
@@ -825,6 +873,7 @@ class PluginViewController extends ChangeNotifier {
     PluginClipboardPrompt prompt,
     bool allowed,
   ) async {
+    _clipboardAsked = false;
     if (!allowed) return _answerClipboardWith(prompt, null);
     String? text;
     try {
@@ -854,9 +903,7 @@ class PluginViewController extends ChangeNotifier {
       unawaited(subscription.cancel());
     }
     unawaited(_outputs?.cancel());
-    _upload
-      ?..finish()
-      ..delete();
+    _upload?.discard();
     _upload = null;
     final web = _web;
     if (web != null) {
@@ -937,6 +984,16 @@ class _Upload {
     if (_finished) return;
     _finished = true;
     _file.closeSync();
+  }
+
+  /// Drops an upload that won't be sent.
+  void discard() {
+    try {
+      finish();
+    } on FileSystemException catch (error) {
+      appLog('closing an upload failed: $error', name: 'views');
+    }
+    delete();
   }
 
   /// The core deletes an upload it sent from here; what's left of it goes.

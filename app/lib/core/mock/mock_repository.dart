@@ -5938,6 +5938,10 @@ class MockRepository implements OpencordRepository {
   /// The urls [fetchForView] was asked for, in order.
   final viewFetches = <String>[];
 
+  /// When set, [viewUpload] answers only once it completes, for a test of
+  /// what happens while an upload is on its way to the server.
+  Completer<void>? uploadGate;
+
   /// What opening a view gives instead of the plugin's web app, for tests
   /// of the other answers; null opens the web app.
   ViewOpen? Function(String pluginId, String viewId)? openAs;
@@ -6396,6 +6400,7 @@ class MockRepository implements OpencordRepository {
     uploadedViews.add((viewId, path));
     final file = File(path);
     if (file.existsSync()) uploadedBytes.add(file.readAsBytesSync());
+    await uploadGate?.future;
     return UploadedFile(name: path.split(RegExp(r'[/\\]')).last, size: 0);
   }
 

@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
@@ -10,7 +9,6 @@ import 'package:opencord/core/settings/app_settings.dart';
 import 'package:opencord/features/chat/links.dart';
 import 'package:opencord/features/plugins/activity_tile.dart';
 import 'package:opencord/features/plugins/plugin_area.dart';
-import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
@@ -20,69 +18,7 @@ import 'package:opencord_web_area/opencord_web_area.dart';
 import '../../support/activities.dart';
 import '../../support/app.dart';
 import '../../support/floating_scenes.dart';
-
-const _serverKey = 'opencord.example:7710';
-
-/// Frames without settling: a loading area's spinner never stops.
-Future<void> _pumpFor(WidgetTester tester, [int ms = 600]) async {
-  for (var waited = 0; waited < ms; waited += 50) {
-    await tester.pump(const Duration(milliseconds: 50));
-  }
-}
-
-/// The mock server's `tickets` plugin channel.
-int _tickets(MockApp app) => app.repository
-    .mockServer(_serverKey)
-    .channels
-    .values
-    .firstWhere((channel) => channel.name == 'tickets')
-    .id;
-
-/// What the app posted to [area]'s page, decoded.
-List<Map<String, Object?>> _posted(MockApp app, int area, [String? type]) => [
-  for (final json in app.webAreas.areas[area]!.posted)
-    if ((jsonDecode(json) as Map).cast<String, Object?>() case final message
-        when type == null || message['t'] == type)
-      message,
-];
-
-typedef _Opened = ({MockApp app, int area, String viewId, int channel});
-
-/// Opens the tickets channel in the app and, when [load], loads its page.
-Future<_Opened> _openTickets(
-  WidgetTester tester, {
-  bool load = true,
-  Future<List<String>> Function({
-    required bool multiple,
-    required List<String> accept,
-  })?
-  pickFiles,
-  AppSettings Function(AppSettings settings)? settings,
-  List<Override> overrides = const [],
-  void Function(MockApp app)? before,
-}) async {
-  final app = await MockApp.pump(
-    tester,
-    size: const Size(1440, 1000),
-    pickFiles: pickFiles,
-    settings: settings,
-    overrides: overrides,
-  );
-  before?.call(app);
-  final channel = _tickets(app);
-  app.read(navigationProvider.notifier).openChannel(_serverKey, channel);
-  await _pumpFor(tester);
-  // A view that opens no page (an old plugin's) has no area: -1.
-  final area = app.webAreas.areas.keys.singleOrNull ?? -1;
-  if (load) {
-    app.webAreas.load(area);
-    await _pumpFor(tester);
-  }
-  final viewId = app
-      .read(pluginViewProvider(ChannelPlace(_serverKey, channel)))
-      .viewId!;
-  return (app: app, area: area, viewId: viewId, channel: channel);
-}
+import '../../support/plugin_pages.dart';
 
 /// One [PluginArea] on its own, with whether it's paused and large driven
 /// from outside.
@@ -115,18 +51,18 @@ Future<void> _pumpArea(
       ),
     ),
   );
-  await _pumpFor(tester);
+  await pumpFor(tester);
 }
 
 void main() {
   // Fails if the page shows before it loaded, or the spinner stays after.
   testWidgets('the_area_shows_loading_until_loaded', (tester) async {
-    final opened = await _openTickets(tester, load: false);
+    final opened = await openTickets(tester, load: false);
     expect(find.byType(OcSpinner), findsOneWidget);
     expect(find.byType(WebArea), findsNothing);
 
     opened.app.webAreas.load(opened.area);
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.byType(OcSpinner), findsNothing);
     expect(find.byType(WebArea), findsOneWidget);
     expect(opened.app.webAreas.areas[opened.area]!.visible, isTrue);
@@ -135,7 +71,7 @@ void main() {
 
   // Fails if a page that never loads spins for good.
   testWidgets('a_page_that_never_loads_says_so', (tester) async {
-    final opened = await _openTickets(tester, load: false);
+    final opened = await openTickets(tester, load: false);
     await tester.pump(pluginLoadWait);
     await tester.pump();
     expect(find.text('This plugin is taking too long'), findsOneWidget);
@@ -150,7 +86,7 @@ void main() {
     tester,
   ) async {
     final asked = <List<String>>[];
-    final opened = await _openTickets(
+    final opened = await openTickets(
       tester,
       pickFiles: ({required multiple, required accept}) async {
         asked.add(accept);
@@ -170,7 +106,7 @@ void main() {
     app.repository.sendToView(viewId, '{"t":"event","name":"saved","data":1}');
     app.repository.sendToView('another', '{"t":"event","name":"x","data":2}');
     await tester.pump();
-    expect(_posted(app, area, 'event'), [
+    expect(postedTo(app, area, 'event'), [
       {'t': 'event', 'name': 'saved', 'data': 1},
     ]);
 
@@ -178,11 +114,11 @@ void main() {
       area,
       '{"t":"pick_files","id":"p","accept":["image/*"],"multiple":false}',
     );
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(asked, [
       ['image/*'],
     ]);
-    expect(_posted(app, area, 'picked'), [
+    expect(postedTo(app, area, 'picked'), [
       {'t': 'picked', 'id': 'p', 'cancelled': true},
     ]);
     await app.dispose(tester);
@@ -190,12 +126,12 @@ void main() {
 
   // Fails if the page doesn't get the theme once loaded, or a change.
   testWidgets('theme_reaches_the_page', (tester) async {
-    final opened = await _openTickets(
+    final opened = await openTickets(
       tester,
       settings: (s) => s.copyWith(theme: ThemePreference.dark),
     );
     final (:app, :area, viewId: _, channel: _) = opened;
-    final first = _posted(app, area, 'theme').single;
+    final first = postedTo(app, area, 'theme').single;
     expect(first['mode'], 'dark');
     final vars = (first['vars']! as Map).cast<String, Object?>();
     expect(
@@ -212,8 +148,8 @@ void main() {
     app
         .read(appSettingsProvider.notifier)
         .update((s) => s.copyWith(theme: ThemePreference.light));
-    await _pumpFor(tester);
-    expect(_posted(app, area, 'theme').map((theme) => theme['mode']), [
+    await pumpFor(tester);
+    expect(postedTo(app, area, 'theme').map((theme) => theme['mode']), [
       'dark',
       'light',
     ]);
@@ -222,24 +158,24 @@ void main() {
 
   // Fails if a dev push's reload doesn't reload the page.
   testWidgets('a_dev_push_reloads_the_page', (tester) async {
-    final opened = await _openTickets(tester);
+    final opened = await openTickets(tester);
     final (:app, :area, :viewId, channel: _) = opened;
     app.repository.sendToView(viewId, '{"t":"state","state":"reload"}');
     await tester.pump();
     expect(app.webAreas.calls, contains('reload:$area'));
-    expect(_posted(app, area, 'state'), isEmpty);
+    expect(postedTo(app, area, 'state'), isEmpty);
     await app.dispose(tester);
   });
 
   // Fails if the server closing the view leaves the page up.
   testWidgets('a_closed_view_says_so', (tester) async {
-    final opened = await _openTickets(tester);
+    final opened = await openTickets(tester);
     final (:app, :area, :viewId, channel: _) = opened;
     app.repository.sendToView(
       viewId,
       '{"t":"state","state":"closed","reason":"script"}',
     );
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.text('This plugin closed its view'), findsOneWidget);
     expect(find.text('Reload'), findsOneWidget);
     expect(app.webAreas.areas[area]!.visible, isFalse);
@@ -250,7 +186,7 @@ void main() {
   // dialog's Open doesn't open it.
   testWidgets('a_link_asks_before_leaving', (tester) async {
     final launched = <Uri>[];
-    final opened = await _openTickets(
+    final opened = await openTickets(
       tester,
       overrides: [
         linkLauncherProvider.overrideWithValue((uri) async {
@@ -261,12 +197,12 @@ void main() {
     );
     final (:app, :area, viewId: _, channel: _) = opened;
     app.webAreas.clickLink(area, 'https://example.com/help', 120);
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.text('Leave Opencord?'), findsOneWidget);
     expect(find.text('https://example.com/help'), findsOneWidget);
     expect(launched, isEmpty);
     await tester.tap(find.text('Open link'));
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(launched, [Uri.parse('https://example.com/help')]);
     await app.dispose(tester);
   });
@@ -274,31 +210,31 @@ void main() {
   // Fails if a link without a press, or a press too long ago, asks or
   // opens.
   testWidgets('a_link_without_a_press_is_dropped', (tester) async {
-    final opened = await _openTickets(tester);
+    final opened = await openTickets(tester);
     final (:app, :area, viewId: _, channel: _) = opened;
     app.webAreas.clickLink(area, 'https://example.com/a', null);
     app.webAreas.clickLink(area, 'https://example.com/b', 5000);
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.text('Leave Opencord?'), findsNothing);
     await app.dispose(tester);
   });
 
   // Fails if two dialogs show at once, or the second never shows.
   testWidgets('dialogs_queue_one_at_a_time', (tester) async {
-    final opened = await _openTickets(tester);
+    final opened = await openTickets(tester);
     final (:app, :area, viewId: _, channel: _) = opened;
     final first = app.webAreas.askDialog(area, 'alert', 'First message');
     final second = app.webAreas.askDialog(area, 'confirm', 'Second message');
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.text('First message'), findsOneWidget);
     expect(find.text('Second message'), findsNothing);
 
     await tester.tap(find.text('OK'));
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(await first, (ok: true, text: null));
     expect(find.text('Second message'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(await second, (ok: false, text: null));
     await app.dispose(tester);
   });
@@ -306,26 +242,26 @@ void main() {
   // Fails if turned-off dialogs show, or ticking the switch doesn't turn
   // them off.
   testWidgets('turned_off_dialogs_answer_at_once', (tester) async {
-    final opened = await _openTickets(tester);
+    final opened = await openTickets(tester);
     final (:app, :area, viewId: _, :channel) = opened;
     final pluginId = app.repository
-        .mockServer(_serverKey)
+        .mockServer(pluginServerKey)
         .channels[channel]!
         .pluginId!;
 
     final first = app.webAreas.askDialog(area, 'alert', 'Once');
-    await _pumpFor(tester);
+    await pumpFor(tester);
     await tester.tap(find.textContaining("Don't show dialogs from"));
     await tester.pump();
     await tester.tap(find.text('OK'));
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(await first, (ok: true, text: null));
-    expect(app.repository.dialogsOff, contains((_serverKey, pluginId)));
+    expect(app.repository.dialogsOff, contains((pluginServerKey, pluginId)));
 
     final alert = app.webAreas.askDialog(area, 'alert', 'Again');
     final confirm = app.webAreas.askDialog(area, 'confirm', 'Sure?');
     final prompt = app.webAreas.askDialog(area, 'prompt', 'Name?');
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.text('Again'), findsNothing);
     expect(await alert, (ok: true, text: null));
     expect(await confirm, (ok: false, text: null));
@@ -337,22 +273,22 @@ void main() {
   // dialog never shows once it can.
   testWidgets('a_hidden_area_waits_to_show_its_dialog', (tester) async {
     final app = await MockApp.pump(tester);
-    final place = ChannelPlace(_serverKey, _tickets(app));
+    final place = ChannelPlace(pluginServerKey, ticketsChannel(app));
     final paused = ValueNotifier(true);
     await _pumpArea(tester, app, place, paused: paused);
     final area = app.webAreas.areas.keys.single;
     app.webAreas.load(area);
-    await _pumpFor(tester);
+    await pumpFor(tester);
 
     final answer = app.webAreas.askDialog(area, 'alert', 'Waiting');
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.text('Waiting'), findsNothing);
 
     paused.value = false;
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.text('Waiting'), findsOneWidget);
     await tester.tap(find.text('OK'));
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(await answer, (ok: true, text: null));
     await tester.pumpWidget(const SizedBox());
     await app.dispose(tester);
@@ -360,10 +296,10 @@ void main() {
 
   // Fails if a prompt's typed text doesn't come back.
   testWidgets('prompt_returns_the_typed_text', (tester) async {
-    final opened = await _openTickets(tester);
+    final opened = await openTickets(tester);
     final (:app, :area, viewId: _, channel: _) = opened;
     final answer = app.webAreas.askDialog(area, 'prompt', 'Your name?');
-    await _pumpFor(tester);
+    await pumpFor(tester);
     await tester.enterText(
       find.descendant(
         of: find.byType(OcDialog),
@@ -372,14 +308,14 @@ void main() {
       'Ada',
     );
     await tester.tap(find.text('OK'));
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(await answer, (ok: true, text: 'Ada'));
     await app.dispose(tester);
   });
 
   // Fails if an upload past the size it declared goes on.
   testWidgets('an_upload_past_its_declared_size_is_aborted', (tester) async {
-    final opened = await _openTickets(tester);
+    final opened = await openTickets(tester);
     final (:app, :area, viewId: _, channel: _) = opened;
     app.webAreas.deliver(
       area,
@@ -395,8 +331,8 @@ void main() {
       }),
     );
     app.webAreas.deliver(area, '{"t":"upload_end","id":"u"}');
-    await _pumpFor(tester);
-    final answer = _posted(app, area, 'uploaded').single;
+    await pumpFor(tester);
+    final answer = postedTo(app, area, 'uploaded').single;
     expect(answer['id'], 'u');
     expect(answer['error'], isA<String>());
     expect(app.repository.uploadedViews, isEmpty);
@@ -406,7 +342,7 @@ void main() {
 
   // Fails if an upload bigger than the server takes is started.
   testWidgets('an_upload_over_the_server_limit_is_refused', (tester) async {
-    final opened = await _openTickets(tester);
+    final opened = await openTickets(tester);
     final (:app, :area, viewId: _, channel: _) = opened;
     app.webAreas.deliver(
       area,
@@ -418,8 +354,8 @@ void main() {
         'type': 'application/octet-stream',
       }),
     );
-    await _pumpFor(tester);
-    final answer = _posted(app, area, 'uploaded').single;
+    await pumpFor(tester);
+    final answer = postedTo(app, area, 'uploaded').single;
     expect(answer['id'], 'big');
     expect(answer['error'], isA<String>());
     expect(app.uploadsDir.listSync(), isEmpty);
@@ -429,7 +365,7 @@ void main() {
   // Fails if an upload's bytes don't reach the core whole, the page isn't
   // answered, or the waiting file stays.
   testWidgets('an_upload_reaches_the_server_and_answers', (tester) async {
-    final opened = await _openTickets(tester);
+    final opened = await openTickets(tester);
     final (:app, :area, :viewId, channel: _) = opened;
     app.webAreas.deliver(
       area,
@@ -447,11 +383,11 @@ void main() {
       );
     }
     app.webAreas.deliver(area, '{"t":"upload_end","id":"u"}');
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(app.repository.uploadedViews.single.$1, viewId);
     expect(app.repository.uploadedViews.single.$2, endsWith('hello.txt'));
     expect(utf8.decode(app.repository.uploadedBytes.single), 'helloworld');
-    expect(_posted(app, area, 'uploaded'), [
+    expect(postedTo(app, area, 'uploaded'), [
       {'t': 'uploaded', 'id': 'u', 'name': 'hello.txt', 'size': 0},
     ]);
     expect(app.uploadsDir.listSync(), isEmpty);
@@ -460,14 +396,14 @@ void main() {
 
   // Fails if reading the clipboard after a press doesn't ask.
   testWidgets('reading_the_clipboard_asks_first', (tester) async {
-    final opened = await _openTickets(tester);
+    final opened = await openTickets(tester);
     final (:app, :area, viewId: _, channel: _) = opened;
     app.webAreas.deliver(
       area,
       '{"t":"read_clipboard","id":1}',
       sincePressMs: 80,
     );
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.textContaining('wants to read your clipboard'), findsOneWidget);
     expect(find.text('It will see whatever you last copied.'), findsOneWidget);
     expect(find.text("Don't allow"), findsOneWidget);
@@ -478,7 +414,7 @@ void main() {
   // Fails if the clipboard is read while the modal is open, after Don't
   // allow, or not after Allow.
   testWidgets('the_clipboard_is_read_only_after_allow', (tester) async {
-    final opened = await _openTickets(
+    final opened = await openTickets(
       tester,
       before: (app) => app.repository.clipboardText = 'copied text',
     );
@@ -488,12 +424,12 @@ void main() {
       '{"t":"read_clipboard","id":1}',
       sincePressMs: 80,
     );
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(app.repository.clipboardReads, 0);
     await tester.tap(find.text("Don't allow"));
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(app.repository.clipboardReads, 0);
-    expect(_posted(app, area, 'clipboard'), [
+    expect(postedTo(app, area, 'clipboard'), [
       {'t': 'clipboard', 'id': 1, 'text': null},
     ]);
 
@@ -502,12 +438,12 @@ void main() {
       '{"t":"read_clipboard","id":2}',
       sincePressMs: 80,
     );
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(app.repository.clipboardReads, 0);
     await tester.tap(find.text('Allow'));
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(app.repository.clipboardReads, 1);
-    expect(_posted(app, area, 'clipboard').last, {
+    expect(postedTo(app, area, 'clipboard').last, {
       't': 'clipboard',
       'id': 2,
       'text': 'copied text',
@@ -517,7 +453,7 @@ void main() {
 
   // Fails if any of the clipboard's text shows in the modal.
   testWidgets('the_modal_shows_no_clipboard_text', (tester) async {
-    final opened = await _openTickets(
+    final opened = await openTickets(
       tester,
       before: (app) => app.repository.clipboardText = 'secret-4417',
     );
@@ -527,7 +463,7 @@ void main() {
       '{"t":"read_clipboard","id":1}',
       sincePressMs: 10,
     );
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.textContaining('wants to read your clipboard'), findsOneWidget);
     expect(find.textContaining('secret'), findsNothing);
     expect(find.textContaining('4417'), findsNothing);
@@ -536,7 +472,7 @@ void main() {
 
   // Fails if a read without a press, or long after one, asks or reads.
   testWidgets('a_clipboard_read_without_a_press_returns_null', (tester) async {
-    final opened = await _openTickets(
+    final opened = await openTickets(
       tester,
       before: (app) => app.repository.clipboardText = 'copied',
     );
@@ -547,10 +483,10 @@ void main() {
       '{"t":"read_clipboard","id":"b"}',
       sincePressMs: 1500,
     );
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(find.textContaining('wants to read your clipboard'), findsNothing);
     expect(app.repository.clipboardReads, 0);
-    expect(_posted(app, area, 'clipboard'), [
+    expect(postedTo(app, area, 'clipboard'), [
       {'t': 'clipboard', 'id': 'a', 'text': null},
       {'t': 'clipboard', 'id': 'b', 'text': null},
     ]);
@@ -559,7 +495,7 @@ void main() {
 
   // Fails if Don't allow answers anything but null.
   testWidgets('a_refused_clipboard_read_returns_null', (tester) async {
-    final opened = await _openTickets(
+    final opened = await openTickets(
       tester,
       before: (app) => app.repository.clipboardText = 'copied',
     );
@@ -569,10 +505,10 @@ void main() {
       '{"t":"read_clipboard","id":7}',
       sincePressMs: 900,
     );
-    await _pumpFor(tester);
+    await pumpFor(tester);
     await tester.tap(find.text("Don't allow"));
-    await _pumpFor(tester);
-    expect(_posted(app, area, 'clipboard'), [
+    await pumpFor(tester);
+    expect(postedTo(app, area, 'clipboard'), [
       {'t': 'clipboard', 'id': 7, 'text': null},
     ]);
     await app.dispose(tester);
@@ -585,7 +521,7 @@ void main() {
       ['/home/me/cat.png'],
       ['/home/me/a.txt', '/home/me/b.txt'],
     ];
-    final opened = await _openTickets(
+    final opened = await openTickets(
       tester,
       pickFiles: ({required multiple, required accept}) async =>
           picks.removeAt(0),
@@ -595,22 +531,22 @@ void main() {
       area,
       '{"t":"pick_files","id":"p","accept":[".png"],"multiple":false}',
     );
-    await _pumpFor(tester);
-    final picked = _posted(app, area, 'picked').single;
+    await pumpFor(tester);
+    final picked = postedTo(app, area, 'picked').single;
     expect(picked['id'], 'p');
     final files = (picked['files']! as List).cast<Map<String, Object?>>();
     expect(files.single['name'], 'cat.png');
     expect(files.single['token'], startsWith('mock-pick-'));
 
     final chosen = app.webAreas.chooseFiles(area, multiple: true);
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(await chosen, ['/home/me/a.txt', '/home/me/b.txt']);
     await app.dispose(tester);
   });
 
   // Fails if an old plugin's view isn't told apart.
   testWidgets('an_api_1_plugin_shows_needs_update', (tester) async {
-    final opened = await _openTickets(
+    final opened = await openTickets(
       tester,
       load: false,
       before: (app) =>
@@ -623,7 +559,7 @@ void main() {
 
   // Fails if a plugin without a page opens one, or says nothing.
   testWidgets('a_plugin_without_a_screen_says_so', (tester) async {
-    final opened = await _openTickets(
+    final opened = await openTickets(
       tester,
       load: false,
       before: (app) =>
@@ -638,7 +574,7 @@ void main() {
   // those who do.
   testWidgets('errors_show_only_to_those_who_see_errors', (tester) async {
     for (final showErrors in [true, false]) {
-      final opened = await _openTickets(
+      final opened = await openTickets(
         tester,
         before: (app) =>
             app.repository.openAs = (pluginId, viewId) => ViewOpenWeb(
@@ -652,7 +588,7 @@ void main() {
       final (:app, :area, :viewId, channel: _) = opened;
       const error = '{"t":"error","message":"Cannot read x of undefined"}';
       app.webAreas.deliver(area, error);
-      await _pumpFor(tester);
+      await pumpFor(tester);
       expect(
         find.textContaining('Cannot read x of undefined'),
         showErrors ? findsOneWidget : findsNothing,
@@ -684,15 +620,15 @@ void main() {
     );
     final area = app.webAreas.areas.keys.single;
     app.webAreas.load(area);
-    await _pumpFor(tester);
+    await pumpFor(tester);
 
     app.webAreas.deliver(area, '{"t":"fullscreen","on":true}');
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(entered, 1);
 
     large.value = false;
-    await _pumpFor(tester);
-    expect(_posted(app, area, 'fullscreen_exit'), hasLength(1));
+    await pumpFor(tester);
+    expect(postedTo(app, area, 'fullscreen_exit'), hasLength(1));
     await tester.pumpWidget(const SizedBox());
     await app.dispose(tester);
   });
@@ -703,14 +639,14 @@ void main() {
     final app = await MockApp.pump(tester, size: const Size(1440, 900));
     await openVoicePage(SceneDriver(tester));
     final session = await startPaint(tester, app);
-    await _pumpFor(tester, 800);
+    await pumpFor(tester, 800);
     expect(app.webAreas.areas, isEmpty);
 
     app.read(openActivitiesProvider.notifier).open(session.id);
-    await _pumpFor(tester, 800);
+    await pumpFor(tester, 800);
     final area = app.webAreas.areas.keys.single;
     app.webAreas.load(area);
-    await _pumpFor(tester);
+    await pumpFor(tester);
     expect(
       find.descendant(
         of: find.byType(ActivityTile),
@@ -720,7 +656,7 @@ void main() {
     );
 
     app.read(openActivitiesProvider.notifier).close(session.id);
-    await _pumpFor(tester, 800);
+    await pumpFor(tester, 800);
     expect(app.webAreas.calls, contains('dispose:$area'));
     expect(app.repository.closedViews, isNotEmpty);
     await app.dispose(tester);
@@ -732,14 +668,14 @@ void main() {
     await openVoicePage(SceneDriver(tester));
     final session = await startPaint(tester, app);
     app.read(openActivitiesProvider.notifier).open(session.id);
-    await _pumpFor(tester, 800);
+    await pumpFor(tester, 800);
     final area = app.webAreas.areas.keys.single;
     app.webAreas.load(area);
-    await _pumpFor(tester);
+    await pumpFor(tester);
     final small = app.webAreas.areas[area]!.frame;
 
     await tester.tap(find.text('Make large'));
-    await _pumpFor(tester, 1200);
+    await pumpFor(tester, 1200);
     expect(app.webAreas.areas.keys, [area]);
     expect(app.webAreas.calls.where((call) => call.startsWith('create')), [
       'create:$area',
