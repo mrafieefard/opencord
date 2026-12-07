@@ -31,7 +31,12 @@
 #include <wrl.h>
 
 #include <WebView2.h>
+// The SDK's options header names parameters like the members they set
+// (C4458), and Flutter builds plugins with /W4 /WX.
+#pragma warning(push)
+#pragma warning(disable : 4458)
 #include <WebView2EnvironmentOptions.h>
+#pragma warning(pop)
 
 #include <chrono>
 #include <filesystem>
