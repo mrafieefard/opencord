@@ -11,6 +11,7 @@ return {
     "create_channel_types",
     "send_messages",
     "read_roles",
+    "accept_uploads",
   },
 
   config = {

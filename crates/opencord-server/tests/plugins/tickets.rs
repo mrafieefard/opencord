@@ -104,7 +104,12 @@ async fn the_ticket_system_works_end_to_end() {
         &mut admin,
         &media_token(&admin_ready),
         zip,
-        &["create_channel_types", "send_messages", "read_roles"],
+        &[
+            "create_channel_types",
+            "send_messages",
+            "read_roles",
+            "accept_uploads",
+        ],
         vec![
             proto::PluginConfigValue {
                 key: "support_role".to_owned(),

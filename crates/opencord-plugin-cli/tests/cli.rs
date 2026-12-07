@@ -543,6 +543,18 @@ fn the_example_plugins_pack() {
             manifest::evaluate(std::str::from_utf8(package.get("manifest.lua").unwrap()).unwrap())
                 .unwrap_or_else(|e| panic!("{name}'s manifest: {e}"));
         manifest::check_files(&parsed, &package).unwrap_or_else(|e| panic!("{name}'s files: {e}"));
+        // A page that uploads needs the permission, or the server refuses it.
+        let uploads = package.paths().any(|path| {
+            path.starts_with("web/")
+                && package.get(path).is_some_and(|bytes| {
+                    String::from_utf8_lossy(bytes).contains("opencord.upload(")
+                })
+        });
+        assert_eq!(
+            uploads,
+            parsed.permissions.iter().any(|p| p == "accept_uploads"),
+            "{name}: opencord.upload and accept_uploads must go together"
+        );
         // The screens are web apps, with no client script left.
         assert_eq!(parsed.client, None, "{name} still has a client script");
         checked.push((name, parsed.web.is_some()));
