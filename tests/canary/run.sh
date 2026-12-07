@@ -25,6 +25,17 @@ rm -rf "$out"
 mkdir -p "$out"
 : > "$log"
 
+# This checkout's code, wherever the script is started from.
+cd "$repo"
+
+# On a Linux desktop: draw on the X display xvfb-run gives, not on the
+# session's Wayland one, and don't hand over to an Opencord already running
+# (the app allows one instance per profile).
+if [[ "$(uname -s)" == Linux ]]; then
+  unset WAYLAND_DISPLAY
+  export GDK_BACKEND=x11 OPENCORD_PROFILE=canary
+fi
+
 # The core's own policy and bridge (views/web/tests.rs).
 OPENCORD_CANARY_OUT="$out" OPENCORD_CANARY_DOMAIN="$listed" \
   cargo test -p opencord_core --lib views::web::tests::write_canary_files \

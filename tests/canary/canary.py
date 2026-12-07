@@ -29,6 +29,13 @@ ADD_WASM = bytes.fromhex(
     "200020016a0b"
 )
 
+# A real picture (one red pixel): a page's `<img>` of anything else fails
+# to decode, which looks the same to it as being blocked.
+PIXEL_PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000"
+    "000c4944415478da63f8cfc0000003010100f70341430000000049454e44ae426082"
+)
+
 LOCK = threading.Lock()
 
 
@@ -62,6 +69,8 @@ def handler(args, tls):
                 return
             if listed and path == "/add.wasm":
                 body, kind = ADD_WASM, "application/wasm"
+            elif path.endswith(".png"):
+                body, kind = PIXEL_PNG, "image/png"
             elif path.endswith(".js"):
                 body = b"window.canaryScriptRan = true;"
                 kind = "text/javascript"
