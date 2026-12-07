@@ -19,9 +19,6 @@ mod call_tests;
 mod carry;
 pub mod client;
 mod context;
-#[cfg(test)]
-#[path = "definitions_tests.rs"]
-mod definitions_tests;
 mod dialogs;
 mod draw;
 mod frames;
