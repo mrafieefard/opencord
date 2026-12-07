@@ -959,7 +959,7 @@ class _Upload {
 
   /// [name] without folders, or anything a file name can't hold on some
   /// system: Windows drops trailing dots and spaces, and opens a device
-  /// for names like `COM1`, whatever follows them.
+  /// for names like `COM1` (or `COM¹`), whatever follows them.
   static String _safe(String name) {
     final base = name
         .split(RegExp(r'[/\\]'))
@@ -971,7 +971,7 @@ class _Upload {
   }
 
   static final _device = RegExp(
-    r'^(con|prn|aux|nul|com[0-9]|lpt[0-9]) *(\.|$)',
+    r'^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)',
     caseSensitive: false,
   );
 

@@ -123,6 +123,8 @@ void main() {
     const names = {
       'COM1.txt': '_COM1.txt',
       'nul': '_nul',
+      'COM¹.txt': '_COM¹.txt',
+      'lpt³': '_lpt³',
       'report. . ': 'report',
       'console.log': 'console.log',
     };
