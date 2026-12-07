@@ -339,7 +339,7 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y $RUST_LINUX_DEPS cmake ninja-build libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev libwebkit2gtk-4.1-dev patchelf xvfb xdotool
+          sudo apt-get install -y $RUST_LINUX_DEPS cmake ninja-build libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev libwebkit2gtk-4.1-dev patchelf xvfb xdotool x11-xserver-utils
 
       - name: Cache FFmpeg
         id: ffmpeg-cache
@@ -497,6 +497,18 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 30
+
+      # WebKit starts each page in a bubblewrap sandbox, which needs a user
+      # namespace; when bwrap can't make one WebKit aborts the whole app
+      # (the web area tests then end with "No tests were found"). Ubuntu's
+      # AppArmor may refuse them to unconfined programs: this prints whether
+      # bwrap works, then allows them on this runner only.
+      - name: Let WebKit's sandbox start
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          bwrap --unshare-user --ro-bind / / true && echo "bwrap works" || echo "bwrap fails"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --unshare-user --ro-bind / / true
 
       # One file per run: on desktop, flutter test can start only the first
       # file's app ("The log reader stopped unexpectedly"); the rest fail.

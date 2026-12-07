@@ -172,6 +172,30 @@ Future<void> _xdo(List<String> args) async {
   }
 }
 
+bool _xmodmap() =>
+    Process.runSync('sh', ['-c', 'command -v xmodmap']).exitCode == 0;
+
+/// Puts [keysym] on a free keycode of the display, and gives back what
+/// takes it off. xdotool types a character missing from the keymap by
+/// mapping a spare keycode for that one key and unmapping it at once; the
+/// app reads the key against whichever map it has by then, so the
+/// character came through only sometimes. A key already in the map is
+/// pressed like any other.
+Future<Future<void> Function()> _mapKey(String keysym) async {
+  final table = await Process.run('xmodmap', ['-pke']);
+  final free = RegExp(
+    r'^keycode\s+(\d+)\s*=\s*$',
+    multiLine: true,
+  ).allMatches(table.stdout as String).map((m) => m.group(1)!).toList();
+  if (free.isEmpty) fail('no free keycode for $keysym');
+  final code = free.last;
+  final set = await Process.run('xmodmap', ['-e', 'keycode $code = $keysym']);
+  if (set.exitCode != 0) fail('xmodmap: ${set.stderr}');
+  return () async {
+    await Process.run('xmodmap', ['-e', 'keycode $code =']);
+  };
+}
+
 Future<String> _window() async {
   final found = await Process.run('xdotool', [
     'search',
@@ -403,10 +427,11 @@ void main() {
   testWidgets('keystrokes_reach_the_page_and_app_shortcuts_do_not', (
     tester,
   ) async {
-    if (!_xdotool()) {
-      markTestSkipped('xdotool or DISPLAY missing: typing needs it');
+    if (!_xdotool() || !_xmodmap()) {
+      markTestSkipped('xdotool, xmodmap or DISPLAY missing: typing needs it');
       return;
     }
+    addTearDown(await _mapKey('eacute'));
     final (:controller, files: _) = _area({
       '/index.html': _page(
         body:
@@ -417,6 +442,9 @@ void main() {
         document.addEventListener('DOMContentLoaded', function () {
           const input = document.getElementById('t');
           const keys = [];
+          input.addEventListener('focus', function () {
+            ocPost({t: 'focused'});
+          });
           input.addEventListener('keydown', function (e) {
             keys.push((e.ctrlKey ? 'ctrl+' : '') + e.key);
           });
@@ -445,6 +473,13 @@ void main() {
     final window = await _window();
     await _xdo(['mousemove', '--window', window, '200', '150']);
     await _xdo(['click', '1']);
+    // Typing before the click has put the focus in the page lost the
+    // first letter now and then.
+    await _until(
+      tester,
+      'the focus',
+      () => seen.any((m) => m['t'] == 'focused'),
+    );
     await _xdo(['type', '--delay', '50', 'hé']);
     await _xdo(['key', 'ctrl+k']);
     await _until(tester, 'the shortcut', () => shortcuts.isNotEmpty);
