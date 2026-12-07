@@ -455,7 +455,17 @@ impl Client {
             activity_key,
         });
         match self.request(key, request).await? {
-            Response::ActivitySession(session) => Ok(convert::activity_session(session)),
+            Response::ActivitySession(session) => {
+                let session = convert::activity_session(session);
+                // The session's create event goes through the event task,
+                // which can run after this answer: the starter opens the
+                // view at once, so the views learn the session here too.
+                self.inner.views.observe(
+                    key,
+                    &CoreEventPayload::ActivitySessionCreate(session.clone()),
+                );
+                Ok(session)
+            }
             other => Err(unexpected(&other)),
         }
     }
