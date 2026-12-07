@@ -39,8 +39,11 @@ pub async fn next_view_outputs(
 }
 
 /// Opens the plugin channel `channel_id`; the core's id for the view.
-/// The phone doesn't run web apps yet: the view's one batch says it's too
-/// old. `context_json` is kept for the phone's callers and not used.
+/// `context_json` is the renderer's first `context` input, without `kind`.
+// (The `///` text above is copied into the phone's generated bindings, so
+// it stays as the phone's callers know it.) The phone doesn't run web apps
+// yet: the view's one batch says it's too old, and `context_json` isn't
+// used.
 #[uniffi::export]
 pub async fn view_open(
     server_key: String,
@@ -147,9 +150,13 @@ pub async fn plugin_image_file(
     .await
 }
 
-/// Uploads the file at `path` for the view; the server script hears
-/// `file_uploaded`. `node_id` is kept for the phone's callers and not
-/// used: the phone's views don't run yet.
+/// Uploads the file a view's picker (block `node_id`) chose; the picker
+/// hears `upload` or `upload_error` through the view. Fails only for a
+/// view that isn't open.
+// (The `///` text above is copied into the phone's generated bindings.)
+// Since web apps, the file at `path` goes to the view's server script as
+// `file_uploaded`, and `node_id` isn't used: the phone's views don't run
+// yet.
 #[uniffi::export]
 pub async fn view_upload(view_id: String, node_id: u64, path: String) -> Result<(), MobileError> {
     let _ = node_id;
