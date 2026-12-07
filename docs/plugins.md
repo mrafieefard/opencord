@@ -368,7 +368,7 @@ Opencord defines `window.opencord` before the page's own scripts run. It is froz
 | `opencord.send(name, data?)` | Sends an event to the plugin's server script, which hears it with `ui.on(name, function(view, data) … end)`. `data` is anything JSON holds, up to 64 KB. |
 | `opencord.on(name, fn)` | Listens for events the server script sends with `view:send(name, data)` or `ui.send_place`, `ui.send_role` and `ui.send_all`. Returns a function that stops listening. |
 | `opencord.upload(file, name?)` | Uploads a `File` or `Blob` through Opencord's upload path (up to the server's upload limit, one at a time). The server script gets `file_uploaded`, and the promise gives `{ name, size }`. The plugin needs the `accept_uploads` permission. |
-| `opencord.readClipboard()` | Right after a press in the page (within a second), Opencord asks the viewer, without showing what is on the clipboard. After **Allow**, the promise gives the text. It gives `null` when refused, without a press, or when the clipboard holds no text. |
+| `opencord.readClipboard()` | Right after a press in the page (within a second), Opencord asks the viewer, without showing what is on the clipboard. After **Allow**, the promise gives the text. It gives `null` when refused, without a press, when the clipboard holds no text, or while an earlier question still waits. |
 
 Messages between the page and the app pass as JSON and are accepted only from the page's main frame and its own origin. Uncaught errors and rejected promises go to the plugin's log as view errors (at most one per view every 10 seconds); admins and developers also see them in a strip under the page.
 
@@ -383,7 +383,7 @@ Everything else is the standard web platform. Where a browser would show its own
 | `alert`, `confirm`, `prompt` | Opencord's own dialog. A viewer can turn a plugin's dialogs off for it. |
 | `element.requestFullscreen()` | The element fills the plugin's area; an activity's tile moves to its large view. The page's `<html>` gets the class `opencord-fullscreen`, because the `:fullscreen` selector can't match. |
 | `<input type="file">` | Opencord's file picker; the chosen file is streamed from disk to the page, never held whole by Opencord. |
-| A link or `window.open` to `https://…` | After a press in the page, Opencord's "Leave Opencord?" dialog, then the system browser. Without a recent press, nothing. |
+| A link or `window.open` to `https://…` | After a press in the page, Opencord's "Leave Opencord?" dialog, then the system browser. It asks every time, also for domains the viewer trusts in messages. Without a recent press, or while an earlier link still waits, nothing. |
 | `history.pushState`, `history.back()` | Normal. |
 | `visibilitychange` | Fires when the area is hidden, the window is minimized, or the view is paused. |
 | `prefers-color-scheme`, `data-opencord-theme` on `<html>` | The app's theme, updated live. |
@@ -421,7 +421,7 @@ A `View` has `id`, `user` (with `roles`), `place` and `send`. `opencord.on("view
 
 #### Uploads
 
-When a page calls `opencord.upload(file)` or a viewer picks a file for it, Opencord uploads it to the server. The server script receives `file_uploaded` with `event.view` (`{ id, place, user }`) and `event.file` (`{ id, name, size, content_type }`). Handling uploads requires the `accept_uploads` permission. The script keeps the file with `files.put`:
+When a page calls `opencord.upload(file)`, Opencord uploads it to the server. A file the viewer picks for the page stays on their device unless the page uploads it. The server script receives `file_uploaded` with `event.view` (`{ id, place, user }`) and `event.file` (`{ id, name, size, content_type }`). Handling uploads requires the `accept_uploads` permission. The script keeps the file with `files.put`:
 
 ```lua
 opencord.on("file_uploaded", function(event)
