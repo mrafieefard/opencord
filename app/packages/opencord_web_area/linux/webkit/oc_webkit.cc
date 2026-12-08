@@ -69,6 +69,7 @@ struct OcWeb {
   GtkWidget* clip;
   GdkRectangle frame;
   GdkRectangle clip_rect;
+  double top_radius = 0;
   double bottom_radius = 0;
   bool interactive = true;
   gint64 last_press_us;
@@ -556,24 +557,25 @@ gboolean focus_out(GtkWidget*, GdkEvent*, gpointer data) {
   return FALSE;
 }
 
-// Draws the clip and what it holds inside the frame's rounded bottom
-// corners, so what Flutter drew under them stays. GTK restores the context
+// Draws the clip and what it holds inside the frame's rounded corners, so what Flutter drew under them stays. GTK restores the context
 // after each handler of `draw`, so the widget's own drawing is done here.
 gboolean round_corners(GtkWidget* widget, cairo_t* cr, gpointer data) {
   auto* web = static_cast<OcWeb*>(data);
-  const double r = MIN(web->bottom_radius,
-                       MIN(web->frame.width, web->frame.height) / 2.0);
-  if (r <= 0) return FALSE;
+  const double limit = MIN(web->frame.width, web->frame.height) / 2.0;
+  const double upper = MIN(web->top_radius, limit);
+  const double lower = MIN(web->bottom_radius, limit);
+  if (upper <= 0 && lower <= 0) return FALSE;
   const double left = web->frame.x - web->clip_rect.x;
   const double top = web->frame.y - web->clip_rect.y;
   const double right = left + web->frame.width;
   const double bottom = top + web->frame.height;
   cairo_save(cr);
   cairo_new_path(cr);
-  cairo_move_to(cr, left, top);
-  cairo_line_to(cr, right, top);
-  cairo_arc(cr, right - r, bottom - r, r, 0, G_PI_2);
-  cairo_arc(cr, left + r, bottom - r, r, G_PI_2, G_PI);
+  // An arc of radius 0 is the square corner itself.
+  cairo_arc(cr, left + upper, top + upper, upper, G_PI, 3 * G_PI_2);
+  cairo_arc(cr, right - upper, top + upper, upper, 3 * G_PI_2, 2 * G_PI);
+  cairo_arc(cr, right - lower, bottom - lower, lower, 0, G_PI_2);
+  cairo_arc(cr, left + lower, bottom - lower, lower, G_PI_2, G_PI);
   cairo_close_path(cr);
   cairo_clip(cr);
   GTK_WIDGET_GET_CLASS(widget)->draw(widget, cr);
@@ -828,8 +830,8 @@ void set_interactive(OcWeb* web, bool interactive) {
 
 void set_frame(OcWeb* web, double x, double y, double width, double height,
                double clip_x, double clip_y, double clip_width,
-               double clip_height, int visible, double bottom_radius,
-               int interactive) {
+               double clip_height, int visible, double top_radius,
+               double bottom_radius, int interactive) {
   web->frame = GdkRectangle{static_cast<int>(x), static_cast<int>(y),
                             MAX(1, static_cast<int>(width)),
                             MAX(1, static_cast<int>(height))};
@@ -848,6 +850,7 @@ void set_frame(OcWeb* web, double x, double y, double width, double height,
   if (!show) give_back_keys(web);
   gtk_widget_set_visible(web->clip, show);
   set_interactive(web, interactive != 0);
+  web->top_radius = top_radius;
   web->bottom_radius = bottom_radius;
   gtk_widget_queue_resize(web->overlay);
   gtk_widget_queue_draw(web->overlay);

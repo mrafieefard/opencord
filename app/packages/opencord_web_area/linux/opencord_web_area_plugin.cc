@@ -547,6 +547,7 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
                      clipped ? double_of(args, "clipWidth") : width,
                      clipped ? double_of(args, "clipHeight") : height,
                      bool_of(args, "visible") ? 1 : 0,
+                     double_of(args, "topRadius"),
                      double_of(args, "bottomRadius"),
                      bool_of(args, "interactive") ? 1 : 0);
     respond_ok(call);

@@ -278,7 +278,8 @@ class Area {
 
   void SetFrame(double x, double y, double width, double height, double clip_x,
                 double clip_y, double clip_width, double clip_height,
-                bool visible, double bottom_radius, bool interactive);
+                bool visible, double top_radius, double bottom_radius,
+                bool interactive);
   void Post(const std::string& json);
   void Reload();
   void Focus();
@@ -292,7 +293,7 @@ class Area {
   bool SameOrigin(const std::string& uri) const;
   void GiveBackKeys();
   void SetInteractive(bool interactive);
-  void RoundCorners(const RECT& frame, LONG radius);
+  void RoundCorners(const RECT& frame, LONG top, LONG bottom);
   int64_t SincePress() const;
   EncodableMap Args() const { return EncodableMap{{"area", id_}}; }
   void Answer(ICoreWebView2WebResourceRequestedEventArgs* args,
@@ -866,29 +867,38 @@ void Area::SetInteractive(bool interactive) {
 }
 
 // Cuts the host, and the view in it, to `frame` (in the host's pixels) with
-// its bottom corners rounded; a radius of 0 takes the cut away.
-void Area::RoundCorners(const RECT& frame, LONG radius) {
-  if (radius <= 0) {
+// its top and bottom corners rounded; two radii of 0 take the cut away.
+void Area::RoundCorners(const RECT& frame, LONG top, LONG bottom) {
+  if (top <= 0 && bottom <= 0) {
     SetWindowRgn(host_, nullptr, TRUE);
     return;
   }
-  // A round rectangle, with the part above its lower corners made square.
-  // Its right and bottom edges are outside it, hence the extra pixel.
-  HRGN region =
-      CreateRoundRectRgn(frame.left, frame.top, frame.right + 1,
-                         frame.bottom + 1, 2 * radius, 2 * radius);
-  HRGN top = CreateRectRgn(frame.left, frame.top, frame.right,
-                           frame.bottom - radius);
-  CombineRgn(region, region, top, RGN_OR);
-  DeleteObject(top);
+  // One half of the frame, from `from` to `to`, with the corners it holds.
+  // A region's right and bottom edges are outside it, hence the extra pixel.
+  auto half = [&frame](LONG radius, LONG from, LONG to) {
+    HRGN shape =
+        radius > 0
+            ? CreateRoundRectRgn(frame.left, frame.top, frame.right + 1,
+                                 frame.bottom + 1, 2 * radius, 2 * radius)
+            : CreateRectRgn(frame.left, frame.top, frame.right, frame.bottom);
+    HRGN part = CreateRectRgn(frame.left, from, frame.right, to);
+    CombineRgn(shape, shape, part, RGN_AND);
+    DeleteObject(part);
+    return shape;
+  };
+  LONG middle = (frame.top + frame.bottom) / 2;
+  HRGN region = half(top, frame.top, middle);
+  HRGN lower = half(bottom, middle, frame.bottom);
+  CombineRgn(region, region, lower, RGN_OR);
+  DeleteObject(lower);
   // The window owns the region from here.
   if (SetWindowRgn(host_, region, TRUE) == 0) DeleteObject(region);
 }
 
 void Area::SetFrame(double x, double y, double width, double height,
                     double clip_x, double clip_y, double clip_width,
-                    double clip_height, bool visible, double bottom_radius,
-                    bool interactive) {
+                    double clip_height, bool visible, double top_radius,
+                    double bottom_radius, bool interactive) {
   if (!controller_ || host_ == nullptr) return;
   double scale = FlutterDesktopGetDpiForHWND(parent_) / 96.0;
   auto px = [scale](double v) { return static_cast<LONG>(v * scale); };
@@ -911,7 +921,7 @@ void Area::SetFrame(double x, double y, double width, double height,
   SetInteractive(interactive);
   RoundCorners(RECT{frame.left - shown.left, frame.top - shown.top,
                     frame.right - shown.left, frame.bottom - shown.top},
-               px(bottom_radius));
+               px(top_radius), px(bottom_radius));
 }
 
 void Area::Post(const std::string& json) {
@@ -1174,7 +1184,8 @@ void Plugin::Handle(
                    clipped ? DoubleOf(map, "clipY") : y,
                    clipped ? DoubleOf(map, "clipWidth") : width,
                    clipped ? DoubleOf(map, "clipHeight") : height,
-                   BoolOf(map, "visible"), DoubleOf(map, "bottomRadius"),
+                   BoolOf(map, "visible"), DoubleOf(map, "topRadius"),
+                   DoubleOf(map, "bottomRadius"),
                    BoolOf(map, "interactive"));
     result->Success();
   } else if (method == "post") {

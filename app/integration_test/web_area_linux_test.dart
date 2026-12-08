@@ -275,6 +275,7 @@ class _ClipPlatform extends ChannelWebAreaPlatform {
     Rect frame, {
     Rect? clip,
     required bool visible,
+    double topRadius = 0,
     double bottomRadius = 0,
     bool interactive = true,
   }) => super.setFrame(
@@ -282,6 +283,7 @@ class _ClipPlatform extends ChannelWebAreaPlatform {
     frame,
     clip: forced ?? clip,
     visible: visible,
+    topRadius: topRadius,
     bottomRadius: bottomRadius,
     interactive: interactive,
   );
@@ -877,7 +879,7 @@ void main() {
 
   // The view floats above Flutter, so a Flutter clip can't round it. Fails
   // if the bottom corners stay square, or the top ones are cut too.
-  testWidgets('the_bottom_corners_are_round', (tester) async {
+  testWidgets('the_corners_are_round', (tester) async {
     if (!_xdotool() || !_import()) {
       markTestSkipped('needs xdotool and ImageMagick in the display');
       return;
@@ -888,7 +890,7 @@ void main() {
     });
     final seen = _collect(controller);
     const frame = Rect.fromLTWH(40, 40, 400, 300);
-    Future<void> show(double radius) => tester.pumpWidget(
+    Future<void> show(double radius, {double top = 0}) => tester.pumpWidget(
       Directionality(
         textDirection: TextDirection.ltr,
         child: ColoredBox(
@@ -897,7 +899,11 @@ void main() {
             children: [
               Positioned.fromRect(
                 rect: frame,
-                child: WebArea(controller: controller, bottomRadius: radius),
+                child: WebArea(
+                  controller: controller,
+                  topRadius: top,
+                  bottomRadius: radius,
+                ),
               ),
             ],
           ),
@@ -923,6 +929,18 @@ void main() {
       await _pixel(window, frame.bottomCenter + const Offset(0, -3)),
       page,
     );
+
+    // All four, as an activity's tile has them.
+    await show(40, top: 40);
+    await tester.pump(const Duration(seconds: 1));
+    for (final corner in [
+      frame.topLeft + const Offset(3, 3),
+      frame.topRight + const Offset(-3, 3),
+      frame.bottomLeft + const Offset(3, -3),
+    ]) {
+      expect(await _pixel(window, corner), behind, reason: '$corner');
+    }
+    expect(await _pixel(window, frame.topCenter + const Offset(0, 3)), page);
 
     // Square again when the radius goes.
     await show(0);

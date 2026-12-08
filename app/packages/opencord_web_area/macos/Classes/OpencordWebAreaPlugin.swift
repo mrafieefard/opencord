@@ -116,6 +116,7 @@ public class OpencordWebAreaPlugin: NSObject, FlutterPlugin {
           : frame
         area.setFrame(
           frame, clip: clip, visible: args["visible"] as? Bool ?? false,
+          topRadius: Self.number(args["topRadius"]),
           bottomRadius: Self.number(args["bottomRadius"]),
           interactive: args["interactive"] as? Bool ?? true)
         result(nil)
@@ -293,15 +294,18 @@ final class ClipView: NSView {
     interactive ? super.hitTest(point) : nil
   }
 
-  /// Rounds the two corners at the bottom of the screen, whichever way up
-  /// the layer counts; a radius of 0 squares them.
-  func roundBottom(_ radius: CGFloat) {
+  /// Rounds the corners at the top and the bottom of the screen, whichever
+  /// way up the layer counts; a radius of 0 leaves that pair square. A
+  /// layer has one radius for the corners it rounds.
+  func roundCorners(top: CGFloat, bottom: CGFloat) {
     guard let layer else { return }
-    layer.maskedCorners =
-      layer.contentsAreFlipped()
-      ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-      : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-    layer.cornerRadius = radius
+    let minY: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+    let maxY: CACornerMask = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+    var corners: CACornerMask = []
+    if top > 0 { corners.formUnion(layer.contentsAreFlipped() ? minY : maxY) }
+    if bottom > 0 { corners.formUnion(layer.contentsAreFlipped() ? maxY : minY) }
+    layer.maskedCorners = corners
+    layer.cornerRadius = max(top, bottom)
   }
 
   override init(frame: NSRect) {
@@ -451,7 +455,8 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
   /// `frame` and `clip` in Flutter's logical pixels, which are points,
   /// from the view's top left.
   func setFrame(
-    _ frame: NSRect, clip: NSRect, visible: Bool, bottomRadius: CGFloat, interactive: Bool
+    _ frame: NSRect, clip: NSRect, visible: Bool, topRadius: CGFloat, bottomRadius: CGFloat,
+    interactive: Bool
   ) {
     guard let parent = container.superview else { return }
     let shown = frame.intersection(clip)
@@ -467,8 +472,10 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
       width: frame.width, height: frame.height)
     if !(visible && any) { giveBackKeys() }
     container.isHidden = !(visible && any)
-    // A frame cut short at the bottom shows no corner of its own there.
-    container.roundBottom(frame.maxY - visiblePart.maxY < 0.5 ? bottomRadius : 0)
+    // A frame cut short at an end shows no corner of its own there.
+    container.roundCorners(
+      top: visiblePart.minY - frame.minY < 0.5 ? topRadius : 0,
+      bottom: frame.maxY - visiblePart.maxY < 0.5 ? bottomRadius : 0)
     // A preview keeps no keyboard, and an earlier press stops counting as
     // one in the page.
     if container.interactive && !interactive {

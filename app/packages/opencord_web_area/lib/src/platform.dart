@@ -176,7 +176,8 @@ abstract class WebAreaPlatform {
   /// frame when null), so a page scrolled half away is cut, not squeezed.
   ///
   /// The view floats above Flutter, so it does two things itself:
-  /// [bottomRadius] rounds the bottom corners of [frame], and a view that
+  /// [topRadius] and [bottomRadius] round the corners of [frame] (the one
+  /// radius, where both are set), and a view that
   /// isn't [interactive] shows its running page but takes no pointer or
   /// keyboard input; presses on it reach Flutter.
   Future<void> setFrame(
@@ -184,6 +185,7 @@ abstract class WebAreaPlatform {
     Rect frame, {
     required bool visible,
     Rect? clip,
+    double topRadius = 0,
     double bottomRadius = 0,
     bool interactive = true,
   });

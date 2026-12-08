@@ -470,7 +470,7 @@ An activity is an interactive, collaborative application that members run togeth
 
 ### 1. Starting an Activity
 
-Any member connected to a voice channel who holds the `START_ACTIVITIES` permission (member permission bit 33, enabled for `@everyone` by default, or configured via channel permission overwrites) can start an activity from the call bar's Activities button. Starting an activity launches a session in that call; all participants in the voice call see its tile on the call's stage and can open its interactive view. Up to 4 activity sessions can run simultaneously in one call.
+Any member connected to a voice channel who holds the `START_ACTIVITIES` permission (member permission bit 33, enabled for `@everyone` by default, or configured via channel permission overwrites) can start an activity from the call bar's Activities button. Starting an activity launches a session in that call; all participants in the voice call see its tile on the call's stage and can open its interactive view. An opened activity's page fills its tile, with nothing of Opencord's drawn over or above it, so let the page fill whatever size and shape it is given: it is wide and large when shown large, and a short strip across the stage in the grid, where it takes no input. Up to 4 activity sessions can run simultaneously in one call.
 
 ### 2. Registering Activities
 
@@ -592,8 +592,8 @@ When the view returns to the screen, it is shown again (`visibilitychange` with 
 
 A complete shared whiteboard activity is located in `examples/plugins/paint/`:
 - `examples/plugins/paint/manifest.lua`: requests the `register_activities` permission.
-- `examples/plugins/paint/server/main.luau`: registers the `paint` activity with `ui.register_activity`, receives drawing strokes via `ui.on("stroke", ...)`, validates point coordinates and color choices, stores up to 300 strokes per session in memory, sends canvas history to new viewers in batches of 30 strokes, and broadcasts strokes with `ui.send_place({ session_id = session.id }, ...)`.
-- `examples/plugins/paint/web/`: a `<canvas>` of 1600 × 1000 board units with color and width buttons, a Clear button, mouse and touch drawing with pointer events, stroke thinning, and a "You and 2 others" line from the viewers the server script sends (`hello` and `viewers`).
+- `examples/plugins/paint/server/main.luau`: registers the `paint` activity with `ui.register_activity`, receives drawing strokes via `ui.on("stroke", ...)`, validates point coordinates (on the board or a margin around it) and color choices, stores up to 300 strokes per session in memory, sends canvas history to new viewers in batches of 30 strokes, and broadcasts strokes with `ui.send_place({ session_id = session.id }, ...)`.
+- `examples/plugins/paint/web/`: a `<canvas>` that fills the page, centred on a board of 1600 × 1000 units and showing more around it in a page of another shape (zooming out when someone has drawn further out), with color and width buttons, a Clear button, mouse and touch drawing with pointer events, stroke thinning, and a "You and 2 others" line from the viewers the server script sends (`hello` and `viewers`).
 
 ---
 

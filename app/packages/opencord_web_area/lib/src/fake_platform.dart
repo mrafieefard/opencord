@@ -16,6 +16,7 @@ class FakeWebArea {
   /// The part of [frame] that shows; the whole frame when nothing cuts it.
   Rect? clip;
   bool visible = false;
+  double topRadius = 0;
   double bottomRadius = 0;
   bool interactive = true;
   final posted = <String>[];
@@ -73,6 +74,7 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
     Rect frame, {
     required bool visible,
     Rect? clip,
+    double topRadius = 0,
     double bottomRadius = 0,
     bool interactive = true,
   }) async {
@@ -80,6 +82,7 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
       ..frame = frame
       ..clip = clip ?? frame
       ..visible = visible
+      ..topRadius = topRadius
       ..bottomRadius = bottomRadius
       ..interactive = interactive;
     String rect(Rect r) =>
@@ -90,6 +93,7 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
       '${visible ? 'visible' : 'hidden'}'
       '${clip == null || clip == frame ? '' : ':clip=${rect(clip)}'}'
       '${bottomRadius == 0 ? '' : ':radius=${bottomRadius.round()}'}'
+      '${topRadius == 0 ? '' : ':top=${topRadius.round()}'}'
       '${interactive ? '' : ':passive'}',
     );
     _fail();

@@ -17,19 +17,21 @@ import 'controller.dart';
 /// reloading.
 ///
 /// No Flutter clip reaches the native view, so a rounded parent says so
-/// with [bottomRadius]. With [interactive] off the page shows and runs but
+/// with [topRadius] and [bottomRadius]. With [interactive] off the page shows and runs but
 /// takes no input: presses on it reach the Flutter widgets around it.
 class WebArea extends StatefulWidget {
   const WebArea({
     super.key,
     required this.controller,
     this.covered = false,
+    this.topRadius = 0,
     this.bottomRadius = 0,
     this.interactive = true,
   });
 
   final WebAreaController controller;
   final bool covered;
+  final double topRadius;
   final double bottomRadius;
   final bool interactive;
 
@@ -41,6 +43,7 @@ class _WebAreaState extends State<WebArea> {
   Rect? _reported;
   Rect? _reportedClip;
   bool? _reportedVisible;
+  double? _reportedTopRadius;
   double? _reportedRadius;
   bool? _reportedInteractive;
 
@@ -126,6 +129,7 @@ class _WebAreaState extends State<WebArea> {
     if (frame == _reported &&
         clip == _reportedClip &&
         visible == _reportedVisible &&
+        widget.topRadius == _reportedTopRadius &&
         widget.bottomRadius == _reportedRadius &&
         widget.interactive == _reportedInteractive) {
       return;
@@ -133,6 +137,7 @@ class _WebAreaState extends State<WebArea> {
     _reported = frame;
     _reportedClip = clip;
     _reportedVisible = visible;
+    _reportedTopRadius = widget.topRadius;
     _reportedRadius = widget.bottomRadius;
     _reportedInteractive = widget.interactive;
     widget.controller.placedBy = this;
@@ -141,6 +146,7 @@ class _WebAreaState extends State<WebArea> {
         frame,
         visible: visible,
         clip: clip,
+        topRadius: widget.topRadius,
         bottomRadius: widget.bottomRadius,
         interactive: widget.interactive,
       ),
@@ -196,6 +202,7 @@ class _WebAreaState extends State<WebArea> {
     if (widget.covered && picture != null) {
       return ClipRRect(
         borderRadius: BorderRadius.vertical(
+          top: Radius.circular(widget.topRadius),
           bottom: Radius.circular(widget.bottomRadius),
         ),
         child: RawImage(image: picture, fit: BoxFit.fill),

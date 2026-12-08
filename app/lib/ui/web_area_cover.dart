@@ -160,6 +160,7 @@ class CoverableWebArea extends StatefulWidget {
   const CoverableWebArea({
     super.key,
     required this.controller,
+    this.topRadius = 0,
     this.bottomRadius = 0,
     this.interactive = true,
   });
@@ -167,6 +168,7 @@ class CoverableWebArea extends StatefulWidget {
   final WebAreaController controller;
 
   /// As [WebArea]'s.
+  final double topRadius;
   final double bottomRadius;
   final bool interactive;
 
@@ -212,6 +214,7 @@ class _CoverableWebAreaState extends State<CoverableWebArea> {
   Widget build(BuildContext context) => WebArea(
     controller: widget.controller,
     covered: _covered,
+    topRadius: widget.topRadius,
     bottomRadius: widget.bottomRadius,
     interactive: widget.interactive,
   );

@@ -74,12 +74,17 @@ void main() {
   // stops taking presses only when it's told to.
   testWidgets('corners_and_presses_follow_the_widget', (tester) async {
     await start(tester);
-    Widget area({double bottomRadius = 0, bool interactive = true}) => _app(
+    Widget area({
+      double topRadius = 0,
+      double bottomRadius = 0,
+      bool interactive = true,
+    }) => _app(
       SizedBox(
         width: 300,
         height: 200,
         child: WebArea(
           controller: controller,
+          topRadius: topRadius,
           bottomRadius: bottomRadius,
           interactive: interactive,
         ),
@@ -90,8 +95,14 @@ void main() {
     expect(view().bottomRadius, 12);
     expect(view().interactive, isTrue);
 
-    // A change of either alone is told, though nothing moved.
-    await tester.pumpWidget(area(bottomRadius: 12, interactive: false));
+    // A change of any alone is told, though nothing moved.
+    await tester.pumpWidget(area(topRadius: 8, bottomRadius: 12));
+    await tester.pump();
+    expect(view().topRadius, 8);
+
+    await tester.pumpWidget(
+      area(topRadius: 8, bottomRadius: 12, interactive: false),
+    );
     await tester.pump();
     expect(view().interactive, isFalse);
     expect(view().visible, isTrue);
@@ -104,7 +115,9 @@ void main() {
       platform.calls.where((call) => call.startsWith('setFrame')).toList(),
       [
         'setFrame:${controller.area}:0,0,300,200:visible:radius=12',
-        'setFrame:${controller.area}:0,0,300,200:visible:radius=12:passive',
+        'setFrame:${controller.area}:0,0,300,200:visible:radius=12:top=8',
+        'setFrame:${controller.area}:0,0,300,200:visible:radius=12:top=8'
+            ':passive',
         'setFrame:${controller.area}:0,0,300,200:visible',
       ],
     );

@@ -76,6 +76,7 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
     Rect frame, {
     required bool visible,
     Rect? clip,
+    double topRadius = 0,
     double bottomRadius = 0,
     bool interactive = true,
   }) {
@@ -91,6 +92,7 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
       'clipY': shown.top,
       'clipWidth': shown.width,
       'clipHeight': shown.height,
+      'topRadius': topRadius,
       'bottomRadius': bottomRadius,
       'interactive': interactive,
     });

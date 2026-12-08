@@ -54,6 +54,12 @@ Future<int> _open(
   return area;
 }
 
+/// The channel header's Back to grid, there while an activity is large.
+Future<void> _backToGrid(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Back to grid'));
+  await _settle(tester);
+}
+
 /// The activity's page, drawn in its tile.
 Finder _page(int session) => _inActivity(session, find.byType(WebArea));
 
@@ -109,10 +115,20 @@ void main() {
     }
     expect(app.webAreas.areas[area]!.interactive, isTrue);
     expect(app.webAreas.areas[area]!.bottomRadius, OcRadius.tile - 1);
+    expect(app.webAreas.areas[area]!.topRadius, OcRadius.tile - 1);
+    // No title bar: the page is the tile, inside its border.
+    expect(
+      tester.getRect(_page(session.id)),
+      tester.getRect(_activity(session.id)).deflate(1),
+    );
+    expect(_inActivity(session.id, find.text('Back to grid')), findsNothing);
+    // What the bar did is in the channel's header.
+    expect(find.byTooltip('Back to grid'), findsOneWidget);
+    expect(find.byTooltip('Close activity'), findsOneWidget);
     await app.dispose(tester);
   });
 
-  // Road: the bar's Back to grid → the stage's grid layout with the opened
+  // Road: the header's Back to grid → the stage's grid layout with the opened
   // tile in a row of its own → PluginArea with `large` off →
   // setFrame(interactive: false); a press on it → voiceFocusProvider.
   testWidgets('in the grid it is wide, and a press only makes it large', (
@@ -129,8 +145,7 @@ void main() {
     ));
     final stage = tester.getSize(find.byKey(ShellKeys.stage)).width;
 
-    await tester.tap(_inActivity(session.id, find.text('Back to grid')));
-    await _settle(tester);
+    await _backToGrid(tester);
 
     expect(app.read(focus), isNull);
     // The stage's whole width, not a person's 16:10 tile.
@@ -150,7 +165,13 @@ void main() {
     // No button to make it large: the whole tile does it.
     expect(_inActivity(session.id, find.text('Make large')), findsNothing);
     expect(_inActivity(session.id, find.byTooltip('Make large')), findsNothing);
-    expect(_inActivity(session.id, find.text('Close')), findsOneWidget);
+    expect(_inActivity(session.id, find.text('Close')), findsNothing);
+    expect(find.byTooltip('Back to grid'), findsNothing);
+    expect(find.byTooltip('Close activity'), findsNothing);
+    expect(
+      tester.getRect(_page(session.id)),
+      tester.getRect(_activity(session.id)).deflate(1),
+    );
     // The page runs and shows, and takes no press.
     expect(app.webAreas.areas[area]!.visible, isTrue);
     expect(app.webAreas.areas[area]!.interactive, isFalse);
@@ -182,11 +203,41 @@ void main() {
     expect(people().every((tile) => !tile.small), isTrue);
 
     await _open(tester, app, session);
-    await tester.tap(_inActivity(session.id, find.text('Back to grid')));
-    await _settle(tester);
+    await _backToGrid(tester);
 
     expect(tester.takeException(), isNull);
     expect(people().every((tile) => tile.small), isTrue);
+    await app.dispose(tester);
+  });
+
+  // The two buttons are in the channel's header: among the call's controls
+  // they pushed Disconnect off the narrowest window, and those controls hide
+  // by themselves.
+  testWidgets('large in the narrowest window, nothing is pushed off', (
+    tester,
+  ) async {
+    final app = await MockApp.pump(tester, size: const Size(940, 560));
+    await openVoicePage(SceneDriver(tester));
+    final session = await startPaint(tester, app);
+    await _settle(tester);
+
+    await _open(tester, app, session);
+
+    expect(tester.takeException(), isNull);
+    final dock = find.byKey(ShellKeys.dock);
+    expect(
+      tester.getRect(find.text('Disconnect')).right,
+      lessThanOrEqualTo(tester.getRect(dock).right),
+    );
+    for (final name in ['Back to grid', 'Close activity']) {
+      final button = find.byTooltip(name);
+      expect(find.descendant(of: dock, matching: button), findsNothing);
+      expect(button.hitTestable(), findsOneWidget);
+      expect(
+        tester.getRect(button).bottom,
+        lessThanOrEqualTo(tester.getRect(_activity(session.id)).top),
+      );
+    }
     await app.dispose(tester);
   });
 
@@ -225,8 +276,7 @@ void main() {
     await _settle(tester);
     await _open(tester, app, session);
     final viewId = _viewIdOf(app, session);
-    await tester.tap(_inActivity(session.id, find.text('Back to grid')));
-    await _settle(tester);
+    await _backToGrid(tester);
     final call = callOf(app);
 
     await tester.tapAt(
@@ -280,6 +330,9 @@ void main() {
     expect(_inActivity(session.id, find.byType(PluginArea)), findsNothing);
     expect(_inActivity(session.id, find.text('Open')), findsNothing);
     expect(_inActivity(session.id, find.text('Close')), findsNothing);
+    // Someone else is large: the header has nothing of the activity's.
+    expect(find.byTooltip('Back to grid'), findsNothing);
+    expect(find.byTooltip('Close activity'), findsNothing);
     expect(app.webAreas.areas[area]!.disposed, isFalse);
 
     // Pressing it in the strip focuses it, drawn again and running. Near
@@ -296,9 +349,9 @@ void main() {
     await app.dispose(tester);
   });
 
-  // Road: the bar's Close → openActivitiesProvider without the id →
+  // Road: the header's Close activity → openActivitiesProvider without the id →
   // pluginViewProvider disposed → MockRepository.closeView. The session
-  // stays in activitySessionsProvider and the tile offers Open again.
+  // stays in activitySessionsProvider, and its tile in the grid offers Open.
   testWidgets('Close closes my view and leaves the tile', (tester) async {
     final app = await _onStage(tester);
     final session = await startPaint(tester, app);
@@ -306,11 +359,13 @@ void main() {
     final area = await _open(tester, app, session);
     final viewId = _viewIdOf(app, session);
 
-    await tester.tap(_inActivity(session.id, find.text('Close')));
+    await tester.tap(find.byTooltip('Close activity'));
     await _settle(tester);
 
     expect(app.repository.closedViews, [viewId]);
     expect(app.webAreas.areas[area]!.disposed, isTrue);
+    expect(tester.widget<ActivityTile>(_activity(session.id)).focused, isFalse);
+    expect(find.byTooltip('Close activity'), findsNothing);
     expect(app.read(openActivitiesProvider), isEmpty);
     expect(
       app.read(activitySessionsProvider(activityServer)),

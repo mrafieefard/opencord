@@ -36,6 +36,7 @@ class PluginArea extends ConsumerStatefulWidget {
     this.paused = false,
     this.large = true,
     this.onEnterLarge,
+    this.topRadius = 0,
     this.bottomRadius = 0,
   });
 
@@ -56,6 +57,7 @@ class PluginArea extends ConsumerStatefulWidget {
 
   /// The radius of the rounded frame the area sits at the bottom of: the
   /// page rounds with it.
+  final double topRadius;
   final double bottomRadius;
 
   @override
@@ -424,6 +426,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
               ? const SizedBox.expand()
               : CoverableWebArea(
                   controller: web,
+                  topRadius: widget.topRadius,
                   // Under the error strip, the page's corners aren't the
                   // frame's.
                   bottomRadius: error == null ? widget.bottomRadius : 0,

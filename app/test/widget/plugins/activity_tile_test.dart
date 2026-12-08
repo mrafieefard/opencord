@@ -8,6 +8,7 @@ import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/events.dart';
 import 'package:opencord/features/plugins/activity_tile.dart';
+import 'package:opencord/features/plugins/plugin_area.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 
 import '../../support/activities.dart';
@@ -118,7 +119,7 @@ void main() {
   });
 
   // The narrowest window (940×560): Open goes large, and back in the grid
-  // the opened tile still has a row wide enough for its words.
+  // the opened tile still has a row of its own.
   testWidgets('an opened tile in the narrowest window overflows nothing', (
     tester,
   ) async {
@@ -132,12 +133,12 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(tester.widget<ActivityTile>(_activity(session.id)).focused, isTrue);
 
-    await tester.tap(_inActivity(session.id, find.text('Back to grid')));
+    await tester.tap(find.byTooltip('Back to grid'));
     await _settle(tester);
 
     expect(tester.takeException(), isNull);
     expect(tester.getSize(_activity(session.id)).width, greaterThan(200));
-    expect(_inActivity(session.id, find.text('Close')), findsOneWidget);
+    expect(_inActivity(session.id, find.byType(PluginArea)), findsOneWidget);
     await app.dispose(tester);
   });
 

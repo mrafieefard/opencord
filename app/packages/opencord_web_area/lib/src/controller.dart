@@ -149,6 +149,7 @@ class WebAreaController {
     Rect frame, {
     required bool visible,
     Rect? clip,
+    double topRadius = 0,
     double bottomRadius = 0,
     bool interactive = true,
   }) => _whenReady(
@@ -157,6 +158,7 @@ class WebAreaController {
       frame,
       visible: visible,
       clip: clip,
+      topRadius: topRadius,
       bottomRadius: bottomRadius,
       interactive: interactive,
     ),
