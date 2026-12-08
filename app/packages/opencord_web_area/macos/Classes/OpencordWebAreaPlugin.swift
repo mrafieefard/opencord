@@ -114,7 +114,10 @@ public class OpencordWebAreaPlugin: NSObject, FlutterPlugin {
             x: Self.number(args["clipX"]), y: Self.number(args["clipY"]),
             width: Self.number(args["clipWidth"]), height: Self.number(args["clipHeight"]))
           : frame
-        area.setFrame(frame, clip: clip, visible: args["visible"] as? Bool ?? false)
+        area.setFrame(
+          frame, clip: clip, visible: args["visible"] as? Bool ?? false,
+          bottomRadius: Self.number(args["bottomRadius"]),
+          interactive: args["interactive"] as? Bool ?? true)
         result(nil)
       case "post":
         area.post(args["json"] as? String ?? "null")
@@ -281,7 +284,25 @@ func logicalKey(_ event: NSEvent) -> Int64 {
 /// The visible part of an area's frame: a page scrolled half out of sight
 /// is cropped, not reflowed.
 final class ClipView: NSView {
+  /// Off for a preview: the pointer finds the Flutter view instead.
+  var interactive = true
+
   override var isFlipped: Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    interactive ? super.hitTest(point) : nil
+  }
+
+  /// Rounds the two corners at the bottom of the screen, whichever way up
+  /// the layer counts; a radius of 0 squares them.
+  func roundBottom(_ radius: CGFloat) {
+    guard let layer else { return }
+    layer.maskedCorners =
+      layer.contentsAreFlipped()
+      ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+      : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+    layer.cornerRadius = radius
+  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -395,7 +416,9 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
 
   /// `frame` and `clip` in Flutter's logical pixels, which are points,
   /// from the view's top left.
-  func setFrame(_ frame: NSRect, clip: NSRect, visible: Bool) {
+  func setFrame(
+    _ frame: NSRect, clip: NSRect, visible: Bool, bottomRadius: CGFloat, interactive: Bool
+  ) {
     guard let parent = container.superview else { return }
     let shown = frame.intersection(clip)
     let any = !shown.isNull && shown.width > 0 && shown.height > 0
@@ -410,6 +433,15 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
       width: frame.width, height: frame.height)
     if !(visible && any) { giveBackKeys() }
     container.isHidden = !(visible && any)
+    // A frame cut short at the bottom shows no corner of its own there.
+    container.roundBottom(frame.maxY - visiblePart.maxY < 0.5 ? bottomRadius : 0)
+    // A preview keeps no keyboard, and an earlier press stops counting as
+    // one in the page.
+    if container.interactive && !interactive {
+      giveBackKeys()
+      lastPress = nil
+    }
+    container.interactive = interactive
   }
 
   /// A hidden or removed view keeps no keyboard: hand it to Flutter's,
@@ -429,6 +461,8 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
       guard let responder = window.firstResponder as? NSView else { return false }
       return responder === web || responder.isDescendant(of: web)
     }
+    // A press on a preview is the app's, not the page's.
+    guard container.interactive else { return false }
     let point = container.convert(event.locationInWindow, from: nil)
     return container.bounds.contains(point)
   }

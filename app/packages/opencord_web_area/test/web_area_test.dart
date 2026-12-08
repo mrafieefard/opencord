@@ -70,6 +70,46 @@ void main() {
     expect(view().frame, const Rect.fromLTWH(0, 20, 400, 120));
   });
 
+  // The native view floats above Flutter, so it rounds its own corners and
+  // stops taking presses only when it's told to.
+  testWidgets('corners_and_presses_follow_the_widget', (tester) async {
+    await start(tester);
+    Widget area({double bottomRadius = 0, bool interactive = true}) => _app(
+      SizedBox(
+        width: 300,
+        height: 200,
+        child: WebArea(
+          controller: controller,
+          bottomRadius: bottomRadius,
+          interactive: interactive,
+        ),
+      ),
+    );
+    await tester.pumpWidget(area(bottomRadius: 12));
+    await tester.pump();
+    expect(view().bottomRadius, 12);
+    expect(view().interactive, isTrue);
+
+    // A change of either alone is told, though nothing moved.
+    await tester.pumpWidget(area(bottomRadius: 12, interactive: false));
+    await tester.pump();
+    expect(view().interactive, isFalse);
+    expect(view().visible, isTrue);
+
+    await tester.pumpWidget(area());
+    await tester.pump();
+    expect(view().bottomRadius, 0);
+    expect(view().interactive, isTrue);
+    expect(
+      platform.calls.where((call) => call.startsWith('setFrame')).toList(),
+      [
+        'setFrame:${controller.area}:0,0,300,200:visible:radius=12',
+        'setFrame:${controller.area}:0,0,300,200:visible:radius=12:passive',
+        'setFrame:${controller.area}:0,0,300,200:visible',
+      ],
+    );
+  });
+
   testWidgets('moving_the_widget_keeps_the_page', (tester) async {
     await start(tester);
     Widget at(bool left) => _app(

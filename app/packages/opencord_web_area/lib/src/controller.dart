@@ -145,10 +145,22 @@ class WebAreaController {
   Future<void> focus() => _whenReady(() => _platform.focus(area));
 
   /// Places the view; [WebArea] calls it on every layout change.
-  Future<void> setFrame(Rect frame, {required bool visible, Rect? clip}) =>
-      _whenReady(
-        () => _platform.setFrame(area, frame, visible: visible, clip: clip),
-      );
+  Future<void> setFrame(
+    Rect frame, {
+    required bool visible,
+    Rect? clip,
+    double bottomRadius = 0,
+    bool interactive = true,
+  }) => _whenReady(
+    () => _platform.setFrame(
+      area,
+      frame,
+      visible: visible,
+      clip: clip,
+      bottomRadius: bottomRadius,
+      interactive: interactive,
+    ),
+  );
 
   /// A picture of the page, or null if none came within
   /// [webAreaSnapshotWait].

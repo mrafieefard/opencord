@@ -27,7 +27,7 @@ Future<void> _pumpFor(WidgetTester tester, [int ms = 600]) async {
   }
 }
 
-/// A call with two activities open side by side, their pages loaded.
+/// A call with two activities open in the grid, their pages loaded.
 Future<MockApp> _twoPages(WidgetTester tester) async {
   final app = await MockApp.pump(tester, size: const Size(1440, 900));
   app.repository.mockServer(activityServer).pluginActivities.add(_poker);
@@ -187,8 +187,9 @@ void main() {
   // Fails if the page that had the keyboard before a dialog doesn't get it
   // back after (its native view lost it when it hid).
   testWidgets('the_page_keeps_focus_after_a_cover', (tester) async {
-    final app = await _twoPages(tester);
-    final page = _pages(app).first;
+    // A channel's page: one in the call's grid takes no keyboard at all.
+    final app = await _ticketsPage(tester);
+    final page = _pages(app).single;
     page.host.focus(true);
 
     final closed = showOcDialog<void>(

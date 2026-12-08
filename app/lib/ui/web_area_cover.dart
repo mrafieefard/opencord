@@ -157,9 +157,18 @@ class _WebAreaCoverState extends State<WebAreaCover> {
 
 /// A [WebArea] that hides its page while anything covers it.
 class CoverableWebArea extends StatefulWidget {
-  const CoverableWebArea({super.key, required this.controller});
+  const CoverableWebArea({
+    super.key,
+    required this.controller,
+    this.bottomRadius = 0,
+    this.interactive = true,
+  });
 
   final WebAreaController controller;
+
+  /// As [WebArea]'s.
+  final double bottomRadius;
+  final bool interactive;
 
   @override
   State<CoverableWebArea> createState() => _CoverableWebAreaState();
@@ -200,6 +209,10 @@ class _CoverableWebAreaState extends State<CoverableWebArea> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      WebArea(controller: widget.controller, covered: _covered);
+  Widget build(BuildContext context) => WebArea(
+    controller: widget.controller,
+    covered: _covered,
+    bottomRadius: widget.bottomRadius,
+    interactive: widget.interactive,
+  );
 }

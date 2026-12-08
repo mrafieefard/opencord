@@ -51,6 +51,9 @@ void main() {
       await _settle(tester);
       loadPages(app);
       await _settle(tester);
+      // Open shows it large; the tile in the grid is the live preview.
+      await tester.tap(find.text('Back to grid'));
+      await _settle(tester);
       await expectLater(
         find.byType(ActivityTile),
         matchesGoldenFile('goldens/activity_tile_opened_$name.png'),

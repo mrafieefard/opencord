@@ -10,6 +10,7 @@ import 'package:opencord/features/chat/links.dart';
 import 'package:opencord/features/plugins/activity_tile.dart';
 import 'package:opencord/features/plugins/plugin_area.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
+import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
@@ -611,6 +612,12 @@ void main() {
         find.textContaining('Cannot read x of undefined'),
         showErrors ? findsOneWidget : findsNothing,
       );
+      // With the strip under it, the page isn't what meets the panel's
+      // corners.
+      expect(
+        app.webAreas.areas[area]!.bottomRadius,
+        showErrors ? 0 : OcFloats.radius - 1,
+      );
       // The core reports it either way.
       expect(app.repository.viewInputs, contains((viewId, error)));
       await app.dispose(tester);
@@ -655,6 +662,17 @@ void main() {
     await app.dispose(tester);
   });
 
+  // A channel's page reaches the bottom of the main panel, whose corners
+  // are round: the native view has to round with it. With the error strip
+  // under the page, the page's own corners are inside the panel.
+  testWidgets('a_channel_page_rounds_with_the_panel', (tester) async {
+    final opened = await openTickets(tester);
+    final view = opened.app.webAreas.areas[opened.area]!;
+    expect(view.bottomRadius, OcFloats.radius - 1);
+    expect(view.interactive, isTrue);
+    await opened.app.dispose(tester);
+  });
+
   // Fails if opening a tile doesn't make its page, or closing it leaves
   // the page or the view behind.
   testWidgets('an_activity_tile_opens_and_closes_its_own_view', (tester) async {
@@ -696,7 +714,8 @@ void main() {
     await pumpFor(tester);
     final small = app.webAreas.areas[area]!.frame;
 
-    await tester.tap(find.text('Make large'));
+    // In the grid the whole tile makes it large.
+    await tester.tapAt(small!.topCenter + const Offset(0, 20));
     await pumpFor(tester, 1200);
     expect(app.webAreas.areas.keys, [area]);
     expect(app.webAreas.calls.where((call) => call.startsWith('create')), [

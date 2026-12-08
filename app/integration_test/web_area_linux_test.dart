@@ -275,7 +275,38 @@ class _ClipPlatform extends ChannelWebAreaPlatform {
     Rect frame, {
     Rect? clip,
     required bool visible,
-  }) => super.setFrame(area, frame, clip: forced ?? clip, visible: visible);
+    double bottomRadius = 0,
+    bool interactive = true,
+  }) => super.setFrame(
+    area,
+    frame,
+    clip: forced ?? clip,
+    visible: visible,
+    bottomRadius: bottomRadius,
+    interactive: interactive,
+  );
+}
+
+bool _import() =>
+    Process.runSync('sh', ['-c', 'command -v import']).exitCode == 0;
+
+/// The colour on the screen at [point] of the app's window, as `#RRGGBB`:
+/// what Flutter and the native views draw together.
+Future<String> _pixel(String window, Offset point) async {
+  final result = await Process.run('import', [
+    '-window',
+    window,
+    '-crop',
+    '1x1+${point.dx.round()}+${point.dy.round()}',
+    '-depth',
+    '8',
+    'txt:-',
+  ]);
+  if (result.exitCode != 0) fail('import: ${result.stderr}');
+  final colour = RegExp(
+    r'#[0-9A-F]{6}',
+  ).firstMatch(result.stdout as String)?.group(0);
+  return colour ?? fail('no colour in ${result.stdout}');
 }
 
 void main() {
@@ -841,6 +872,145 @@ void main() {
       final images = tester.widgetList<RawImage>(find.byType(RawImage));
       return images.any((image) => image.image != null);
     });
+    await controller.dispose();
+  });
+
+  // The view floats above Flutter, so a Flutter clip can't round it. Fails
+  // if the bottom corners stay square, or the top ones are cut too.
+  testWidgets('the_bottom_corners_are_round', (tester) async {
+    if (!_xdotool() || !_import()) {
+      markTestSkipped('needs xdotool and ImageMagick in the display');
+      return;
+    }
+    final (:controller, files: _) = _area({
+      '/index.html': _page(),
+      '/app.js': "ocPost({t: 'ready'});",
+    });
+    final seen = _collect(controller);
+    const frame = Rect.fromLTWH(40, 40, 400, 300);
+    Future<void> show(double radius) => tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: ColoredBox(
+          color: const Color(0xFF20C020),
+          child: Stack(
+            children: [
+              Positioned.fromRect(
+                rect: frame,
+                child: WebArea(controller: controller, bottomRadius: radius),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await show(40);
+    await _until(tester, 'the page', () => seen.isNotEmpty);
+    await tester.pump(const Duration(seconds: 1));
+    final window = await _window();
+
+    const page = '#C02020', behind = '#20C020';
+    expect(
+      await _pixel(window, frame.bottomLeft + const Offset(3, -3)),
+      behind,
+    );
+    expect(
+      await _pixel(window, frame.bottomRight + const Offset(-3, -3)),
+      behind,
+    );
+    expect(await _pixel(window, frame.topLeft + const Offset(3, 3)), page);
+    expect(
+      await _pixel(window, frame.bottomCenter + const Offset(0, -3)),
+      page,
+    );
+
+    // Square again when the radius goes.
+    await show(0);
+    await tester.pump(const Duration(seconds: 1));
+    expect(await _pixel(window, frame.bottomLeft + const Offset(3, -3)), page);
+    await controller.dispose();
+  });
+
+  // A page that isn't interactive is a preview. Fails if a press reaches
+  // it, doesn't reach the Flutter widget under it, or counts as a press in
+  // the page (which would let it open links and read the clipboard).
+  testWidgets('a_preview_leaves_presses_to_the_app', (tester) async {
+    if (!_xdotool()) {
+      markTestSkipped('needs xdotool in the display');
+      return;
+    }
+    final (:controller, files: _) = _area({
+      '/index.html': _page(),
+      '/app.js': """
+        addEventListener('mousedown', function () { ocPost({t: 'down'}); });
+        window.onOpencord = function () { ocPost({t: 'pong'}); };
+        ocPost({t: 'ready'});
+      """,
+    });
+    final seen = _collect(controller);
+    final pressed = <int?>[];
+    controller.messagesWithPress.listen((message) {
+      if (message.json.contains('pong')) pressed.add(message.sincePressMs);
+    });
+    var taps = 0;
+    // The test binding keeps the system's own clicks from the app unless
+    // told otherwise.
+    final binding = IntegrationTestWidgetsFlutterBinding.instance;
+    binding.shouldPropagateDevicePointerEvents = true;
+    Future<void> show({required bool interactive}) => tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => taps++,
+              ),
+            ),
+            Positioned.fromRect(
+              rect: const Rect.fromLTWH(40, 40, 400, 300),
+              child: WebArea(controller: controller, interactive: interactive),
+            ),
+          ],
+        ),
+      ),
+    );
+    int downs() => seen.where((m) => m['t'] == 'down').length;
+    await show(interactive: false);
+    await _until(tester, 'the page', () => seen.isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+    final window = await _window();
+    Future<void> click() async {
+      await _xdo(['mousemove', '--window', window, '200', '150']);
+      await _xdo(['click', '1']);
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    await click();
+    expect(taps, 1);
+    expect(downs(), 0);
+    controller.post('{"t":"event","name":"ping","data":null}');
+    await _until(tester, 'the pong', () => pressed.isNotEmpty);
+    expect(pressed.last, isNull);
+
+    await show(interactive: true);
+    await tester.pump(const Duration(milliseconds: 300));
+    await click();
+    await _until(tester, 'the press in the page', () => downs() == 1);
+    expect(taps, 1);
+
+    // A preview again: the press made a moment ago doesn't count either.
+    await show(interactive: false);
+    await tester.pump(const Duration(milliseconds: 300));
+    controller.post('{"t":"event","name":"ping","data":null}');
+    await _until(tester, 'the second pong', () => pressed.length > 1);
+    expect(pressed.last, isNull);
+    await click();
+    expect(taps, 2);
+    expect(downs(), 1);
+    // Before the test ends: the binding checks it's as it was.
+    binding.shouldPropagateDevicePointerEvents = false;
     await controller.dispose();
   });
 }

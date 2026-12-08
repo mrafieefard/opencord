@@ -15,11 +15,23 @@ import 'controller.dart';
 /// leaves the plain background. Unmounting only hides the view: the
 /// controller owns it, so the page can move to another [WebArea] without
 /// reloading.
+///
+/// No Flutter clip reaches the native view, so a rounded parent says so
+/// with [bottomRadius]. With [interactive] off the page shows and runs but
+/// takes no input: presses on it reach the Flutter widgets around it.
 class WebArea extends StatefulWidget {
-  const WebArea({super.key, required this.controller, this.covered = false});
+  const WebArea({
+    super.key,
+    required this.controller,
+    this.covered = false,
+    this.bottomRadius = 0,
+    this.interactive = true,
+  });
 
   final WebAreaController controller;
   final bool covered;
+  final double bottomRadius;
+  final bool interactive;
 
   @override
   State<WebArea> createState() => _WebAreaState();
@@ -29,6 +41,8 @@ class _WebAreaState extends State<WebArea> {
   Rect? _reported;
   Rect? _reportedClip;
   bool? _reportedVisible;
+  double? _reportedRadius;
+  bool? _reportedInteractive;
 
   /// The page had the keyboard when the cover came: hiding the native view
   /// takes it away, so it gets it back once it shows again.
@@ -55,6 +69,8 @@ class _WebAreaState extends State<WebArea> {
       _reported = null;
       _reportedClip = null;
       _reportedVisible = null;
+      _reportedRadius = null;
+      _reportedInteractive = null;
       _refocus = false;
     }
     if (widget.covered != old.covered) {
@@ -109,17 +125,30 @@ class _WebAreaState extends State<WebArea> {
         _showView && TickerMode.valuesOf(context).enabled && clip != null;
     if (frame == _reported &&
         clip == _reportedClip &&
-        visible == _reportedVisible) {
+        visible == _reportedVisible &&
+        widget.bottomRadius == _reportedRadius &&
+        widget.interactive == _reportedInteractive) {
       return;
     }
     _reported = frame;
     _reportedClip = clip;
     _reportedVisible = visible;
+    _reportedRadius = widget.bottomRadius;
+    _reportedInteractive = widget.interactive;
     widget.controller.placedBy = this;
-    unawaited(widget.controller.setFrame(frame, visible: visible, clip: clip));
+    unawaited(
+      widget.controller.setFrame(
+        frame,
+        visible: visible,
+        clip: clip,
+        bottomRadius: widget.bottomRadius,
+        interactive: widget.interactive,
+      ),
+    );
     if (visible && _refocus) {
       _refocus = false;
-      unawaited(widget.controller.focus());
+      // A page that takes no input doesn't get the keyboard back.
+      if (widget.interactive) unawaited(widget.controller.focus());
     }
   }
 
@@ -165,7 +194,12 @@ class _WebAreaState extends State<WebArea> {
   Widget build(BuildContext context) {
     final picture = _picture;
     if (widget.covered && picture != null) {
-      return RawImage(image: picture, fit: BoxFit.fill);
+      return ClipRRect(
+        borderRadius: BorderRadius.vertical(
+          bottom: Radius.circular(widget.bottomRadius),
+        ),
+        child: RawImage(image: picture, fit: BoxFit.fill),
+      );
     }
     return const SizedBox.expand();
   }

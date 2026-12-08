@@ -70,12 +70,13 @@ Future<void> _openPicker(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _makeLarge(WidgetTester tester, int sessionId) async {
-  final byText = _inActivity(sessionId, find.text('Make large'));
+/// Open shows an activity large; this goes back to the grid.
+Future<void> _backToGrid(WidgetTester tester, int sessionId) async {
+  final byText = _inActivity(sessionId, find.text('Back to grid'));
   if (byText.evaluate().isNotEmpty) {
     await tester.tap(byText);
   } else {
-    final byTooltip = _inActivity(sessionId, find.byTooltip('Make large'));
+    final byTooltip = _inActivity(sessionId, find.byTooltip('Back to grid'));
     await tester.tap(byTooltip);
   }
   await _settle(tester);
@@ -218,6 +219,7 @@ void main() {
         await _settle(tester);
         loadPages(app);
         await _settle(tester);
+        await _backToGrid(tester, session.id);
         await expectLater(
           find.byType(VoiceView),
           matchesGoldenFile(
@@ -236,7 +238,6 @@ void main() {
         await _settle(tester);
         loadPages(app);
         await _settle(tester);
-        await _makeLarge(tester, session.id);
         await _hideDock(tester);
         await expectLater(
           find.byType(VoiceView),

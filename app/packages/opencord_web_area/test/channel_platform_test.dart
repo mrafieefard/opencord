@@ -99,6 +99,8 @@ void main() {
           'clipY': 20.0,
           'clipWidth': 300.0,
           'clipHeight': 200.0,
+          'bottomRadius': 0.0,
+          'interactive': true,
         },
       ],
       [

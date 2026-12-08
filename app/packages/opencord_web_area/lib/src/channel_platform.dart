@@ -76,6 +76,8 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
     Rect frame, {
     required bool visible,
     Rect? clip,
+    double bottomRadius = 0,
+    bool interactive = true,
   }) {
     final shown = clip ?? frame;
     return channel.invokeMethod<void>('setFrame', {
@@ -89,6 +91,8 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
       'clipY': shown.top,
       'clipWidth': shown.width,
       'clipHeight': shown.height,
+      'bottomRadius': bottomRadius,
+      'interactive': interactive,
     });
   }
 

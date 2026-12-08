@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#define OC_WEB_ABI_VERSION 2
+#define OC_WEB_ABI_VERSION 3
 
 typedef struct OcWeb OcWeb;
 
@@ -65,10 +65,13 @@ typedef struct {
                    const char* init_script, int dev_tools,
                    const OcWebEvents* events, void* ctx, char** error);
   // The view is laid out at the frame and shows only the part inside the
-  // clip (both in the overlay's coordinates).
+  // clip (both in the overlay's coordinates). `bottom_radius` rounds the
+  // frame's bottom corners. A view that isn't `interactive` shows its page
+  // and takes no pointer or keyboard input.
   void (*set_frame)(OcWeb* web, double x, double y, double width,
                     double height, double clip_x, double clip_y,
-                    double clip_width, double clip_height, int visible);
+                    double clip_width, double clip_height, int visible,
+                    double bottom_radius, int interactive);
   void (*post)(OcWeb* web, const char* json);
   void (*reload)(OcWeb* web);
   void (*focus)(OcWeb* web);

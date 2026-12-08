@@ -117,10 +117,9 @@ void main() {
     await app.dispose(tester);
   });
 
-  // The narrowest window (940×560) leaves the opened tile's bar about
-  // 117 px: Make large and Close become icons named by their tooltips, and
-  // nothing overflows.
-  testWidgets('a narrow opened tile shows its buttons as icons', (
+  // The narrowest window (940×560): Open goes large, and back in the grid
+  // the opened tile still has a row wide enough for its words.
+  testWidgets('an opened tile in the narrowest window overflows nothing', (
     tester,
   ) async {
     final app = await MockApp.pump(tester, size: const Size(940, 560));
@@ -130,14 +129,15 @@ void main() {
     await _settle(tester);
     await tester.tap(_inActivity(session.id, find.text('Open')));
     await _settle(tester);
-
-    expect(tester.takeException(), isNull);
-    expect(_inActivity(session.id, find.text('Make large')), findsNothing);
-    expect(_inActivity(session.id, find.byTooltip('Close')), findsOneWidget);
-    await tester.tap(_inActivity(session.id, find.byTooltip('Make large')));
-    await _settle(tester);
     expect(tester.takeException(), isNull);
     expect(tester.widget<ActivityTile>(_activity(session.id)).focused, isTrue);
+
+    await tester.tap(_inActivity(session.id, find.text('Back to grid')));
+    await _settle(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(_activity(session.id)).width, greaterThan(200));
+    expect(_inActivity(session.id, find.text('Close')), findsOneWidget);
     await app.dispose(tester);
   });
 

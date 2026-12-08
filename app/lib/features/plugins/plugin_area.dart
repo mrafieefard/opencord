@@ -36,6 +36,7 @@ class PluginArea extends ConsumerStatefulWidget {
     this.paused = false,
     this.large = true,
     this.onEnterLarge,
+    this.bottomRadius = 0,
   });
 
   final ViewPlaceRef place;
@@ -45,12 +46,17 @@ class PluginArea extends ConsumerStatefulWidget {
   final bool paused;
 
   /// The area is the view's large view: a channel's area, or a focused
-  /// activity.
+  /// activity. Elsewhere the page is a preview: it runs, and presses on it
+  /// go to what holds the area.
   final bool large;
 
   /// Moves an activity to its large view, when the page asks to fill the
   /// screen.
   final VoidCallback? onEnterLarge;
+
+  /// The radius of the rounded frame the area sits at the bottom of: the
+  /// page rounds with it.
+  final double bottomRadius;
 
   @override
   ConsumerState<PluginArea> createState() => PluginAreaState();
@@ -407,6 +413,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
   /// The open page, with the app's shortcuts handed to it.
   Widget _openPage(PluginViewController controller, WebAreaController web) {
     _syncShortcuts(web);
+    final error = controller.showErrors ? controller.pageError : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -415,10 +422,15 @@ class PluginAreaState extends ConsumerState<PluginArea>
         Expanded(
           child: widget.paused
               ? const SizedBox.expand()
-              : CoverableWebArea(controller: web),
+              : CoverableWebArea(
+                  controller: web,
+                  // Under the error strip, the page's corners aren't the
+                  // frame's.
+                  bottomRadius: error == null ? widget.bottomRadius : 0,
+                  interactive: widget.large,
+                ),
         ),
-        if (controller.showErrors && controller.pageError != null)
-          _ErrorStrip(message: controller.pageError!),
+        if (error != null) _ErrorStrip(message: error),
       ],
     );
   }

@@ -278,7 +278,7 @@ class Area {
 
   void SetFrame(double x, double y, double width, double height, double clip_x,
                 double clip_y, double clip_width, double clip_height,
-                bool visible);
+                bool visible, double bottom_radius, bool interactive);
   void Post(const std::string& json);
   void Reload();
   void Focus();
@@ -291,6 +291,8 @@ class Area {
  private:
   bool SameOrigin(const std::string& uri) const;
   void GiveBackKeys();
+  void SetInteractive(bool interactive);
+  void RoundCorners(const RECT& frame, LONG radius);
   int64_t SincePress() const;
   EncodableMap Args() const { return EncodableMap{{"area", id_}}; }
   void Answer(ICoreWebView2WebResourceRequestedEventArgs* args,
@@ -309,6 +311,7 @@ class Area {
   std::optional<std::chrono::steady_clock::time_point> last_press_;
   // The visible part, in the Flutter view's physical pixels.
   RECT shown_{0, 0, 1, 1};
+  bool interactive_ = true;
   bool closed_ = false;
   // Expires with the area. A late answer asks this before it reads any
   // member: the area may be gone, or another one at its address.
@@ -405,7 +408,8 @@ int64_t Area::SincePress() const {
 }
 
 void Area::Pressed(POINT point) {
-  if (!controller_) return;
+  // A press on a preview is the app's, not the page's.
+  if (!controller_ || !interactive_) return;
   BOOL visible = FALSE;
   controller_->get_IsVisible(&visible);
   if (!visible) return;
@@ -849,9 +853,42 @@ void Area::Answer(ICoreWebView2WebResourceRequestedEventArgs* args,
   deferral->Complete();
 }
 
+// Off, the host takes no input: Windows gives the pointer over a disabled
+// child window to its parent, the Flutter view. The keyboard goes back there
+// too, and an earlier press stops counting as one in the page.
+void Area::SetInteractive(bool interactive) {
+  if (interactive_ && !interactive) {
+    GiveBackKeys();
+    last_press_.reset();
+  }
+  interactive_ = interactive;
+  EnableWindow(host_, interactive ? TRUE : FALSE);
+}
+
+// Cuts the host, and the view in it, to `frame` (in the host's pixels) with
+// its bottom corners rounded; a radius of 0 takes the cut away.
+void Area::RoundCorners(const RECT& frame, LONG radius) {
+  if (radius <= 0) {
+    SetWindowRgn(host_, nullptr, TRUE);
+    return;
+  }
+  // A round rectangle, with the part above its lower corners made square.
+  // Its right and bottom edges are outside it, hence the extra pixel.
+  HRGN region =
+      CreateRoundRectRgn(frame.left, frame.top, frame.right + 1,
+                         frame.bottom + 1, 2 * radius, 2 * radius);
+  HRGN top = CreateRectRgn(frame.left, frame.top, frame.right,
+                           frame.bottom - radius);
+  CombineRgn(region, region, top, RGN_OR);
+  DeleteObject(top);
+  // The window owns the region from here.
+  if (SetWindowRgn(host_, region, TRUE) == 0) DeleteObject(region);
+}
+
 void Area::SetFrame(double x, double y, double width, double height,
                     double clip_x, double clip_y, double clip_width,
-                    double clip_height, bool visible) {
+                    double clip_height, bool visible, double bottom_radius,
+                    bool interactive) {
   if (!controller_ || host_ == nullptr) return;
   double scale = FlutterDesktopGetDpiForHWND(parent_) / 96.0;
   auto px = [scale](double v) { return static_cast<LONG>(v * scale); };
@@ -871,6 +908,10 @@ void Area::SetFrame(double x, double y, double width, double height,
                                frame.right - shown.left,
                                frame.bottom - shown.top});
   controller_->put_IsVisible(visible && any);
+  SetInteractive(interactive);
+  RoundCorners(RECT{frame.left - shown.left, frame.top - shown.top,
+                    frame.right - shown.left, frame.bottom - shown.top},
+               px(bottom_radius));
 }
 
 void Area::Post(const std::string& json) {
@@ -1133,7 +1174,8 @@ void Plugin::Handle(
                    clipped ? DoubleOf(map, "clipY") : y,
                    clipped ? DoubleOf(map, "clipWidth") : width,
                    clipped ? DoubleOf(map, "clipHeight") : height,
-                   BoolOf(map, "visible"));
+                   BoolOf(map, "visible"), DoubleOf(map, "bottomRadius"),
+                   BoolOf(map, "interactive"));
     result->Success();
   } else if (method == "post") {
     area->Post(StringOf(map, "json"));

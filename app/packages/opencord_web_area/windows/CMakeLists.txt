@@ -35,6 +35,6 @@ target_include_directories(${PLUGIN_NAME} PRIVATE
   "${WEBVIEW2_DIR}/build/native/include")
 target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin
   "${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib"
-  shlwapi.lib version.lib)
+  shlwapi.lib version.lib gdi32.lib)
 
 set(opencord_web_area_bundled_libraries "" PARENT_SCOPE)

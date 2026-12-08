@@ -69,6 +69,8 @@ struct OcWeb {
   GtkWidget* clip;
   GdkRectangle frame;
   GdkRectangle clip_rect;
+  double bottom_radius = 0;
+  bool interactive = true;
   gint64 last_press_us;
   std::vector<OcWebShortcut> shortcuts;
   uint64_t next_id;
@@ -554,6 +556,31 @@ gboolean focus_out(GtkWidget*, GdkEvent*, gpointer data) {
   return FALSE;
 }
 
+// Draws the clip and what it holds inside the frame's rounded bottom
+// corners, so what Flutter drew under them stays. GTK restores the context
+// after each handler of `draw`, so the widget's own drawing is done here.
+gboolean round_corners(GtkWidget* widget, cairo_t* cr, gpointer data) {
+  auto* web = static_cast<OcWeb*>(data);
+  const double r = MIN(web->bottom_radius,
+                       MIN(web->frame.width, web->frame.height) / 2.0);
+  if (r <= 0) return FALSE;
+  const double left = web->frame.x - web->clip_rect.x;
+  const double top = web->frame.y - web->clip_rect.y;
+  const double right = left + web->frame.width;
+  const double bottom = top + web->frame.height;
+  cairo_save(cr);
+  cairo_new_path(cr);
+  cairo_move_to(cr, left, top);
+  cairo_line_to(cr, right, top);
+  cairo_arc(cr, right - r, bottom - r, r, 0, G_PI_2);
+  cairo_arc(cr, left + r, bottom - r, r, G_PI_2, G_PI);
+  cairo_close_path(cr);
+  cairo_clip(cr);
+  GTK_WIDGET_GET_CLASS(widget)->draw(widget, cr);
+  cairo_restore(cr);
+  return TRUE;
+}
+
 gboolean child_position(GtkOverlay*, GtkWidget* widget,
                         GdkRectangle* allocation, gpointer data) {
   auto* web = static_cast<OcWeb*>(data);
@@ -762,6 +789,7 @@ OcWeb* create(GtkWidget* overlay, int64_t area, const char* storage_dir,
   web->clip = gtk_layout_new(nullptr, nullptr);
   g_object_ref_sink(web->clip);
   gtk_layout_put(GTK_LAYOUT(web->clip), GTK_WIDGET(web->view), 0, 0);
+  g_signal_connect(web->clip, "draw", G_CALLBACK(round_corners), web);
   gtk_widget_set_visible(GTK_WIDGET(web->view), TRUE);
   gtk_overlay_add_overlay(GTK_OVERLAY(overlay), web->clip);
   // Hidden until the first frame.
@@ -778,9 +806,30 @@ void give_back_keys(OcWeb* web) {
   if (flutter != nullptr) gtk_widget_grab_focus(flutter);
 }
 
+// Off, the pointer finds nothing here and falls through to Flutter, the
+// overlay's own child, and the keyboard goes back to it. An earlier press
+// stops counting as one in the page.
+void set_interactive(OcWeb* web, bool interactive) {
+  if (web->interactive && !interactive) {
+    give_back_keys(web);
+    web->last_press_us = 0;
+  }
+  web->interactive = interactive;
+  // The overlay keeps a window of its own around each of its children. With
+  // no input shape on it, GDK looks past it and all it holds.
+  GdkWindow* around = gtk_widget_get_parent_window(web->clip);
+  if (around == nullptr || around == gtk_widget_get_window(web->overlay)) {
+    return;
+  }
+  cairo_region_t* none = interactive ? nullptr : cairo_region_create();
+  gdk_window_input_shape_combine_region(around, none, 0, 0);
+  if (none != nullptr) cairo_region_destroy(none);
+}
+
 void set_frame(OcWeb* web, double x, double y, double width, double height,
                double clip_x, double clip_y, double clip_width,
-               double clip_height, int visible) {
+               double clip_height, int visible, double bottom_radius,
+               int interactive) {
   web->frame = GdkRectangle{static_cast<int>(x), static_cast<int>(y),
                             MAX(1, static_cast<int>(width)),
                             MAX(1, static_cast<int>(height))};
@@ -798,7 +847,10 @@ void set_frame(OcWeb* web, double x, double y, double width, double height,
   const bool show = visible != 0 && any;
   if (!show) give_back_keys(web);
   gtk_widget_set_visible(web->clip, show);
+  set_interactive(web, interactive != 0);
+  web->bottom_radius = bottom_radius;
   gtk_widget_queue_resize(web->overlay);
+  gtk_widget_queue_draw(web->overlay);
 }
 
 void post(OcWeb* web, const char* json) {
@@ -857,6 +909,7 @@ void destroy(OcWeb* web) {
   web->snapshots.clear();
   g_signal_handler_disconnect(web->overlay, web->child_position_handler);
   g_signal_handlers_disconnect_by_data(web->view, web);
+  g_signal_handlers_disconnect_by_data(web->clip, web);
   WebKitUserContentManager* content =
       webkit_web_view_get_user_content_manager(web->view);
   g_signal_handlers_disconnect_by_data(content, web);

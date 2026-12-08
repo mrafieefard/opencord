@@ -552,6 +552,8 @@ Server scripts query and broadcast to activity views using `ViewPlaceSelector` (
 - `ui.views(place?: ViewPlaceSelector): { View }`: passing `{ session_id = session.id }` returns all open views for that session.
 - `ui.send_place(place: ViewPlaceSelector, name: string, data: any): number`: passing `{ session_id = session.id }` broadcasts the event `name` with `data` payload to all members viewing that activity session.
 
+On the desktop, **Open** shows the activity large on the call's stage. Back in the grid it is a live preview: it takes the stage's whole width, keeps running and drawing, and gets **no pointer or keyboard input**; a press on it makes it large again, and a right press offers **Close**. It has no fixed shape, so lay your page out for any width and height (a board of a fixed shape is centred in it by your own CSS or script).
+
 ### 6. Who Has an Activity Open
 
 A page is told nothing about the call by Opencord: the server script knows who has an activity open and tells the page. `opencord.on("view_open", function(event) … end)` runs when a view of the session opens, and `opencord.on("view_close", …)` when one closes; `event.view` has the viewer (`user`) and the `place`. A script keeps the list of viewers per `session_id` and sends it to the session's views with `ui.send_place({ session_id = session_id }, "viewers", { viewers = list })`. The paint example does this, and also sends each new view a `hello` event with the viewer's own id, name and roles.
