@@ -130,6 +130,118 @@ pub struct ViewOutput {
     pub json: String,
 }
 
+/// What opening a plugin view gave (web apps design §7.3, §9.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ViewOpen {
+    /// A web app to show: its storage's name (the origin's host), its
+    /// origin `opencord-plugin://<host>` and its first page.
+    Web {
+        view_id: String,
+        storage_id: String,
+        origin: String,
+        entry_url: String,
+        show_errors: bool,
+        /// A dev push, for a viewer who sees its errors: developer tools on.
+        dev: bool,
+    },
+    /// This device hasn't agreed to the plugin's websites, or `changed`:
+    /// it agreed to another list. Nothing was opened.
+    NeedsAgreement { info: WebAppInfo, changed: bool },
+    /// The plugin's API is newer than this app (and every plugin view on
+    /// the phone until web apps reach it).
+    TooOld { view_id: String },
+    /// The plugin, or the server, is from before web apps.
+    NeedsUpdate { view_id: String },
+    /// The plugin has no web app: "This plugin has no screen".
+    NoScreen { view_id: String },
+}
+
+/// What the viewer is shown before agreeing to a plugin's websites.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebAppInfo {
+    pub plugin_id: String,
+    pub name: String,
+    pub author: String,
+    /// The plugin's picture, for `avatar_path`; `None` without one.
+    pub icon_hash: Option<String>,
+    pub verified: bool,
+    /// The websites an admin approved, in the manifest's order.
+    pub domains: Vec<String>,
+}
+
+/// Whether this device agreed to a plugin's websites, before starting an
+/// activity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgreementState {
+    Covered,
+    NeedsAgreement { info: WebAppInfo, changed: bool },
+}
+
+/// The answer to a page's request. Every one carries the content policy
+/// and `nosniff`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebAppResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: WebAppBody,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WebAppBody {
+    /// Made for this answer (an avatar, an attachment, a fetched image).
+    Bytes(Vec<u8>),
+    /// A file on disk the native part streams to the engine in chunks.
+    File(String),
+}
+
+/// A file the viewer picked for a page: served to that page, at
+/// `/_opencord/picked/<token>`, a request for each piece of a big file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickedFile {
+    pub token: String,
+    pub name: String,
+    /// The type the page's `File` gets, by its extension; empty when not
+    /// known.
+    pub content_type: String,
+    pub size: u64,
+}
+
+/// This device's choices for one plugin on one server (Privacy settings).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSetting {
+    pub server_key: String,
+    pub server_name: String,
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub agreed: bool,
+    pub dialogs_allowed: bool,
+}
+
+/// A plugin page's storage on this device (Storage settings).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebStorage {
+    pub storage_id: String,
+    pub server_key: String,
+    pub server_name: String,
+    pub plugin_id: String,
+    pub plugin_name: String,
+}
+
+/// A file a page uploaded: the name the server kept, and its size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadedFile {
+    pub name: String,
+    pub size: u64,
+}
+
+/// One website of a plugin's web app, and whether an admin approved it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebDomainGrant {
+    /// As the manifest writes it: `api.example.com` or `*.cdn.example.com`.
+    pub domain: String,
+    pub granted: bool,
+}
+
 /// A channel type a running plugin registers (plugins design §14.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginChannelType {
@@ -2565,6 +2677,8 @@ pub struct Plugin {
     pub memory_bytes: u64,
     pub database_bytes: u64,
     pub files_bytes: u64,
+    /// Its web app's websites (web apps design §7.2), each approved or not.
+    pub web_domains: Vec<WebDomainGrant>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2573,6 +2687,8 @@ pub struct PluginReview {
     pub plugin: Plugin,
     pub installed: Option<Plugin>,
     pub new_permissions: Vec<String>,
+    /// Websites this version adds that weren't approved before.
+    pub new_web_domains: Vec<String>,
     pub license_needs_acceptance: bool,
     pub expires_at_ms: i64,
     pub dev: bool,

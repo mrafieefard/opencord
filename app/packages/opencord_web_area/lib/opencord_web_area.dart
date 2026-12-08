@@ -9,4 +9,5 @@ export 'src/channel_platform.dart';
 export 'src/controller.dart';
 export 'src/fake_platform.dart';
 export 'src/platform.dart';
+export 'src/ranges.dart';
 export 'src/web_area.dart';

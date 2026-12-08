@@ -13,8 +13,6 @@ class FakeCoreApi extends Fake implements CoreApi {
   final viewOutputs = StreamController<core.ViewOutput>.broadcast();
 
   void emitViewOutput(core.ViewOutput output) => viewOutputs.add(output);
-  Future<String> Function(String serverKey, int channelId, String contextJson)?
-  viewOpenHandler;
   final closedViews = <String>{};
   final viewInputs = <({String viewId, String json})>[];
 
@@ -574,16 +572,12 @@ class FakeCoreApi extends Fake implements CoreApi {
   Stream<core.ViewOutput> viewOutputStream() => viewOutputs.stream;
 
   @override
-  Future<String> viewOpen({
+  Future<core.ViewOpen> viewOpen({
     required String serverKey,
     required int channelId,
-    required String contextJson,
   }) async {
     calls.add('viewOpen:$serverKey:$channelId');
-    if (viewOpenHandler != null) {
-      return viewOpenHandler!(serverKey, channelId, contextJson);
-    }
-    return 'view_$channelId';
+    return core.ViewOpen.noScreen(viewId: 'view_$channelId');
   }
 
   /// What startActivity answers, and what the three activity calls throw
@@ -613,19 +607,15 @@ class FakeCoreApi extends Fake implements CoreApi {
   }
 
   @override
-  Future<String> viewOpenActivity({
+  Future<core.ViewOpen> viewOpenActivity({
     required String serverKey,
     required int sessionId,
     required int channelId,
     required String activityKey,
-    required String contextJson,
   }) async {
-    calls.add(
-      'viewOpenActivity:$serverKey:$sessionId:$channelId:$activityKey:'
-      '$contextJson',
-    );
+    calls.add('viewOpenActivity:$serverKey:$sessionId:$channelId:$activityKey');
     if (activityError case final error?) throw error;
-    return 'activity_view_$sessionId';
+    return core.ViewOpen.noScreen(viewId: 'activity_view_$sessionId');
   }
 
   @override
@@ -662,12 +652,12 @@ class FakeCoreApi extends Fake implements CoreApi {
   }
 
   @override
-  Future<void> viewUpload({
+  Future<core.UploadedFile> viewUpload({
     required String viewId,
-    required BigInt nodeId,
     required String path,
   }) async {
-    calls.add('viewUpload:$viewId:$nodeId:$path');
+    calls.add('viewUpload:$viewId:$path');
+    return core.UploadedFile(name: path.split('/').last, size: BigInt.zero);
   }
 
   @override

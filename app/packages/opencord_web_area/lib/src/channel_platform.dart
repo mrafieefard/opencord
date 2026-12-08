@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'platform.dart';
+import 'ranges.dart';
 
 /// Web areas through the method channel `opencord/web_area`, which each
 /// system's native part implements (web apps plan Task 3, "Channel
@@ -9,8 +10,10 @@ import 'platform.dart';
 ///
 /// Dart → native: `create`, `setFrame`, `post`, `reload`, `focus`,
 /// `snapshot`, `setShortcuts`, `dispose`, `clearStorage`, `storageSize`.
-/// Native → Dart: `fetch`, `loaded`, `dialog`, `chooseFiles`, `openLink`,
-/// `message`, `loadFailed`, `processGone`, `navigationBlocked`, `focus`,
+/// Native → Dart: `fetch` (the request's `Range` as `range`; a slice of a
+/// file answer as `offset` and `length`), `loaded`, `dialog`,
+/// `chooseFiles`, `openLink`, `message`, `loadFailed`, `processGone`,
+/// `navigationBlocked`, `focus`,
 /// `shortcut`. `create` fails with `webkit_missing` (Linux) or
 /// `webview2_missing` (Windows) when the system's web view isn't there.
 class ChannelWebAreaPlatform extends WebAreaPlatform {
@@ -141,12 +144,18 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
     int? press() => (arguments['sincePressMs'] as num?)?.toInt();
     switch (call.method) {
       case 'fetch':
-        final response = await host.fetch(text('url'));
+        // `range`: the request's `Range` header, when it has one.
+        final response = await answerRange(
+          await host.fetch(text('url')),
+          arguments['range'] as String?,
+        );
         return {
           'status': response.status,
           'headers': response.headers,
           'body': ?response.body,
           'file': ?response.filePath,
+          'offset': ?response.fileOffset,
+          'length': ?response.fileLength,
         };
       case 'loaded':
         host.loaded();

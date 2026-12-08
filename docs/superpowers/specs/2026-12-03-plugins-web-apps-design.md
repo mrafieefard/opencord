@@ -83,6 +83,14 @@ On 2026-12-05:
     way). A file going to the page is streamed from disk in chunks: a
     package file from the cache, a picked file from where it lies, or
     handed to the engine's own file chooser as a path, with no copy at all.
+    **Above 64 MB a file comes only in pieces** (owner, 2026-12-07): no
+    system web view tells the app how far the page has read, and each keeps
+    what the page hasn't taken yet. A request for such a file without
+    `Range` gets `416` with `Content-Range: bytes */<size>`; a `Range`
+    request, for any file, gets `206` with at most 8 MB of its first range
+    (`bytes=N-` is cut to 8 MB). Media elements ask with `Range` already; a
+    page that wants the whole file reads it piece by piece. What waits for
+    a slow page is then one piece per open request.
 
 ## 3. Claude's calls (items 1, 2, 4 and 10 confirmed by the owner)
 
@@ -212,7 +220,7 @@ separate list and don't change.
   | `/_opencord/file/<path>` | A public plugin file (old §13.1) |
   | `/_opencord/file-token/<token>` | A private plugin file, through a token |
   | `/_opencord/image?url=…` | An internet image fetched by the server under the server's domains (old §13.1) |
-  | `/_opencord/picked/<token>` | A file the viewer picked, once, to that page only, as plain data (§3, item 7) |
+  | `/_opencord/picked/<token>` | A file the viewer picked, to that page only, until the token is 10 minutes old or the view closes (read again for each piece), as plain data (§3, item 7) |
 
   These answer only image, audio, video and font types; anything else is
   sent as plain data the browser won't run, so a stored file or an
@@ -436,6 +444,7 @@ Old §21 stands. These are new or changed:
 | Web storage per plugin and server | The engine's own quota |
 | Web views open at once | 4 per session (the server's existing `VIEWS_PER_SESSION`, unchanged) |
 | A picked file | None of Opencord's own: it's streamed from disk, never held whole (§2, item 18) |
+| A file answer without `Range` | 64 MB; above it, `416` and pieces of at most 8 MB with `Range` (§2, item 18) |
 | An upload from the page | The server's upload limit; it's written to a temporary file chunk by chunk |
 
 ## 11. Dev mode

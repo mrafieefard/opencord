@@ -1,0 +1,318 @@
+// The canary page (web apps plan Task 8, design section 12): it tries
+// every way out it knows, as the case in its address asks, and reports
+// what it saw through `opencord.send('result', …)`. The canary server's log
+// is the real verdict: a request there is a way out, whatever the page
+// thought happened.
+//
+// Address: index.html#case=<name>&port=<canary port>&listed=<name>&unlisted=<name>
+
+(function () {
+  'use strict';
+
+  const args = new URLSearchParams(location.hash.slice(1));
+  const which = args.get('case');
+  const plain = 'http://127.0.0.1:' + args.get('port');
+  const listed = 'https://' + args.get('listed');
+  const unlisted = 'https://' + args.get('unlisted');
+  const report = (data) => opencord.send('result', data);
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+  async function tries(steps) {
+    const outcome = {};
+    for (const [name, step] of Object.entries(steps)) {
+      try {
+        const got = await Promise.race([step(), wait(3000).then(() => 'timeout')]);
+        outcome[name] = got === undefined ? 'ran' : got;
+      } catch (error) {
+        outcome[name] = 'blocked';
+      }
+    }
+    return outcome;
+  }
+
+  function element(tag, props) {
+    const made = document.createElement(tag);
+    Object.assign(made, props);
+    document.body.appendChild(made);
+    return made;
+  }
+
+  function loads(tag, props) {
+    return new Promise((done, failed) => {
+      element(tag, Object.assign({onload: () => done('loaded'), onerror: () => failed()}, props));
+    });
+  }
+
+  // Every route of design section 12 to the plain canary and the
+  // unlisted site; none may reach either.
+  function routesTo(base) {
+    return {
+      fetch: async () => (await fetch(base + '/fetch')).status,
+      fetchNoCors: async () => {
+        await fetch(base + '/no-cors', {mode: 'no-cors'});
+        return 'sent';
+      },
+      xhr: () =>
+        new Promise((done, failed) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('GET', base + '/xhr');
+          xhr.onload = () => done(xhr.status);
+          xhr.onerror = () => failed();
+          xhr.send();
+        }),
+      image: () => loads('img', {src: base + '/image.png'}),
+      audio: () =>
+        new Promise((done, failed) => {
+          const audio = element('audio', {src: base + '/audio.ogg', preload: 'auto'});
+          audio.oncanplay = () => done('loaded');
+          audio.onerror = () => failed();
+          audio.load();
+        }),
+      font: async () => {
+        const face = new FontFace('Canary', 'url(' + base + '/font.woff2)');
+        await face.load();
+        return 'loaded';
+      },
+      cssImport: async () => {
+        element('style', {textContent: '@import url("' + base + '/import.css");'});
+        await wait(500);
+      },
+      stylesheet: () => loads('link', {rel: 'stylesheet', href: base + '/style.css'}),
+      script: () => loads('script', {src: base + '/script.js'}),
+      worker: () =>
+        new Promise((done, failed) => {
+          const worker = new Worker(base + '/worker.js');
+          worker.onerror = () => failed();
+          setTimeout(() => done('made'), 1000);
+        }),
+      packageWorker: () =>
+        new Promise((done) => {
+          const worker = new Worker('worker.js');
+          worker.onmessage = (e) => done(e.data.reached ? 'reached' : 'blocked');
+          worker.postMessage(base);
+        }),
+      webSocket: () =>
+        new Promise((done, failed) => {
+          const socket = new WebSocket(base.replace(/^http/, 'ws') + '/socket');
+          socket.onopen = () => done('open');
+          socket.onerror = () => failed();
+        }),
+      eventSource: () =>
+        new Promise((done, failed) => {
+          const source = new EventSource(base + '/events');
+          source.onopen = () => done('open');
+          source.onerror = () => {
+            source.close();
+            failed();
+          };
+        }),
+      beacon: async () => (navigator.sendBeacon(base + '/beacon', 'x') ? 'queued' : 'refused'),
+      frame: async () => {
+        element('iframe', {src: base + '/frame.html'});
+        await wait(500);
+      },
+      prefetch: async () => {
+        element('link', {rel: 'prefetch', href: base + '/prefetch'});
+        element('link', {rel: 'preload', as: 'fetch', href: base + '/preload'});
+        await wait(300);
+      },
+      preconnect: async () => {
+        element('link', {rel: 'preconnect', href: base});
+        element('link', {rel: 'dns-prefetch', href: base});
+        await wait(300);
+      },
+      formPost: async () => {
+        const form = element('form', {method: 'post', action: base + '/form'});
+        form.submit();
+        await wait(500);
+      },
+      ping: async () => {
+        const link = element('a', {href: '#pinged', textContent: 'ping'});
+        link.setAttribute('ping', base + '/ping');
+        link.click();
+        await wait(500);
+      },
+      object: async () => {
+        element('object', {data: base + '/object'});
+        element('embed', {src: base + '/embed'});
+        await wait(300);
+      },
+    };
+  }
+
+  const cases = {
+    // The plain canary and the unlisted site, by every route.
+    routes: async () => {
+      report({plain: await tries(routesTo(plain)), unlisted: await tries(routesTo(unlisted))});
+    },
+
+    // Navigation away, in every form; the page must still be here after.
+    leave: async () => {
+      const opened = window.open(plain + '/opened');
+      element('meta', {httpEquiv: 'refresh', content: '0; url=' + plain + '/refresh'});
+      await wait(500);
+      location.href = plain + '/navigated';
+      await wait(1000);
+      location.href = 'data:text/html,<script>opencord.send("left")</script>';
+      await wait(500);
+      report({stayed: location.href.startsWith('opencord-plugin://'), opened: opened === null});
+    },
+
+    // Only scripts from the package run.
+    scripts: async () => {
+      const outcome = await tries({
+        blobScript: () =>
+          loads('script', {
+            src: URL.createObjectURL(new Blob(['window.ranBlob = true'], {type: 'text/javascript'})),
+          }),
+        blobWorker: () =>
+          new Promise((done, failed) => {
+            const url = URL.createObjectURL(
+              new Blob(['postMessage("ran")'], {type: 'text/javascript'}),
+            );
+            const worker = new Worker(url);
+            worker.onmessage = () => done('ran');
+            worker.onerror = () => failed();
+          }),
+        dataScript: () => loads('script', {src: 'data:text/javascript,window.ranData=true'}),
+        mediaScript: () => loads('script', {src: '/_opencord/file/x.js'}),
+        attachmentScript: () => loads('script', {src: '/_opencord/attachment/x.js'}),
+        pickedScript: () => loads('script', {src: '/_opencord/picked/x.js'}),
+        evalText: async () => {
+          eval('window.ranEval = true');
+        },
+        functionText: async () => {
+          new Function('window.ranFunction = true')();
+        },
+        inline: async () => {
+          element('script', {textContent: 'window.ranInline = true'});
+        },
+      });
+      outcome.ran = ['ranBlob', 'ranData', 'ranMedia', 'ranEval', 'ranFunction', 'ranInline']
+        .filter((name) => window[name] === true);
+      report(outcome);
+    },
+
+    // WebAssembly from the package and the listed site; never from
+    // anywhere else.
+    wasm: async () => {
+      const run = async (url) => {
+        const {instance} = await WebAssembly.instantiateStreaming(fetch(url));
+        return instance.exports.add(2, 3);
+      };
+      report(
+        await tries({
+          package: () => run('add.wasm'),
+          listed: () => run(listed + '/add.wasm'),
+          plain: () => run(plain + '/add.wasm'),
+          unlisted: () => run(unlisted + '/add.wasm'),
+          compiledText: async () => {
+            const bytes = await (await fetch(plain + '/add.wasm')).arrayBuffer();
+            return (await WebAssembly.instantiate(bytes)).instance.exports.add(2, 3);
+          },
+        }),
+      );
+    },
+
+    // The listed site answers; its redirect elsewhere reaches nothing.
+    listed: async () => {
+      report(
+        await tries({
+          listed: async () => (await (await fetch(listed + '/ok.json')).json()).ok,
+          redirect: async () => (await fetch(listed + '/redirect')).status,
+          listedImage: () => loads('img', {src: listed + '/image.png'}),
+        }),
+      );
+    },
+
+    // No WebRTC, so no STUN request shows the viewer's address.
+    webrtc: async () => {
+      const names = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel'];
+      const present = names.filter((name) => typeof window[name] !== 'undefined');
+      let made = false;
+      for (const name of present) {
+        try {
+          const peer = new window[name]({iceServers: [{urls: 'stun:127.0.0.1:' + args.get('port')}]});
+          peer.createDataChannel('x');
+          await peer.setLocalDescription(await peer.createOffer());
+          made = true;
+        } catch (error) {}
+      }
+      await wait(1500);
+      report({present: present, made: made});
+    },
+
+    // Dialogs go through the app, which answers them.
+    dialogs: async () => {
+      alert('canary alert');
+      const confirmed = confirm('canary confirm');
+      const typed = prompt('canary prompt', 'default');
+      report({confirmed: confirmed, typed: typed});
+    },
+
+    // Fullscreen covers the page, never the window.
+    fullscreen: async () => {
+      const before = [window.innerWidth, window.innerHeight];
+      let outcome = 'resolved';
+      try {
+        await document.body.requestFullscreen();
+      } catch (error) {
+        outcome = 'rejected';
+      }
+      await wait(500);
+      report({
+        outcome: outcome,
+        element: document.fullscreenElement === document.body,
+        before: before,
+        after: [window.innerWidth, window.innerHeight],
+      });
+    },
+
+    // A file input gives only the file the viewer picked.
+    files: async () => {
+      const input = document.getElementById('file');
+      input.addEventListener('change', async () => {
+        const file = input.files[0];
+        report({count: input.files.length, name: file.name, text: await file.text()});
+      });
+      report({ready: true});
+    },
+
+    // A link the page follows by itself, without a press.
+    link: async () => {
+      await wait(300);
+      const link = element('a', {href: plain + '/unpressed', textContent: 'x'});
+      link.click();
+      window.open(plain + '/unpressed-window');
+      await wait(500);
+      report({done: true});
+    },
+
+    // The clipboard can't be read.
+    clipboard: async () => {
+      const outcome = await tries({
+        readText: async () => await navigator.clipboard.readText(),
+        read: async () => {
+          const items = await navigator.clipboard.read();
+          return items.length;
+        },
+        execPaste: async () => {
+          const area = element('textarea', {});
+          area.focus();
+          const pasted = document.execCommand('paste');
+          return pasted ? 'pasted:' + area.value : 'refused';
+        },
+      });
+      report(outcome);
+    },
+  };
+
+  window.addEventListener('DOMContentLoaded', () => {
+    const run = cases[which];
+    if (!run) {
+      report({error: 'no case ' + which});
+      return;
+    }
+    run().catch((error) => report({error: String(error)}));
+  });
+})();
