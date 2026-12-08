@@ -24,6 +24,14 @@ local function init_db()
     ]])
 end
 
+-- An empty table reaches the page as `{}`, not `[]`: say it's a list.
+local function list(items)
+    if items and #items > 0 then
+        return items
+    end
+    return json.decode("[]")
+end
+
 local function has_role(user, role_id)
     if not user or not role_id or role_id == "" then
         return false
@@ -69,7 +77,7 @@ local function send_hello(view)
     view:send("hello", {
         id = view.user.id,
         name = view.user.name or "Unknown",
-        roles = view.user.roles or view.user.role_ids or {},
+        roles = list(view.user.roles or view.user.role_ids),
     })
 end
 
@@ -98,7 +106,7 @@ ui.on("ticket.list", function(view, _data)
         )
     end
     view:send("ticket.list", {
-        tickets = rows or {},
+        tickets = list(rows),
         is_support = is_support,
     })
 end)
@@ -192,7 +200,7 @@ ui.on("ticket.open", function(view, data)
 
     view:send("ticket.detail", {
         ticket = ticket,
-        replies = replies or {},
+        replies = list(replies),
     })
 end)
 

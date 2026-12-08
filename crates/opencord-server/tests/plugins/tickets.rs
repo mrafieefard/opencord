@@ -231,13 +231,10 @@ async fn the_ticket_system_works_end_to_end() {
     let msg3 = message(&mut member3, "ticket.list").await;
     let list3: serde_json::Value =
         serde_json::from_str(&msg3.data_json).expect("valid ticket.list json");
-    let is_empty = match &list3["tickets"] {
-        serde_json::Value::Array(a) => a.is_empty(),
-        serde_json::Value::Object(o) => o.is_empty(),
-        _ => false,
-    };
-    assert!(
-        is_empty,
+    // None is an empty list, not `{}`: the page loops over it.
+    assert_eq!(
+        list3["tickets"],
+        serde_json::json!([]),
         "other member must not see someone else's ticket: {list3:?}"
     );
 
@@ -276,6 +273,19 @@ async fn the_ticket_system_works_end_to_end() {
         third_party.is_err(),
         "admin without support role receives no ticket.created for member 3's ticket"
     );
+
+    // 7c. A ticket nobody answered has an empty list of replies, not `{}`.
+    member3
+        .ok(send(
+            view3.view_id,
+            "ticket.open",
+            &serde_json::json!({ "id": own3["ticket"]["id"] }).to_string(),
+        ))
+        .await;
+    let detail = message(&mut member3, "ticket.detail").await;
+    let detail: serde_json::Value =
+        serde_json::from_str(&detail.data_json).expect("valid ticket.detail json");
+    assert_eq!(detail["replies"], serde_json::json!([]));
 
     // 8. Closing by a non-support member (member 3) is refused
     member3

@@ -380,6 +380,8 @@ Opencord defines `window.opencord` before the page's own scripts run. It is froz
 | `opencord.upload(file, name?)` | Uploads a `File` or `Blob` through Opencord's upload path (up to the server's upload limit, one at a time). The server script gets `file_uploaded`, and the promise gives `{ name, size }`. The plugin needs the `accept_uploads` permission. |
 | `opencord.readClipboard()` | Right after a press in the page (within a second), Opencord asks the viewer, without showing what is on the clipboard. After **Allow**, the promise gives the text. It gives `null` when refused, without a press, when the clipboard holds no text, or while an earlier question still waits. |
 
+**Lists in event data.** The server turns a table into JSON by its keys, so an empty one arrives as `{}`, not `[]`, and a page that loops over it fails. Where a list can be empty, say so: `rows` when it has items, else `json.decode("[]")`.
+
 Messages between the page and the app pass as JSON and are accepted only from the page's main frame and its own origin. Uncaught errors and rejected promises go to the plugin's log as view errors (at most one per view every 10 seconds); admins and developers also see them in a strip under the page.
 
 The page gets nothing about its viewer or where it is open from Opencord. The server script knows (`view_open` names the viewer and the place) and sends the page what it needs. The examples send a `hello` event with the viewer's id, name and roles.
