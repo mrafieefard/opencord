@@ -64,6 +64,14 @@ const OcWebApi* api(std::string* why) {
     // memory renderer has neither problem. Set before WebKit starts; a
     // value the user set is kept.
     g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
+    // WebKit's player refuses schemes it doesn't know; ours is added to the
+    // list, for the media extension's source (media/oc_media.cc).
+    const char* allowed = g_getenv("WEBKIT_GST_ALLOWED_URI_PROTOCOLS");
+    g_autofree gchar* with_ours =
+        allowed != nullptr && *allowed != '\0'
+            ? g_strconcat(allowed, ",opencord-plugin", nullptr)
+            : g_strdup("opencord-plugin");
+    g_setenv("WEBKIT_GST_ALLOWED_URI_PROTOCOLS", with_ours, TRUE);
     // A page reads a big file in pieces of up to 8 MB, each a block here
     // and in WebKit. glibc raises its mmap threshold to the largest block
     // freed, after which such blocks come from its arenas, which it keeps:
@@ -246,12 +254,15 @@ FlValue* answer_of(GObject* source, GAsyncResult* result) {
 }
 
 void on_fetch(void* ctx, int64_t area, uint64_t id, const char* url,
-              const char* range) {
+              const char* range, int media) {
   auto* self = plugin_of(ctx);
   FlValue* args = area_map(area);
   fl_value_set_string_take(args, "url", fl_value_new_string(url));
   if (range != nullptr) {
     fl_value_set_string_take(args, "range", fl_value_new_string(range));
+  }
+  if (media != 0) {
+    fl_value_set_string_take(args, "media", fl_value_new_bool(TRUE));
   }
   auto* asked = new Asked{self, area, id};
   fl_method_channel_invoke_method(

@@ -71,7 +71,7 @@ async function checkItself() {
   const theme = document.documentElement.dataset.opencordTheme;
   const system = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   const facts = [
-    `<audio src> its own file ${plain[0]}, its storage ${plain[1]} (fails on Linux)`,
+    `<audio src> its own file ${plain[0]}, its storage ${plain[1]} (loads on Linux)`,
     `loads kept on this device: ${loads}`,
     `app theme ${theme}, system ${system}`,
   ];

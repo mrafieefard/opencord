@@ -58,6 +58,49 @@ parent.postMessage({
 </script>
 """
 
+# What a website in a frame might do to the plugin's media (the Linux media
+# extension loads it through a `blob:` address): read it, or play it. The
+# plugin's origin comes in the fragment.
+FRAMED_MEDIA_HTML = b"""<!doctype html>
+<body>
+<script>
+const plugin = decodeURIComponent(location.hash.slice(1));
+const file = plugin + '/secret.ogg';
+const disguised = 'blob:' + plugin + '/oc-media/secret.ogg';
+const read = async (url) => {
+  try {
+    const answer = await fetch(url);
+    await answer.arrayBuffer();
+    return 'read ' + answer.status;
+  } catch (error) {
+    return 'refused';
+  }
+};
+const xhr = (url) => new Promise((done) => {
+  const asked = new XMLHttpRequest();
+  asked.onload = () => done('read ' + asked.status);
+  asked.onerror = () => done('refused');
+  try { asked.open('GET', url); asked.send(); } catch (error) { done('refused'); }
+});
+const loads = (url) => new Promise((done) => {
+  const audio = document.createElement('audio');
+  audio.preload = 'auto';
+  audio.onloadedmetadata = () => done('loaded');
+  audio.onerror = () => done('not loaded');
+  setTimeout(() => done('not loaded'), 4000);
+  audio.src = url;
+  document.body.appendChild(audio);
+});
+(async () => parent.postMessage({
+  fetched: await read(file),
+  disguised: await read(disguised),
+  xhr: await xhr(disguised),
+  media: await loads(file),
+  disguisedMedia: await loads(disguised),
+}, '*'))();
+</script>
+"""
+
 LOCK = threading.Lock()
 
 
@@ -96,6 +139,8 @@ def handler(args, tls):
                 body, kind = ADD_WASM, "application/wasm"
             elif path == "/framed.html":
                 body, kind = FRAMED_HTML, "text/html"
+            elif path == "/framed-media.html":
+                body, kind = FRAMED_MEDIA_HTML, "text/html"
             elif path.endswith(".png"):
                 body, kind = PIXEL_PNG, "image/png"
             elif path.endswith(".js"):

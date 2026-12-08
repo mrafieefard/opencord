@@ -33,6 +33,30 @@ if(WEBKIT_FOUND)
     PkgConfig::GTK)
   set(opencord_web_area_bundled_libraries
     "$<TARGET_FILE:${WEBKIT_LIBRARY}>" PARENT_SCOPE)
+
+  # The web process extension that lets media elements play a plugin's
+  # files. WebKit loads every library in the directory it is given, so it
+  # has one of its own under the bundle's lib/.
+  pkg_check_modules(MEDIA_EXTENSION IMPORTED_TARGET
+    webkit2gtk-web-extension-4.1 gstreamer-1.0)
+  if(MEDIA_EXTENSION_FOUND)
+    set(MEDIA_LIBRARY "${PROJECT_NAME}_media")
+    add_library(${MEDIA_LIBRARY} MODULE "media/oc_media.cc")
+    apply_standard_settings(${MEDIA_LIBRARY})
+    set_target_properties(${MEDIA_LIBRARY} PROPERTIES
+      CXX_VISIBILITY_PRESET hidden)
+    target_compile_options(${MEDIA_LIBRARY} PRIVATE
+      -Wno-deprecated-declarations)
+    target_link_libraries(${MEDIA_LIBRARY} PRIVATE
+      PkgConfig::MEDIA_EXTENSION)
+    # The plugin loads it from here, so it's built before the app is.
+    add_dependencies(${PLUGIN_NAME} ${MEDIA_LIBRARY})
+    install(TARGETS ${MEDIA_LIBRARY}
+      LIBRARY DESTINATION "lib/opencord_web_extensions" COMPONENT Runtime)
+  else()
+    message(WARNING
+      "gstreamer-1.0 wasn't found: plugin pages can't play their own media")
+  endif()
 else()
   message(WARNING
     "webkit2gtk-4.1 wasn't found: plugin pages will say WebKitGTK is missing")

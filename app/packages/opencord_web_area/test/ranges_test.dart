@@ -89,6 +89,47 @@ void main() {
     expect(slice(got), (40, 10));
   });
 
+  // A media element's player takes the end of an answer for the end of the
+  // file, so it gets the whole rest of it.
+  test('a media element gets the rest of the file in one answer', () async {
+    final got = await answerRange(
+      fileAnswer(),
+      'bytes=20-',
+      media: true,
+      wholeMax: size,
+      pieceMax: 10,
+    );
+    expect(got.status, 206);
+    expect(slice(got), (20, 80));
+    expect(got.headers['Content-Range'], 'bytes 20-99/$size');
+  });
+
+  // Anything short of the end is a piece the native part reads into memory.
+  test('a media range that stops short of the end is cut to a piece', () async {
+    final got = await answerRange(
+      fileAnswer(),
+      'bytes=0-89',
+      media: true,
+      wholeMax: size,
+      pieceMax: 10,
+    );
+    expect(slice(got), (0, 10));
+  });
+
+  test('a media element gets no file too big to send whole', () async {
+    for (final asked in [null, 'bytes=20-']) {
+      final got = await answerRange(
+        fileAnswer(),
+        asked,
+        media: true,
+        wholeMax: size - 1,
+        pieceMax: 10,
+      );
+      expect(got.status, 416, reason: '$asked');
+      expect(got.body, isEmpty, reason: '$asked');
+    }
+  });
+
   test('only the first of several ranges is answered', () async {
     final got = await answer('bytes=3-4, 10-12');
     expect(got.status, 206);

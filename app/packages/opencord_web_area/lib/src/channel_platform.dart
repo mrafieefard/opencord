@@ -150,10 +150,12 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
     int? press() => (arguments['sincePressMs'] as num?)?.toInt();
     switch (call.method) {
       case 'fetch':
-        // `range`: the request's `Range` header, when it has one.
+        // `range`: the request's `Range` header, when it has one. `media`:
+        // a media element asks (Linux only).
         final response = await answerRange(
           await host.fetch(text('url')),
           arguments['range'] as String?,
+          media: arguments['media'] == true,
         );
         return {
           'status': response.status,

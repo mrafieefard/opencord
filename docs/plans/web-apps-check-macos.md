@@ -53,7 +53,7 @@ Open the Web check channel. A popup asks **Open Web check?** and says it can con
 
 1. Press **Cancel**. Pass: no page; a **Review** button brings the popup back.
 2. Press **Open**. Pass: every line under **By itself** that starts with pass or FAIL says **pass**.
-3. Write down the `<audio src>` line. On Linux both say fails (`docs/plugins.md`, "Sound and video on Linux"); we don't know yet what WKWebView does.
+3. Write down the `<audio src>` line. On Linux both say loads (`docs/plugins.md`, "Sound and video on Linux"); we don't know yet what WKWebView does.
 4. A second after the page loads it calls `window.open` with no press. Pass: no dialog appears.
 
 ## 4. Hand checks

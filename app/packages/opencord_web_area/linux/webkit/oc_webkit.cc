@@ -15,6 +15,7 @@
 // them answered or ended then).
 
 #include <cairo.h>
+#include <dlfcn.h>
 #include <gtk/gtk.h>
 #include <libsoup/soup.h>
 #include <webkit2/webkit2.h>
@@ -157,8 +158,15 @@ void scheme_request(WebKitURISchemeRequest* request, gpointer) {
   SoupMessageHeaders* asked = webkit_uri_scheme_request_get_http_headers(request);
   const char* range =
       asked != nullptr ? soup_message_headers_get_one(asked, "Range") : nullptr;
+  // WebKit's media source asks for stream titles; nothing else of its does.
+  // A page may send the header itself: it then gets more of its own file at
+  // once, never one over the size sent whole.
+  const bool media =
+      asked != nullptr &&
+      soup_message_headers_get_one(asked, "Icy-Metadata") != nullptr;
   web->events->fetch(web->ctx, web->area, id,
-                     webkit_uri_scheme_request_get_uri(request), range);
+                     webkit_uri_scheme_request_get_uri(request), range,
+                     media ? 1 : 0);
 }
 
 void answer_fetch(OcWeb* web, uint64_t id, int status,
@@ -188,7 +196,11 @@ void answer_fetch(OcWeb* web, uint64_t id, int status,
       g_object_unref(request);
       return;
     }
-    if (file_offset >= 0) {
+    g_autoptr(GFileInfo) info = g_file_input_stream_query_info(
+        opened, G_FILE_ATTRIBUTE_STANDARD_SIZE, nullptr, nullptr);
+    const gint64 total = info != nullptr ? g_file_info_get_size(info) : -1;
+    if (file_offset >= 0 &&
+        (total < 0 || file_offset + file_length < total)) {
       // A piece: WebKit keeps whatever it's given until the page reads it,
       // so only the piece is sent (at most 8 MB, Dart's rule).
       g_autoptr(GFileInputStream) whole = opened;
@@ -207,10 +219,16 @@ void answer_fetch(OcWeb* web, uint64_t id, int status,
       g_autoptr(GBytes) bytes = g_bytes_new_take(piece, got);
       stream = g_memory_input_stream_new_from_bytes(bytes);
       size = static_cast<gint64>(got);
+    } else if (file_offset > 0 &&
+               !g_seekable_seek(G_SEEKABLE(opened), file_offset, G_SEEK_SET,
+                                nullptr, &error)) {
+      g_object_unref(opened);
+      end_request(request, error->message);
+      g_object_unref(request);
+      return;
     } else {
-      g_autoptr(GFileInfo) info = g_file_input_stream_query_info(
-          opened, G_FILE_ATTRIBUTE_STANDARD_SIZE, nullptr, nullptr);
-      size = info != nullptr ? g_file_info_get_size(info) : -1;
+      // The whole file, or all the rest of it: streamed from disk.
+      size = file_offset > 0 ? total - file_offset : total;
       stream = G_INPUT_STREAM(opened);
     }
   } else {
@@ -236,6 +254,20 @@ void answer_fetch(OcWeb* web, uint64_t id, int status,
   g_object_unref(request);
 }
 
+// Where the media extension is: beside this library, in the app's bundle.
+// Empty when it wasn't built.
+std::string extensions_dir() {
+  Dl_info self;
+  if (dladdr(reinterpret_cast<void*>(&extensions_dir), &self) == 0 ||
+      self.dli_fname == nullptr) {
+    return "";
+  }
+  g_autofree gchar* lib = g_path_get_dirname(self.dli_fname);
+  g_autofree gchar* dir =
+      g_build_filename(lib, "opencord_web_extensions", nullptr);
+  return g_file_test(dir, G_FILE_TEST_IS_DIR) ? dir : "";
+}
+
 WebKitWebContext* context_for(const std::string& dir) {
   auto found = contexts().find(dir);
   if (found != contexts().end()) {
@@ -250,6 +282,11 @@ WebKitWebContext* context_for(const std::string& dir) {
           "base-cache-directory", cache, nullptr));
   WebKitWebContext* context =
       webkit_web_context_new_with_website_data_manager(manager);
+  const std::string extensions = extensions_dir();
+  if (!extensions.empty()) {
+    webkit_web_context_set_web_extensions_directory(context,
+                                                    extensions.c_str());
+  }
   // Before any web process starts; there's no unsandboxed fallback.
   webkit_web_context_set_sandbox_enabled(context, TRUE);
   webkit_web_context_set_cache_model(context,

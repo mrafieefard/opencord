@@ -22,9 +22,15 @@ const webAreaPieceBytes = 8 << 20;
 /// end gets `416`. A `Range` that isn't valid bytes is ignored. Every file
 /// answer says `Accept-Ranges: bytes`. Anything but a whole file (`200`
 /// with a path) is left as it is, as is a file that can't be read here.
+///
+/// [media] marks a media element's request, which only the Linux part tells
+/// apart: its player takes the end of an answer for the end of the file, so
+/// it gets all the rest of a file up to [wholeMax] in one answer, and a
+/// bigger file not at all (`416`).
 Future<WebAreaResponse> answerRange(
   WebAreaResponse response,
   String? range, {
+  bool media = false,
   int wholeMax = webAreaWholeFileBytes,
   int pieceMax = webAreaPieceBytes,
 }) async {
@@ -47,6 +53,7 @@ Future<WebAreaResponse> answerRange(
     bytes: Uint8List(0),
   );
 
+  if (media && size > wholeMax) return unsatisfiable();
   final asked = range == null ? null : _firstRange(range);
   if (asked == null) {
     if (size > wholeMax) return unsatisfiable();
@@ -62,7 +69,11 @@ Future<WebAreaResponse> answerRange(
       span = (suffix >= size ? 0 : size - suffix, size - 1);
   }
   final start = span.$1;
-  final end = span.$2 - start + 1 > pieceMax ? start + pieceMax - 1 : span.$2;
+  // All the rest of the file is streamed from disk; anything short of the
+  // end is held in memory, so it stays one piece for a media element too.
+  final rest = media && span.$2 == size - 1;
+  final cut = !rest && span.$2 - start + 1 > pieceMax;
+  final end = cut ? start + pieceMax - 1 : span.$2;
   return WebAreaResponse.file(
     status: 206,
     headers: {...headers, 'Content-Range': 'bytes $start-$end/$size'},

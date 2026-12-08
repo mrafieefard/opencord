@@ -296,6 +296,32 @@ void main() {
     await controller.dispose();
   });
 
+  // Fails if a media element's request (`media`, which the Linux part sets)
+  // is cut to one piece like a script's.
+  test('a media element\'s request is not cut to a piece', () async {
+    final dir = Directory.systemTemp.createTempSync('channel-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final song = File('${dir.path}/song.wav')
+      ..writeAsBytesSync(Uint8List(webAreaPieceBytes + 5));
+    final controller = WebAreaController(
+      config(files: _FileOnly(song.path)),
+      platform: ChannelWebAreaPlatform(storageRoot: '/data/web-apps'),
+    );
+    await pumpEventQueue();
+    final rest =
+        await fromNative('fetch', {
+              'area': controller.area,
+              'url': 'u',
+              'range': 'bytes=1-',
+              'media': true,
+            })
+            as Map<Object?, Object?>;
+    expect(rest['status'], 206);
+    expect(rest['offset'], 1);
+    expect(rest['length'], webAreaPieceBytes + 4);
+    await controller.dispose();
+  });
+
   test('a missing WebView2 reports webview2Missing', () async {
     messenger.setMockMethodCallHandler(channel, (call) async {
       throw PlatformException(code: 'webview2_missing');

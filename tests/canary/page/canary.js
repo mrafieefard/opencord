@@ -251,6 +251,30 @@
       report({inside: inside});
     },
 
+    // The page plays its own file; a website in a frame tries to get at it.
+    framedMedia: async () => {
+      const own = location.protocol + '//' + location.host;
+      const heard = new Promise((done) => {
+        window.addEventListener('message', (event) => {
+          if (event.origin === site) done(event.data);
+        });
+      });
+      const mine = await new Promise((done) => {
+        const audio = element('audio', {preload: 'auto'});
+        audio.onloadedmetadata = () => done('loaded');
+        audio.onerror = () => done('not loaded');
+        audio.src = 'secret.ogg';
+      });
+      let disguised = 'refused';
+      try {
+        await (await fetch('blob:' + own + '/oc-media/secret.ogg')).arrayBuffer();
+        disguised = 'read';
+      } catch (error) {}
+      element('iframe', {src: site + '/framed-media.html#' + encodeURIComponent(own)});
+      const inside = await Promise.race([heard, wait(20000).then(() => 'nothing')]);
+      report({mine: mine, disguised: disguised, inside: inside});
+    },
+
     // A frame whose document the page writes itself (what text from
     // someone else, put in as HTML, could make) asks for no script.
     written: async () => {

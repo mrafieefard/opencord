@@ -336,15 +336,7 @@ These answer only image, audio, video and font types. Anything else, and every p
 
 #### Sound and video on Linux
 
-On Linux, `<audio>` and `<video>` can't play from the plugin's own address, neither a packaged file nor an `/_opencord/` path (WebKitGTK's player doesn't load it, and reports `MEDIA_ERR_SRC_NOT_SUPPORTED`). `<img>` and `fetch` work. Fetch the file and play it from a `blob:` address, or decode it with Web Audio:
-
-```js
-const response = await fetch("sounds/ding.ogg");
-const audio = new Audio(URL.createObjectURL(await response.blob()));
-await audio.play();
-```
-
-This holds the whole file in memory, so a file over 64 MiB has to be read in pieces (below).
+`<audio>` and `<video>` play the plugin's own files and the `/_opencord/` paths. On Linux a media element reads a file whole, so there it takes files up to 64 MiB only; a bigger one fails with `MEDIA_ERR_SRC_NOT_SUPPORTED`. Which formats play depends on the GStreamer plugins on the viewer's machine; Ogg, WAV and WebM are the safe ones.
 
 #### Big files
 

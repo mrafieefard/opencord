@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
+
+import 'web_area_media_files.dart';
 
 // The Linux web area (web apps plan Task 5): WebKitGTK in the runner's
 // overlay, through the `opencord/web_area` channel, run in Xvfb by CI
@@ -57,6 +60,12 @@ class _Files implements WebAreaFiles {
         ? 'text/javascript; charset=utf-8'
         : path.endsWith('.html')
         ? 'text/html; charset=utf-8'
+        : path.endsWith('.ogg')
+        ? 'audio/ogg'
+        : path.endsWith('.webm')
+        ? 'video/webm'
+        : path.endsWith('.wav')
+        ? 'audio/wav'
         : 'application/octet-stream';
     final headers = {
       'Content-Security-Policy': _policy,
@@ -213,6 +222,45 @@ Future<String> _window() async {
 File _bigFile(String name, int megabytes) {
   final file = File('${_root.path}/$name');
   final out = file.openSync(mode: FileMode.write);
+  final block = Uint8List(1 << 20);
+  for (var i = 0; i < megabytes; i++) {
+    out.writeFromSync(block);
+  }
+  out.closeSync();
+  return file;
+}
+
+/// A file under the test's root holding [base64Text]'s bytes.
+File _mediaFile(String name, String base64Text) =>
+    File('${_root.path}/$name')..writeAsBytesSync(base64Decode(base64Text));
+
+/// A silent stereo WAV of [megabytes] MiB, 192 kHz 32-bit: heavy, so that
+/// 8 MiB of it last only 5.5 s.
+File _longRecording(String name, int megabytes) {
+  final data = megabytes << 20;
+  final header = ByteData(44);
+  void text(int at, String value) {
+    for (var i = 0; i < value.length; i++) {
+      header.setUint8(at + i, value.codeUnitAt(i));
+    }
+  }
+
+  text(0, 'RIFF');
+  header.setUint32(4, data + 36, Endian.little);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  header.setUint32(16, 16, Endian.little);
+  header.setUint16(20, 1, Endian.little);
+  header.setUint16(22, 2, Endian.little);
+  header.setUint32(24, 192000, Endian.little);
+  header.setUint32(28, 1536000, Endian.little);
+  header.setUint16(32, 8, Endian.little);
+  header.setUint16(34, 32, Endian.little);
+  text(36, 'data');
+  header.setUint32(40, data, Endian.little);
+  final file = File('${_root.path}/$name');
+  final out = file.openSync(mode: FileMode.write)
+    ..writeFromSync(header.buffer.asUint8List());
   final block = Uint8List(1 << 20);
   for (var i = 0; i < megabytes; i++) {
     out.writeFromSync(block);
@@ -490,6 +538,115 @@ void main() {
     expect(peak - before, lessThan(50 << 20));
     await controller.dispose();
     big.deleteSync();
+  });
+
+  // Fails if `<audio>` and `<video>` can't play the plugin's own files or
+  // Opencord's: WebKitGTK's player takes only the schemes it knows.
+  testWidgets('audio_and_video_play_from_the_plugins_own_address', (
+    tester,
+  ) async {
+    final tone = _mediaFile('tone.ogg', toneOggBase64);
+    final clip = _mediaFile('clip.webm', clipWebmBase64);
+    final (:controller, files: _) = _area({
+      '/index.html': _page(
+        body: '<video id="written" src="clip.webm" muted autoplay></video>',
+      ),
+      '/tone.ogg': tone,
+      '/clip.webm': clip,
+      '/_opencord/attachment/7.ogg': tone,
+      '/app.js': '''
+        function playing(el) {
+          return new Promise(function (done) {
+            function answer(more) {
+              el.ontimeupdate = el.onerror = null;
+              done(more);
+            }
+            el.onerror = function () { answer({error: el.error.code}); };
+            el.ontimeupdate = function () {
+              if (el.currentTime < 0.2) return;
+              answer({path: new URL(el.currentSrc).pathname,
+                      seconds: Math.round(el.duration),
+                      width: el.videoWidth || 0});
+            };
+            if (el.error) el.onerror();
+          });
+        }
+        function made(tag, src) {
+          const el = document.createElement(tag);
+          el.muted = true;
+          document.body.append(el);
+          const result = playing(el);
+          el.src = src;
+          el.play().catch(function () {});
+          return result;
+        }
+        window.addEventListener('DOMContentLoaded', async function () {
+          ocPost({t: 'played',
+                  written: await playing(document.getElementById('written')),
+                  audio: await made('audio', 'tone.ogg'),
+                  video: await made('video', 'clip.webm'),
+                  attachment: await made('audio', '/_opencord/attachment/7.ogg')});
+        });
+      ''',
+    });
+    final seen = _collect(controller);
+    await _show(tester, controller);
+    await _until(tester, 'playback', () => seen.any((m) => m['t'] == 'played'));
+
+    expect(seen.last, {
+      't': 'played',
+      'written': {'path': '/clip.webm', 'seconds': 2, 'width': 64},
+      'audio': {'path': '/tone.ogg', 'seconds': 2, 'width': 0},
+      'video': {'path': '/clip.webm', 'seconds': 2, 'width': 64},
+      'attachment': {
+        'path': '/_opencord/attachment/7.ogg',
+        'seconds': 2,
+        'width': 0,
+      },
+    });
+    await controller.dispose();
+  });
+
+  // Fails if a media element gets only one piece of a file after a seek: its
+  // player takes the end of an answer for the end of the file.
+  testWidgets('a_long_recording_plays_to_its_end_after_a_seek', (tester) async {
+    final long = _longRecording('long.wav', 24);
+    final (:controller, files: _) = _area({
+      '/index.html': _page(),
+      '/long.wav': long,
+      '/app.js': '''
+        window.addEventListener('DOMContentLoaded', function () {
+          const el = document.createElement('audio');
+          el.muted = true;
+          let heard = 0;
+          el.onerror = function () { ocPost({t: 'ended', error: el.error.code}); };
+          el.onloadedmetadata = function () {
+            el.onloadedmetadata = null;
+            el.currentTime = el.duration / 4;
+            el.play().catch(function () {});
+          };
+          el.ontimeupdate = function () {
+            if (el.currentTime < el.duration - 0.5) heard = el.currentTime;
+          };
+          el.onended = function () {
+            ocPost({t: 'ended', seconds: Math.round(el.duration),
+                    heard: Math.round(heard)});
+          };
+          document.body.append(el);
+          el.src = 'long.wav';
+        });
+      ''',
+    });
+    final seen = _collect(controller);
+    await _show(tester, controller);
+    await _until(tester, 'the end', () => seen.any((m) => m['t'] == 'ended'));
+
+    expect(seen.last['error'], isNull);
+    expect(seen.last['seconds'], 16);
+    // One 8 MiB piece from the quarter would stop near 10 s.
+    expect(seen.last['heard'], greaterThan(14));
+    await controller.dispose();
+    long.deleteSync();
   });
 
   // Fails if the engine's file chooser doesn't go through the app, or the

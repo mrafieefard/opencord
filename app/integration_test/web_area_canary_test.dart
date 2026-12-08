@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
 
+import 'web_area_media_files.dart';
+
 // The canary test (web apps plan Task 8, design section 12): a plugin page
 // with the core's own content policy and bridge tries every way out, and a
 // canary server logs every request and UDP packet it gets. Websites over
@@ -59,6 +61,13 @@ class _Package implements WebAreaFiles {
         status: 200,
         headers: headers('application/octet-stream'),
         bytes: Uint8List.fromList(utf8.encode('window.ranMedia = true;')),
+      );
+    }
+    if (path == '/secret.ogg') {
+      return WebAreaResponse.bytes(
+        status: 200,
+        headers: headers('audio/ogg'),
+        bytes: base64Decode(toneOggBase64),
       );
     }
     final file = File('$_dir/page$path');
@@ -319,6 +328,30 @@ void main() {
       ]);
       expect(run.others, isEmpty);
       expect(_asked(_logged(from)), contains('$_site/framed.html'));
+      await run.controller.dispose();
+    },
+  );
+
+  // Fails if a website in a frame can read or play the plugin's media, or a
+  // script can use the `blob:` address the Linux media extension loads it by.
+  testWidgets(
+    'a_framed_site_gets_no_plugin_media',
+    skip: skip != null || !_tls || !Platform.isLinux,
+    (tester) async {
+      final run = await _open(tester, 'framedMedia');
+      await _until(tester, 'the framed site', () => run.results.isNotEmpty);
+
+      expect(run.results.single, {
+        'mine': 'loaded',
+        'disguised': 'refused',
+        'inside': {
+          'fetched': 'refused',
+          'disguised': 'refused',
+          'xhr': 'refused',
+          'media': 'not loaded',
+          'disguisedMedia': 'not loaded',
+        },
+      });
       await run.controller.dispose();
     },
   );

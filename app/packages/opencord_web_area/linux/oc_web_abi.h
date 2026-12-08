@@ -17,16 +17,17 @@
 extern "C" {
 #endif
 
-#define OC_WEB_ABI_VERSION 4
+#define OC_WEB_ABI_VERSION 5
 
 typedef struct OcWeb OcWeb;
 
 // What a view tells the plugin. `since_press_ms` is -1 when the view has
 // never been pressed. Ids are answered with the table's `answer_*`.
 typedef struct {
-  // `range`: the request's `Range` header, or null.
+  // `range`: the request's `Range` header, or null. `media`: a media
+  // element asks.
   void (*fetch)(void* ctx, int64_t area, uint64_t id, const char* url,
-                const char* range);
+                const char* range, int media);
   void (*loaded)(void* ctx, int64_t area);
   void (*load_failed)(void* ctx, int64_t area, const char* message);
   void (*process_gone)(void* ctx, int64_t area);
