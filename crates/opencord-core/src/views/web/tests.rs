@@ -1476,9 +1476,16 @@ fn the_definitions_cover_the_bridge() {
         block
             .lines()
             .filter(|line| line.len() - line.trim_start().len() == indent)
-            .filter_map(|line| line.trim_start().split_once('('))
-            .map(|(name, _)| name.to_owned())
-            .filter(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic()))
+            .map(str::trim_start)
+            // Comments and closing braces aren't members.
+            .filter(|line| !line.starts_with(['/', '*', '}']))
+            .map(|line| {
+                line.split_once('(')
+                    .map(|(name, _)| name)
+                    .filter(|name| name.chars().all(|c| c.is_ascii_alphabetic()))
+                    .unwrap_or_else(|| panic!("this test can't read the member: {line}"))
+                    .to_owned()
+            })
             .collect()
     }
     let types = include_str!("../../../../opencord-plugins/web/opencord.d.ts").replace('\r', "");

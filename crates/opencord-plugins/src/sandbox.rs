@@ -1112,8 +1112,6 @@ mod tests {
         );
     }
 
-    // Catches: mlua's own serde, whose recursion has no depth limit and
-    // whose output has no size limit; both take the server down.
     #[test]
     fn a_decoded_empty_list_is_a_list_to_the_host_and_an_ordinary_table_to_a_plugin() {
         let vm = vm(16 * 1024 * 1024, 1000);
@@ -1135,6 +1133,8 @@ mod tests {
         assert_eq!((copy.as_str(), own.as_str()), ("[]", "{}"));
     }
 
+    // Catches: mlua's own serde, whose recursion has no depth limit and
+    // whose output has no size limit; both take the server down.
     #[test]
     fn json_refuses_what_it_cannot_hold() {
         let vm = vm(16 * MIB, 100);
