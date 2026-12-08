@@ -1,51 +1,16 @@
 //! What every answer to a page carries (web apps plan, Global Constraints):
 //! the content policy, `nosniff`, and its content type.
 
-use opencord_plugins::manifest::FRAME_PREFIX;
-
-/// The content policy for a page whose domains (approved and agreed to)
-/// are `domains`: each as `https://d` in the image, media, font and
-/// connect sources, plus `wss://d` in connect. An entry with
-/// [`FRAME_PREFIX`] is only a frame source. Scripts only from the package,
-/// plus WebAssembly.
-pub(crate) fn content_policy(domains: &[String]) -> String {
-    let reached = || domains.iter().filter(|d| !d.starts_with(FRAME_PREFIX));
-    let https: Vec<String> = reached().map(|d| format!("https://{d}")).collect();
-    let wss: Vec<String> = reached().map(|d| format!("wss://{d}")).collect();
-    let framed: Vec<String> = domains
-        .iter()
-        .filter_map(|d| d.strip_prefix(FRAME_PREFIX))
-        .map(|d| format!("https://{d}"))
-        .collect();
-    let with = |base: &str, extra: &[String]| {
-        let mut parts = vec![base.to_owned()];
-        parts.extend(extra.iter().cloned());
-        parts.join(" ")
-    };
-    let connect: Vec<String> = https.iter().chain(&wss).cloned().collect();
-    [
-        "default-src 'none'".to_owned(),
-        "script-src 'self' 'wasm-unsafe-eval'".to_owned(),
-        "style-src 'self' 'unsafe-inline'".to_owned(),
-        with("img-src 'self' data: blob:", &https),
-        with("media-src 'self' data: blob:", &https),
-        with("font-src 'self' data:", &https),
-        with("connect-src 'self'", &connect),
-        "worker-src 'self'".to_owned(),
-        if framed.is_empty() {
-            "frame-src 'none'".to_owned()
-        } else {
-            format!("frame-src {}", framed.join(" "))
-        },
-        "child-src 'none'".to_owned(),
-        "object-src 'none'".to_owned(),
-        "form-action 'none'".to_owned(),
-        "base-uri 'none'".to_owned(),
-        "manifest-src 'none'".to_owned(),
-        "frame-ancestors 'none'".to_owned(),
-    ]
-    .join("; ")
-}
+/// Every plugin page's content policy (owner, 2026-12-08): scripts, styles,
+/// pictures, media, fonts, frames and requests from the package or any
+/// `https` website, `wss` too; nothing over plain `http`. No code written
+/// into the page (inline scripts, `eval`); WebAssembly is allowed.
+pub(crate) const CONTENT_POLICY: &str = "default-src 'none'; \
+script-src 'self' https: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https:; \
+img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; \
+font-src 'self' data: https:; connect-src 'self' https: wss:; worker-src 'self'; \
+frame-src https:; child-src 'none'; object-src 'none'; form-action 'none'; \
+base-uri 'none'; manifest-src 'none'; frame-ancestors 'none'";
 
 /// The type a package file under `web/` is served with, by its extension.
 pub(crate) fn content_type(path: &str) -> &'static str {

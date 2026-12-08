@@ -1,19 +1,15 @@
 //! Plugin views over the network (web apps design §6–§8): asking whether
-//! the viewer agreed to a plugin's websites, opening its view on the
+//! the viewer agreed to a plugin's screen, opening its view on the
 //! server, serving the page its files with the content policy, and
 //! carrying messages between the page and the server script. One service
 //! per client, shared by every server's connection.
 //!
 //! - **Opening:** `GetPluginWebApp` first (an older server that doesn't
 //!   know it means "needs an update"; `api` 1 likewise, above 2 "too old",
-//!   no `web.entry` "no screen"); then, only once this device's agreement
-//!   covers the approved websites, `OpenView`. If the server's
-//!   `ViewOpened.web_domains` differ from what was agreed to, the view is
-//!   closed again and the viewer is asked. The phone sends nothing and gets
-//!   the one `too_old` batch.
-//! - **The policy** is fixed when the view opens, from the websites agreed
-//!   to. A new session may narrow it (an admin withdrew a website), never
-//!   widen it.
+//!   no `web.entry` "no screen"); then, only once the viewer agreed on
+//!   this device, `OpenView`. The phone sends nothing and gets the one
+//!   `too_old` batch.
+//! - **The policy** is the same for every page (`web::policy::CONTENT_POLICY`).
 //! - **Routing:** `ViewMessage` → `{"t":"event",…}`; `ViewClosed` →
 //!   `{"t":"state","state":"closed",…}`, then the view ends;
 //!   `ViewScriptsUpdate` → the new file hashes, then
@@ -66,10 +62,9 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
 use super::ViewPlatform;
-use super::web::agreements::{Agreed, Agreements, Names};
+use super::web::agreements::{Agreements, Names};
 use super::web::bridge::{self, PageMessage};
 use super::web::origin;
-use super::web::policy::content_policy;
 use crate::api::types::{
     AgreementState, CoreError, CoreEventPayload, ErrorCode, PickedFile, PluginSetting,
     UploadedFile, ViewOpen, WebAppInfo, WebAppResponse, WebStorage,
@@ -216,10 +211,6 @@ struct Open {
     attempt: u64,
     /// The origin's host, also the storage's name.
     host: String,
-    /// The websites in its policy: agreed to and approved when it opened,
-    /// only ever narrowed.
-    domains: Vec<String>,
-    policy: String,
     /// Its package's `web/` files by path, with their hashes.
     files: BTreeMap<String, Known>,
     outgoing: mpsc::Sender<Outgoing>,
@@ -397,14 +388,10 @@ impl Views {
             tracing::info!(%server, api = app.api, "a plugin view can't be shown here");
             return Ok(answer);
         }
-        match shared.agreed(key, &plugin_id, &app.domains)? {
-            Agreed::Covered => {}
-            agreed => {
-                return Ok(ViewOpen::NeedsAgreement {
-                    info: info_of(&app, app.domains.clone()),
-                    changed: agreed == Agreed::Changed,
-                });
-            }
+        if !shared.agreements.agreed(key, &plugin_id)? {
+            return Ok(ViewOpen::NeedsAgreement {
+                info: info_of(&app),
+            });
         }
         let opened = shared.open_on_server(key, &at).await?;
         if opened.plugin_id != plugin_id || opened.api != WEB_API {
@@ -412,16 +399,6 @@ impl Views {
             tracing::warn!(%server, api = opened.api, "the server opened another plugin or api than it named");
             return Ok(ViewOpen::NeedsUpdate {
                 view_id: shared.new_id(),
-            });
-        }
-        // An admin may have approved a website since `GetPluginWebApp`:
-        // the page never gets one the viewer didn't agree to.
-        if shared.agreed(key, &plugin_id, &opened.web_domains)? != Agreed::Covered {
-            shared.abandon(key, opened.view_id);
-            tracing::info!(%server, "the websites changed while the view opened; asking again");
-            return Ok(ViewOpen::NeedsAgreement {
-                info: info_of(&app, opened.web_domains.clone()),
-                changed: true,
             });
         }
         let host = origin::storage_id(&plugin_id, key);
@@ -450,8 +427,6 @@ impl Views {
             server_id: None,
             attempt: 0,
             host: host.clone(),
-            policy: content_policy(&opened.web_domains),
-            domains: opened.web_domains.clone(),
             files: web_files(&opened.files),
             outgoing,
             last_report: None,
@@ -473,8 +448,9 @@ impl Views {
         })
     }
 
-    /// Whether this device agreed to `plugin_id`'s websites, for starting
-    /// an activity. A server from before web apps has none.
+    /// Whether this device agreed to `plugin_id`'s screen, for starting
+    /// an activity. A server from before web apps, or a plugin this app
+    /// can't show, runs nothing here.
     pub(crate) async fn agreement(
         &self,
         key: &str,
@@ -485,34 +461,26 @@ impl Views {
             Asked::App(app) => app,
             Asked::OlderServer => return Ok(AgreementState::Covered),
         };
-        Ok(match self.shared.agreed(key, plugin_id, &app.domains)? {
-            Agreed::Covered => AgreementState::Covered,
-            agreed => AgreementState::NeedsAgreement {
-                info: info_of(&app, app.domains.clone()),
-                changed: agreed == Agreed::Changed,
-            },
+        if self.shared.not_shown(&app).is_some() || self.shared.agreements.agreed(key, plugin_id)? {
+            return Ok(AgreementState::Covered);
+        }
+        Ok(AgreementState::NeedsAgreement {
+            info: info_of(&app),
         })
     }
 
-    /// Agrees to `domains`, the list the viewer was shown.
-    pub(crate) fn agree(
-        &self,
-        key: &str,
-        plugin_id: &str,
-        domains: Vec<String>,
-    ) -> Result<(), CoreError> {
+    /// Agrees to `plugin_id`'s screen on `key`.
+    pub(crate) fn agree(&self, key: &str, plugin_id: &str) -> Result<(), CoreError> {
         check_id(plugin_id).map_err(invalid)?;
         let names = self.shared.names(key, plugin_id);
-        self.shared
-            .agreements
-            .agree(key, plugin_id, &domains, names)
+        self.shared.agreements.agree(key, plugin_id, names)
     }
 
     pub(crate) fn plugin_settings(&self) -> Result<Vec<PluginSetting>, CoreError> {
         self.shared.agreements.plugin_settings()
     }
 
-    /// Forgets the agreement to `plugin_id`'s websites on `key`; its dialog
+    /// Forgets the agreement to `plugin_id`'s screen on `key`; its dialog
     /// setting stays. The app closes its open views.
     pub(crate) fn forget(&self, key: &str, plugin_id: &str) -> Result<(), CoreError> {
         self.shared.agreements.forget(key, plugin_id)
@@ -945,10 +913,6 @@ impl Shared {
         }
     }
 
-    fn agreed(&self, key: &str, plugin_id: &str, domains: &[String]) -> Result<Agreed, CoreError> {
-        self.agreements.check(key, plugin_id, domains)
-    }
-
     /// The names a settings row shows; empty when not known yet.
     fn names(&self, key: &str, plugin_id: &str) -> Names {
         let state = self.lock();
@@ -1117,18 +1081,6 @@ impl Shared {
             let mut state = self.lock();
             match state.views.get_mut(&id) {
                 Some(view) => {
-                    // An admin may have withdrawn a website meanwhile: the
-                    // policy narrows; it never takes a new one.
-                    let kept: Vec<String> = view
-                        .domains
-                        .iter()
-                        .filter(|domain| opened.web_domains.contains(domain))
-                        .cloned()
-                        .collect();
-                    if kept != view.domains {
-                        view.policy = content_policy(&kept);
-                        view.domains = kept;
-                    }
                     let changed = view.files != files;
                     view.files = files;
                     changed
@@ -1276,14 +1228,13 @@ fn web_files(files: &[proto::PluginFileRef]) -> BTreeMap<String, Known> {
         .collect()
 }
 
-fn info_of(app: &proto::PluginWebApp, domains: Vec<String>) -> WebAppInfo {
+fn info_of(app: &proto::PluginWebApp) -> WebAppInfo {
     WebAppInfo {
         plugin_id: app.plugin_id.clone(),
         name: app.name.clone(),
         author: app.author.clone(),
         icon_hash: (!app.icon_hash.is_empty()).then(|| app.icon_hash.clone()),
         verified: app.verified,
-        domains,
     }
 }
 

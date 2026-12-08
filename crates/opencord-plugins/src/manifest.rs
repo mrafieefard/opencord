@@ -42,16 +42,7 @@ pub struct Manifest {
 pub struct WebApp {
     /// An `.html` file under `web/`.
     pub entry: String,
-    /// The websites its pages may reach, as written: host names, some
-    /// starting `*.`. Not the server's `domains`. After them, each website
-    /// it shows in a frame (`web.frames`), with [`FRAME_PREFIX`]: one list,
-    /// so the admin approves and the viewer agrees to both the same way.
-    pub domains: Vec<String>,
 }
-
-/// What a website in [`WebApp::domains`] starts with when the page shows it
-/// in a frame instead of reaching it. A host name can't hold a `:`.
-pub const FRAME_PREFIX: &str = "frame:";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubRepo {
@@ -172,21 +163,9 @@ const FIELDS: &[&str] = &[
     "web",
 ];
 const CONFIG_FIELDS: &[&str] = &["key", "label", "kind", "choices", "required"];
-const WEB_FIELDS: &[&str] = &["entry", "domains", "frames"];
+const WEB_FIELDS: &[&str] = &["entry"];
 /// The plugin API that replaced client scripts with `web`.
 const WEB_API: u32 = 2;
-/// Names a web app's domains can't use: `localhost` and special-use
-/// suffixes (RFC 6761, RFC 6762, RFC 8375, and the common private ones).
-const LOCAL_NAMES: &[&str] = &[
-    "localhost",
-    "local",
-    "internal",
-    "lan",
-    "home.arpa",
-    "invalid",
-    "test",
-];
-
 const NAME_CHARS: usize = 60;
 const DESCRIPTION_CHARS: usize = 300;
 const LICENSE_CHARS: usize = 100;
@@ -348,16 +327,7 @@ fn read_web(table: &Table, api: u32) -> Result<Option<WebApp>, ManifestError> {
     if !valid_web_entry(&entry) {
         return Err(invalid("web.entry", "must be an .html file under web/"));
     }
-    let mut domains = read_web_hosts(&web, "domains", "web.domains")?;
-    let frames = read_web_hosts(&web, "frames", "web.frames")?;
-    if domains.len() + frames.len() > MAX_DOMAINS {
-        return Err(invalid(
-            "web.frames",
-            format!("has more than {MAX_DOMAINS} names with web.domains"),
-        ));
-    }
-    domains.extend(frames.iter().map(|host| format!("{FRAME_PREFIX}{host}")));
-    Ok(Some(WebApp { entry, domains }))
+    Ok(Some(WebApp { entry }))
 }
 
 fn valid_web_entry(path: &str) -> bool {
@@ -366,66 +336,6 @@ fn valid_web_entry(path: &str) -> bool {
         && path
             .rsplit_once('.')
             .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("html"))
-}
-
-/// `web.domains` (what a page may reach) or `web.frames` (what it shows in
-/// a frame). No `internet` permission is needed; the server script's own
-/// `domains` stay apart.
-fn read_web_hosts(web: &Table, key: &str, field: &str) -> Result<Vec<String>, ManifestError> {
-    let Some(items) = list(web, key).map_err(|error| match error {
-        ManifestError::Invalid { problem, .. } => invalid(field, problem),
-        other => other,
-    })?
-    else {
-        return Ok(Vec::new());
-    };
-    if items.len() > MAX_DOMAINS {
-        return Err(invalid(field, format!("has more than {MAX_DOMAINS} names")));
-    }
-    let mut domains = Vec::with_capacity(items.len());
-    for (index, item) in items.into_iter().enumerate() {
-        let domain = as_text(item, &format!("{field}[{}]", index + 1))?;
-        let wildcard = domain.strip_prefix("*.");
-        let host = wildcard.unwrap_or(&domain);
-        if is_ip(host) {
-            return Err(invalid(
-                field,
-                format!("can't be an IP address: {}", shown(&domain)),
-            ));
-        }
-        if !valid_host(host) {
-            return Err(invalid(
-                field,
-                format!("has an invalid name: {}", shown(&domain)),
-            ));
-        }
-        if is_local_name(host) {
-            return Err(invalid(
-                field,
-                format!("can't be a local name: {}", shown(&domain)),
-            ));
-        }
-        // `*.com` would be every site under a top-level name. (Public
-        // suffixes like `*.co.uk` would need a suffix list: a known limit.)
-        if wildcard.is_some() && !host.contains('.') {
-            return Err(invalid(
-                field,
-                format!("has an invalid name: {}", shown(&domain)),
-            ));
-        }
-        domains.push(domain);
-    }
-    Ok(domains)
-}
-
-/// Whether a host name is `localhost` or under a special-use suffix.
-fn is_local_name(host: &str) -> bool {
-    LOCAL_NAMES.iter().any(|name| {
-        host == *name
-            || host
-                .strip_suffix(name)
-                .is_some_and(|rest| rest.ends_with('.'))
-    })
 }
 
 /// Checks that the files the manifest names are in the package.
@@ -1232,81 +1142,39 @@ return m
 
     #[test]
     fn an_api_2_plugin_names_its_web_app() {
-        let manifest = evaluate(&web_manifest_with(
-            r#"m.web.domains = { "api.example.com", "*.cdn.example.com" }"#,
-        ))
-        .unwrap();
+        let manifest = evaluate(&web_manifest_with("")).unwrap();
         assert_eq!(manifest.api, 2);
         assert_eq!(
             manifest.web,
             Some(WebApp {
                 entry: "web/index.html".into(),
-                domains: vec!["api.example.com".into(), "*.cdn.example.com".into()],
             })
         );
         assert_eq!(manifest.client, None);
-        // No `internet` permission is needed, and the server's own
-        // `domains` stay apart.
+        // No `internet` permission is needed for a screen, and the
+        // server's own `domains` stay apart.
         assert!(manifest.permissions.is_empty());
         assert!(manifest.domains.is_empty());
 
-        // `web` is optional with api 2 (a bot has no screen), and
-        // `domains` is optional in it.
+        // `web` is optional with api 2 (a bot has no screen).
         let bot = evaluate(&manifest_with("m.api = 2")).unwrap();
         assert_eq!(bot.web, None);
-        let plain = evaluate(&web_manifest_with("")).unwrap();
-        assert_eq!(plain.web.unwrap().domains, Vec::<String>::new());
 
         // It survives a trip through JSON, as the server stores it.
         let json = serde_json::to_string(&manifest).unwrap();
         assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), manifest);
     }
 
-    // Catches: a framed website that can't be told from one the page only
-    // fetches from, a frame entry that skips the domain rules, or `domains`
-    // taking the prefix a frame is kept with.
+    // Catches: a manifest that lists websites for its screen, as an author
+    // might from an earlier build, installing as if the list limited it.
     #[test]
-    fn framed_websites_are_kept_apart_from_the_others() {
-        let manifest = evaluate(&web_manifest_with(
-            r#"m.web.domains = { "api.example.com" }
-               m.web.frames = { "www.example.com", "*.video.example.com" }"#,
-        ))
-        .unwrap();
-        assert_eq!(
-            manifest.web.unwrap().domains,
-            [
-                "api.example.com",
-                "frame:www.example.com",
-                "frame:*.video.example.com"
-            ]
-        );
-
-        let framing =
-            |frames: &str| refused(&web_manifest_with(&format!("m.web.frames = {frames}")));
-        assert_eq!(
-            framing("{ 'localhost' }"),
-            "manifest: web.frames can't be a local name: localhost"
-        );
-        assert_eq!(
-            framing("{ 'https://x.com' }"),
-            "manifest: web.frames has an invalid name: https://x.com"
-        );
-        assert_eq!(
-            refused(&web_manifest_with("m.web.domains = { 'frame:x.com' }")),
-            "manifest: web.domains has an invalid name: frame:x.com"
-        );
-
-        // Both lists share the one limit.
-        assert_eq!(
-            refused(&web_manifest_with(
-                r#"m.web.domains = {} m.web.frames = {}
-                   for i = 1, 11 do
-                     m.web.domains[i] = "a" .. i .. ".com"
-                     m.web.frames[i] = "b" .. i .. ".com"
-                   end"#
-            )),
-            "manifest: web.frames has more than 20 names with web.domains"
-        );
+    fn a_screen_has_no_website_list() {
+        for (field, value) in [("domains", "{ 'a.com' }"), ("frames", "{ 'a.com' }")] {
+            assert_eq!(
+                refused(&web_manifest_with(&format!("m.web.{field} = {value}"))),
+                format!("manifest: web.{field} isn't a web field"),
+            );
+        }
     }
 
     // Catches: accepting a client script with api 2, or `web` with api 1.
@@ -1353,10 +1221,6 @@ return m
                 "m.web = { entry = 'web/index.html', page = 'x' }",
                 "manifest: web.page isn't a web field",
             ),
-            (
-                "m.web = { entry = 'web/index.html', domains = 'a.com' }",
-                "manifest: web.domains must be a list",
-            ),
         ];
         for (web, message) in cases {
             assert_eq!(
@@ -1379,74 +1243,6 @@ return m
                 .unwrap_err()
                 .to_string(),
             "manifest: web.entry names web/index.html, which isn't in the plugin"
-        );
-    }
-
-    // Catches: a domain rule missing for one of the special-use names, or
-    // a check that lets an address, a port, a path or a scheme through.
-    #[test]
-    fn local_and_odd_domains_are_refused() {
-        let with = |domains: &str| web_manifest_with(&format!("m.web.domains = {domains}"));
-        let local = |d: &str| format!("manifest: web.domains can't be a local name: {d}");
-        let ip = |d: &str| format!("manifest: web.domains can't be an IP address: {d}");
-        let name = |d: &str| format!("manifest: web.domains has an invalid name: {d}");
-        let cases = [
-            ("localhost", local("localhost")),
-            ("a.localhost", local("a.localhost")),
-            ("x.local", local("x.local")),
-            ("x.internal", local("x.internal")),
-            ("x.lan", local("x.lan")),
-            ("x.home.arpa", local("x.home.arpa")),
-            ("x.invalid", local("x.invalid")),
-            ("x.test", local("x.test")),
-            ("*.local", local("*.local")),
-            ("1.2.3.4", ip("1.2.3.4")),
-            ("[::1]", ip("[::1]")),
-            ("*", name("*")),
-            ("*.", name("*.")),
-            ("EXAMPLE.com", name("EXAMPLE.com")),
-            ("a b.com", name("a b.com")),
-            ("x.com/path", name("x.com/path")),
-            ("x.com:80", name("x.com:80")),
-            ("https://x.com", name("https://x.com")),
-            ("foo..bar", name("foo..bar")),
-            // A wildcard over a whole top-level name lets in every site.
-            ("*.com", name("*.com")),
-            ("*.co", name("*.co")),
-        ];
-        for (domain, message) in cases {
-            assert_eq!(
-                refused(&with(&format!("{{ '{domain}' }}"))),
-                message,
-                "{domain}"
-            );
-        }
-
-        // Names that only look like special-use ones pass.
-        let manifest = evaluate(&with(
-            "{ 'xn--bcher-kva.example', '*.cdn.example.com', 'local.example.com', 'test.dev' }",
-        ))
-        .unwrap();
-        assert_eq!(
-            manifest.web.unwrap().domains,
-            [
-                "xn--bcher-kva.example",
-                "*.cdn.example.com",
-                "local.example.com",
-                "test.dev"
-            ]
-        );
-
-        let names = |n: usize| {
-            (1..=n)
-                .map(|i| format!("'d{i}.example.com'"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        assert!(evaluate(&with(&format!("{{ {} }}", names(20)))).is_ok());
-        assert_eq!(
-            refused(&with(&format!("{{ {} }}", names(21)))),
-            "manifest: web.domains has more than 20 names"
         );
     }
 

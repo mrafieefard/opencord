@@ -3181,17 +3181,11 @@ class RustRepository implements OpencordRepository {
     String reviewId,
     List<String> granted,
     List<PluginConfigValue> config,
-    bool acceptLicense, {
-    List<String> grantedDomains = const [],
-  }) => _call(() async {
-    final p = await _core.confirmPluginReview(
-      serverKey,
-      reviewId,
-      granted,
-      [for (final v in config) pluginConfigValueTo(v)],
-      acceptLicense,
-      grantedDomains: grantedDomains,
-    );
+    bool acceptLicense,
+  ) => _call(() async {
+    final p = await _core.confirmPluginReview(serverKey, reviewId, granted, [
+      for (final v in config) pluginConfigValueTo(v),
+    ], acceptLicense);
     return pluginFrom(p);
   });
 
@@ -3206,16 +3200,6 @@ class RustRepository implements OpencordRepository {
     List<String> granted,
   ) => _call(() async {
     final p = await _core.setPluginPermissions(serverKey, pluginId, granted);
-    return pluginFrom(p);
-  });
-
-  @override
-  Future<Plugin> setPluginWebDomains(
-    String serverKey,
-    String pluginId,
-    List<String> granted,
-  ) => _call(() async {
-    final p = await _core.setPluginWebDomains(serverKey, pluginId, granted);
     return pluginFrom(p);
   });
 
@@ -3339,17 +3323,8 @@ class RustRepository implements OpencordRepository {
   );
 
   @override
-  Future<void> agreeToWebsites(
-    String serverKey,
-    String pluginId,
-    List<String> domains,
-  ) => _call(
-    () => _core.webAppAgree(
-      serverKey: serverKey,
-      pluginId: pluginId,
-      domains: domains,
-    ),
-  );
+  Future<void> agreeToWebsites(String serverKey, String pluginId) =>
+      _call(() => _core.webAppAgree(serverKey: serverKey, pluginId: pluginId));
 
   @override
   Future<List<PluginSetting>> pluginSettings() async => [

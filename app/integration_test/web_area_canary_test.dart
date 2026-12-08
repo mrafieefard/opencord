@@ -9,17 +9,17 @@ import 'package:opencord_web_area/opencord_web_area.dart';
 
 // The canary test (web apps plan Task 8, design section 12): a plugin page
 // with the core's own content policy and bridge tries every way out, and a
-// canary server logs every request and UDP packet it gets. Only the listed
-// site may show up there. Run by `tests/canary/run.sh`, which starts the
+// canary server logs every request and UDP packet it gets. Websites over
+// https are the page's to use; nothing may arrive over plain http or UDP.
+// Run by `tests/canary/run.sh`, which starts the
 // server, writes the core's policy and bridge, and passes these:
 //
 //   CANARY_DIR   tests/canary (the page is in page/; policy.txt and
 //                init.js in out/)
 //   CANARY_LOG   the server's log
 //   CANARY_PORT  its plain port (HTTP and UDP on 127.0.0.1)
-//   CANARY_TLS   true when the listed and unlisted names resolve to the
-//                server over trusted HTTPS (CI); the listed-site tests
-//                need it
+//   CANARY_TLS   true when the two website names resolve to the server over
+//                trusted HTTPS (CI); the website tests need it
 //
 // Without CANARY_DIR every test skips.
 
@@ -27,9 +27,8 @@ const _dir = String.fromEnvironment('CANARY_DIR');
 const _log = String.fromEnvironment('CANARY_LOG');
 const _port = String.fromEnvironment('CANARY_PORT');
 const _tls = bool.fromEnvironment('CANARY_TLS');
-const _listed = 'listed.canary.test';
-const _unlisted = 'unlisted.canary.test';
-const _framed = 'framed.canary.test';
+const _site = 'site.canary.test';
+const _other = 'other.canary.test';
 
 /// What the core serves (views/web/serve.rs): package files with the
 /// policy, `nosniff` and their type; `/_opencord/` answers never typed as
@@ -111,14 +110,15 @@ List<Map<String, Object?>> _logged(int from) {
 
 int _logLength() => File(_log).readAsLinesSync().length;
 
-/// Everything logged that isn't the listed or framed site over HTTPS.
-List<Map<String, Object?>> _waysOut(List<Map<String, Object?>> logged) => logged
-    .where(
-      (e) =>
-          !((e['kind'] == 'https' || e['kind'] == 'tls') &&
-              (e['host'] == _listed || e['host'] == _framed)),
-    )
-    .toList();
+/// Everything logged that came over plain http or UDP.
+List<Map<String, Object?>> _waysOut(List<Map<String, Object?>> logged) =>
+    logged.where((e) => e['kind'] == 'http' || e['kind'] == 'udp').toList();
+
+/// What [logged] asked a website over https for.
+Iterable<String> _asked(List<Map<String, Object?>> logged) => [
+  for (final e in logged)
+    if (e['kind'] == 'https') '${e['host']}${e['path']}',
+];
 
 late String _policy;
 late String _initScript;
@@ -134,7 +134,7 @@ Future<_Run> _open(WidgetTester tester, String which) async {
       origin: origin,
       entryUrl:
           '$origin/index.html#case=$which&port=$_port'
-          '&listed=$_listed&unlisted=$_unlisted&framed=$_framed',
+          '&site=$_site&other=$_other',
       initScript: _initScript,
       devTools: false,
       files: _Package(_policy),
@@ -215,8 +215,8 @@ void main() {
 
   // Fails if any route (fetch, XHR, images, media, fonts, CSS, workers,
   // sockets, EventSource, beacons, frames, prefetch, preconnect, forms,
-  // pings, objects) reaches the canary or an unlisted site.
-  testWidgets('no_route_reaches_an_unlisted_site', skip: skip != null, (
+  // pings, objects) sends something over plain http.
+  testWidgets('nothing_goes_out_over_plain_http', skip: skip != null, (
     tester,
   ) async {
     final from = _logLength();
@@ -233,44 +233,70 @@ void main() {
     await run.controller.dispose();
   });
 
-  // Fails if the listed site's redirect to an unlisted one is followed.
+  // Fails if a form, an object or another website's worker is let through:
+  // https opens data, pictures, scripts and frames, not those.
   testWidgets(
-    'a_redirect_to_an_unlisted_site_reaches_nothing',
+    'forms_objects_and_other_workers_stay_in',
     skip: skip != null || !_tls,
     (tester) async {
       final from = _logLength();
-      final run = await _open(tester, 'listed');
-      await _until(tester, 'the listed site', () => run.results.isNotEmpty);
+      final run = await _open(tester, 'routes');
+      await _until(tester, 'the routes', () => run.results.isNotEmpty);
       await _settle(tester);
 
-      final logged = _logged(from);
-      expect(_waysOut(logged), isEmpty);
-      expect(run.results.single['redirect'], 'blocked');
-      expect(logged.where((e) => e['path'] == '/redirect'), isNotEmpty);
+      final asked = _asked(_logged(from));
+      expect(asked, contains('$_site/fetch'));
+      for (final path in ['/form', '/object', '/embed', '/worker.js']) {
+        expect(asked, isNot(contains('$_site$path')), reason: path);
+      }
       await run.controller.dispose();
     },
   );
 
-  // Fails if the listed site isn't reached: the policy would be too tight.
-  testWidgets('the_listed_site_is_reached', skip: skip != null || !_tls, (
-    tester,
-  ) async {
-    final from = _logLength();
-    final run = await _open(tester, 'listed');
-    await _until(tester, 'the listed site', () => run.results.isNotEmpty);
+  // Fails if a website over https isn't reached, its script doesn't run or
+  // its redirect to another one isn't followed.
+  testWidgets(
+    'https_websites_are_the_pages_to_use',
+    skip: skip != null || !_tls,
+    (tester) async {
+      final from = _logLength();
+      final run = await _open(tester, 'web');
+      await _until(tester, 'the website', () => run.results.isNotEmpty);
 
-    expect(run.results.single['listed'], true);
-    expect(run.results.single['listedImage'], 'loaded');
-    expect(
-      _logged(
-        from,
-      ).where((e) => e['host'] == _listed && e['path'] == '/ok.json'),
-      isNotEmpty,
-    );
-    await run.controller.dispose();
-  });
+      expect(run.results.single, {
+        'data': true,
+        'redirected': true,
+        'picture': 'loaded',
+        'script': 'loaded',
+        'style': 'loaded',
+        'ran': true,
+      });
+      expect(
+        _asked(_logged(from)),
+        containsAll(['$_site/ok.json', '$_other/ok.json']),
+      );
+      await run.controller.dispose();
+    },
+  );
 
-  // Fails if a website in `web.frames` isn't shown, or the framed document
+  // Fails if a website's redirect to plain http is followed.
+  testWidgets(
+    'a_redirect_to_plain_http_reaches_nothing',
+    skip: skip != null || !_tls,
+    (tester) async {
+      final from = _logLength();
+      final run = await _open(tester, 'downgrade');
+      await _until(tester, 'the redirects', () => run.results.isNotEmpty);
+      await _settle(tester);
+
+      final logged = _logged(from);
+      expect(_asked(logged), contains('$_site/plain/data'));
+      expect(_waysOut(logged), isEmpty);
+      await run.controller.dispose();
+    },
+  );
+
+  // Fails if a website in a frame isn't shown, or the framed document
   // finds the bridge or reaches the app (the engine's handler included).
   testWidgets(
     'a_framed_site_is_shown_and_cannot_act_as_the_plugin',
@@ -292,48 +318,42 @@ void main() {
         },
       ]);
       expect(run.others, isEmpty);
-      expect(
-        _logged(
-          from,
-        ).where((e) => e['host'] == _framed && e['path'] == '/framed.html'),
-        isNotEmpty,
-      );
+      expect(_asked(_logged(from)), contains('$_site/framed.html'));
       await run.controller.dispose();
     },
   );
 
-  // Fails if a website the page may only fetch from, or an unlisted one,
-  // can be framed.
+  // Fails if a frame the page writes itself can bring in a script: that
+  // frame would be the plugin's own page, and text from someone else put in
+  // as HTML could make one.
   testWidgets(
-    'only_a_site_listed_to_be_framed_is_framed',
+    'a_frame_written_by_the_page_asks_for_no_script',
     skip: skip != null || !_tls,
     (tester) async {
       final from = _logLength();
-      final run = await _open(tester, 'unframed');
+      final run = await _open(tester, 'written');
       await _until(tester, 'the frames', () => run.results.isNotEmpty);
       await _settle(tester);
 
-      expect(_logged(from).where((e) => e['path'] == '/framed.html'), isEmpty);
+      expect(_asked(_logged(from)), isEmpty);
       await run.controller.dispose();
     },
   );
 
-  // Fails if the page itself can be taken to a site it may only frame.
-  testWidgets(
-    'the_page_cannot_go_to_a_framed_site',
-    skip: skip != null || !_tls,
-    (tester) async {
-      final run = await _open(tester, 'goframed');
-      await _until(tester, 'the page', () => run.results.isNotEmpty);
-      await _settle(tester);
+  // Fails if the page itself can be taken to a website.
+  testWidgets('the_page_cannot_go_to_a_website', skip: skip != null || !_tls, (
+    tester,
+  ) async {
+    final run = await _open(tester, 'gosite');
+    await _until(tester, 'the page', () => run.results.isNotEmpty);
+    await _settle(tester);
 
-      expect(run.results.single, {'stayed': true});
-      final links = run.events.whereType<WebAreaOpenLink>().toList();
-      expect(links.map((e) => e.url), ['https://$_framed/top.html']);
-      expect(links.single.sincePressMs, isNull);
-      await run.controller.dispose();
-    },
-  );
+    expect(run.results.single, {'stayed': true});
+    final links = run.events.whereType<WebAreaOpenLink>().toList();
+    expect(links.map((e) => e.url), ['https://$_site/top.html']);
+    expect(links.single.sincePressMs, isNull);
+    await run.controller.dispose();
+  });
 
   // Fails if a navigation, refresh or new window leaves the origin, or
   // reaches the canary.
@@ -364,10 +384,10 @@ void main() {
     await run.controller.dispose();
   });
 
-  // Fails if any script but the package's runs: a blob, data or fetched
-  // script, a blob worker, a media, attachment or picked file as a script,
-  // eval, or inline code.
-  testWidgets('only_package_javascript_runs', skip: skip != null, (
+  // Fails if code the page makes up runs: a blob, data or fetched script, a
+  // blob worker, a media, attachment or picked file as a script, eval, or
+  // inline code.
+  testWidgets('no_script_runs_from_the_page_itself', skip: skip != null, (
     tester,
   ) async {
     final run = await _open(tester, 'scripts');
@@ -390,25 +410,10 @@ void main() {
     await run.controller.dispose();
   });
 
-  // Fails if WebAssembly from the package (and, with TLS, the listed
-  // site) doesn't run.
+  // Fails if WebAssembly from the package (and, with TLS, a website)
+  // doesn't run, or any is fetched over plain http.
   testWidgets(
-    'webassembly_from_the_package_and_a_listed_site_runs',
-    skip: skip != null,
-    (tester) async {
-      final run = await _open(tester, 'wasm');
-      await _until(tester, 'the WebAssembly', () => run.results.isNotEmpty);
-
-      expect(run.results.single['package'], 5);
-      if (_tls) expect(run.results.single['listed'], 5);
-      await run.controller.dispose();
-    },
-  );
-
-  // Fails if WebAssembly is fetched from anywhere but the package and the
-  // listed site.
-  testWidgets(
-    'webassembly_from_an_unlisted_site_is_never_fetched',
+    'webassembly_runs_from_the_package_and_https',
     skip: skip != null,
     (tester) async {
       final from = _logLength();
@@ -416,9 +421,11 @@ void main() {
       await _until(tester, 'the WebAssembly', () => run.results.isNotEmpty);
       await _settle(tester);
 
-      expect(run.results.single['plain'], 'blocked');
-      expect(run.results.single['unlisted'], 'blocked');
-      expect(run.results.single['compiledText'], 'blocked');
+      final result = run.results.single;
+      expect(result['package'], 5);
+      if (_tls) expect(result['site'], 5);
+      expect(result['plain'], 'blocked');
+      expect(result['compiledText'], 'blocked');
       expect(_waysOut(_logged(from)), isEmpty);
       await run.controller.dispose();
     },

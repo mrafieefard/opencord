@@ -125,7 +125,6 @@ pub fn confirm_with_config(
         granted: granted.iter().map(|name| (*name).to_owned()).collect(),
         config,
         accept_license: true,
-        granted_domains: Vec::new(),
     })
 }
 

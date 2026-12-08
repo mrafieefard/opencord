@@ -296,17 +296,16 @@ class PluginAreaState extends ConsumerState<PluginArea>
         } finally {
           controller.linkAnswered();
         }
-      case PluginAgreementPrompt(:final info, :final changed):
-        await _askAgreement(controller, info, changed);
+      case PluginAgreementPrompt(:final info):
+        await _askAgreement(controller, info);
     }
   }
 
-  /// The popup, before the plugin's page may reach other websites. Asks
-  /// the core again first: another view may have been agreed to meanwhile.
+  /// The popup, before the plugin's page first opens. Asks the core again
+  /// first: another view may have been agreed to meanwhile.
   Future<void> _askAgreement(
     PluginViewController controller,
     WebAppInfo info,
-    bool changed,
   ) async {
     // Another view's Open already reopened this one.
     if (controller.state is! PluginViewNeedsAgreement) return;
@@ -321,23 +320,12 @@ class PluginAreaState extends ConsumerState<PluginArea>
         await controller.reopen();
         return;
       }
-      if (state case AgreementNeeded(info: final now, changed: final c)) {
-        info = now;
-        changed = c;
-      }
+      if (state case AgreementNeeded(info: final now)) info = now;
     } on RepoException catch (error) {
       appLog('website agreement failed: $error', name: 'views');
     }
     if (controller.isDisposed || !mounted) return;
-    final serverName =
-        ref.read(serverProvider(_place.server)).data?.info.name ??
-        _place.server;
-    final agreed = await askWebsiteAgreement(
-      context,
-      info: info,
-      changed: changed,
-      serverName: serverName,
-    );
+    final agreed = await askWebsiteAgreement(context, info: info);
     if (controller.isDisposed) return;
     if (agreed) {
       await controller.agree(info);
@@ -480,7 +468,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
           PluginViewNeedsAgreement() => const Center(child: OcSpinner()),
           PluginViewDeclined(:final info) => _stateMessage(
             context,
-            message: '${info.name} needs to connect to other websites',
+            message: '${info.name} opens after you agree to it',
             icon: OcIcons.extension,
             action: OcButton.primary(
               label: 'Review',

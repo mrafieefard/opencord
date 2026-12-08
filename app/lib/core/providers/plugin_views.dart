@@ -108,14 +108,13 @@ final class PluginViewOpen extends PluginViewState {
   final String viewId;
 }
 
-/// This device hasn't agreed to the plugin's websites, or they [changed].
+/// This device hasn't agreed to opening the plugin's screen.
 final class PluginViewNeedsAgreement extends PluginViewState {
-  const PluginViewNeedsAgreement(this.info, this.changed);
+  const PluginViewNeedsAgreement(this.info);
   final WebAppInfo info;
-  final bool changed;
 }
 
-/// The viewer said no to the plugin's websites.
+/// The viewer said no to the plugin's screen.
 final class PluginViewDeclined extends PluginViewState {
   const PluginViewDeclined(this.info);
   final WebAppInfo info;
@@ -176,15 +175,14 @@ final class PluginClipboardPrompt extends PluginPrompt {
   final Object? id;
 }
 
-/// A link the page opened after a press.
-/// The plugin's websites need the person's agreement before its page
-/// opens (the popup).
+/// The plugin's screen needs the person's agreement before it first opens
+/// (the popup).
 final class PluginAgreementPrompt extends PluginPrompt {
-  const PluginAgreementPrompt(this.info, this.changed);
+  const PluginAgreementPrompt(this.info);
   final WebAppInfo info;
-  final bool changed;
 }
 
+/// A link the page opened after a press.
 final class PluginLinkPrompt extends PluginPrompt {
   const PluginLinkPrompt(this.url);
   final String url;
@@ -343,12 +341,12 @@ class PluginViewController extends ChangeNotifier {
         return;
       }
       switch (opened) {
-        case ViewOpenNeedsAgreement(:final info, :final changed):
+        case ViewOpenNeedsAgreement(:final info):
           // No view: nothing of the server's is for this area. The popup
           // asks once the area can be seen.
           _stopListening();
-          _set(PluginViewNeedsAgreement(info, changed));
-          _ask(PluginAgreementPrompt(info, changed));
+          _set(PluginViewNeedsAgreement(info));
+          _ask(PluginAgreementPrompt(info));
         case ViewOpenTooOld(:final viewId):
           _viewId = viewId;
           _early.clear();
@@ -426,13 +424,13 @@ class PluginViewController extends ChangeNotifier {
     await _open(theme);
   }
 
-  /// The person agreed to [info]'s websites: every view of this plugin on
+  /// The person agreed to [info]'s screen: every view of this plugin on
   /// this server that waited for it opens.
   Future<void> agree(WebAppInfo info) async {
     try {
-      await _repository.agreeToWebsites(place.server, pluginId, info.domains);
+      await _repository.agreeToWebsites(place.server, pluginId);
     } on RepoException catch (error) {
-      appLog('agreeing to websites failed: $error', name: 'views');
+      appLog('agreeing to a screen failed: $error', name: 'views');
       _set(PluginViewError('This plugin hit an error', details: error.message));
       return;
     }

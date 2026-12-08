@@ -28,18 +28,10 @@ pub async fn confirm_plugin_review(
     granted: Vec<String>,
     config: Vec<PluginConfigValue>,
     accept_license: bool,
-    granted_domains: Vec<String>,
 ) -> Result<Plugin, CoreError> {
     on_runtime(move |client| async move {
         client
-            .confirm_plugin_review(
-                &server_key,
-                review_id,
-                granted,
-                config,
-                accept_license,
-                granted_domains,
-            )
+            .confirm_plugin_review(&server_key, review_id, granted, config, accept_license)
             .await
     })
     .await
@@ -60,21 +52,6 @@ pub async fn set_plugin_permissions(
     on_runtime(move |client| async move {
         client
             .set_plugin_permissions(&server_key, plugin_id, granted)
-            .await
-    })
-    .await
-}
-
-/// The plugin's approved websites become exactly `granted` (web apps
-/// design §7.2).
-pub async fn set_plugin_web_domains(
-    server_key: String,
-    plugin_id: String,
-    granted: Vec<String>,
-) -> Result<Plugin, CoreError> {
-    on_runtime(move |client| async move {
-        client
-            .set_plugin_web_domains(&server_key, plugin_id, granted)
             .await
     })
     .await

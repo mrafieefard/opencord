@@ -742,9 +742,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<VoiceState> dco_decode_list_voice_state(dynamic raw);
 
   @protected
-  List<WebDomainGrant> dco_decode_list_web_domain_grant(dynamic raw);
-
-  @protected
   List<WebStorage> dco_decode_list_web_storage(dynamic raw);
 
   @protected
@@ -1235,9 +1232,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WebAppResponse dco_decode_web_app_response(dynamic raw);
-
-  @protected
-  WebDomainGrant dco_decode_web_domain_grant(dynamic raw);
 
   @protected
   WebStorage dco_decode_web_storage(dynamic raw);
@@ -2154,11 +2148,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<VoiceState> sse_decode_list_voice_state(SseDeserializer deserializer);
 
   @protected
-  List<WebDomainGrant> sse_decode_list_web_domain_grant(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<WebStorage> sse_decode_list_web_storage(SseDeserializer deserializer);
 
   @protected
@@ -2723,9 +2712,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WebAppResponse sse_decode_web_app_response(SseDeserializer deserializer);
-
-  @protected
-  WebDomainGrant sse_decode_web_domain_grant(SseDeserializer deserializer);
 
   @protected
   WebStorage sse_decode_web_storage(SseDeserializer deserializer);
@@ -3916,12 +3902,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_web_domain_grant(
-    List<WebDomainGrant> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_web_storage(
     List<WebStorage> self,
     SseSerializer serializer,
@@ -4638,12 +4618,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_web_app_response(
     WebAppResponse self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_web_domain_grant(
-    WebDomainGrant self,
     SseSerializer serializer,
   );
 

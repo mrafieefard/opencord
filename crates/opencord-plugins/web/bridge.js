@@ -6,7 +6,7 @@
 // standing in: dialogs, links and the engine's file chooser go through the
 // native side, the rest through the messages below.
 //
-// A framed document (another website's, `web.frames`) gets none of that:
+// A framed document (another website's) gets none of that:
 // only WebRTC is taken from it.
 //
 // Page → app: send, error, upload_start, upload_chunk, upload_end,

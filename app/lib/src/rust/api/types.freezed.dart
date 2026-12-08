@@ -413,11 +413,11 @@ return needsAgreement(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  covered,TResult Function( WebAppInfo info,  bool changed)?  needsAgreement,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  covered,TResult Function( WebAppInfo info)?  needsAgreement,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case AgreementState_Covered() when covered != null:
 return covered();case AgreementState_NeedsAgreement() when needsAgreement != null:
-return needsAgreement(_that.info,_that.changed);case _:
+return needsAgreement(_that.info);case _:
   return orElse();
 
 }
@@ -435,11 +435,11 @@ return needsAgreement(_that.info,_that.changed);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  covered,required TResult Function( WebAppInfo info,  bool changed)  needsAgreement,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  covered,required TResult Function( WebAppInfo info)  needsAgreement,}) {final _that = this;
 switch (_that) {
 case AgreementState_Covered():
 return covered();case AgreementState_NeedsAgreement():
-return needsAgreement(_that.info,_that.changed);}
+return needsAgreement(_that.info);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -453,11 +453,11 @@ return needsAgreement(_that.info,_that.changed);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  covered,TResult? Function( WebAppInfo info,  bool changed)?  needsAgreement,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  covered,TResult? Function( WebAppInfo info)?  needsAgreement,}) {final _that = this;
 switch (_that) {
 case AgreementState_Covered() when covered != null:
 return covered();case AgreementState_NeedsAgreement() when needsAgreement != null:
-return needsAgreement(_that.info,_that.changed);case _:
+return needsAgreement(_that.info);case _:
   return null;
 
 }
@@ -501,11 +501,10 @@ String toString() {
 
 
 class AgreementState_NeedsAgreement extends AgreementState {
-  const AgreementState_NeedsAgreement({required this.info, required this.changed}): super._();
+  const AgreementState_NeedsAgreement({required this.info}): super._();
   
 
  final  WebAppInfo info;
- final  bool changed;
 
 /// Create a copy of AgreementState
 /// with the given fields replaced by the non-null parameter values.
@@ -517,16 +516,16 @@ $AgreementState_NeedsAgreementCopyWith<AgreementState_NeedsAgreement> get copyWi
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgreementState_NeedsAgreement&&(identical(other.info, info) || other.info == info)&&(identical(other.changed, changed) || other.changed == changed));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AgreementState_NeedsAgreement&&(identical(other.info, info) || other.info == info));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,info,changed);
+int get hashCode => Object.hash(runtimeType,info);
 
 @override
 String toString() {
-  return 'AgreementState.needsAgreement(info: $info, changed: $changed)';
+  return 'AgreementState.needsAgreement(info: $info)';
 }
 
 
@@ -537,7 +536,7 @@ abstract mixin class $AgreementState_NeedsAgreementCopyWith<$Res> implements $Ag
   factory $AgreementState_NeedsAgreementCopyWith(AgreementState_NeedsAgreement value, $Res Function(AgreementState_NeedsAgreement) _then) = _$AgreementState_NeedsAgreementCopyWithImpl;
 @useResult
 $Res call({
- WebAppInfo info, bool changed
+ WebAppInfo info
 });
 
 
@@ -554,11 +553,10 @@ class _$AgreementState_NeedsAgreementCopyWithImpl<$Res>
 
 /// Create a copy of AgreementState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? info = null,Object? changed = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? info = null,}) {
   return _then(AgreementState_NeedsAgreement(
 info: null == info ? _self.info : info // ignore: cast_nullable_to_non_nullable
-as WebAppInfo,changed: null == changed ? _self.changed : changed // ignore: cast_nullable_to_non_nullable
-as bool,
+as WebAppInfo,
   ));
 }
 
@@ -10446,11 +10444,11 @@ return noScreen(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  String storageId,  String origin,  String entryUrl,  bool showErrors,  bool dev)?  web,TResult Function( WebAppInfo info,  bool changed)?  needsAgreement,TResult Function( String viewId)?  tooOld,TResult Function( String viewId)?  needsUpdate,TResult Function( String viewId)?  noScreen,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String viewId,  String storageId,  String origin,  String entryUrl,  bool showErrors,  bool dev)?  web,TResult Function( WebAppInfo info)?  needsAgreement,TResult Function( String viewId)?  tooOld,TResult Function( String viewId)?  needsUpdate,TResult Function( String viewId)?  noScreen,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case ViewOpen_Web() when web != null:
 return web(_that.viewId,_that.storageId,_that.origin,_that.entryUrl,_that.showErrors,_that.dev);case ViewOpen_NeedsAgreement() when needsAgreement != null:
-return needsAgreement(_that.info,_that.changed);case ViewOpen_TooOld() when tooOld != null:
+return needsAgreement(_that.info);case ViewOpen_TooOld() when tooOld != null:
 return tooOld(_that.viewId);case ViewOpen_NeedsUpdate() when needsUpdate != null:
 return needsUpdate(_that.viewId);case ViewOpen_NoScreen() when noScreen != null:
 return noScreen(_that.viewId);case _:
@@ -10471,11 +10469,11 @@ return noScreen(_that.viewId);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  String storageId,  String origin,  String entryUrl,  bool showErrors,  bool dev)  web,required TResult Function( WebAppInfo info,  bool changed)  needsAgreement,required TResult Function( String viewId)  tooOld,required TResult Function( String viewId)  needsUpdate,required TResult Function( String viewId)  noScreen,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String viewId,  String storageId,  String origin,  String entryUrl,  bool showErrors,  bool dev)  web,required TResult Function( WebAppInfo info)  needsAgreement,required TResult Function( String viewId)  tooOld,required TResult Function( String viewId)  needsUpdate,required TResult Function( String viewId)  noScreen,}) {final _that = this;
 switch (_that) {
 case ViewOpen_Web():
 return web(_that.viewId,_that.storageId,_that.origin,_that.entryUrl,_that.showErrors,_that.dev);case ViewOpen_NeedsAgreement():
-return needsAgreement(_that.info,_that.changed);case ViewOpen_TooOld():
+return needsAgreement(_that.info);case ViewOpen_TooOld():
 return tooOld(_that.viewId);case ViewOpen_NeedsUpdate():
 return needsUpdate(_that.viewId);case ViewOpen_NoScreen():
 return noScreen(_that.viewId);}
@@ -10492,11 +10490,11 @@ return noScreen(_that.viewId);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  String storageId,  String origin,  String entryUrl,  bool showErrors,  bool dev)?  web,TResult? Function( WebAppInfo info,  bool changed)?  needsAgreement,TResult? Function( String viewId)?  tooOld,TResult? Function( String viewId)?  needsUpdate,TResult? Function( String viewId)?  noScreen,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String viewId,  String storageId,  String origin,  String entryUrl,  bool showErrors,  bool dev)?  web,TResult? Function( WebAppInfo info)?  needsAgreement,TResult? Function( String viewId)?  tooOld,TResult? Function( String viewId)?  needsUpdate,TResult? Function( String viewId)?  noScreen,}) {final _that = this;
 switch (_that) {
 case ViewOpen_Web() when web != null:
 return web(_that.viewId,_that.storageId,_that.origin,_that.entryUrl,_that.showErrors,_that.dev);case ViewOpen_NeedsAgreement() when needsAgreement != null:
-return needsAgreement(_that.info,_that.changed);case ViewOpen_TooOld() when tooOld != null:
+return needsAgreement(_that.info);case ViewOpen_TooOld() when tooOld != null:
 return tooOld(_that.viewId);case ViewOpen_NeedsUpdate() when needsUpdate != null:
 return needsUpdate(_that.viewId);case ViewOpen_NoScreen() when noScreen != null:
 return noScreen(_that.viewId);case _:
@@ -10588,11 +10586,10 @@ as bool,
 
 
 class ViewOpen_NeedsAgreement extends ViewOpen {
-  const ViewOpen_NeedsAgreement({required this.info, required this.changed}): super._();
+  const ViewOpen_NeedsAgreement({required this.info}): super._();
   
 
  final  WebAppInfo info;
- final  bool changed;
 
 /// Create a copy of ViewOpen
 /// with the given fields replaced by the non-null parameter values.
@@ -10604,16 +10601,16 @@ $ViewOpen_NeedsAgreementCopyWith<ViewOpen_NeedsAgreement> get copyWith => _$View
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewOpen_NeedsAgreement&&(identical(other.info, info) || other.info == info)&&(identical(other.changed, changed) || other.changed == changed));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ViewOpen_NeedsAgreement&&(identical(other.info, info) || other.info == info));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,info,changed);
+int get hashCode => Object.hash(runtimeType,info);
 
 @override
 String toString() {
-  return 'ViewOpen.needsAgreement(info: $info, changed: $changed)';
+  return 'ViewOpen.needsAgreement(info: $info)';
 }
 
 
@@ -10624,7 +10621,7 @@ abstract mixin class $ViewOpen_NeedsAgreementCopyWith<$Res> implements $ViewOpen
   factory $ViewOpen_NeedsAgreementCopyWith(ViewOpen_NeedsAgreement value, $Res Function(ViewOpen_NeedsAgreement) _then) = _$ViewOpen_NeedsAgreementCopyWithImpl;
 @useResult
 $Res call({
- WebAppInfo info, bool changed
+ WebAppInfo info
 });
 
 
@@ -10641,11 +10638,10 @@ class _$ViewOpen_NeedsAgreementCopyWithImpl<$Res>
 
 /// Create a copy of ViewOpen
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? info = null,Object? changed = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? info = null,}) {
   return _then(ViewOpen_NeedsAgreement(
 info: null == info ? _self.info : info // ignore: cast_nullable_to_non_nullable
-as WebAppInfo,changed: null == changed ? _self.changed : changed // ignore: cast_nullable_to_non_nullable
-as bool,
+as WebAppInfo,
   ));
 }
 

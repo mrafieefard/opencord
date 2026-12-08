@@ -130,14 +130,9 @@ pub async fn web_app_agreement(
         .await
 }
 
-/// Agrees to `domains`, the websites the viewer was shown; only their hash
-/// is kept.
-pub fn web_app_agree(
-    server_key: String,
-    plugin_id: String,
-    domains: Vec<String>,
-) -> Result<(), CoreError> {
-    client()?.web_app_agree(&server_key, &plugin_id, domains)
+/// Agrees to the plugin's screen, as the viewer was told of it.
+pub fn web_app_agree(server_key: String, plugin_id: String) -> Result<(), CoreError> {
+    client()?.web_app_agree(&server_key, &plugin_id)
 }
 
 /// Every plugin this device agreed to, or turned dialogs off for.

@@ -18,6 +18,16 @@ const _policy =
     "img-src 'self' data:; connect-src 'self'; frame-src 'self'; "
     "object-src 'none'; base-uri 'none'; form-action 'none'";
 
+// What the app sends with a plugin's page (core's `views/web/policy.rs`).
+const _appPolicy =
+    "default-src 'none'; script-src 'self' https: 'wasm-unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline' https:; "
+    "img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; "
+    "font-src 'self' data: https:; connect-src 'self' https: wss:; "
+    "worker-src 'self'; frame-src https:; child-src 'none'; "
+    "object-src 'none'; form-action 'none'; base-uri 'none'; "
+    "manifest-src 'none'; frame-ancestors 'none'";
+
 // Stands in for the bridge: its way out on each engine, and the lock.
 const _initScript = '''
 (function () {
@@ -324,61 +334,163 @@ void main() {
     await again.dispose();
   });
 
-  // Fails if a page can make the computer connect to a website its policy
-  // doesn't allow, with no request: that alone shows the website the
-  // viewer's address, and the name asked for can carry anything.
-  testWidgets('a_page_opens_no_connection_for_a_preconnect_link', (
-    tester,
-  ) async {
-    await _opensNoConnection(tester, 'plugin--9e9e9e9e9e9e', (site) {
-      return """
-        var link = document.createElement('link');
-        link.rel = 'preconnect';
-        link.href = '$site';
-        document.head.append(link);
-      """;
-    });
+  // Fails if a plugin page can't use another website over https: its data,
+  // scripts, pictures and frames are the plugin's to use.
+  testWidgets('a_page_reaches_https_websites', (tester) async {
+    final tried = await _tries(tester, 'plugin--9e9e9e9e9e9e', 'https');
+    expect(tried.sent.keys.where((kind) => tried.sent[kind] == 0), isEmpty);
+    // A frame is shown in the page, not offered to the app as a link.
+    expect(tried.events.whereType<WebAreaOpenLink>(), isEmpty);
+    expect(tried.events.whereType<WebAreaNavigationBlocked>(), isEmpty);
   });
 
-  // The navigation is refused, and nothing may be opened for it before that.
-  testWidgets('a_page_opens_no_connection_for_a_refused_link', (tester) async {
-    await _opensNoConnection(tester, 'plugin--8d8d8d8d8d8d', (site) {
-      return """
-        var anchor = document.createElement('a');
-        anchor.href = '$site/clicked';
-        document.body.append(anchor);
-        anchor.click();
-      """;
-    });
+  // Fails if anything of the page goes out over plain http, which anyone on
+  // the way can read and change. A bare connection with nothing sent is not
+  // counted: WebView2 opens one ahead of a request it then refuses.
+  testWidgets('a_page_sends_nothing_over_plain_http', (tester) async {
+    final tried = await _tries(tester, 'plugin--aeaeaeaeaeae', 'http');
+    expect(tried.sent.keys.where((kind) => tried.sent[kind] != 0), isEmpty);
+  });
+
+  // Fails if a frame the page writes itself can bring in a script: that
+  // frame would be the plugin's own page, and text from someone else put in
+  // as HTML could make one.
+  testWidgets('a_frame_written_by_the_page_asks_for_no_script', (tester) async {
+    _freshPlatform();
+    final site = await _Website.start();
+    const id = 'plugin--cececececece';
+    final controller = _controller(
+      id,
+      _Files(
+        'opencord-plugin://$id',
+        policy: _appPolicy,
+        files: {
+          '/index.html': _host,
+          '/app.js':
+              """
+            addEventListener('DOMContentLoaded', function () {
+              var holder = document.createElement('div');
+              document.body.append(holder);
+              holder.innerHTML = '<iframe srcdoc="<script ' +
+                  'src=https://127.0.0.1:${site.port}/in.js></' +
+                  'script>"></iframe>';
+              ocPost({t: 'tried'});
+            });
+          """,
+        },
+      ),
+    );
+    final seen = <String>[];
+    controller.messages.listen(seen.add);
+    await _show(tester, controller);
+    await _until(tester, 'the page to try', () => seen.isNotEmpty);
+    await _pumpFor(tester, const Duration(seconds: 3));
+    expect(site.received, 0);
+    await controller.dispose();
+  });
+
+  // Fails if a link to another website takes the page there, or makes the
+  // page look broken: it is offered to the app and the page stays.
+  testWidgets('a_link_to_another_website_leaves_the_page_in_place', (
+    tester,
+  ) async {
+    _freshPlatform();
+    final site = await _Website.start();
+    final url = 'https://127.0.0.1:${site.port}/clicked';
+    const id = 'plugin--bebebebebebe';
+    final controller = _controller(
+      id,
+      _Files(
+        'opencord-plugin://$id',
+        policy: _appPolicy,
+        files: {
+          '/index.html': _host,
+          '/app.js':
+              """
+            addEventListener('DOMContentLoaded', function () {
+              var anchor = document.createElement('a');
+              anchor.href = '$url';
+              document.body.append(anchor);
+              anchor.click();
+              ocPost({t: 'tried'});
+            });
+          """,
+        },
+      ),
+    );
+    final seen = <String>[];
+    final events = <WebAreaEvent>[];
+    controller.messages.listen(seen.add);
+    controller.events.listen(events.add);
+    await _show(tester, controller);
+    await _until(tester, 'the page to try', () => seen.isNotEmpty);
+    await _pumpFor(tester, const Duration(seconds: 3));
+
+    expect(events.whereType<WebAreaOpenLink>().map((e) => e.url), [url]);
+    expect(events.whereType<WebAreaLoadFailed>(), isEmpty);
+    // The page is still there.
+    controller.post('{"t":"ping"}');
+    await _until(tester, 'the page to answer', () => seen.length > 1);
+    await controller.dispose();
   });
 }
 
-/// Loads a page that runs what [attempt] gives for a listening address, and
-/// expects nothing to have connected to it three seconds later.
-Future<void> _opensNoConnection(
+/// A website on this computer that notes how much is sent to it, then
+/// hangs up.
+class _Website {
+  _Website._(this._server);
+
+  final ServerSocket _server;
+  var received = 0;
+
+  int get port => _server.port;
+
+  static Future<_Website> start() async {
+    final server = await ServerSocket.bind('127.0.0.1', 0);
+    final website = _Website._(server);
+    server.listen((socket) {
+      socket.listen((bytes) {
+        website.received += bytes.length;
+        socket.destroy();
+      }, onError: (Object _) {});
+    });
+    addTearDown(server.close);
+    return website;
+  }
+}
+
+/// Loads a page that asks a website, over [scheme], for data, a script, a
+/// picture and a frame, and gives what was sent for each three seconds
+/// later.
+Future<({Map<String, int> sent, List<WebAreaEvent> events})> _tries(
   WidgetTester tester,
   String id,
-  String Function(String site) attempt,
+  String scheme,
 ) async {
   _freshPlatform();
-  var connections = 0;
-  final server = await ServerSocket.bind('127.0.0.1', 0);
-  server.listen((socket) {
-    connections++;
-    socket.destroy();
-  });
-  addTearDown(server.close);
-  final site = 'http://127.0.0.1:${server.port}';
+  final sites = {
+    for (final kind in ['data', 'script', 'picture', 'frame'])
+      kind: await _Website.start(),
+  };
+  String at(String kind) => '$scheme://127.0.0.1:${sites[kind]!.port}/';
   final controller = _controller(
     id,
     _Files(
       'opencord-plugin://$id',
+      policy: _appPolicy,
       files: {
         '/index.html': _host,
         '/app.js':
             """
           addEventListener('DOMContentLoaded', function () {
-            ${attempt(site)}
+            fetch('${at('data')}').catch(function () {});
+            var script = document.createElement('script');
+            script.src = '${at('script')}';
+            document.head.append(script);
+            new Image().src = '${at('picture')}';
+            var frame = document.createElement('iframe');
+            frame.src = '${at('frame')}';
+            document.body.append(frame);
             ocPost({t: 'tried'});
           });
         """,
@@ -386,10 +498,17 @@ Future<void> _opensNoConnection(
     ),
   );
   final seen = <String>[];
+  final events = <WebAreaEvent>[];
   controller.messages.listen(seen.add);
+  controller.events.listen(events.add);
   await _show(tester, controller);
   await _until(tester, 'the page to try', () => seen.isNotEmpty);
   await _pumpFor(tester, const Duration(seconds: 3));
-  expect(connections, 0);
   await controller.dispose();
+  return (
+    sent: {
+      for (final MapEntry(:key, :value) in sites.entries) key: value.received,
+    },
+    events: events,
+  );
 }

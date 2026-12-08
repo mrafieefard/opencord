@@ -1888,7 +1888,7 @@ async fn plugin_users_arrive_in_ready_and_updates() {
 
     owner
         .client
-        .confirm_plugin_review(&key, review.review_id, vec![], vec![], false, vec![])
+        .confirm_plugin_review(&key, review.review_id, vec![], vec![], false)
         .await
         .unwrap();
 

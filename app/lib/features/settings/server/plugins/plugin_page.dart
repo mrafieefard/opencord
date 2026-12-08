@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,6 +10,7 @@ import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/settings/server/plugins/dev_tokens.dart';
 import 'package:opencord/features/settings/server/plugins/plugin_config_fields.dart';
+import 'package:opencord/features/settings/server/plugins/plugin_screen_warning.dart';
 import 'package:opencord/features/settings/server/plugins/review_dialog.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
@@ -510,15 +510,6 @@ class _PermissionsTabState extends ConsumerState<_PermissionsTab>
       .toList();
   late List<String> _draft = List.of(_saved);
 
-  /// The web app's approved websites, saved and as edited.
-  late Set<String> _savedDomains = _approvedDomains(widget.plugin);
-  late Set<String> _draftDomains = Set.of(_savedDomains);
-
-  static Set<String> _approvedDomains(Plugin plugin) => {
-    for (final d in plugin.webDomains)
-      if (d.granted) d.domain,
-  };
-
   @override
   void didUpdateWidget(_PermissionsTab oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -528,8 +519,6 @@ class _PermissionsTabState extends ConsumerState<_PermissionsTab>
           .map((p) => p.name)
           .toList();
       _draft = List.of(_saved);
-      _savedDomains = _approvedDomains(widget.plugin);
-      _draftDomains = Set.of(_savedDomains);
     }
   }
 
@@ -537,10 +526,8 @@ class _PermissionsTabState extends ConsumerState<_PermissionsTab>
       _draft.length != _saved.length ||
       !_draft.every((item) => _saved.contains(item));
 
-  bool get _domainsChanged => !setEquals(_draftDomains, _savedDomains);
-
   @override
-  bool get unsavedChanges => _permissionsChanged || _domainsChanged;
+  bool get unsavedChanges => _permissionsChanged;
 
   @override
   Future<void> saveChanges() async {
@@ -554,31 +541,13 @@ class _PermissionsTabState extends ConsumerState<_PermissionsTab>
       );
       _saved = draft;
     }
-    if (_domainsChanged) {
-      final draft = Set.of(_draftDomains);
-      await repository.setPluginWebDomains(widget.serverKey, widget.plugin.id, [
-        for (final d in widget.plugin.webDomains)
-          if (draft.contains(d.domain)) d.domain,
-      ]);
-      _savedDomains = draft;
-    }
   }
 
   @override
   void discardChanges() {
     if (mounted) {
-      setState(() {
-        _draft = List.of(_saved);
-        _draftDomains = Set.of(_savedDomains);
-      });
+      setState(() => _draft = List.of(_saved));
     }
-  }
-
-  void _toggleDomain(String domain, bool on) {
-    setState(
-      () => on ? _draftDomains.add(domain) : _draftDomains.remove(domain),
-    );
-    changesEdited();
   }
 
   void _toggle(String name, bool on) {
@@ -640,25 +609,9 @@ class _PermissionsTabState extends ConsumerState<_PermissionsTab>
                 ),
             ],
           ),
-        if (widget.plugin.webDomains.isNotEmpty) ...[
+        if (widget.plugin.hasScreen) ...[
           const SizedBox(height: OcSpace.s16),
-          SettingsSection(
-            title: "Websites this plugin's screens connect to",
-            children: [
-              for (final d in widget.plugin.webDomains)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: OcSpace.s16,
-                    vertical: OcSpace.s8,
-                  ),
-                  child: WebDomainRow(
-                    domain: d.domain,
-                    granted: _draftDomains.contains(d.domain),
-                    onChanged: (on) => _toggleDomain(d.domain, on),
-                  ),
-                ),
-            ],
-          ),
+          const PluginScreenWarning(),
         ],
         if (widget.plugin.domains.isNotEmpty) ...[
           const SizedBox(height: OcSpace.s16),

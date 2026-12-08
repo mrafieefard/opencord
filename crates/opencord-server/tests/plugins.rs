@@ -54,8 +54,8 @@ mod uploads;
 mod views;
 #[path = "plugins/voice.rs"]
 mod voice;
-#[path = "plugins/web_domains.rs"]
-mod web_domains;
+#[path = "plugins/web_apps.rs"]
+mod web_apps;
 
 use common::TestServer;
 use opencord_server::config::Config;

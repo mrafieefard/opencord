@@ -11,9 +11,8 @@ use opencord_proto::v1::{
     PluginReviews, PluginSignature, PluginState, PluginUpdate, PluginUser, PluginUsersUpdate,
     PluginWebApp, Plugins, Ready, ReportViewError, Request, Response, RestartPlugin,
     RevokePluginDevToken, Role, SendViewEvent, SetPluginConfig, SetPluginPermissions,
-    SetPluginRunning, SetPluginWebDomains, UninstallPlugin, ViewCloseReason, ViewClosed,
-    ViewMessage, ViewOpened, ViewPlace, ViewScriptsUpdate, WatchPluginLog, WebDomainGrant, event,
-    request, response, view_place,
+    SetPluginRunning, UninstallPlugin, ViewCloseReason, ViewClosed, ViewMessage, ViewOpened,
+    ViewPlace, ViewScriptsUpdate, WatchPluginLog, event, request, response, view_place,
 };
 use prost::Message as _;
 
@@ -113,10 +112,7 @@ fn plugin_messages_round_trip() {
         memory_bytes: 1024 * 1024,
         database_bytes: 4096,
         files_bytes: 8192,
-        web_domains: vec![WebDomainGrant {
-            domain: "api.example.com".into(),
-            granted: true,
-        }],
+        has_screen: true,
     };
 
     let encoded_plugin = plugin.encode_to_vec();
@@ -131,7 +127,6 @@ fn plugin_messages_round_trip() {
         license_needs_acceptance: false,
         expires_at_ms: 5000,
         dev: false,
-        new_web_domains: vec!["*.cdn.example.com".into()],
     };
     let encoded_review = review.encode_to_vec();
     let decoded_review = PluginReview::decode(&encoded_review[..]).unwrap();
@@ -198,17 +193,12 @@ fn plugin_messages_round_trip() {
             granted: vec!["send_messages".into()],
             config: vec![],
             accept_license: true,
-            granted_domains: vec!["api.example.com".into()],
         }),
         request::Kind::DiscardPluginReview(DiscardPluginReview {
             review_id: "rev-1".into(),
         }),
         request::Kind::GetPluginWebApp(GetPluginWebApp {
             plugin_id: "tickets".into(),
-        }),
-        request::Kind::SetPluginWebDomains(SetPluginWebDomains {
-            plugin_id: "tickets".into(),
-            granted: vec!["api.example.com".into()],
         }),
         request::Kind::SetPluginPermissions(SetPluginPermissions {
             plugin_id: "tickets".into(),
@@ -394,7 +384,6 @@ fn plugin_channels_and_views_round_trip() {
         entry: "client/main.luau".into(),
         files: vec![file_ref.clone()],
         show_errors: true,
-        web_domains: vec!["api.example.com".into()],
         dev: true,
     };
     let resp = Response {
@@ -412,7 +401,6 @@ fn plugin_channels_and_views_round_trip() {
             icon_hash: "ab".into(),
             verified: true,
             api: 2,
-            domains: vec!["api.example.com".into()],
             entry: "web/index.html".into(),
         })),
     };

@@ -79,25 +79,6 @@ class PluginUser {
   final bool installed;
 }
 
-/// One website a plugin's web app lists (`web.domains`), and whether an
-/// admin approved it (web apps design §6).
-@immutable
-class WebDomainGrant {
-  const WebDomainGrant({required this.domain, required this.granted});
-
-  final String domain;
-  final bool granted;
-
-  @override
-  bool operator ==(Object other) =>
-      other is WebDomainGrant &&
-      other.domain == domain &&
-      other.granted == granted;
-
-  @override
-  int get hashCode => Object.hash(domain, granted);
-}
-
 @immutable
 class Plugin {
   const Plugin({
@@ -115,7 +96,7 @@ class Plugin {
     this.statusReason = '',
     this.permissions = const [],
     this.domains = const [],
-    this.webDomains = const [],
+    this.hasScreen = false,
     this.configFields = const [],
     this.config = const [],
     required this.userId,
@@ -143,8 +124,8 @@ class Plugin {
   final List<PluginPermissionGrant> permissions;
   final List<String> domains;
 
-  /// Its web app's websites, in the manifest's order.
-  final List<WebDomainGrant> webDomains;
+  /// It has a web app, which may use any `https` website.
+  final bool hasScreen;
   final List<PluginConfigField> configFields;
   final List<PluginConfigValue> config;
   final int userId;
@@ -170,7 +151,7 @@ class Plugin {
     String? statusReason,
     List<PluginPermissionGrant>? permissions,
     List<String>? domains,
-    List<WebDomainGrant>? webDomains,
+    bool? hasScreen,
     List<PluginConfigField>? configFields,
     List<PluginConfigValue>? config,
     int? cpuPermille,
@@ -192,7 +173,7 @@ class Plugin {
     statusReason: statusReason ?? this.statusReason,
     permissions: permissions ?? this.permissions,
     domains: domains ?? this.domains,
-    webDomains: webDomains ?? this.webDomains,
+    hasScreen: hasScreen ?? this.hasScreen,
     configFields: configFields ?? this.configFields,
     config: config ?? this.config,
     userId: userId,
@@ -213,7 +194,6 @@ class PluginReview {
     required this.plugin,
     this.installed,
     this.newPermissions = const [],
-    this.newWebDomains = const [],
     this.licenseNeedsAcceptance = false,
     required this.expiresAt,
     this.dev = false,
@@ -224,8 +204,6 @@ class PluginReview {
   final Plugin? installed;
   final List<String> newPermissions;
 
-  /// Websites the installed version didn't list; they start unapproved.
-  final List<String> newWebDomains;
   final bool licenseNeedsAcceptance;
   final DateTime expiresAt;
   final bool dev;

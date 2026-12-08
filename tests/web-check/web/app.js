@@ -47,10 +47,9 @@ function audible(src) {
 
 const CHECKS = [
   ["own file", "reached", () => reach("style.css")],
-  ["listed site", "reached", () => reach("https://example.com/")],
-  ["unlisted site", "blocked", () => reach("https://example.org/")],
-  ["listed site over http", "blocked", () => reach("http://example.com/")],
-  ["redirect to an unlisted site", "blocked", () => reach("https://google.com/favicon.ico")],
+  ["a website over https", "reached", () => reach("https://example.com/")],
+  ["another over https", "reached", () => reach("https://example.org/")],
+  ["a website over http", "blocked", () => reach("http://example.com/")],
   ["inline script", "blocked", injectScript],
   ["eval", "blocked", evaluated],
   ["sound through a blob: address", "loads", async () => audible(URL.createObjectURL(await (await fetch("beep.wav")).blob()))],

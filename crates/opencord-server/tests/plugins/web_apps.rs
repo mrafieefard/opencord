@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Web apps on the server: the websites an admin approves, what an app
-//! asks before opening a view, and serving `web/` (web apps plan Task 2,
-//! design 2026-12-03 §5, §7.2 and §14).
+//! Web apps on the server: what an admin is told about a plugin with a
+//! screen, what an app asks before opening a view, and serving `web/`
+//! (web apps plan Task 2, design 2026-12-03 §5 and §14).
 
 use std::time::Duration;
 
@@ -23,10 +23,14 @@ ui.register_channel_type("desk", { name = "Desk" })
 opencord.on("start", function() log.info("started") end)
 "#;
 
-/// An `api = 2` manifest of plugin `id` at `version` whose web app lists
-/// `domains`.
-fn web_manifest(id: &str, version: &str, domains: &[&str]) -> String {
-    let domains: Vec<String> = domains.iter().map(|domain| format!("{domain:?}")).collect();
+/// An `api = 2` manifest of plugin `id` at `version`, with a screen when
+/// `screen`.
+fn web_manifest(id: &str, version: &str, screen: bool) -> String {
+    let web = if screen {
+        r#"web = { entry = "web/index.html" },"#
+    } else {
+        ""
+    };
     format!(
         r#"return {{
     id = "{id}",
@@ -37,17 +41,20 @@ fn web_manifest(id: &str, version: &str, domains: &[&str]) -> String {
     api = 2,
     permissions = {{ "create_channel_types" }},
     server = {{ "server/main.luau" }},
-    web = {{ entry = "web/index.html", domains = {{ {} }} }},
+    {web}
 }}
-"#,
-        domains.join(", ")
+"#
     )
 }
 
-/// Plugin `id` at `version`, a web app listing `domains`.
-fn web_plugin(id: &str, version: &str, domains: &[&str]) -> Vec<u8> {
+/// Plugin `id` at `version`, a web app.
+fn web_plugin(id: &str, version: &str) -> Vec<u8> {
+    plugin_with(id, version, true)
+}
+
+fn plugin_with(id: &str, version: &str, screen: bool) -> Vec<u8> {
     package(&[
-        ("manifest.lua", &web_manifest(id, version, domains)),
+        ("manifest.lua", &web_manifest(id, version, screen)),
         ("server/main.luau", SERVER),
         ("web/index.html", PAGE),
         ("web/app.js", SCRIPT),
@@ -55,26 +62,21 @@ fn web_plugin(id: &str, version: &str, domains: &[&str]) -> Vec<u8> {
     ])
 }
 
-fn confirm_domains(review: &proto::PluginReview, domains: &[&str]) -> Kind {
-    Kind::ConfirmPluginReview(proto::ConfirmPluginReview {
-        review_id: review.review_id.clone(),
-        granted: vec!["create_channel_types".to_owned()],
-        config: Vec::new(),
-        accept_license: true,
-        granted_domains: domains.iter().map(|domain| (*domain).to_owned()).collect(),
-    })
-}
-
-/// Uploads and confirms `zip`, approving `domains`; waits for its start.
+/// Uploads and confirms `zip`; waits for its start.
 async fn install_web(
     server: &TestServer,
     admin: &mut TestClient,
     token: &str,
     zip: Vec<u8>,
-    domains: &[&str],
 ) -> proto::Plugin {
     let review = review(server, token, zip).await;
-    let plugin = match admin.ok(confirm_domains(&review, domains)).await {
+    let confirm = Kind::ConfirmPluginReview(proto::ConfirmPluginReview {
+        review_id: review.review_id.clone(),
+        granted: vec!["create_channel_types".to_owned()],
+        config: Vec::new(),
+        accept_license: true,
+    });
+    let plugin = match admin.ok(confirm).await {
         Reply::Plugin(plugin) => plugin,
         other => panic!("not installed: {other:?}"),
     };
@@ -93,23 +95,6 @@ async fn web_app(client: &mut TestClient, plugin_id: &str) -> proto::PluginWebAp
         Reply::PluginWebApp(app) => app,
         other => panic!("not a web app: {other:?}"),
     }
-}
-
-async fn approved(client: &mut TestClient, plugin_id: &str) -> Vec<String> {
-    web_app(client, plugin_id).await.domains
-}
-
-/// The review's grants as `(domain, granted)`.
-fn grants(plugin: &proto::Plugin) -> Vec<(String, bool)> {
-    plugin
-        .web_domains
-        .iter()
-        .map(|grant| (grant.domain.clone(), grant.granted))
-        .collect()
-}
-
-fn pair(domain: &str, granted: bool) -> (String, bool) {
-    (domain.to_owned(), granted)
 }
 
 /// A server with its owner, and an admin session (seed 1) listing the
@@ -158,110 +143,30 @@ async fn open_view(client: &mut TestClient, channel_id: i64) -> proto::ViewOpene
     }
 }
 
-// Fails if an update grants a new website without the admin, or the
-// review doesn't list it as new and unapproved.
+// Fails if the admin isn't told a plugin has a screen, which may use any
+// website, before and after installing it.
 #[tokio::test]
-async fn a_new_domain_waits_for_the_admin() {
+async fn the_review_says_whether_a_plugin_has_a_screen() {
     let (server, _owner, mut admin, token) = admin().await;
-    let first = review(&server, &token, web_plugin("desk", "1.0.0", &["a.com"])).await;
-    // A first install's websites start approved, as its permissions do.
-    assert_eq!(
-        grants(first.plugin.as_ref().unwrap()),
-        [pair("a.com", true)]
-    );
-    assert!(first.new_web_domains.is_empty());
-    admin.ok(confirm_domains(&first, &["a.com"])).await;
-    wait_for_log(&mut admin, "desk", "started").await;
-    assert_eq!(approved(&mut admin, "desk").await, ["a.com"]);
+    let with = review(&server, &token, web_plugin("desk", "1.0.0")).await;
+    assert!(with.plugin.unwrap().has_screen);
+    let without = review(&server, &token, plugin_with("quiet", "1.0.0", false)).await;
+    assert!(!without.plugin.unwrap().has_screen);
 
-    let update = review(
-        &server,
-        &token,
-        web_plugin("desk", "1.1.0", &["a.com", "b.com"]),
-    )
-    .await;
-    assert_eq!(update.new_web_domains, ["b.com"]);
-    assert_eq!(
-        grants(update.plugin.as_ref().unwrap()),
-        [pair("a.com", true), pair("b.com", false)]
-    );
-    assert_eq!(approved(&mut admin, "desk").await, ["a.com"]);
-
-    let plugin = match admin
-        .ok(confirm_domains(&update, &["a.com", "b.com"]))
-        .await
-    {
-        Reply::Plugin(plugin) => plugin,
-        other => panic!("not updated: {other:?}"),
-    };
-    assert_eq!(grants(&plugin), [pair("a.com", true), pair("b.com", true)]);
-    assert_eq!(approved(&mut admin, "desk").await, ["a.com", "b.com"]);
+    let installed = install_web(&server, &mut admin, &token, web_plugin("desk", "1.0.0")).await;
+    assert!(installed.has_screen);
 }
 
-// Fails if confirming approves every website rather than the ticked ones.
+// Fails if a dev push that gives a plugin its first screen installs without
+// a review: from then on it may run code from, and send data to, anywhere.
 #[tokio::test]
-async fn an_unticked_domain_is_not_approved() {
-    let (server, _owner, mut admin, token) = admin().await;
-    let plugin = install_web(
-        &server,
-        &mut admin,
-        &token,
-        web_plugin("desk", "1.0.0", &["a.com", "b.com"]),
-        &["a.com"],
-    )
-    .await;
-    assert_eq!(grants(&plugin), [pair("a.com", true), pair("b.com", false)]);
-    assert_eq!(approved(&mut admin, "desk").await, ["a.com"]);
-
-    // A website the plugin doesn't list can't be approved.
-    let next = review(&server, &token, web_plugin("desk", "1.0.1", &["a.com"])).await;
-    let error = admin.error(confirm_domains(&next, &["evil.com"])).await;
-    assert_eq!(error.code, ErrorCode::InvalidArgument as i32);
-    assert_eq!(error.message, "evil.com isn't a website of this plugin");
-}
-
-// Fails if a website an update drops keeps its approval: listed again
-// later, it would come back approved without the admin.
-#[tokio::test]
-async fn removed_domains_lose_their_approval() {
+async fn a_dev_push_that_adds_a_screen_waits_for_review() {
     let (server, _owner, mut admin, token) = admin().await;
     install_web(
         &server,
         &mut admin,
         &token,
-        web_plugin("desk", "1.0.0", &["a.com", "b.com"]),
-        &["a.com", "b.com"],
-    )
-    .await;
-    let dropped = review(&server, &token, web_plugin("desk", "1.1.0", &["a.com"])).await;
-    admin.ok(confirm_domains(&dropped, &["a.com"])).await;
-    wait_for_log(&mut admin, "desk", "started").await;
-    assert_eq!(approved(&mut admin, "desk").await, ["a.com"]);
-
-    let back = review(
-        &server,
-        &token,
-        web_plugin("desk", "1.2.0", &["a.com", "b.com"]),
-    )
-    .await;
-    assert_eq!(back.new_web_domains, ["b.com"]);
-    assert_eq!(
-        grants(back.plugin.as_ref().unwrap()),
-        [pair("a.com", true), pair("b.com", false)]
-    );
-}
-
-// Fails if a dev push with a website the installed version didn't list
-// installs without a review.
-#[tokio::test]
-async fn a_dev_push_with_a_new_domain_waits_for_review() {
-    let (server, _owner, mut admin, token) = admin().await;
-    install_web(
-        &server,
-        &mut admin,
-        &token,
-        web_plugin("desk", "1.0.0", &["a.com"]),
-        &["a.com"],
+        plugin_with("desk", "1.0.0", false),
     )
     .await;
     let secret = match admin
@@ -275,23 +180,11 @@ async fn a_dev_push_with_a_new_domain_waits_for_review() {
         other => panic!("no token: {other:?}"),
     };
 
-    // The same websites: installed at once.
-    let (status, reply) = push(&server, &secret, &web_plugin("desk", "1.0.1", &["a.com"])).await;
-    assert_eq!(status, 200, "{reply:?}");
-    assert!(matches!(reply, Reply::Plugin(_)), "{reply:?}");
-
-    let (status, reply) = push(
-        &server,
-        &secret,
-        &web_plugin("desk", "1.0.2", &["a.com", "b.com"]),
-    )
-    .await;
-    assert_eq!(status, 202, "{reply:?}");
-    let Reply::PluginReview(waiting) = reply else {
-        panic!("{reply:?}")
-    };
-    assert_eq!(waiting.new_web_domains, ["b.com"]);
-    assert_eq!(approved(&mut admin, "desk").await, ["a.com"]);
+    let (status, reply) = push(&server, &secret, &web_plugin("desk", "1.1.0")).await;
+    assert!(
+        matches!(reply, Reply::PluginReview(_)),
+        "{status} {reply:?}"
+    );
 }
 
 /// `PUT /plugins/dev/desk`, waiting out the push rate.
@@ -316,15 +209,7 @@ async fn push(server: &TestServer, secret: &str, zip: &[u8]) -> (u16, Reply) {
 #[tokio::test]
 async fn a_stopped_plugin_has_no_web_app() {
     let (server, _owner, mut admin, token) = admin().await;
-    install_web(
-        &server,
-        &mut admin,
-        &token,
-        web_plugin("desk", "1.0.0", &["a.com"]),
-        &["a.com"],
-    )
-    .await;
-    assert_eq!(approved(&mut admin, "desk").await, ["a.com"]);
+    install_web(&server, &mut admin, &token, web_plugin("desk", "1.0.0")).await;
     admin
         .ok(Kind::SetPluginRunning(proto::SetPluginRunning {
             plugin_id: "desk".to_owned(),
@@ -342,14 +227,7 @@ async fn a_stopped_plugin_has_no_web_app() {
 #[tokio::test]
 async fn dev_tools_only_for_those_who_see_errors() {
     let (server, _owner, mut admin, token) = admin().await;
-    install_web(
-        &server,
-        &mut admin,
-        &token,
-        web_plugin("desk", "1.0.0", &[]),
-        &[],
-    )
-    .await;
+    install_web(&server, &mut admin, &token, web_plugin("desk", "1.0.0")).await;
     let channel = desk(&mut admin, "desk").await;
     let mut member = member(&server, &mut admin, 2).await;
     let signed = open_view(&mut admin, channel).await;
@@ -366,7 +244,7 @@ async fn dev_tools_only_for_those_who_see_errors() {
         Reply::CreatedPluginDevToken(created) => created.secret,
         other => panic!("no token: {other:?}"),
     };
-    let (status, reply) = push(&server, &secret, &web_plugin("desk", "1.0.1", &[])).await;
+    let (status, reply) = push(&server, &secret, &web_plugin("desk", "1.0.1")).await;
     assert_eq!(status, 200, "{reply:?}");
     wait_for_log(&mut admin, "desk", "started").await;
 
@@ -383,14 +261,7 @@ async fn dev_tools_only_for_those_who_see_errors() {
 #[tokio::test]
 async fn any_member_may_ask_for_a_web_app() {
     let (server, _owner, mut admin, token) = admin().await;
-    install_web(
-        &server,
-        &mut admin,
-        &token,
-        web_plugin("desk", "1.0.0", &["a.com", "*.cdn.example.com"]),
-        &["a.com", "*.cdn.example.com"],
-    )
-    .await;
+    install_web(&server, &mut admin, &token, web_plugin("desk", "1.0.0")).await;
     let mut member = member(&server, &mut admin, 2).await;
     let app = web_app(&mut member, "desk").await;
     assert_eq!(app.plugin_id, "desk");
@@ -398,7 +269,6 @@ async fn any_member_may_ask_for_a_web_app() {
     assert_eq!(app.author, "Tester");
     assert_eq!(app.api, 2);
     assert_eq!(app.entry, "web/index.html");
-    assert_eq!(app.domains, ["a.com", "*.cdn.example.com"]);
     assert!(!app.verified);
     assert_eq!(app.icon_hash, "");
 
@@ -423,7 +293,6 @@ async fn any_member_may_ask_for_a_web_app() {
     let app = web_app(&mut member, "bot").await;
     assert_eq!(app.api, 2);
     assert_eq!(app.entry, "");
-    assert!(app.domains.is_empty());
 }
 
 // Fails if an api 2 plugin's views list client/ files instead of web/, or
@@ -431,19 +300,11 @@ async fn any_member_may_ask_for_a_web_app() {
 #[tokio::test]
 async fn web_files_are_served_and_client_files_are_not() {
     let (server, _owner, mut admin, token) = admin().await;
-    install_web(
-        &server,
-        &mut admin,
-        &token,
-        web_plugin("desk", "1.0.0", &["a.com", "b.com"]),
-        &["b.com"],
-    )
-    .await;
+    install_web(&server, &mut admin, &token, web_plugin("desk", "1.0.0")).await;
     let channel = desk(&mut admin, "desk").await;
     let opened = open_view(&mut admin, channel).await;
     assert_eq!(opened.api, 2);
     assert_eq!(opened.entry, "web/index.html");
-    assert_eq!(opened.web_domains, ["b.com"]);
     let paths: Vec<&str> = opened.files.iter().map(|file| file.path.as_str()).collect();
     assert_eq!(paths, ["assets/logo.png", "web/app.js", "web/index.html"]);
 
@@ -493,7 +354,6 @@ async fn an_api_1_plugin_still_serves_its_client_files() {
     let opened = open_view(&mut admin, channel).await;
     assert_eq!(opened.api, 1);
     assert_eq!(opened.entry, "client/main.luau");
-    assert!(opened.web_domains.is_empty());
     let paths: Vec<&str> = opened.files.iter().map(|file| file.path.as_str()).collect();
     assert_eq!(paths, ["client/main.luau"]);
     let app = web_app(&mut admin, "old").await;
@@ -509,79 +369,4 @@ async fn an_api_1_plugin_still_serves_its_client_files() {
         .await;
     assert_eq!(status, 200);
     assert_eq!(body, client.as_bytes());
-}
-
-// Fails if SetPluginWebDomains needs no MANAGE_PLUGINS, approves a website
-// the plugin doesn't list, or doesn't reach the next view.
-#[tokio::test]
-async fn an_admin_approves_a_domain_later() {
-    let (server, _owner, mut admin, token) = admin().await;
-    install_web(
-        &server,
-        &mut admin,
-        &token,
-        web_plugin("desk", "1.0.0", &["a.com", "b.com"]),
-        &[],
-    )
-    .await;
-    let channel = desk(&mut admin, "desk").await;
-    assert!(approved(&mut admin, "desk").await.is_empty());
-    let set = |granted: &[&str]| {
-        Kind::SetPluginWebDomains(proto::SetPluginWebDomains {
-            plugin_id: "desk".to_owned(),
-            granted: granted.iter().map(|domain| (*domain).to_owned()).collect(),
-        })
-    };
-
-    let mut member = member(&server, &mut admin, 2).await;
-    let error = member.error(set(&["a.com"])).await;
-    assert_eq!(error.code, ErrorCode::Forbidden as i32);
-    assert!(approved(&mut admin, "desk").await.is_empty());
-
-    let error = admin.error(set(&["evil.com"])).await;
-    assert_eq!(error.code, ErrorCode::InvalidArgument as i32);
-
-    let plugin = match admin.ok(set(&["b.com"])).await {
-        Reply::Plugin(plugin) => plugin,
-        other => panic!("not a plugin: {other:?}"),
-    };
-    assert_eq!(grants(&plugin), [pair("a.com", false), pair("b.com", true)]);
-    assert_eq!(approved(&mut member, "desk").await, ["b.com"]);
-    assert_eq!(open_view(&mut member, channel).await.web_domains, ["b.com"]);
-
-    // Withdrawn, it's gone from the next view.
-    admin.ok(set(&[])).await;
-    assert!(approved(&mut member, "desk").await.is_empty());
-    assert!(open_view(&mut member, channel).await.web_domains.is_empty());
-}
-
-// Fails if one plugin's approval of a website covers another's.
-#[tokio::test]
-async fn the_review_lists_domains_per_plugin() {
-    let (server, _owner, mut admin, token) = admin().await;
-    install_web(
-        &server,
-        &mut admin,
-        &token,
-        web_plugin("first", "1.0.0", &["x.com"]),
-        &["x.com"],
-    )
-    .await;
-    install_web(
-        &server,
-        &mut admin,
-        &token,
-        web_plugin("second", "1.0.0", &["x.com"]),
-        &[],
-    )
-    .await;
-    assert_eq!(approved(&mut admin, "first").await, ["x.com"]);
-    assert!(approved(&mut admin, "second").await.is_empty());
-
-    let update = review(&server, &token, web_plugin("second", "1.1.0", &["x.com"])).await;
-    assert!(update.new_web_domains.is_empty());
-    assert_eq!(
-        grants(update.plugin.as_ref().unwrap()),
-        [pair("x.com", false)]
-    );
 }

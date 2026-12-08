@@ -144,9 +144,9 @@ pub enum ViewOpen {
         /// A dev push, for a viewer who sees its errors: developer tools on.
         dev: bool,
     },
-    /// This device hasn't agreed to the plugin's websites, or `changed`:
-    /// it agreed to another list. Nothing was opened.
-    NeedsAgreement { info: WebAppInfo, changed: bool },
+    /// This device hasn't agreed to the plugin's screen yet. Nothing was
+    /// opened.
+    NeedsAgreement { info: WebAppInfo },
     /// The plugin's API is newer than this app (and every plugin view on
     /// the phone until web apps reach it).
     TooOld { view_id: String },
@@ -156,7 +156,7 @@ pub enum ViewOpen {
     NoScreen { view_id: String },
 }
 
-/// What the viewer is shown before agreeing to a plugin's websites.
+/// What the viewer is shown before a plugin's screen first opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebAppInfo {
     pub plugin_id: String,
@@ -165,16 +165,14 @@ pub struct WebAppInfo {
     /// The plugin's picture, for `avatar_path`; `None` without one.
     pub icon_hash: Option<String>,
     pub verified: bool,
-    /// The websites an admin approved, in the manifest's order.
-    pub domains: Vec<String>,
 }
 
-/// Whether this device agreed to a plugin's websites, before starting an
+/// Whether this device agreed to a plugin's screen, before starting an
 /// activity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgreementState {
     Covered,
-    NeedsAgreement { info: WebAppInfo, changed: bool },
+    NeedsAgreement { info: WebAppInfo },
 }
 
 /// The answer to a page's request. Every one carries the content policy
@@ -232,14 +230,6 @@ pub struct WebStorage {
 pub struct UploadedFile {
     pub name: String,
     pub size: u64,
-}
-
-/// One website of a plugin's web app, and whether an admin approved it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WebDomainGrant {
-    /// As the manifest writes it: `api.example.com` or `*.cdn.example.com`.
-    pub domain: String,
-    pub granted: bool,
 }
 
 /// A channel type a running plugin registers (plugins design §14.1).
@@ -2677,8 +2667,8 @@ pub struct Plugin {
     pub memory_bytes: u64,
     pub database_bytes: u64,
     pub files_bytes: u64,
-    /// Its web app's websites (web apps design §7.2), each approved or not.
-    pub web_domains: Vec<WebDomainGrant>,
+    /// It has a screen: a web page, which may use any `https` website.
+    pub has_screen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2687,8 +2677,6 @@ pub struct PluginReview {
     pub plugin: Plugin,
     pub installed: Option<Plugin>,
     pub new_permissions: Vec<String>,
-    /// Websites this version adds that weren't approved before.
-    pub new_web_domains: Vec<String>,
     pub license_needs_acceptance: bool,
     pub expires_at_ms: i64,
     pub dev: bool,

@@ -173,8 +173,8 @@ message Request {
     StartActivity start_activity = 228;
     EndActivity end_activity = 229;
     GetPluginWebApp get_plugin_web_app = 230;
-    SetPluginWebDomains set_plugin_web_domains = 231;
   }
+  reserved 231;
 }
 
 // Exactly one result per request: an error, or the payload listed next to

@@ -13,7 +13,7 @@ use crate::api::types::{
     S3Config, ScreenShareResolution, ScreenStream, ServerAddresses, ServerInfo, SoundEffect,
     SoundboardSound, StorageBackend, StorageInfo, StorageKind, StorageMove, StorageTestResult,
     StorageTestStep, StreamSourceKind, UploadSettings, User, VoiceSettings, VoiceSettingsChanges,
-    VoiceState, WebDomainGrant,
+    VoiceState,
 };
 use crate::identity::public_key_fingerprint;
 
@@ -949,14 +949,7 @@ pub fn plugin(p: proto::Plugin) -> Plugin {
         memory_bytes: p.memory_bytes,
         database_bytes: p.database_bytes,
         files_bytes: p.files_bytes,
-        web_domains: p
-            .web_domains
-            .into_iter()
-            .map(|grant| WebDomainGrant {
-                domain: grant.domain,
-                granted: grant.granted,
-            })
-            .collect(),
+        has_screen: p.has_screen,
     }
 }
 
@@ -966,7 +959,6 @@ pub fn plugin_review(r: proto::PluginReview) -> PluginReview {
         plugin: plugin(r.plugin.unwrap_or_default()),
         installed: r.installed.map(plugin),
         new_permissions: r.new_permissions,
-        new_web_domains: r.new_web_domains,
         license_needs_acceptance: r.license_needs_acceptance,
         expires_at_ms: r.expires_at_ms,
         dev: r.dev,

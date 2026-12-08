@@ -22,7 +22,6 @@ use tokio::sync::mpsc::UnboundedReceiver;
 const WAIT: Duration = Duration::from_secs(15);
 const FEATURES: [&str; 2] = ["plugin_users", "plugin_channels"];
 const ACTIVITY_FEATURES: [&str; 3] = ["plugin_users", "plugin_channels", "activities"];
-const DOMAINS: [&str; 1] = ["api.example.com"];
 
 /// Each view open makes the server send `opened` with the view's session
 /// (none for a channel); each `press` is answered with `count`, an
@@ -62,7 +61,7 @@ fn package(version: &str, label: &str) -> Vec<u8> {
             license = "MIT", api = 2,
             permissions = {{ "create_channel_types", "accept_uploads", "register_activities" }},
             server = {{ "server/main.luau" }},
-            web = {{ entry = "web/index.html", domains = {{ "api.example.com" }} }} }}"#
+            web = {{ entry = "web/index.html" }} }}"#
     );
     let dir = tempfile::tempdir().unwrap();
     for (path, bytes) in [
@@ -250,10 +249,6 @@ fn events(seen: &[Value], name: &str) -> usize {
         .count()
 }
 
-fn domains() -> Vec<String> {
-    DOMAINS.iter().map(|d| (*d).to_owned()).collect()
-}
-
 /// A server with the tickets plugin installed by its owner, and a `desk`
 /// channel of it.
 async fn world() -> (TestServer, App, i64) {
@@ -315,7 +310,7 @@ async fn install(app: &App, key: &str, version: &str, label: &str) {
         "register_activities".to_owned(),
     ];
     app.client
-        .confirm_plugin_review(key, review.review_id, granted, vec![], false, domains())
+        .confirm_plugin_review(key, review.review_id, granted, vec![], false)
         .await
         .unwrap();
 }
@@ -338,7 +333,7 @@ async fn open_answer(app: &App, key: &str, channel_id: i64) -> ViewOpen {
 
 /// Agrees to the plugin's websites and opens the channel's web app.
 async fn open(app: &App, key: &str, channel_id: i64) -> String {
-    app.client.web_app_agree(key, "tickets", domains()).unwrap();
+    app.client.web_app_agree(key, "tickets").unwrap();
     match open_answer(app, key, channel_id).await {
         ViewOpen::Web { view_id, .. } => view_id,
         other => panic!("not a web view: {other:?}"),
@@ -369,35 +364,31 @@ async fn only_an_app_that_asks_gets_plugin_channels() {
 }
 
 // Review Focus 3. Fails if `OpenView` goes out before this device agreed
-// to the plugin's websites (the server would hear `view_open`), if the
-// agreement isn't asked for with the approved websites, or if the page
-// isn't served from its private origin with the exact policy.
+// to the plugin's screen (the server would hear `view_open`), or if the
+// page isn't served from its private origin with the policy.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_web_app_asks_first_then_serves_its_page() {
     let (server, mut owner, channel_id) = world().await;
     let key = server.key();
 
     let first = open_answer(&owner, &key, channel_id).await;
-    let ViewOpen::NeedsAgreement { info, changed } = first else {
+    let ViewOpen::NeedsAgreement { info } = first else {
         panic!("no agreement asked for: {first:?}");
     };
-    assert_eq!((info.domains, changed), (domains(), false));
+    assert_eq!(info.plugin_id, "tickets");
     let asked = owner
         .client
         .web_app_agreement(&key, "tickets")
         .await
         .unwrap();
     assert!(
-        matches!(&asked, AgreementState::NeedsAgreement { info, changed: false } if info.domains == domains()),
+        matches!(&asked, AgreementState::NeedsAgreement { info } if info.plugin_id == "tickets"),
         "{asked:?}"
     );
     owner.settle().await;
     assert!(owner.received.is_empty(), "{:?}", owner.received);
 
-    owner
-        .client
-        .web_app_agree(&key, "tickets", domains())
-        .unwrap();
+    owner.client.web_app_agree(&key, "tickets").unwrap();
     let opened = open_answer(&owner, &key, channel_id).await;
     let ViewOpen::Web {
         view_id,
@@ -429,7 +420,7 @@ async fn a_web_app_asks_first_then_serves_its_page() {
     };
     let policy = header("Content-Security-Policy").expect("a policy");
     assert!(
-        policy.contains("connect-src 'self' https://api.example.com wss://api.example.com"),
+        policy.contains("connect-src 'self' https: wss:;"),
         "{policy}"
     );
     assert_eq!(header("X-Content-Type-Options").as_deref(), Some("nosniff"));
@@ -764,7 +755,7 @@ async fn start_paint(app: &App, key: &str, voice: i64) -> ActivitySession {
 }
 
 async fn open_activity(app: &App, key: &str, session: &ActivitySession) -> String {
-    app.client.web_app_agree(key, "tickets", domains()).unwrap();
+    app.client.web_app_agree(key, "tickets").unwrap();
     let opened = app
         .client
         .view_open_activity(key, session.id, session.channel_id, &session.activity_key)
@@ -774,6 +765,16 @@ async fn open_activity(app: &App, key: &str, session: &ActivitySession) -> Strin
         ViewOpen::Web { view_id, .. } => view_id,
         other => panic!("not a web view: {other:?}"),
     }
+}
+
+/// Waits until `app` has heard of `session`, which someone else started:
+/// the answer to their start can arrive before the server's event does
+/// here, and an app only offers a session it has heard of.
+async fn hears_of(app: &mut App, session: &ActivitySession) {
+    app.hears("the session's create", |payload| {
+        matches!(payload, CoreEventPayload::ActivitySessionCreate(s) if s.id == session.id)
+    })
+    .await;
 }
 
 /// The session the server's `opened` named, the last time.
@@ -914,6 +915,7 @@ async fn an_activity_gone_while_away_closes_the_view() {
     owner.client.voice_join(&key, voice).await.unwrap();
     let b = member_in_call(&server, &owner, "B", voice).await;
     let session = start_paint(&b, &key, voice).await;
+    hears_of(&mut owner, &session).await;
     let view = open_activity(&owner, &key, &session).await;
     owner.heard(&view, "opened", 1).await;
 
@@ -928,14 +930,12 @@ async fn an_activity_gone_while_away_closes_the_view() {
 // another error) or hides the server's code.
 #[tokio::test(flavor = "multi_thread")]
 async fn opening_without_the_call_is_refused() {
-    let (server, owner, _, voice) = call_world().await;
+    let (server, mut owner, _, voice) = call_world().await;
     let key = server.key();
     let b = member_in_call(&server, &owner, "B", voice).await;
     let session = start_paint(&b, &key, voice).await;
-    owner
-        .client
-        .web_app_agree(&key, "tickets", domains())
-        .unwrap();
+    hears_of(&mut owner, &session).await;
+    owner.client.web_app_agree(&key, "tickets").unwrap();
 
     let opened = owner
         .client

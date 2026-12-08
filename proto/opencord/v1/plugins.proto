@@ -63,14 +63,6 @@ message PluginConfigValue {
   bool has_value = 3;
 }
 
-// A website a plugin's web app connects to (web apps design §7.2), and
-// whether an admin approved it.
-message WebDomainGrant {
-  // As the manifest writes it: "api.example.com" or "*.cdn.example.com".
-  string domain = 1;
-  bool granted = 2;
-}
-
 message PluginPermissionGrant {
   // "send_messages".
   string name = 1;
@@ -118,9 +110,11 @@ message Plugin {
   uint64 memory_bytes = 22;
   uint64 database_bytes = 23;
   uint64 files_bytes = 24;
-  // The web app's websites (manifest `web.domains`), in the manifest's
-  // order, each with whether an admin approved it. Empty without `web`.
-  repeated WebDomainGrant web_domains = 25;
+  // The manifest has `web`: its screen is a web page, which may use any
+  // `https` website.
+  bool has_screen = 26;
+  reserved 25;
+  reserved "web_domains";
 }
 
 message Plugins {
@@ -142,8 +136,8 @@ message PluginReview {
   int64 expires_at_ms = 6;
   // Set for a dev push.
   bool dev = 7;
-  // Websites the installed version didn't list: they start unapproved.
-  repeated string new_web_domains = 8;
+  reserved 8;
+  reserved "new_web_domains";
 }
 
 message PluginReviews {
@@ -200,20 +194,13 @@ message ConfirmPluginReview {
   repeated string granted = 2;
   repeated PluginConfigValue config = 3;
   bool accept_license = 4;
-  // The websites the admin approved, each one the plugin's manifest lists.
-  // The rest stay unapproved; an app that doesn't know about websites
-  // sends none.
-  repeated string granted_domains = 5;
+  reserved 5;
+  reserved "granted_domains";
 }
 message DiscardPluginReview {
   string review_id = 1;
 }
 message SetPluginPermissions {
-  string plugin_id = 1;
-  repeated string granted = 2;
-}
-// -> plugin. The plugin's approved websites become exactly `granted`.
-message SetPluginWebDomains {
   string plugin_id = 1;
   repeated string granted = 2;
 }
@@ -305,8 +292,8 @@ message PluginWebApp {
   bool verified = 5;
   // The manifest's api.
   uint32 api = 6;
-  // The approved websites, in the manifest's order.
-  repeated string domains = 7;
+  reserved 7;
+  reserved "domains";
   // The manifest's `web.entry`; empty for a plugin without `web`.
   string entry = 8;
 }
@@ -349,8 +336,8 @@ message ViewOpened {
   // Errors show their file, line and trace: the viewer manages plugins or
   // holds a live dev token for this plugin.
   bool show_errors = 6;
-  // The plugin's approved websites (api 2), in the manifest's order.
-  repeated string web_domains = 7;
+  reserved 7;
+  reserved "web_domains";
   // A dev push's view, for a viewer who sees errors: developer tools on.
   bool dev = 8;
 }

@@ -65,14 +65,6 @@ pub async fn set_permissions(
     Ok(Response::Plugin(plugin))
 }
 
-pub async fn set_web_domains(
-    ctx: &Ctx<'_>,
-    request: proto::SetPluginWebDomains,
-) -> Result<Response, ApiError> {
-    let plugin = install::set_web_domains(ctx.state, ctx.user_id, request).await?;
-    Ok(Response::Plugin(plugin))
-}
-
 /// `GetPluginWebApp`: any member may ask.
 pub async fn web_app(ctx: &Ctx<'_>, request: proto::GetPluginWebApp) -> Result<Response, ApiError> {
     let app = plugins::web_app(ctx.state, &request.plugin_id).await?;

@@ -219,7 +219,6 @@ fn insert(ctx: &Ctx<'_>, session: &Session, opening: Opening) -> Result<Response
         entry,
         files: client_files(&handle),
         show_errors,
-        web_domains: handle.web_domains(),
         // Developer tools: a dev push, for a viewer who sees its errors.
         dev: handle.dev && show_errors,
     }))

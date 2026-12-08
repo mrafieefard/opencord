@@ -72,10 +72,7 @@ return {
   },
 
   server = { "server/main.luau" }, -- scripts executed sequentially at startup
-  web = {                          -- the plugin's screens (api 2)
-    entry = "web/index.html",
-    domains = { "api.example.com" }, -- websites the page may reach, once approved
-  },
+  web = { entry = "web/index.html" }, -- the plugin's screens (api 2)
 }
 ```
 
@@ -97,7 +94,7 @@ return {
 | `domains` | `{ string }` | No | Array of allowed hostnames when requesting the `internet` permission. |
 | `config` | `{ table }` | No | Configuration fields for server admins to provide. |
 | `server` | `{ string }` | No | Array of script paths under `server/` to execute on start. |
-| `web` | `table` | No | `api = 2` only: `entry` (an `.html` file under `web/`) and optional `domains`, the websites the page may reach (see Web Apps and Custom Channels). |
+| `web` | `table` | No | `api = 2` only: `entry` (an `.html` file under `web/`). See Web Apps and Custom Channels. |
 
 ### Config fields
 
@@ -310,11 +307,7 @@ A plugin with no screen (a bot) has no `web` in its manifest and no `web/` folde
 
 ```lua
 api = 2,
-web = {
-  entry = "web/index.html",                              -- an .html file under web/
-  domains = { "api.example.com", "*.cdn.example.com" },  -- optional
-  frames = { "www.example.org" },                        -- optional
-},
+web = { entry = "web/index.html" }, -- an .html file under web/
 ```
 
 - `api = 2` plugins use `web`. A manifest with `api = 2` and a `client` entry is refused, and so is `web` with `api = 1`.
@@ -326,7 +319,7 @@ Each file is served with the content type its extension names: `html` as `text/h
 
 ### 2. Where the page comes from
 
-Each plugin on each server has a private origin. Two plugins, or one plugin on two servers, never share storage, cookies or a bridge. The page's own files are served by the Opencord app from the package; nothing is fetched from a plugin author's server unless the plugin lists its domain.
+Each plugin on each server has a private origin. Two plugins, or one plugin on two servers, never share storage, cookies or a bridge. The page's own files are served by the Opencord app from the package.
 
 Opencord's own media is available to the page through the same origin, as plain `<img src>` or `<audio src>`:
 
@@ -363,40 +356,44 @@ Every file answer carries `Accept-Ranges: bytes`.
 
 The 8 MiB is the most one answer holds, not a limit on the page.
 
-### 3. Websites a page may reach
+### 3. Other websites
 
-A page may reach its own origin and nothing else, plus the `web.domains` the admin approved and the viewer agreed to. The content policy that enforces it is sent by Opencord as a header on every response, never as a `<meta>` tag the page could change:
+A page may use any website over `https` (and `wss`), and nothing over plain `http`. There is no list of websites to write or approve: what your page loads and contacts is your responsibility.
 
-- scripts: the plugin's own files, plus WebAssembly. Inline scripts, `eval` and blob workers are blocked;
-- styles: the plugin's own files and inline styles;
-- images, media and fonts: the plugin's own files, `data:` and `blob:`, plus the approved domains;
-- `fetch` and WebSockets: the plugin's own origin plus the approved domains, over `https` and `wss` only;
-- workers: the plugin's own files;
-- frames: only the websites in `web.frames` (see below);
+Opencord sends the content policy as a header on every response, never as a `<meta>` tag the page could change:
+
+- scripts: your files and any `https` address, plus WebAssembly. Inline scripts, `eval` and blob workers are blocked;
+- styles: your files, any `https` address and inline styles;
+- images, media and fonts: your files, `data:`, `blob:` and any `https` address;
+- `fetch` and WebSockets: your origin and any `https` or `wss` address;
+- workers: your files only;
+- frames: any `https` address (see below);
 - `<object>`, `<form>` targets and `<base>`: blocked.
 
-Besides the policy, Opencord turns WebRTC off (it would reveal the viewer's IP address), refuses new windows, downloads, camera, microphone, location and notification requests, and keeps the main frame on the plugin's origin.
+Besides the policy, Opencord turns WebRTC off, refuses new windows, downloads, camera, microphone, location and notification requests, and keeps the main frame on the plugin's origin. A redirect from `https` to `http` is not followed.
 
-**Domain rules,** checked at install and by `opencord-plugin pack`: a lowercase host name (internationalized names in punycode), optionally starting with `*.` for any subdomain; no bare `*`, IP addresses, ports or paths; not `localhost` or names ending in `.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa`, `.invalid` or `.test`; at most 20 domains. These are separate from the server-side `domains` of the `internet` permission.
+**Put other people's text in with `textContent`, never `innerHTML`.** Markup from another member can't run a script, but it can make every viewer's page contact a website of that member's choosing, which then sees their IP address, or draw a fake form or button in your screen.
 
-**Websites shown in a frame** go in `web.frames`, written like `web.domains` and sharing its limit of 20. A page can put them in an `<iframe>` (over `https`) to show a map, a video player or another site's widget:
+**A script from another website is your code.** It runs with `window.opencord` and everything your page holds, and it can change after your plugin was reviewed. Packaging the libraries you use under `web/` is safer.
+
+**Websites in a frame.** A page can put any `https` website in an `<iframe>` to show a map, a video player or another site's widget:
 
 ```html
 <iframe src="https://www.google.com/maps?output=embed&q=Tehran"
         sandbox="allow-scripts allow-same-origin allow-popups"></iframe>
 ```
 
-- A site in `web.frames` can only be framed. To `fetch` from it too, list it in `web.domains` as well.
-- **The framed site is not bound by your plugin's rules.** It runs its own code there and can load and contact whatever it likes, so the admin and the viewer are told which sites are framed. List only sites you would send your viewers to.
+- The framed site runs its own code and isn't bound by your page's rules.
 - It gets no `window.opencord`, can't send events to your server script, and can't take your page away: the page itself never leaves its origin. Leave `allow-top-navigation` out of `sandbox`, and talk to a framed site only with `postMessage`, checking `event.origin`.
 - Many sites refuse to be framed (`X-Frame-Options` or `frame-ancestors`); use the address they give for embedding.
 - A link in the frame that opens a new window goes through "Leave Opencord?", like your own links.
+- A frame whose document you write yourself (`srcdoc`, `data:`, `blob:`) is not loaded.
 
-**The admin approves them.** The install and update reviews list them under "Websites this plugin's screens connect to". A domain added by an update starts unapproved. The plugin's page in the server settings has the same switches, so an admin can approve or withdraw a domain later.
+**The admin is told.** The install and update reviews, and the plugin's page in the server settings, say that a plugin with screens can run code from, and contact, any `https` website. A development push that gives a plugin its first screen waits for review.
 
-**The viewer agrees to them.** Before a plugin channel or an activity opens, if the plugin has approved domains and this device hasn't agreed to exactly that list, Opencord asks: "{Plugin} connects to other websites. While it's open, {Plugin} talks to websites outside {Server}. They'll see your IP address and whatever the plugin sends them." *Show the websites* lists each domain. The device keeps a SHA-256 hash of the sorted list it agreed to, not the list: any change asks again, with the title "{Plugin}'s websites have changed". Plugins with no domains never ask. If the viewer declines, the area says "{Plugin} needs to connect to other websites", with **Review** to ask again, and nothing is loaded. User settings → Privacy → Plugins lists what the viewer agreed to; **Remove** forgets the agreement and closes the plugin's open pages.
+**The viewer is asked once.** Before a plugin's channel or activity first opens on a device, Opencord asks "Open {Plugin}?" and says that while it is open the plugin can contact other websites and run code from them, and that those websites can see the viewer's IP address and receive what they do in it. If the viewer declines, the area says "{Plugin} opens after you agree to it", with **Review** to ask again, and nothing is loaded. User settings → Privacy → Plugins lists what the viewer agreed to; **Remove** forgets the agreement and closes the plugin's open pages.
 
-A page's policy lists only the domains that are approved and agreed to when it opens: a domain approved while a page is open reaches it the next time it opens.
+These rules are about the page. The server script still reaches only the hosts in the manifest's `domains`, with the `internet` permission.
 
 ### 4. `window.opencord`
 
@@ -424,7 +421,7 @@ Everything else is the standard web platform. Where a browser would show its own
 | `alert`, `confirm`, `prompt` | Opencord's own dialog. A viewer can turn a plugin's dialogs off for it. |
 | `element.requestFullscreen()` | The element fills the plugin's area. Right after a press (within a second), an activity's tile also moves to its large view. The element gets the class `opencord-fullscreen`, because the `:fullscreen` selector can't match. |
 | `<input type="file">` | Opencord's file picker; the chosen file is streamed from disk to the page, never held whole by Opencord. |
-| A link or `window.open` to `https://…` | After a press in the page, Opencord's "Leave Opencord?" dialog, then the system browser. It asks every time, also for domains the viewer trusts in messages. Without a recent press, or while an earlier link still waits, nothing. |
+| A link or `window.open` to `https://…` | After a press in the page, Opencord's "Leave Opencord?" dialog, then the system browser. It asks every time, also for domains the viewer trusts in messages. Without a recent press, or while an earlier link still waits, nothing. On Linux a link clicked in the page itself has already been requested from that website when the dialog shows. |
 | `history.pushState`, `history.back()` | Normal. |
 | `visibilitychange` | Fires when the area is hidden, the window is minimized, or the view is paused. |
 | `data-opencord-theme` on `<html>` (`dark` or `light`) | The app's theme, updated live. `prefers-color-scheme` follows the system, not the app. |
@@ -640,7 +637,6 @@ A complete shared whiteboard activity is located in `examples/plugins/paint/`:
 | Activities per plugin | Max 20 activities per plugin |
 | Activity sessions per call | Max 4 activity sessions running in one call |
 | Error reports | At most 1 per view per 10 seconds, max 2,000 characters |
-| Websites a web app may reach or frame | Max 20 domains |
 | Web storage (`localStorage`, IndexedDB) | The web engine's own quota, per plugin and server |
 | Upload from a page | The server's upload limit |
 
@@ -651,7 +647,7 @@ A complete shared whiteboard activity is located in `examples/plugins/paint/`:
 Three complete, real-world examples are included in the repository under `examples/plugins/`:
 
 - **Welcome Bot** (`examples/plugins/welcome-bot/`): A server bot demonstrating slash commands, event handlers (member joins, message moderation), background statistics tracking with SQLite, and configuration options.
-- **Maps** (`examples/plugins/maps/`): A custom channel type that shows Google Maps in a frame (`web.frames`), with a search box.
+- **Maps** (`examples/plugins/maps/`): A custom channel type that shows Google Maps in a frame, with a search box.
 - **Support Tickets** (`examples/plugins/tickets/`): A custom channel type with a web app, demonstrating custom channels (`ui.register_channel_type`), plain HTML for the ticket list, a `<dialog>` for new tickets, a file input with `opencord.upload`, a layout that follows the window's width, SQLite persistence for tickets and replies, and role-based permissions (`ui.send_role`).
 - **Shared Paint** (`examples/plugins/paint/`): A collaborative whiteboard activity for voice calls demonstrating `ui.register_activity`, activity sessions, `ui.send_place` by session, a `<canvas>` web app with touch and mouse drawing synchronized across callers, and a live list of who has the board open from `view_open` and `view_close`.
 

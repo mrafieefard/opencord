@@ -1,6 +1,6 @@
 //! This device's choices for plugin web apps (web apps design §7.3, §8):
-//! the agreement to a plugin's websites, kept as a hash, whether its
-//! dialogs are allowed, and which storages exist. One file,
+//! the agreement to opening a plugin's screen, whether its dialogs are
+//! allowed, and which storages exist. One file,
 //! `<data>/plugins/web-settings.json`, written whole and atomically.
 //!
 //! Entries leave: a plugin's entry when it holds neither an agreement nor
@@ -13,20 +13,10 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::api::types::{CoreError, PluginSetting, WebStorage};
 
 const FILE: &str = "web-settings.json";
-
-/// The hash a device keeps of a domain list: lowercase hex SHA-256 of the
-/// domains, sorted, joined by `\n`.
-pub(crate) fn domains_hash(domains: &[String]) -> String {
-    let mut sorted: Vec<&str> = domains.iter().map(String::as_str).collect();
-    sorted.sort_unstable();
-    sorted.dedup();
-    hex::encode(Sha256::digest(sorted.join("\n").as_bytes()))
-}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Settings {
@@ -42,14 +32,12 @@ struct PluginEntry {
     plugin_id: String,
     plugin_name: String,
     server_name: String,
-    /// `None` without an agreement.
-    domains_hash: Option<String>,
+    /// When the viewer agreed that the screen may use any website and run
+    /// code from the internet; `None` without that. An agreement to a list
+    /// of websites, from before this, doesn't count.
+    #[serde(default, rename = "agreed_open_at")]
     agreed_at: Option<i64>,
     dialogs_allowed: bool,
-    /// An agreement was ever stored: the next question says the websites
-    /// changed. Cleared by `forget`.
-    #[serde(default)]
-    agreed_before: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,17 +47,6 @@ struct StorageEntry {
     server_name: String,
     plugin_id: String,
     plugin_name: String,
-}
-
-/// What the device holds for one plugin's websites.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Agreed {
-    /// The stored hash matches.
-    Covered,
-    /// Never agreed, or forgotten.
-    Never,
-    /// Agreed to another list.
-    Changed,
 }
 
 /// The names shown in the settings rows.
@@ -93,49 +70,17 @@ impl Agreements {
         }
     }
 
-    /// Whether the agreement for `plugin_id` on `key` covers exactly
-    /// `domains`. An empty list needs none.
-    pub(crate) fn check(
-        &self,
-        key: &str,
-        plugin_id: &str,
-        domains: &[String],
-    ) -> Result<Agreed, CoreError> {
-        if domains.is_empty() {
-            return Ok(Agreed::Covered);
-        }
+    /// Whether the viewer agreed to `plugin_id`'s screen on `key`.
+    pub(crate) fn agreed(&self, key: &str, plugin_id: &str) -> Result<bool, CoreError> {
         let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let settings = self.read()?;
-        let hash = domains_hash(domains);
-        Ok(
-            match settings
-                .plugins
-                .iter()
-                .find(|entry| entry.server_key == key && entry.plugin_id == plugin_id)
-            {
-                Some(entry) if entry.domains_hash.as_deref() == Some(hash.as_str()) => {
-                    Agreed::Covered
-                }
-                Some(entry) if entry.agreed_before => Agreed::Changed,
-                _ => Agreed::Never,
-            },
-        )
+        Ok(self.read()?.plugins.iter().any(|entry| {
+            entry.server_key == key && entry.plugin_id == plugin_id && entry.agreed_at.is_some()
+        }))
     }
 
-    /// Agrees to `domains`: only their hash is kept.
-    pub(crate) fn agree(
-        &self,
-        key: &str,
-        plugin_id: &str,
-        domains: &[String],
-        names: Names,
-    ) -> Result<(), CoreError> {
-        let hash = domains_hash(domains);
+    pub(crate) fn agree(&self, key: &str, plugin_id: &str, names: Names) -> Result<(), CoreError> {
         self.change(|settings| {
-            let entry = entry_for(settings, key, plugin_id, &names);
-            entry.domains_hash = Some(hash);
-            entry.agreed_at = Some(now_ms());
-            entry.agreed_before = true;
+            entry_for(settings, key, plugin_id, &names).agreed_at = Some(now_ms());
         })
     }
 
@@ -147,9 +92,7 @@ impl Agreements {
                 .iter_mut()
                 .find(|entry| entry.server_key == key && entry.plugin_id == plugin_id)
             {
-                entry.domains_hash = None;
                 entry.agreed_at = None;
-                entry.agreed_before = false;
             }
         })
     }
@@ -177,7 +120,7 @@ impl Agreements {
                 server_name: entry.server_name,
                 plugin_id: entry.plugin_id,
                 plugin_name: entry.plugin_name,
-                agreed: entry.domains_hash.is_some(),
+                agreed: entry.agreed_at.is_some(),
                 dialogs_allowed: entry.dialogs_allowed,
             })
             .collect())
@@ -242,15 +185,15 @@ impl Agreements {
         let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         let mut settings = self.read()?;
         edit(&mut settings);
-        settings.plugins.retain(|entry| {
-            entry.domains_hash.is_some() || !entry.dialogs_allowed || entry.agreed_before
-        });
+        settings
+            .plugins
+            .retain(|entry| entry.agreed_at.is_some() || !entry.dialogs_allowed);
         self.write(&settings)
     }
 
     /// The file's settings; none when it doesn't exist. A file that can't
     /// be parsed is moved aside (logged) and the settings start empty, so
-    /// every plugin with websites asks again rather than none opening.
+    /// every plugin asks again rather than none opening.
     fn read(&self) -> Result<Settings, CoreError> {
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
@@ -305,10 +248,8 @@ fn entry_for<'a>(
                 plugin_id: plugin_id.to_owned(),
                 plugin_name: names.plugin_name.clone(),
                 server_name: names.server_name.clone(),
-                domains_hash: None,
                 agreed_at: None,
                 dialogs_allowed: true,
-                agreed_before: false,
             });
             settings.plugins.len() - 1
         }

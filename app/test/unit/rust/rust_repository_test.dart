@@ -757,7 +757,6 @@ void main() {
       author: 'Opencord',
       iconHash: 'ab12',
       verified: true,
-      domains: ['api.example.com', '*.cdn.example.com'],
     );
 
     test('a channel opens its web app and gets the early batches', () async {
@@ -797,20 +796,15 @@ void main() {
     test('the other answers to opening keep their values', () async {
       final harness = await _Harness.start();
 
-      harness.core.viewOpened = const core.ViewOpen.needsAgreement(
-        info: info,
-        changed: true,
-      );
+      harness.core.viewOpened = const core.ViewOpen.needsAgreement(info: info);
       final needs =
           await harness.repository.openView(_server, 20)
               as ViewOpenNeedsAgreement;
-      expect(needs.changed, true);
       expect(
         (needs.info.pluginId, needs.info.name, needs.info.author),
         ('tickets', 'Tickets', 'Opencord'),
       );
       expect((needs.info.iconHash, needs.info.verified), ('ab12', true));
-      expect(needs.info.domains, ['api.example.com', '*.cdn.example.com']);
 
       harness.core.viewOpened = const core.ViewOpen.tooOld(viewId: 'old');
       expect(
@@ -826,23 +820,22 @@ void main() {
       );
     });
 
-    test('websites and settings go to the core and back', () async {
+    test('agreements and settings go to the core and back', () async {
       final harness = await _Harness.start();
       harness.core.agreement = const core.AgreementState.needsAgreement(
         info: info,
-        changed: false,
       );
       final needed =
           await harness.repository.websiteAgreement(_server, 'tickets')
               as AgreementNeeded;
-      expect((needed.info.name, needed.changed), ('Tickets', false));
+      expect(needed.info.name, 'Tickets');
       harness.core.agreement = const core.AgreementState.covered();
       expect(
         await harness.repository.websiteAgreement(_server, 'tickets'),
         isA<AgreementCovered>(),
       );
 
-      await harness.repository.agreeToWebsites(_server, 'tickets', ['a.com']);
+      await harness.repository.agreeToWebsites(_server, 'tickets');
       await harness.repository.forgetWebsites(_server, 'tickets');
       await harness.repository.setDialogsAllowed(_server, 'tickets', false);
       harness.core.settings = const [
@@ -883,7 +876,7 @@ void main() {
       expect(
         harness.core.calls.where((c) => c.startsWith('webApp')),
         containsAllInOrder([
-          'webAppAgree:$_server:tickets:a.com',
+          'webAppAgree:$_server:tickets',
           'webAppForget:$_server:tickets',
           'webAppSetDialogsAllowed:$_server:tickets:false',
           'webAppForgetStorage:s1',
@@ -940,29 +933,6 @@ void main() {
       ]) {
         await expectLater(call(), throwsA(isA<RepoException>()));
       }
-    });
-
-    test('the granted websites reach the server', () async {
-      final harness = await _Harness.start();
-      await expectLater(
-        harness.repository.setPluginWebDomains(_server, 'p', ['a.com']),
-        throwsA(isA<RepoException>()),
-      );
-      await expectLater(
-        harness.repository.confirmPluginReview(
-          _server,
-          'r',
-          const [],
-          const [],
-          false,
-          grantedDomains: ['b.com'],
-        ),
-        throwsA(isA<RepoException>()),
-      );
-      expect(harness.core.calls.where((c) => c.contains('.com')), [
-        'setPluginWebDomains:$_server:p:a.com',
-        'confirmPluginReview:r:b.com',
-      ]);
     });
   });
 

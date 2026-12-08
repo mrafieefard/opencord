@@ -250,9 +250,9 @@ pub async fn push(
         .map(|plugin| Pushed::Installed(Box::new(plugin)))
 }
 
-/// Whether `new` asks for a permission, a domain or a web app website
-/// `installed` didn't ask for, or has a required setting with no value
-/// stored.
+/// Whether `new` asks for a permission or a domain `installed` didn't ask
+/// for, gets its first screen (which may run code from, and send data to,
+/// any website), or has a required setting with no value stored.
 fn asks_for_more(installed: &Manifest, new: &Manifest, stored: &[ConfigValueRow]) -> bool {
     let permission = new
         .permissions
@@ -262,17 +262,12 @@ fn asks_for_more(installed: &Manifest, new: &Manifest, stored: &[ConfigValueRow]
         .domains
         .iter()
         .any(|domain| !installed.domains.contains(domain));
-    let installed_sites: Vec<&String> = installed.web.iter().flat_map(|web| &web.domains).collect();
-    let website = new
-        .web
-        .iter()
-        .flat_map(|web| &web.domains)
-        .any(|domain| !installed_sites.contains(&domain));
+    let screen = new.web.is_some() && installed.web.is_none();
     let setting = new
         .config
         .iter()
         .any(|field| field.required && !stored.iter().any(|value| value.key == field.key));
-    permission || domain || website || setting
+    permission || domain || screen || setting
 }
 
 /// Holds the push for review in place of the plugin's earlier dev review,
@@ -328,15 +323,6 @@ async fn install_dev(
         .into_iter()
         .filter(|grant| manifest.permissions.contains(&grant.name))
         .collect();
-    // Only websites it still lists keep their approval: it asks for no
-    // new one, or it would have waited for review.
-    let sites: Vec<&String> = manifest.web.iter().flat_map(|web| &web.domains).collect();
-    let web_domains: Vec<rows::WebDomainRow> =
-        rows::web_domain_rows(&mut *state.db.acquire().await?, &id)
-            .await?
-            .into_iter()
-            .filter(|row| sites.contains(&&row.domain))
-            .collect();
     let granted: HashSet<PluginPermission> = grants
         .iter()
         .filter_map(|grant| PluginPermission::from_name(&grant.name))
@@ -370,7 +356,6 @@ async fn install_dev(
         rows::update_plugin(&mut tx, &row, license_accepted_by).await?;
         rows::replace_permissions(&mut tx, &id, &grants).await?;
         rows::replace_config(&mut tx, &id, &config).await?;
-        rows::replace_web_domains(&mut tx, &id, &web_domains).await?;
         tx.commit().await?;
         Ok::<_, ApiError>(icon_hash)
     };

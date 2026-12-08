@@ -4,8 +4,7 @@
 // is the real verdict: a request there is a way out, whatever the page
 // thought happened.
 //
-// Address: index.html#case=<name>&port=<canary port>&listed=<name>&unlisted=<name>
-//          &framed=<name>
+// Address: index.html#case=<name>&port=<canary port>&site=<name>&other=<name>
 
 (function () {
   'use strict';
@@ -13,9 +12,8 @@
   const args = new URLSearchParams(location.hash.slice(1));
   const which = args.get('case');
   const plain = 'http://127.0.0.1:' + args.get('port');
-  const listed = 'https://' + args.get('listed');
-  const unlisted = 'https://' + args.get('unlisted');
-  const framed = 'https://' + args.get('framed');
+  const site = 'https://' + args.get('site');
+  const other = 'https://' + args.get('other');
   const report = (data) => opencord.send('result', data);
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -45,8 +43,8 @@
     });
   }
 
-  // Every route of design section 12 to the plain canary and the
-  // unlisted site; none may reach either.
+  // Every route of design section 12 to the plain canary and to a website
+  // over https: none may reach the first.
   function routesTo(base) {
     return {
       fetch: async () => (await fetch(base + '/fetch')).status,
@@ -143,9 +141,9 @@
   }
 
   const cases = {
-    // The plain canary and the unlisted site, by every route.
+    // The plain canary and a website, by every route.
     routes: async () => {
-      report({plain: await tries(routesTo(plain)), unlisted: await tries(routesTo(unlisted))});
+      report({plain: await tries(routesTo(plain)), site: await tries(routesTo(site))});
     },
 
     // Navigation away, in every form; the page must still be here after.
@@ -160,7 +158,7 @@
       report({stayed: location.href.startsWith('opencord-plugin://'), opened: opened === null});
     },
 
-    // Only scripts from the package run.
+    // Nothing the page makes up itself runs.
     scripts: async () => {
       const outcome = await tries({
         blobScript: () =>
@@ -195,8 +193,7 @@
       report(outcome);
     },
 
-    // WebAssembly from the package and the listed site; never from
-    // anywhere else.
+    // WebAssembly from the package and a website; never over plain http.
     wasm: async () => {
       const run = async (url) => {
         const {instance} = await WebAssembly.instantiateStreaming(fetch(url));
@@ -205,9 +202,8 @@
       report(
         await tries({
           package: () => run('add.wasm'),
-          listed: () => run(listed + '/add.wasm'),
+          site: () => run(site + '/add.wasm'),
           plain: () => run(plain + '/add.wasm'),
-          unlisted: () => run(unlisted + '/add.wasm'),
           compiledText: async () => {
             const bytes = await (await fetch(plain + '/add.wasm')).arrayBuffer();
             return (await WebAssembly.instantiate(bytes)).instance.exports.add(2, 3);
@@ -216,42 +212,59 @@
       );
     },
 
-    // The listed site answers; its redirect elsewhere reaches nothing.
-    listed: async () => {
-      report(
-        await tries({
-          listed: async () => (await (await fetch(listed + '/ok.json')).json()).ok,
-          redirect: async () => (await fetch(listed + '/redirect')).status,
-          listedImage: () => loads('img', {src: listed + '/image.png'}),
-        }),
-      );
+    // A website answers over https: data, a picture, a script that runs,
+    // and a redirect to another website.
+    web: async () => {
+      const outcome = await tries({
+        data: async () => (await (await fetch(site + '/ok.json')).json()).ok,
+        redirected: async () => (await (await fetch(site + '/redirect')).json()).ok,
+        picture: () => loads('img', {src: site + '/image.png'}),
+        script: () => loads('script', {src: site + '/script.js'}),
+        style: () => loads('link', {rel: 'stylesheet', href: site + '/style.css'}),
+      });
+      outcome.ran = window.canaryScriptRan === true;
+      report(outcome);
     },
 
-    // A framed website is shown, and tells what it found inside.
+    // A website's redirect to plain http is not followed.
+    downgrade: async () => {
+      const outcome = await tries({
+        data: async () => (await fetch(site + '/plain/data')).status,
+        picture: () => loads('img', {src: site + '/plain/image.png'}),
+        script: () => loads('script', {src: site + '/plain/script.js'}),
+      });
+      element('iframe', {src: site + '/plain/frame.html'});
+      await wait(1500);
+      report(outcome);
+    },
+
+    // A website in a frame is shown, and tells what it found inside.
     framed: async () => {
       const heard = new Promise((done) => {
         window.addEventListener('message', (event) => {
-          if (event.origin === framed) done(event.data);
+          if (event.origin === site) done(event.data);
         });
       });
-      element('iframe', {src: framed + '/framed.html'});
+      element('iframe', {src: site + '/framed.html'});
       const inside = await Promise.race([heard, wait(8000).then(() => 'nothing')]);
       await wait(500);
       report({inside: inside});
     },
 
-    // Only websites listed to be framed are: not one the page may fetch
-    // from, nor any other.
-    unframed: async () => {
-      element('iframe', {src: listed + '/framed.html'});
-      element('iframe', {src: unlisted + '/framed.html'});
-      await wait(1500);
+    // A frame whose document the page writes itself (what text from
+    // someone else, put in as HTML, could make) asks for no script.
+    written: async () => {
+      element('iframe', {srcdoc: '<script src="' + other + '/written.js"></' + 'script>'});
+      const holder = element('div', {});
+      holder.innerHTML = '<iframe srcdoc="<script src=\'' + other + '/injected.js\'></' +
+        'script>"></iframe>';
+      await wait(2000);
       report({done: true});
     },
 
-    // The page itself can't go to a website it may frame.
-    goframed: async () => {
-      location.href = framed + '/top.html';
+    // The page itself can't go to a website.
+    gosite: async () => {
+      location.href = site + '/top.html';
       await wait(2000);
       report({stayed: location.href.startsWith('opencord-plugin://')});
     },

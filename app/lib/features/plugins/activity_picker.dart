@@ -37,7 +37,7 @@ Future<void> showActivityPicker(
   final container = ProviderScope.containerOf(context, listen: false);
   final repository = container.read(repositoryProvider);
   try {
-    // Its websites are agreed to before it starts: Cancel starts nothing.
+    // Its screen is agreed to before it starts: Cancel starts nothing.
     final agreed = await agreeToWebsitesFirst(
       context,
       container,

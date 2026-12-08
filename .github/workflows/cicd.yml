@@ -523,8 +523,8 @@ jobs:
           exit $status
 
       # The canary (web apps plan Task 8): a plugin page with the core's own
-      # policy and bridge tries every way out; only the listed site, over
-      # trusted HTTPS, may reach the canary server.
+      # policy and bridge tries every way out; websites over trusted HTTPS are
+      # reached, and nothing may arrive over plain http or UDP.
       - name: Canary test
         run: xvfb-run -a tests/canary/run.sh --tls
 

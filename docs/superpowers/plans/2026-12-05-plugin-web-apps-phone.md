@@ -13,6 +13,11 @@
 
 **Tech Stack:** Rust (`opencord-mobile`, UniFFI through `ubrn`), React Native with Expo modules (Kotlin, Swift), TypeScript, Jest.
 
+> **Read first (owner, 2026-12-08; D108).** The website lists are gone: no `web.domains`, no admin approval, no list or hash in the popup. Wherever this plan says otherwise, D108 and design §7 win:
+> - **Task 6's popup** is design §7.3's: "Open {Plugin}?", two sentences, `Cancel` and `Open`, asked once per server, plugin and device. `web_app_agree(server_key, plugin_id)` takes no domains; the declined area says `{Plugin} opens after you agree to it`.
+> - **The phone's plugin reviews** show one line for a plugin with screens (the desktop's `PluginScreenWarning` text), no switches; `confirm_plugin_review` takes no `granted_domains` and `SetPluginWebDomains` no longer exists.
+> - **The web views** (Android and iPhone) allow any `https` frame, never one the page writes itself (`srcdoc`), and the main frame never leaves its origin. Nothing is sent over plain `http`.
+
 **Spec:** `docs/superpowers/specs/2026-12-03-plugins-web-apps-design.md` (§8, §9.2, §16 item 2, and the owner's 2026-12-05 decisions in §2; "§" below means its sections). W1's plan, `docs/superpowers/plans/2026-12-03-plugin-web-apps.md`, defines the shared rules this plan reuses: its Global Constraints "Origin and URLs", "Content policy", "Content types", "`window.opencord`", "Bridge messages", "`bridge.js` also", "Theme variables", "Picked files", "Domains" and "Exact copy" apply here word for word. `bridge.js` is the same file.
 
 ## Global Constraints

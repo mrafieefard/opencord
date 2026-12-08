@@ -956,10 +956,7 @@ Plugin pluginFrom(core.Plugin p) => Plugin(
   memoryBytes: p.memoryBytes.toInt(),
   databaseBytes: p.databaseBytes.toInt(),
   filesBytes: p.filesBytes.toInt(),
-  webDomains: [
-    for (final g in p.webDomains)
-      WebDomainGrant(domain: g.domain, granted: g.granted),
-  ],
+  hasScreen: p.hasScreen,
 );
 
 PluginReview pluginReviewFrom(core.PluginReview r) => PluginReview(
@@ -967,7 +964,6 @@ PluginReview pluginReviewFrom(core.PluginReview r) => PluginReview(
   plugin: pluginFrom(r.plugin),
   installed: r.installed != null ? pluginFrom(r.installed!) : null,
   newPermissions: r.newPermissions,
-  newWebDomains: r.newWebDomains,
   licenseNeedsAcceptance: r.licenseNeedsAcceptance,
   expiresAt: _time(r.expiresAtMs.toInt()),
   dev: r.dev,
@@ -1004,7 +1000,6 @@ WebAppInfo webAppInfoFrom(core.WebAppInfo info) => WebAppInfo(
   author: info.author,
   iconHash: info.iconHash,
   verified: info.verified,
-  domains: info.domains,
 );
 
 ViewOpen viewOpenFrom(core.ViewOpen opened) => switch (opened) {
@@ -1016,8 +1011,9 @@ ViewOpen viewOpenFrom(core.ViewOpen opened) => switch (opened) {
     showErrors: opened.showErrors,
     dev: opened.dev,
   ),
-  core.ViewOpen_NeedsAgreement(:final info, :final changed) =>
-    ViewOpenNeedsAgreement(webAppInfoFrom(info), changed),
+  core.ViewOpen_NeedsAgreement(:final info) => ViewOpenNeedsAgreement(
+    webAppInfoFrom(info),
+  ),
   core.ViewOpen_TooOld(:final viewId) => ViewOpenTooOld(viewId),
   core.ViewOpen_NeedsUpdate(:final viewId) => ViewOpenNeedsUpdate(viewId),
   core.ViewOpen_NoScreen(:final viewId) => ViewOpenNoScreen(viewId),
@@ -1025,8 +1021,9 @@ ViewOpen viewOpenFrom(core.ViewOpen opened) => switch (opened) {
 
 AgreementState agreementFrom(core.AgreementState state) => switch (state) {
   core.AgreementState_Covered() => const AgreementCovered(),
-  core.AgreementState_NeedsAgreement(:final info, :final changed) =>
-    AgreementNeeded(webAppInfoFrom(info), changed),
+  core.AgreementState_NeedsAgreement(:final info) => AgreementNeeded(
+    webAppInfoFrom(info),
+  ),
 };
 
 PluginSetting pluginSettingFrom(core.PluginSetting s) => PluginSetting(

@@ -781,17 +781,10 @@ abstract interface class CoreApi {
     String reviewId,
     List<String> granted,
     List<core.PluginConfigValue> config,
-    bool acceptLicense, {
-    List<String> grantedDomains = const [],
-  });
+    bool acceptLicense,
+  );
 
   Future<void> discardPluginReview(String serverKey, String reviewId);
-
-  Future<core.Plugin> setPluginWebDomains(
-    String serverKey,
-    String pluginId,
-    List<String> granted,
-  );
 
   Future<core.Plugin> setPluginPermissions(
     String serverKey,
@@ -896,7 +889,6 @@ abstract interface class CoreApi {
   Future<void> webAppAgree({
     required String serverKey,
     required String pluginId,
-    required List<String> domains,
   });
 
   Future<List<core.PluginSetting>> webAppPluginSettings();
@@ -2310,31 +2302,18 @@ class FrbCoreApi implements CoreApi {
     String reviewId,
     List<String> granted,
     List<core.PluginConfigValue> config,
-    bool acceptLicense, {
-    List<String> grantedDomains = const [],
-  }) => frb_plugins.confirmPluginReview(
+    bool acceptLicense,
+  ) => frb_plugins.confirmPluginReview(
     serverKey: serverKey,
     reviewId: reviewId,
     granted: granted,
     config: config,
     acceptLicense: acceptLicense,
-    grantedDomains: grantedDomains,
   );
 
   @override
   Future<void> discardPluginReview(String serverKey, String reviewId) =>
       frb_plugins.discardPluginReview(serverKey: serverKey, reviewId: reviewId);
-
-  @override
-  Future<core.Plugin> setPluginWebDomains(
-    String serverKey,
-    String pluginId,
-    List<String> granted,
-  ) => frb_plugins.setPluginWebDomains(
-    serverKey: serverKey,
-    pluginId: pluginId,
-    granted: granted,
-  );
 
   @override
   Future<core.Plugin> setPluginPermissions(
@@ -2517,12 +2496,7 @@ class FrbCoreApi implements CoreApi {
   Future<void> webAppAgree({
     required String serverKey,
     required String pluginId,
-    required List<String> domains,
-  }) => frb_views.webAppAgree(
-    serverKey: serverKey,
-    pluginId: pluginId,
-    domains: domains,
-  );
+  }) => frb_views.webAppAgree(serverKey: serverKey, pluginId: pluginId);
 
   @override
   Future<List<core.PluginSetting>> webAppPluginSettings() =>

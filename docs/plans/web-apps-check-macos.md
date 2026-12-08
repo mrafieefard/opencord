@@ -26,7 +26,7 @@ cargo run -p opencord-server
 cargo run -p opencord-plugin-cli -- pack tests/web-check --out webcheck.zip
 ```
 
-The server's first start logs its fingerprint and an owner claim token; add it in the app with them. Then **Server settings → Plugins → Choose a file → `webcheck.zip`**, leave both websites on, and create a channel of the type **Web check**. Do not commit `webcheck.zip`, `data/` or `opencord.toml`.
+The server's first start logs its fingerprint and an owner claim token; add it in the app with them. Then **Server settings → Plugins → Choose a file → `webcheck.zip`**, check the review says the plugin's screens can run code from and contact any https website, and create a channel of the type **Web check**. Do not commit `webcheck.zip`, `data/` or `opencord.toml`.
 
 `tests/web-check` is a plugin made for these checks: it tries things by itself and has a button for each thing to try by hand. Its **What happened** list and the plugin's log (Server settings → Plugins → Web check → Log) show each result.
 
@@ -37,7 +37,7 @@ cd app
 flutter test integration_test/web_area_smoke_test.dart -d macos
 ```
 
-Pass: all five tests pass (CI runs them too).
+Pass: all seven tests pass (CI runs them too).
 
 ## 2. The canary test
 
@@ -45,11 +45,11 @@ Pass: all five tests pass (CI runs them too).
 tests/canary/run.sh
 ```
 
-Pass: it ends with "All tests passed" (the tests that need HTTPS are skipped without `--tls`; CI runs them on Linux), and the canary log it prints is empty. The app's sandbox may stop the test reading `tests/canary`: report that if it happens, it hasn't been tried.
+Pass: it ends with "All tests passed" (the tests that need HTTPS are skipped without `--tls`; CI runs them on Linux), and the canary log it prints has no `http` or `udp` line. The app's sandbox may stop the test reading `tests/canary`: report that if it happens, it hasn't been tried.
 
 ## 3. By itself
 
-Open the Web check channel. A popup lists `example.com` and `google.com`.
+Open the Web check channel. A popup asks **Open Web check?** and says it can contact other websites, run code from them, and that they see your IP address.
 
 1. Press **Cancel**. Pass: no page; a **Review** button brings the popup back.
 2. Press **Open**. Pass: every line under **By itself** that starts with pass or FAIL says **pass**.

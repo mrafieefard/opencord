@@ -317,39 +317,6 @@ final class ClipView: NSView {
   required init?(coder: NSCoder) { fatalError("not from a nib") }
 }
 
-/// Turns off WebKit's connections ahead of a request (a page's
-/// `<link rel=preconnect>`, a navigation it will refuse): a content policy
-/// covers none of them, so with them a page reaches any host. The switches
-/// are WebKit's feature flags, which only its private interface lists; the
-/// smoke test fails if turning them off stops working.
-private func noEarlyConnections(_ preferences: WKPreferences) {
-  let off: Set<String> = [
-    "LinkPreconnect", "LinkPreconnectEarlyHints", "SpeculationRulesPrefetch",
-  ]
-  let lists = [
-    ("_features", "_setEnabled:forFeature:"),
-    ("_experimentalFeatures", "_setEnabled:forExperimentalFeature:"),
-    ("_internalDebugFeatures", "_setEnabled:forInternalDebugFeature:"),
-  ]
-  typealias SetEnabled = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
-  for (list, set) in lists {
-    let listing = NSSelectorFromString(list)
-    let setting = NSSelectorFromString(set)
-    guard WKPreferences.responds(to: listing), preferences.responds(to: setting),
-      let features = WKPreferences.perform(listing)?.takeUnretainedValue() as? [NSObject]
-    else { continue }
-    let call = unsafeBitCast(preferences.method(for: setting), to: SetEnabled.self)
-    for feature in features {
-      // Asked first: reading a key it hasn't raises what Swift can't catch.
-      if feature.responds(to: NSSelectorFromString("key")),
-        let key = feature.value(forKey: "key") as? String, off.contains(key)
-      {
-        call(preferences, setting, false, feature)
-      }
-    }
-  }
-}
-
 /// The area's view, telling when it takes and loses the keyboard.
 final class AreaWebView: WKWebView {
   var onFocus: ((Bool) -> Void)?
@@ -374,9 +341,6 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
   let origin: String
   let storageId: String
   var shortcuts: [Shortcut] = []
-  /// The `https://` sources of the page's `frame-src`, without the scheme,
-  /// as the last answer to it said.
-  private var framed: [String] = []
   private(set) var web: AreaWebView!
   let container = ClipView(frame: .zero)
   private weak var plugin: OpencordWebAreaPlugin?
@@ -404,7 +368,6 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
       config.preferences.isElementFullscreenEnabled = false
     }
     config.preferences.isFraudulentWebsiteWarningEnabled = false
-    noEarlyConnections(config.preferences)
     config.mediaTypesRequiringUserActionForPlayback = []
     let content = WKUserContentController()
     // The bridge, and with it the WebRTC lock, before anything of the
@@ -442,27 +405,6 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
   }
 
   private var alive: Bool { !closed && (plugin?.has(self) ?? false) }
-
-  /// The `https://` sources of a content policy's `frame-src`, without the
-  /// scheme.
-  private static func frameSources(_ policy: String) -> [String] {
-    policy.split(separator: ";").flatMap { directive -> [String] in
-      let words = directive.split(separator: " ")
-      guard words.first == "frame-src" else { return [] }
-      return words.dropFirst().filter { $0.hasPrefix("https://") }.map { String($0.dropFirst(8)) }
-    }
-  }
-
-  /// Whether the page's own policy lets it frame `url`. `*.example.com` is
-  /// any name under it.
-  private func frameable(_ url: URL?) -> Bool {
-    guard let url = url, url.scheme == "https", let host = url.host,
-      url.port == nil || url.port == 443, url.user == nil
-    else { return false }
-    return framed.contains { source in
-      source.hasPrefix("*.") ? host.hasSuffix(String(source.dropFirst())) : host == source
-    }
-  }
 
   private func sameOrigin(_ url: URL?) -> Bool {
     guard let text = url?.absoluteString, text.hasPrefix(origin) else { return false }
@@ -616,9 +558,6 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
     }
     let status = (reply["status"] as? NSNumber)?.intValue ?? 500
     let headers = reply["headers"] as? [String: String] ?? [:]
-    if let policy = headers["Content-Security-Policy"] {
-      framed = Area.frameSources(policy)
-    }
     guard
       let response = HTTPURLResponse(
         url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)
@@ -698,8 +637,11 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
+    // A frame shows the page's own files or a website over https: nothing
+    // else, and no document the page writes itself (`srcdoc`), which the
+    // content policy has no say over.
     if sameOrigin(action.request.url)
-      || (action.targetFrame?.isMainFrame == false && frameable(action.request.url))
+      || (action.targetFrame?.isMainFrame == false && action.request.url?.scheme == "https")
     {
       decisionHandler(.allow)
       return

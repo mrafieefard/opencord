@@ -64,7 +64,7 @@ class _PluginSettingsSectionState extends ConsumerState<PluginSettingsSection> {
           for (final setting in settings) ...[
             SettingsRow(
               title: '${setting.pluginName} on ${setting.serverName}',
-              subtitle: setting.agreed ? 'Agreed to its websites' : null,
+              subtitle: setting.agreed ? 'Allowed to open' : null,
               trailing: setting.agreed
                   ? OcButton(
                       label: 'Remove',

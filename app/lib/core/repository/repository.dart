@@ -1243,27 +1243,17 @@ abstract interface class OpencordRepository {
 
   Future<List<PluginReview>> fetchPluginReviews(String serverKey);
 
-  /// [grantedDomains] are the web app's websites the admin ticked; the
-  /// rest stay unapproved.
   Future<Plugin> confirmPluginReview(
     String serverKey,
     String reviewId,
     List<String> granted,
     List<PluginConfigValue> config,
-    bool acceptLicense, {
-    List<String> grantedDomains = const [],
-  });
+    bool acceptLicense,
+  );
 
   Future<void> discardPluginReview(String serverKey, String reviewId);
 
   Future<Plugin> setPluginPermissions(
-    String serverKey,
-    String pluginId,
-    List<String> granted,
-  );
-
-  /// Approves exactly [granted] of the plugin's web app websites.
-  Future<Plugin> setPluginWebDomains(
     String serverKey,
     String pluginId,
     List<String> granted,
@@ -1337,16 +1327,12 @@ abstract interface class OpencordRepository {
   /// of; the view's outputs come on [viewOutputs] like a channel's.
   Future<ViewOpen> openActivityView(String serverKey, ActivitySession session);
 
-  /// Whether this device agreed to [pluginId]'s websites, for starting an
+  /// Whether this device agreed to [pluginId]'s screen, for starting an
   /// activity (web apps design §7).
   Future<AgreementState> websiteAgreement(String serverKey, String pluginId);
 
-  /// Agrees to [domains]; the core keeps only their hash.
-  Future<void> agreeToWebsites(
-    String serverKey,
-    String pluginId,
-    List<String> domains,
-  );
+  /// Agrees to [pluginId]'s screen, which may use other websites.
+  Future<void> agreeToWebsites(String serverKey, String pluginId);
 
   /// Every plugin this device has choices for (Privacy settings).
   Future<List<PluginSetting>> pluginSettings();

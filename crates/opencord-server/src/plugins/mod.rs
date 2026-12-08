@@ -189,10 +189,6 @@ pub struct PluginHandle {
     pub(crate) client: Arc<assets::ClientFiles>,
     /// The installed version's domains, for the images it shows.
     pub(crate) domains: Arc<net::NetGuard>,
-    /// The web app's websites an admin approved, in the manifest's order.
-    /// Read at start; [`PluginHandle::set_web_domains`] keeps it in step
-    /// with `plugin_web_domains`.
-    web_domains: RwLock<Vec<String>>,
     /// The installed version is a dev push.
     pub dev: bool,
 }
@@ -216,22 +212,6 @@ impl PluginHandle {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-    }
-
-    /// The web app's approved websites, in the manifest's order.
-    pub fn web_domains(&self) -> Vec<String> {
-        self.web_domains
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// The approved websites became `domains`: the next view gets them.
-    pub fn set_web_domains(&self, domains: Vec<String>) {
-        *self
-            .web_domains
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = domains;
     }
 
     /// Whether the plugin holds `permission` now.
@@ -551,11 +531,7 @@ impl Plugins {
         let config_rows = db::plugins::config_values(&mut conn, &installed.id)
             .await
             .map_err(|e| StartError(e.to_string()))?;
-        let web_rows = db::plugins::web_domain_rows(&mut conn, &installed.id)
-            .await
-            .map_err(|e| StartError(e.to_string()))?;
         drop(conn);
-        let web_domains = approved_web_domains(&installed.manifest, &web_rows);
 
         let config_map = install::build_config_values(
             state,
@@ -589,7 +565,6 @@ impl Plugins {
             files_reads,
             client,
             domains,
-            web_domains: RwLock::new(web_domains),
             dev: installed.dev,
         });
 
@@ -884,10 +859,9 @@ pub async fn announce(state: &AppState, id: &str) {
 
 /// `GetPluginWebApp`: what any member's app needs before it opens one of a
 /// running plugin's views. `NOT_FOUND` when it isn't installed or isn't
-/// running. The approved websites come from the handle, as each
-/// `ViewOpened` does.
+/// running.
 pub async fn web_app(state: &AppState, id: &str) -> Result<proto::PluginWebApp, ApiError> {
-    let handle = state
+    state
         .plugins
         .get(id)
         .filter(|handle| handle.state() == proto::PluginState::Running)
@@ -909,7 +883,6 @@ pub async fn web_app(state: &AppState, id: &str) -> Result<proto::PluginWebApp, 
         icon_hash,
         verified: row.github_check == "verified",
         api: manifest.api,
-        domains: handle.web_domains(),
         entry: manifest.web.map(|web| web.entry).unwrap_or_default(),
     })
 }
@@ -932,7 +905,6 @@ pub async fn describe(
         .collect();
     let config = db::plugins::config_values(&mut conn, id).await?;
     let files_bytes = db::plugins::files_bytes(&mut conn, id).await?;
-    let web_rows = db::plugins::web_domain_rows(&mut conn, id).await?;
     drop(conn);
     let manifest: Manifest = serde_json::from_str(&row.manifest).map_err(|error| {
         tracing::error!(plugin = %id, %error, "a plugin's saved manifest is unreadable");
@@ -1012,49 +984,15 @@ pub async fn describe(
         memory_bytes: stats.memory_bytes,
         database_bytes,
         files_bytes: u64::try_from(files_bytes).unwrap_or(0),
-        web_domains: web_domain_grants(&manifest, |domain| {
-            web_rows.iter().any(|row| row.domain == domain)
-        }),
         ..manifest_plugin(&manifest)
     }))
-}
-
-/// The manifest's web app websites that `rows` approve, in its order.
-pub(crate) fn approved_web_domains(
-    manifest: &Manifest,
-    rows: &[db::plugins::WebDomainRow],
-) -> Vec<String> {
-    let approved: HashSet<&str> = rows.iter().map(|row| row.domain.as_str()).collect();
-    manifest
-        .web
-        .iter()
-        .flat_map(|web| &web.domains)
-        .filter(|domain| approved.contains(domain.as_str()))
-        .cloned()
-        .collect()
-}
-
-/// Each of the manifest's web app websites, with whether `approved` holds
-/// it.
-pub(crate) fn web_domain_grants(
-    manifest: &Manifest,
-    approved: impl Fn(&str) -> bool,
-) -> Vec<proto::WebDomainGrant> {
-    manifest
-        .web
-        .iter()
-        .flat_map(|web| &web.domains)
-        .map(|domain| proto::WebDomainGrant {
-            domain: domain.clone(),
-            granted: approved(domain),
-        })
-        .collect()
 }
 
 /// What the manifest says of a plugin, as admins see it.
 fn manifest_plugin(manifest: &Manifest) -> proto::Plugin {
     proto::Plugin {
         id: manifest.id.clone(),
+        has_screen: manifest.web.is_some(),
         name: manifest.name.clone(),
         version: manifest.version.to_string(),
         author: manifest.author.clone(),

@@ -194,7 +194,7 @@ async fn plugin_user_arrives_in_ready_and_updates() {
 
     mobile
         .client()
-        .confirm_plugin_review(&key, review.review_id, vec![], vec![], false, vec![])
+        .confirm_plugin_review(&key, review.review_id, vec![], vec![], false)
         .await
         .unwrap();
 

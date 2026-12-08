@@ -23,8 +23,7 @@ import '../../support/floating_scenes.dart';
 
 const _serverKey = 'opencord.example:7710';
 const _plugin = 'support-tickets';
-const _domains = ['api.example.com', '*.cdn.example.com'];
-const _title = 'Support Tickets connects to other websites';
+const _title = 'Open Support Tickets?';
 const _storage = 'mock-support-tickets';
 
 /// Frames without settling: a loading area's spinner never stops.
@@ -34,13 +33,11 @@ Future<void> _pumpFor(WidgetTester tester, [int ms = 600]) async {
   }
 }
 
-/// Installs the tickets plugin on the mock server with [domains] approved
-/// by its admin, as the core's `GetPluginWebApp` would report them.
-void _withWebsites(
+/// Installs a plugin with a screen on the mock server.
+void _withScreen(
   MockApp app, {
   String pluginId = _plugin,
   String name = 'Support Tickets',
-  List<String> domains = _domains,
 }) {
   final server = app.repository.mockServer(_serverKey);
   server.plugins[pluginId] = Plugin(
@@ -51,10 +48,7 @@ void _withWebsites(
     description: '',
     signature: PluginSignature.signed,
     githubCheck: GithubCheck.verified,
-    webDomains: [
-      for (final domain in domains)
-        WebDomainGrant(domain: domain, granted: true),
-    ],
+    hasScreen: true,
     userId: 9800,
     roleId: 98,
     installedAt: DateTime(2026, 12),
@@ -74,12 +68,12 @@ Future<void> _openTickets(WidgetTester tester, MockApp app) async {
   await _pumpFor(tester);
 }
 
-/// The tickets page, opened and loaded, when its websites are agreed to.
+/// The tickets page, opened and loaded, when it is agreed to.
 Future<({int area, String viewId})> _openAgreed(
   WidgetTester tester,
   MockApp app,
 ) async {
-  app.repository.agreedWebsites[(_serverKey, _plugin)] = _domains;
+  app.repository.agreedScreens.add((_serverKey, _plugin));
   await _openTickets(tester, app);
   final area = app.webAreas.areas.keys.last;
   app.webAreas.load(area);
@@ -121,11 +115,11 @@ WebStorage _ticketsStorage() => const WebStorage(
 int _callAt(MockApp app, String call) => app.webAreas.calls.indexOf(call);
 
 void main() {
-  // Fails if the popup leaves out who the plugin is or what reaching other
-  // websites means for the person.
-  testWidgets('the_popup_shows_the_websites_and_the_ip_text', (tester) async {
+  // Fails if the popup leaves out who the plugin is, that it can reach and
+  // run code from other websites, or that they see the person's address.
+  testWidgets('the_popup_says_what_the_screen_can_do', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(app);
+    _withScreen(app);
     await _openTickets(tester, app);
 
     expect(_popup(), findsOneWidget);
@@ -136,17 +130,21 @@ void main() {
     expect(
       _inPopup(
         find.text(
-          "While it's open, Support Tickets talks to websites outside "
-          "Opencord Dev. They'll see your IP address and whatever the "
-          'plugin sends them.',
+          'While it is open, Support Tickets can contact other websites and '
+          'run code from them.',
         ),
       ),
       findsOneWidget,
     );
-    expect(_inPopup(find.text('Show the websites (2)')), findsOneWidget);
-    expect(_inPopup(find.text('api.example.com')), findsNothing);
-    // Nothing is framed, so nothing is said about frames.
-    expect(_inPopup(find.textContaining('inside its screen')), findsNothing);
+    expect(
+      _inPopup(
+        find.text(
+          'Those websites can see your IP address, and the plugin can send '
+          'them what you do in it.',
+        ),
+      ),
+      findsOneWidget,
+    );
     expect(_inPopup(find.widgetWithText(OcButton, 'Cancel')), findsOneWidget);
     expect(_inPopup(find.widgetWithText(OcButton, 'Open')), findsOneWidget);
     // Nothing loads behind it.
@@ -154,80 +152,10 @@ void main() {
     await app.dispose(tester);
   });
 
-  // Fails if the popup doesn't warn that a framed website runs its own
-  // code, or shows the entry as it is kept (`frame:`).
-  testWidgets('a_framed_website_is_named_and_warned_about', (tester) async {
-    final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(
-      app,
-      domains: const ['api.example.com', 'frame:www.google.com'],
-    );
-    await _openTickets(tester, app);
-
-    expect(
-      _inPopup(
-        find.text(
-          'It also shows www.google.com inside its screen. That website '
-          'runs its own code there and can load other websites.',
-        ),
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(_inPopup(find.text('Show the websites (2)')));
-    await _pumpFor(tester, 300);
-    expect(_inPopup(find.text('www.google.com')), findsOneWidget);
-    expect(
-      _inPopup(find.text('Shown inside the screen, running its own code')),
-      findsOneWidget,
-    );
-    expect(_inPopup(find.textContaining('frame:')), findsNothing);
-    await app.dispose(tester);
-  });
-
-  // Fails if the expander hides a website, rewrites a wildcard, or doesn't
-  // say what a wildcard reaches.
-  testWidgets('the_expander_lists_domains_with_wildcards', (tester) async {
-    final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(app);
-    await _openTickets(tester, app);
-
-    await tester.tap(_inPopup(find.text('Show the websites (2)')));
-    await _pumpFor(tester, 300);
-
-    expect(_inPopup(find.text('api.example.com')), findsOneWidget);
-    expect(_inPopup(find.text('*.cdn.example.com')), findsOneWidget);
-    expect(
-      _inPopup(find.text('Any address ending in .cdn.example.com')),
-      findsOneWidget,
-    );
-    expect(_inPopup(find.text('Hide the websites')), findsOneWidget);
-
-    await tester.tap(_inPopup(find.text('Hide the websites')));
-    await _pumpFor(tester, 300);
-    expect(_inPopup(find.text('api.example.com')), findsNothing);
-    await app.dispose(tester);
-  });
-
-  // Fails if a list that changed since the person agreed asks with the
-  // first-time title.
-  testWidgets('a_changed_list_shows_the_changed_title', (tester) async {
-    final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(app);
-    app.repository.agreedWebsites[(_serverKey, _plugin)] = ['old.example.com'];
-    await _openTickets(tester, app);
-
-    expect(
-      _inPopup(find.text("Support Tickets's websites have changed")),
-      findsOneWidget,
-    );
-    expect(_inPopup(find.text(_title)), findsNothing);
-    await app.dispose(tester);
-  });
-
   // Fails if Cancel opens the view, makes a page or fetches a file of it.
   testWidgets('declining_loads_nothing', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(app);
+    _withScreen(app);
     await _openTickets(tester, app);
     final opens = app.repository.viewOpens;
 
@@ -236,14 +164,14 @@ void main() {
 
     expect(_popup(), findsNothing);
     expect(
-      find.text('Support Tickets needs to connect to other websites'),
+      find.text('Support Tickets opens after you agree to it'),
       findsOneWidget,
     );
     expect(find.widgetWithText(OcButton, 'Review'), findsOneWidget);
     expect(app.repository.viewOpens, opens);
     expect(app.webAreas.areas, isEmpty);
     expect(app.repository.viewFetches, isEmpty);
-    expect(app.repository.agreedWebsites, isEmpty);
+    expect(app.repository.agreedScreens, isEmpty);
 
     // Review asks again.
     await tester.tap(find.widgetWithText(OcButton, 'Review'));
@@ -252,17 +180,17 @@ void main() {
     await app.dispose(tester);
   });
 
-  // Fails if Open doesn't agree to exactly the listed websites, or doesn't
-  // open the page after.
+  // Fails if Open doesn't keep the agreement, or doesn't open the page
+  // after.
   testWidgets('agreeing_reopens_the_view', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(app);
+    _withScreen(app);
     await _openTickets(tester, app);
 
     await tester.tap(_inPopup(find.widgetWithText(OcButton, 'Open')));
     await _pumpFor(tester);
 
-    expect(app.repository.agreedWebsites[(_serverKey, _plugin)], _domains);
+    expect(app.repository.agreedScreens, contains((_serverKey, _plugin)));
     expect(_popup(), findsNothing);
     final area = app.webAreas.areas.keys.single;
     app.webAreas.load(area);
@@ -275,7 +203,7 @@ void main() {
   // starts it anyway.
   testWidgets('starting_an_activity_asks_first', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1280, 800));
-    _withWebsites(app, pluginId: 'paint', name: 'Paint');
+    _withScreen(app, pluginId: 'paint', name: 'Paint');
     await openVoicePage(SceneDriver(tester));
     final voice = app.read(voiceSessionProvider);
     Future<void> pick() async {
@@ -291,19 +219,16 @@ void main() {
     }
 
     await pick();
-    expect(
-      _inPopup(find.text('Paint connects to other websites')),
-      findsOneWidget,
-    );
+    expect(_inPopup(find.text('Open Paint?')), findsOneWidget);
     await tester.tap(_inPopup(find.widgetWithText(OcButton, 'Cancel')));
     await _pumpFor(tester);
     expect(app.read(activitySessionsProvider(voice.serverKey!)), isEmpty);
-    expect(app.repository.agreedWebsites, isEmpty);
+    expect(app.repository.agreedScreens, isEmpty);
 
     await pick();
     await tester.tap(_inPopup(find.widgetWithText(OcButton, 'Open')));
     await _pumpFor(tester);
-    expect(app.repository.agreedWebsites[(_serverKey, 'paint')], _domains);
+    expect(app.repository.agreedScreens, contains((_serverKey, 'paint')));
     final sessions = app.read(activitySessionsProvider(voice.serverKey!));
     expect(sessions.values.single.pluginId, 'paint');
     await app.dispose(tester);
@@ -321,8 +246,8 @@ void main() {
     await empty.dispose(tester);
 
     final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(app);
-    app.repository.agreedWebsites[(_serverKey, _plugin)] = _domains;
+    _withScreen(app);
+    app.repository.agreedScreens.add((_serverKey, _plugin));
     app.repository.dialogsOff.add((_serverKey, _plugin));
     await _openSettings(tester, 'Privacy');
 
@@ -330,7 +255,7 @@ void main() {
       _inSettings(find.text('Support Tickets on Opencord Dev')),
       findsOneWidget,
     );
-    expect(_inSettings(find.text('Agreed to its websites')), findsOneWidget);
+    expect(_inSettings(find.text('Allowed to open')), findsOneWidget);
     final dialogs = _inSettings(
       find.ancestor(
         of: find.text('Allow dialogs'),
@@ -350,16 +275,16 @@ void main() {
 
     await tester.tap(_inSettings(find.widgetWithText(OcButton, 'Remove')));
     await _pumpFor(tester, 300);
-    expect(app.repository.agreedWebsites, isEmpty);
-    expect(_inSettings(find.text('Agreed to its websites')), findsNothing);
+    expect(app.repository.agreedScreens, isEmpty);
+    expect(_inSettings(find.text('Allowed to open')), findsNothing);
     await app.dispose(tester);
   });
 
-  // Fails if Remove leaves the plugin's open page running on the websites
-  // the person just withdrew.
+  // Fails if Remove leaves the plugin's open page running after the person
+  // withdrew their agreement.
   testWidgets('remove_closes_the_open_view', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(app);
+    _withScreen(app);
     final opened = await _openAgreed(tester, app);
     await _openSettings(tester, 'Privacy');
 
@@ -447,7 +372,7 @@ void main() {
       size: const Size(1440, 1000),
       platform: TargetPlatform.linux,
     );
-    _withWebsites(app);
+    _withScreen(app);
     app.repository.storedWebApps.add(_ticketsStorage());
     final opened = await _openAgreed(tester, app);
     await _openSettings(tester, 'Windows & behavior');
@@ -468,7 +393,7 @@ void main() {
   // Fails if leaving a server leaves its plugins' data on this device.
   testWidgets('leaving_a_server_clears_its_web_storage', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(app);
+    _withScreen(app);
     app.repository.storedWebApps.add(_ticketsStorage());
     final opened = await _openAgreed(tester, app);
 
@@ -528,7 +453,7 @@ void main() {
   // already open answering its dialogs at once.
   testWidgets('allowing_dialogs_reaches_open_pages', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(app);
+    _withScreen(app);
     app.repository.dialogsOff.add((_serverKey, _plugin));
     final opened = await _openAgreed(tester, app);
     await _openSettings(tester, 'Privacy');
@@ -561,7 +486,7 @@ void main() {
   // Fails if a view opens on a plugin's storage while it is being cleared.
   testWidgets('nothing_opens_while_storage_clears', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1440, 1000));
-    _withWebsites(app);
+    _withScreen(app);
     final opened = await _openAgreed(tester, app);
     final gate = Completer<void>();
     app.webAreas.onClear = (_) => gate.future;

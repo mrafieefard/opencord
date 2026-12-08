@@ -14,8 +14,5 @@ return {
   server = { "server/main.luau" },
   web = {
     entry = "web/index.html",
-    -- Google Maps is shown in a frame: it is Google's own page, running
-    -- Google's code, so Opencord asks the viewer before opening it.
-    frames = { "www.google.com" },
   },
 }

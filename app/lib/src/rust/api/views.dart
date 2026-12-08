@@ -111,16 +111,13 @@ Future<AgreementState> webAppAgreement({
   pluginId: pluginId,
 );
 
-/// Agrees to `domains`, the websites the viewer was shown; only their hash
-/// is kept.
+/// Agrees to the plugin's screen, as the viewer was told of it.
 Future<void> webAppAgree({
   required String serverKey,
   required String pluginId,
-  required List<String> domains,
 }) => RustLib.instance.api.crateApiViewsWebAppAgree(
   serverKey: serverKey,
   pluginId: pluginId,
-  domains: domains,
 );
 
 /// Every plugin this device agreed to, or turned dialogs off for.

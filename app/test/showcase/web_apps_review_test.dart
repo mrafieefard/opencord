@@ -4,7 +4,7 @@
 //   flutter test --dart-define=OPENCORD_REVIEW=<folder> \
 //     test/showcase/web_apps_review_test.dart
 //
-// Writes <scene>_<theme>.png: the websites popup, opened to its list, a
+// Writes <scene>_<theme>.png: the popup before a screen first opens, a
 // page's own dialog, and a menu over a page (the page shown as its picture).
 import 'dart:io';
 import 'dart:typed_data';
@@ -25,11 +25,6 @@ import '../support/app.dart';
 const _out = String.fromEnvironment('OPENCORD_REVIEW');
 const _serverKey = 'opencord.example:7710';
 const _plugin = 'support-tickets';
-const _domains = [
-  'api.example.com',
-  '*.cdn.example.com',
-  'hooks.tickets.example.org',
-];
 
 Future<void> _pumpFor(WidgetTester tester, [int ms = 600]) async {
   for (var waited = 0; waited < ms; waited += 50) {
@@ -62,10 +57,7 @@ Future<MockApp> _app(WidgetTester tester, ThemePreference theme) async {
     description: '',
     signature: PluginSignature.signed,
     githubCheck: GithubCheck.verified,
-    webDomains: [
-      for (final domain in _domains)
-        WebDomainGrant(domain: domain, granted: true),
-    ],
+    hasScreen: true,
     userId: 9800,
     roleId: 98,
     installedAt: DateTime(2026, 12),
@@ -139,15 +131,15 @@ Future<Uint8List> _pagePicture(Size size, {required bool dark}) async {
 
 void main() {
   for (final theme in [ThemePreference.dark, ThemePreference.light]) {
-    testWidgets('the websites popup, ${theme.name}', skip: _out.isEmpty, (
-      tester,
-    ) async {
-      final app = await _app(tester, theme);
-      await tester.tap(find.text('Show the websites (3)'));
-      await _pumpFor(tester, 400);
-      await _shoot(tester, 'websites-popup_${theme.name}');
-      await app.dispose(tester);
-    });
+    testWidgets(
+      'the popup before a screen opens, ${theme.name}',
+      skip: _out.isEmpty,
+      (tester) async {
+        final app = await _app(tester, theme);
+        await _shoot(tester, 'screen-popup_${theme.name}');
+        await app.dispose(tester);
+      },
+    );
 
     testWidgets('a page dialog, ${theme.name}', skip: _out.isEmpty, (
       tester,

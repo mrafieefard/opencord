@@ -14,7 +14,7 @@ use proto::response::Result as Response;
 use sha2::{Digest as _, Sha256};
 
 use super::origin::storage_id;
-use super::policy::{content_policy, content_type};
+use super::policy::{CONTENT_POLICY, content_type};
 use crate::api::types::{
     ActivitySession, AgreementState, Channel, ChannelKind, CoreError, CoreEventPayload, ErrorCode,
     Member, User, ViewOpen, WebAppBody, WebAppResponse,
@@ -53,13 +53,13 @@ struct FakeServer {
 }
 
 impl FakeServer {
-    fn new(domains: &[&str]) -> Arc<Self> {
+    fn new() -> Arc<Self> {
         let mut files = HashMap::new();
         files.insert("web/index.html".to_owned(), PAGE.to_vec());
         files.insert("web/app.js".to_owned(), APP_JS.to_vec());
-        let server = Arc::new(Self {
-            web_app: Mutex::new(Ok(web_app(2, domains))),
-            opened: Mutex::new(opened(domains, &files)),
+        Arc::new(Self {
+            web_app: Mutex::new(Ok(web_app(2))),
+            opened: Mutex::new(opened(&files)),
             files: Mutex::new(files),
             routes: Mutex::default(),
             asked: Mutex::default(),
@@ -67,19 +67,7 @@ impl FakeServer {
             uploads: Mutex::default(),
             in_call: AtomicBool::new(true),
             gate: Mutex::default(),
-        });
-        server.approve(domains);
-        server
-    }
-
-    /// The admin approved exactly `domains`: what the next
-    /// `GetPluginWebApp` and `ViewOpened` say.
-    fn approve(&self, domains: &[&str]) {
-        let domains: Vec<String> = domains.iter().map(|d| (*d).to_owned()).collect();
-        if let Ok(app) = self.web_app.lock().unwrap().as_mut() {
-            app.domains = domains.clone();
-        }
-        self.opened.lock().unwrap().web_domains = domains;
+        })
     }
 
     fn requests(&self) -> Vec<Request> {
@@ -99,7 +87,7 @@ impl FakeServer {
     }
 }
 
-fn web_app(api: u32, domains: &[&str]) -> proto::PluginWebApp {
+fn web_app(api: u32) -> proto::PluginWebApp {
     proto::PluginWebApp {
         plugin_id: "tickets".into(),
         name: "Tickets".into(),
@@ -107,12 +95,11 @@ fn web_app(api: u32, domains: &[&str]) -> proto::PluginWebApp {
         icon_hash: String::new(),
         verified: true,
         api,
-        domains: domains.iter().map(|d| (*d).to_owned()).collect(),
         entry: "web/index.html".into(),
     }
 }
 
-fn opened(domains: &[&str], files: &HashMap<String, Vec<u8>>) -> proto::ViewOpened {
+fn opened(files: &HashMap<String, Vec<u8>>) -> proto::ViewOpened {
     let mut refs: Vec<proto::PluginFileRef> = files
         .iter()
         .map(|(path, bytes)| proto::PluginFileRef {
@@ -129,7 +116,6 @@ fn opened(domains: &[&str], files: &HashMap<String, Vec<u8>>) -> proto::ViewOpen
         entry: "web/index.html".into(),
         files: refs,
         show_errors: false,
-        web_domains: domains.iter().map(|d| (*d).to_owned()).collect(),
         dev: false,
     }
 }
@@ -287,7 +273,9 @@ fn views_on(server: Arc<FakeServer>, dir: &Path, keys: &[&str]) -> Views {
     views
 }
 
+/// Opens the channel's screen, agreeing to it first.
 async fn open_web(views: &Views, key: &str) -> (String, String) {
+    views.agree(key, "tickets").unwrap();
     match views.open(key, At::Channel(42)).await.unwrap() {
         ViewOpen::Web {
             view_id, origin, ..
@@ -351,12 +339,6 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-const POLICY_NONE: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; \
-style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; \
-font-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src 'none'; \
-child-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; \
-manifest-src 'none'; frame-ancestors 'none'";
-
 // Fails if `origin::storage_id` takes more or less of the hash, another
 // separator, or hashes something other than the server key.
 #[tokio::test]
@@ -365,7 +347,8 @@ async fn the_origin_host_is_plugin_dashes_server_hash() {
     assert_eq!(storage_id("tickets", "server-one"), host);
 
     let dir = tempfile::tempdir().unwrap();
-    let views = views_on(FakeServer::new(&[]), dir.path(), &["server-one"]);
+    let views = views_on(FakeServer::new(), dir.path(), &["server-one"]);
+    views.agree("server-one", "tickets").unwrap();
     match views.open("server-one", At::Channel(42)).await.unwrap() {
         ViewOpen::Web {
             storage_id,
@@ -381,45 +364,39 @@ async fn the_origin_host_is_plugin_dashes_server_hash() {
     }
 }
 
-// Fails if `policy::content_policy` changes a directive, puts a domain in
-// a directive it doesn't belong to, or drops the `wss` form.
+// Fails if a page can load or reach anything over plain `http` or `ws`, can
+// run code written into it (`'unsafe-inline'`, `'unsafe-eval'` for
+// scripts), or can't load a script, picture or frame from, or reach, any
+// `https` website.
 #[test]
-fn the_policy_lists_exactly_the_approved_domains() {
-    assert_eq!(content_policy(&[]), POLICY_NONE);
-    let domains = ["api.example.com".to_owned(), "*.cdn.example.com".to_owned()];
+fn a_page_may_use_any_https_website_and_nothing_plain() {
     assert_eq!(
-        content_policy(&domains),
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; \
-style-src 'self' 'unsafe-inline'; \
-img-src 'self' data: blob: https://api.example.com https://*.cdn.example.com; \
-media-src 'self' data: blob: https://api.example.com https://*.cdn.example.com; \
-font-src 'self' data: https://api.example.com https://*.cdn.example.com; \
-connect-src 'self' https://api.example.com https://*.cdn.example.com wss://api.example.com wss://*.cdn.example.com; \
-worker-src 'self'; frame-src 'none'; child-src 'none'; object-src 'none'; \
-form-action 'none'; base-uri 'none'; manifest-src 'none'; frame-ancestors 'none'"
+        CONTENT_POLICY,
+        "default-src 'none'; script-src 'self' https: 'wasm-unsafe-eval'; \
+style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; \
+media-src 'self' data: blob: https:; font-src 'self' data: https:; \
+connect-src 'self' https: wss:; worker-src 'self'; frame-src https:; child-src 'none'; \
+object-src 'none'; form-action 'none'; base-uri 'none'; manifest-src 'none'; \
+frame-ancestors 'none'"
     );
 }
 
-// Fails if a framed website may also be fetched from, if one the page only
-// reaches may be framed, or if the frame's entry reaches another directive.
-#[test]
-fn only_framed_websites_may_be_framed() {
-    let domains = [
-        "api.example.com".to_owned(),
-        "frame:www.example.com".to_owned(),
-        "frame:*.video.example.com".to_owned(),
-    ];
-    assert_eq!(
-        content_policy(&domains),
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; \
-style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.example.com; \
-media-src 'self' data: blob: https://api.example.com; \
-font-src 'self' data: https://api.example.com; \
-connect-src 'self' https://api.example.com wss://api.example.com; worker-src 'self'; \
-frame-src https://www.example.com https://*.video.example.com; \
-child-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; \
-manifest-src 'none'; frame-ancestors 'none'"
-    );
+// Fails if a plugin's screen opens, or its activity starts, before the
+// viewer agreed.
+#[tokio::test]
+async fn every_screen_asks_before_it_first_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::new();
+    let views = views_on(server.clone(), dir.path(), &["s"]);
+    assert!(matches!(
+        views.agreement("s", "tickets").await.unwrap(),
+        AgreementState::NeedsAgreement { .. }
+    ));
+    views.agree("s", "tickets").unwrap();
+    assert!(matches!(
+        views.agreement("s", "tickets").await.unwrap(),
+        AgreementState::Covered
+    ));
 }
 
 // Fails if any of `serve`'s answers (a file, a 404, an Opencord path, a
@@ -427,13 +404,9 @@ manifest-src 'none'; frame-ancestors 'none'"
 #[tokio::test]
 async fn a_response_carries_the_policy_on_every_status() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&["api.example.com"]);
-    let views = views_on(server, dir.path(), &["s"]);
-    views
-        .agree("s", "tickets", vec!["api.example.com".into()])
-        .unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
     let (id, origin) = open_web(&views, "s").await;
-    let policy = content_policy(&["api.example.com".to_owned()]);
+    let policy = CONTENT_POLICY;
     let mut statuses = Vec::new();
     for path in [
         "/index.html",
@@ -448,7 +421,7 @@ async fn a_response_carries_the_policy_on_every_status() {
         let response = views.fetch(&id, &format!("{origin}{path}")).await.unwrap();
         assert_eq!(
             header(&response, "content-security-policy"),
-            Some(policy.as_str()),
+            Some(policy),
             "{path}"
         );
         assert_eq!(
@@ -466,7 +439,7 @@ async fn a_response_carries_the_policy_on_every_status() {
 #[tokio::test]
 async fn a_fetch_serves_package_files_by_hash() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     let views = views_on(server.clone(), dir.path(), &["s"]);
     let (id, origin) = open_web(&views, "s").await;
 
@@ -542,7 +515,7 @@ fn each_extension_has_its_content_type() {
 #[tokio::test]
 async fn attachments_are_decrypted_in_memory_and_never_written() {
     let dir = tempfile::tempdir().unwrap();
-    let views = views_on(FakeServer::new(&[]), dir.path(), &["s"]);
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
     let (id, origin) = open_web(&views, "s").await;
 
     let response = views
@@ -564,7 +537,7 @@ async fn attachments_are_decrypted_in_memory_and_never_written() {
 #[tokio::test]
 async fn a_page_has_only_a_few_files_on_their_way() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     for n in 0..20 {
         server
             .routes
@@ -605,17 +578,15 @@ async fn a_page_has_only_a_few_files_on_their_way() {
 #[tokio::test]
 async fn no_open_request_before_agreement() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&["api.example.com"]);
+    let server = FakeServer::new();
     let views = views_on(server.clone(), dir.path(), &["s"]);
 
     let answer = views.open("s", At::Channel(42)).await.unwrap();
-    let ViewOpen::NeedsAgreement { info, changed } = answer else {
+    let ViewOpen::NeedsAgreement { info } = answer else {
         panic!("{answer:?}");
     };
-    assert!(!changed);
     assert_eq!(info.plugin_id, "tickets");
     assert_eq!(info.name, "Tickets");
-    assert_eq!(info.domains, ["api.example.com"]);
     assert_eq!(server.open_views(), 0);
     assert!(matches!(
         server.requests().as_slice(),
@@ -645,164 +616,32 @@ async fn no_open_request_before_agreement() {
     ));
 }
 
-// Fails if the agreement's hash depends on the order of the domains, or
-// covers a list it wasn't made for.
+// Fails if forgetting keeps the screen open to the next open, or an
+// agreement to a list of websites, as older builds kept, counts now.
 #[tokio::test]
-async fn agreement_covers_exactly_the_approved_list() {
+async fn forgetting_or_an_old_agreement_asks_again() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&["a.example.com", "b.example.com"]);
-    let views = views_on(server.clone(), dir.path(), &["s"]);
-
-    views
-        .agree("s", "tickets", vec!["a.example.com".into()])
-        .unwrap();
+    let plugins = dir.path().join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("web-settings.json"),
+        r#"{"plugins":[{"server_key":"s","plugin_id":"tickets","plugin_name":"Tickets",
+"server_name":"S","domains_hash":"ab","agreed_at":1,"dialogs_allowed":true}]}"#,
+    )
+    .unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
     assert!(matches!(
         views.open("s", At::Channel(42)).await.unwrap(),
         ViewOpen::NeedsAgreement { .. }
     ));
-    views
-        .agree(
-            "s",
-            "tickets",
-            vec!["b.example.com".into(), "a.example.com".into()],
-        )
-        .unwrap();
-    assert!(matches!(
-        views.agreement("s", "tickets").await.unwrap(),
-        AgreementState::Covered
-    ));
-    let (id, origin) = open_web(&views, "s").await;
-    let page = views
-        .fetch(&id, &format!("{origin}/index.html"))
-        .await
-        .unwrap();
-    assert_eq!(
-        header(&page, "content-security-policy"),
-        Some(content_policy(&["a.example.com".to_owned(), "b.example.com".to_owned()]).as_str())
-    );
 
-    // A plugin without websites needs no agreement.
-    server.approve(&[]);
-    assert!(matches!(
-        views.agreement("s", "tickets").await.unwrap(),
-        AgreementState::Covered
-    ));
-}
-
-// Review focus 3. Fails if a new approved domain reaches an open page's
-// policy, or the next open doesn't ask again.
-#[tokio::test]
-async fn a_new_domain_asks_again_and_leaves_the_open_view_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&["a.example.com"]);
-    let views = views_on(server.clone(), dir.path(), &["s"]);
-    let mut outputs = views.outputs();
-    views
-        .agree("s", "tickets", vec!["a.example.com".into()])
-        .unwrap();
-    let (id, origin) = open_web(&views, "s").await;
-
-    // An update adds b.example.com, and the admin approves it.
-    server.approve(&["a.example.com", "b.example.com"]);
-    let new_page = b"<!doctype html>v2".to_vec();
-    server
-        .files
-        .lock()
-        .unwrap()
-        .insert("web/index.html".into(), new_page.clone());
-    views.on_scripts(
-        "s",
-        proto::ViewScriptsUpdate {
-            plugin_id: "tickets".into(),
-            entry: "web/index.html".into(),
-            files: vec![proto::PluginFileRef {
-                path: "web/index.html".into(),
-                sha256: sha(&new_page),
-                size_bytes: new_page.len() as u64,
-            }],
-        },
-    );
-    let reload = next_output(&mut outputs).await;
-    assert_eq!(reload.view_id, id);
-
-    let page = views
-        .fetch(&id, &format!("{origin}/index.html"))
-        .await
-        .unwrap();
-    assert_eq!(bytes_of(&page), new_page);
-    assert_eq!(
-        header(&page, "content-security-policy"),
-        Some(content_policy(&["a.example.com".to_owned()]).as_str())
-    );
-
-    let answer = views.open("s", At::Channel(42)).await.unwrap();
-    let ViewOpen::NeedsAgreement { info, changed } = answer else {
-        panic!("{answer:?}");
-    };
-    assert!(changed);
-    assert_eq!(info.domains, ["a.example.com", "b.example.com"]);
-}
-
-// Fails if a removed or changed domain opens without asking, or the first
-// question already says the list changed.
-#[tokio::test]
-async fn any_change_of_the_list_asks_with_changed() {
-    let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&["a.example.com", "b.example.com"]);
-    let views = views_on(server.clone(), dir.path(), &["s"]);
-    let first = views.agreement("s", "tickets").await.unwrap();
-    assert!(
-        matches!(first, AgreementState::NeedsAgreement { changed: false, .. }),
-        "{first:?}"
-    );
-
-    views
-        .agree(
-            "s",
-            "tickets",
-            vec!["a.example.com".into(), "b.example.com".into()],
-        )
-        .unwrap();
-    server.approve(&["a.example.com"]);
-    let answer = views.agreement("s", "tickets").await.unwrap();
-    assert!(
-        matches!(answer, AgreementState::NeedsAgreement { changed: true, .. }),
-        "{answer:?}"
-    );
-    server.approve(&["a.example.com", "c.example.com"]);
-    let answer = views.open("s", At::Channel(42)).await.unwrap();
-    assert!(
-        matches!(answer, ViewOpen::NeedsAgreement { changed: true, .. }),
-        "{answer:?}"
-    );
-}
-
-// Fails if the settings file keeps the domains themselves rather than
-// their hash.
-#[tokio::test]
-async fn the_settings_file_holds_no_domain_names() {
-    let dir = tempfile::tempdir().unwrap();
-    let domains = ["api.example.com", "*.cdn.example.net"];
-    let views = views_on(FakeServer::new(&domains), dir.path(), &["s"]);
-    views
-        .agree(
-            "s",
-            "tickets",
-            domains.iter().map(|d| (*d).to_owned()).collect(),
-        )
-        .unwrap();
+    views.agree("s", "tickets").unwrap();
     open_web(&views, "s").await;
-
-    let file = dir.path().join("plugins").join("web-settings.json");
-    let text = std::fs::read_to_string(&file).unwrap();
-    let mut sorted = domains.to_vec();
-    sorted.sort_unstable();
-    assert!(text.contains(&sha(sorted.join("\n").as_bytes())), "{text}");
-    for (path, bytes) in every_file(dir.path()) {
-        for name in ["example.com", "example.net"] {
-            assert!(!contains(&bytes, name.as_bytes()), "{path:?} holds {name}");
-        }
-    }
+    views.forget("s", "tickets").unwrap();
+    assert!(matches!(
+        views.open("s", At::Channel(42)).await.unwrap(),
+        ViewOpen::NeedsAgreement { .. }
+    ));
 }
 
 // Fails if a picked file's token works for another view or after its view
@@ -811,7 +650,7 @@ async fn the_settings_file_holds_no_domain_names() {
 #[tokio::test]
 async fn a_picked_file_is_served_to_its_view_only() {
     let dir = tempfile::tempdir().unwrap();
-    let views = views_on(FakeServer::new(&[]), dir.path(), &["s"]);
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
     let (first, origin) = open_web(&views, "s").await;
     let (second, _) = open_web(&views, "s").await;
     let picked_path = dir.path().join("notes.txt");
@@ -842,7 +681,7 @@ async fn a_picked_file_is_served_to_its_view_only() {
 #[tokio::test]
 async fn package_and_picked_files_are_answered_as_files() {
     let dir = tempfile::tempdir().unwrap();
-    let views = views_on(FakeServer::new(&[]), dir.path(), &["s"]);
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
     let (id, origin) = open_web(&views, "s").await;
     let page = views
         .fetch(&id, &format!("{origin}/index.html"))
@@ -877,12 +716,9 @@ async fn package_and_picked_files_are_answered_as_files() {
 #[tokio::test]
 async fn forgetting_websites_keeps_the_dialog_setting() {
     let dir = tempfile::tempdir().unwrap();
-    let views = views_on(FakeServer::new(&["a.example.com"]), dir.path(), &["s"]);
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
     // The viewer agrees after being asked: the core knows the name then.
     views.agreement("s", "tickets").await.unwrap();
-    views
-        .agree("s", "tickets", vec!["a.example.com".into()])
-        .unwrap();
     views.set_dialogs_allowed("s", "tickets", false).unwrap();
     views.forget("s", "tickets").unwrap();
 
@@ -893,10 +729,7 @@ async fn forgetting_websites_keeps_the_dialog_setting() {
     assert_eq!(settings[0].plugin_name, "Tickets");
     let answer = views.agreement("s", "tickets").await.unwrap();
     assert!(
-        matches!(
-            answer,
-            AgreementState::NeedsAgreement { changed: false, .. }
-        ),
+        matches!(answer, AgreementState::NeedsAgreement { .. }),
         "{answer:?}"
     );
 
@@ -908,7 +741,7 @@ async fn forgetting_websites_keeps_the_dialog_setting() {
 #[tokio::test]
 async fn dialog_settings_are_per_server_and_plugin() {
     let dir = tempfile::tempdir().unwrap();
-    let views = views_on(FakeServer::new(&[]), dir.path(), &["s", "t"]);
+    let views = views_on(FakeServer::new(), dir.path(), &["s", "t"]);
     views.agreement("s", "tickets").await.unwrap();
     views.agreement("t", "tickets").await.unwrap();
     views.set_dialogs_allowed("s", "tickets", false).unwrap();
@@ -941,19 +774,13 @@ async fn dialog_settings_are_per_server_and_plugin() {
 #[tokio::test]
 async fn one_plugin_on_two_servers_shares_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&["a.example.com"]);
+    let server = FakeServer::new();
     let views = views_on(server.clone(), dir.path(), &["s", "t"]);
-    views
-        .agree("s", "tickets", vec!["a.example.com".into()])
-        .unwrap();
     let (on_s, origin_s) = open_web(&views, "s").await;
     assert!(matches!(
         views.open("t", At::Channel(42)).await.unwrap(),
-        ViewOpen::NeedsAgreement { changed: false, .. }
+        ViewOpen::NeedsAgreement { .. }
     ));
-    views
-        .agree("t", "tickets", vec!["a.example.com".into()])
-        .unwrap();
     let (on_t, origin_t) = open_web(&views, "t").await;
     assert_ne!(origin_s, origin_t);
 
@@ -997,12 +824,12 @@ async fn one_plugin_on_two_servers_shares_nothing() {
 #[tokio::test]
 async fn an_api_1_plugin_needs_an_update() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
-    *server.web_app.lock().unwrap() = Ok(web_app(1, &[]));
+    let server = FakeServer::new();
+    *server.web_app.lock().unwrap() = Ok(web_app(1));
     let views = views_on(server.clone(), dir.path(), &["s"]);
     let answer = views.open("s", At::Channel(42)).await.unwrap();
     assert!(matches!(answer, ViewOpen::NeedsUpdate { .. }), "{answer:?}");
-    *server.web_app.lock().unwrap() = Ok(web_app(3, &[]));
+    *server.web_app.lock().unwrap() = Ok(web_app(3));
     let answer = views.open("s", At::Channel(42)).await.unwrap();
     assert!(matches!(answer, ViewOpen::TooOld { .. }), "{answer:?}");
     assert_eq!(server.open_views(), 0);
@@ -1013,7 +840,7 @@ async fn an_api_1_plugin_needs_an_update() {
 #[tokio::test]
 async fn the_phone_gets_the_too_old_batch() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     let views = views_on(server.clone(), dir.path(), &["s"]);
     views.set_platform(ViewPlatform::Phone);
     let mut outputs = views.outputs();
@@ -1035,7 +862,7 @@ async fn the_phone_gets_the_too_old_batch() {
 #[tokio::test]
 async fn page_messages_reach_the_server_and_back() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     let views = views_on(server.clone(), dir.path(), &["s"]);
     let mut outputs = views.outputs();
     let (id, _) = open_web(&views, "s").await;
@@ -1069,7 +896,7 @@ async fn page_messages_reach_the_server_and_back() {
 #[tokio::test]
 async fn view_errors_are_reported_once_per_window() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     let views = views_on(server.clone(), dir.path(), &["s"]);
     let (id, _) = open_web(&views, "s").await;
     views.input(
@@ -1100,7 +927,7 @@ async fn view_errors_are_reported_once_per_window() {
 #[tokio::test]
 async fn a_reload_reaches_the_page() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     let views = views_on(server.clone(), dir.path(), &["s"]);
     let mut outputs = views.outputs();
     let (id, _) = open_web(&views, "s").await;
@@ -1110,7 +937,7 @@ async fn a_reload_reaches_the_page() {
         proto::ViewScriptsUpdate {
             plugin_id: "tickets".into(),
             entry: "web/index.html".into(),
-            files: opened(&[], &files).files,
+            files: opened(&files).files,
         },
     );
     let output = next_output(&mut outputs).await;
@@ -1136,7 +963,7 @@ async fn a_reload_reaches_the_page() {
 #[tokio::test]
 async fn opencord_media_is_never_served_as_script_or_style() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     server.routes.lock().unwrap().extend([
         (
             "/plugins/tickets/files/x.js".to_owned(),
@@ -1184,7 +1011,7 @@ async fn opencord_media_is_never_served_as_script_or_style() {
 #[tokio::test]
 async fn the_bridge_refuses_unknown_messages() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     let views = views_on(server.clone(), dir.path(), &["s"]);
     let (id, _) = open_web(&views, "s").await;
     for json in [
@@ -1225,7 +1052,7 @@ async fn the_bridge_refuses_unknown_messages() {
 #[tokio::test]
 async fn an_older_server_means_needs_update() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     *server.web_app.lock().unwrap() = Err(CoreError::Server {
         code: ErrorCode::InvalidArgument,
         message: "the request is empty".into(),
@@ -1245,39 +1072,12 @@ async fn an_older_server_means_needs_update() {
     assert!(views.open("s", At::Channel(42)).await.is_err());
 }
 
-// Fails if a domain the admin approved between `GetPluginWebApp` and
-// `OpenView` reaches the page's policy instead of asking again.
-#[tokio::test]
-async fn a_domain_approved_mid_open_is_not_in_the_policy() {
-    let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&["a.example.com"]);
-    let views = views_on(server.clone(), dir.path(), &["s"]);
-    views
-        .agree("s", "tickets", vec!["a.example.com".into()])
-        .unwrap();
-    server.opened.lock().unwrap().web_domains =
-        vec!["a.example.com".into(), "b.example.com".into()];
-
-    let answer = views.open("s", At::Channel(42)).await.unwrap();
-    let ViewOpen::NeedsAgreement { info, changed } = answer else {
-        panic!("{answer:?}");
-    };
-    assert!(changed);
-    assert_eq!(info.domains, ["a.example.com", "b.example.com"]);
-    wait_for(
-        &server,
-        "the close",
-        |kind| matches!(kind, Request::CloseView(close) if close.view_id == 5),
-    )
-    .await;
-}
-
 // Fails if anything but the app's own theme and file input setting goes
 // into the script, or `<` and the line separators go in unescaped.
 #[tokio::test]
 async fn the_init_script_embeds_nothing_from_others() {
     let dir = tempfile::tempdir().unwrap();
-    let views = views_on(FakeServer::new(&[]), dir.path(), &["s"]);
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
     let (id, _) = open_web(&views, "s").await;
     let start = r#"{"theme":{"mode":"dark","vars":{"--opencord-bg":"</script><b>","--opencord-font":"Inter x","color":"red"},"extra":1},
         "fileInputs":"bridge","name":"Tickets"}"#;
@@ -1389,7 +1189,7 @@ fn bridge_exposes_only_its_four_calls() {
     );
 }
 
-// Fails if a framed document (another website's, `web.frames`) gets
+// Fails if a framed document (another website's) gets
 // `window.opencord`, a way to post to the app, or keeps WebRTC.
 #[test]
 fn a_framed_document_gets_no_bridge() {
@@ -1527,7 +1327,7 @@ fn a_picked_file_is_read_in_pieces() {
 #[tokio::test]
 async fn a_plugin_without_web_has_no_screen() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     if let Ok(app) = server.web_app.lock().unwrap().as_mut() {
         app.entry = String::new();
     }
@@ -1552,7 +1352,7 @@ fn removing_the_lua_runtime_leaves_no_lua_in_the_core() {
 #[tokio::test]
 async fn an_upload_answers_and_removes_only_its_temporary_file() {
     let dir = tempfile::tempdir().unwrap();
-    let server = FakeServer::new(&[]);
+    let server = FakeServer::new();
     let views = views_on(server.clone(), dir.path(), &["s"]);
     let (id, _) = open_web(&views, "s").await;
     let uploads = dir.path().join("plugins").join("uploads");
@@ -1611,18 +1411,14 @@ fn the_definitions_cover_the_bridge() {
 /// Not a check: the canary test (web apps plan Task 8, `tests/canary/`)
 /// runs this to get the real content policy and bridge, so the page it
 /// loads gets exactly what the core gives a plugin page. Writes
-/// `policy.txt` (for the one domain in `OPENCORD_CANARY_DOMAIN`) and
-/// `init.js` into `OPENCORD_CANARY_OUT`.
+/// `policy.txt` and `init.js` into `OPENCORD_CANARY_OUT`.
 #[test]
 #[ignore = "run by tests/canary/run.sh"]
 fn write_canary_files() {
     let out = std::env::var("OPENCORD_CANARY_OUT").expect("OPENCORD_CANARY_OUT");
-    let domain = std::env::var("OPENCORD_CANARY_DOMAIN").expect("OPENCORD_CANARY_DOMAIN");
-    let framed = std::env::var("OPENCORD_CANARY_FRAMED").expect("OPENCORD_CANARY_FRAMED");
     let out = Path::new(&out);
     std::fs::create_dir_all(out).unwrap();
-    let domains = [domain, format!("frame:{framed}")];
-    std::fs::write(out.join("policy.txt"), content_policy(&domains)).unwrap();
+    std::fs::write(out.join("policy.txt"), CONTENT_POLICY).unwrap();
     let script =
         super::bridge::init_script(r#"{"theme":{"mode":"dark","vars":{}},"fileInputs":"engine"}"#)
             .unwrap();

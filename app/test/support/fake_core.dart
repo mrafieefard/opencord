@@ -701,9 +701,7 @@ class FakeCoreApi extends Fake implements CoreApi {
   Future<void> webAppAgree({
     required String serverKey,
     required String pluginId,
-    required List<String> domains,
-  }) async =>
-      calls.add('webAppAgree:$serverKey:$pluginId:${domains.join(',')}');
+  }) async => calls.add('webAppAgree:$serverKey:$pluginId');
 
   @override
   Future<List<core.PluginSetting>> webAppPluginSettings() async => settings;
@@ -730,25 +728,14 @@ class FakeCoreApi extends Fake implements CoreApi {
       calls.add('webAppForgetStorage:$storageId');
 
   @override
-  Future<core.Plugin> setPluginWebDomains(
-    String serverKey,
-    String pluginId,
-    List<String> granted,
-  ) async {
-    calls.add('setPluginWebDomains:$serverKey:$pluginId:${granted.join(',')}');
-    throw const core.CoreError.invalidInput(message: 'fake');
-  }
-
-  @override
   Future<core.Plugin> confirmPluginReview(
     String serverKey,
     String reviewId,
     List<String> granted,
     List<core.PluginConfigValue> config,
-    bool acceptLicense, {
-    List<String> grantedDomains = const [],
-  }) async {
-    calls.add('confirmPluginReview:$reviewId:${grantedDomains.join(',')}');
+    bool acceptLicense,
+  ) async {
+    calls.add('confirmPluginReview:$reviewId');
     throw const core.CoreError.invalidInput(message: 'fake');
   }
 

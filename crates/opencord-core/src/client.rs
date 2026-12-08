@@ -560,14 +560,9 @@ impl Client {
         self.inner.views.agreement(key, plugin_id).await
     }
 
-    /// Agrees to `domains`, the websites the viewer was shown.
-    pub fn web_app_agree(
-        &self,
-        key: &str,
-        plugin_id: &str,
-        domains: Vec<String>,
-    ) -> Result<(), CoreError> {
-        self.inner.views.agree(key, plugin_id, domains)
+    /// Agrees to the plugin's screen, as the viewer was told of it.
+    pub fn web_app_agree(&self, key: &str, plugin_id: &str) -> Result<(), CoreError> {
+        self.inner.views.agree(key, plugin_id)
     }
 
     pub fn web_app_plugin_settings(&self) -> Result<Vec<PluginSetting>, CoreError> {
@@ -1577,7 +1572,6 @@ impl Client {
         granted: Vec<String>,
         config: Vec<PluginConfigValue>,
         accept_license: bool,
-        granted_domains: Vec<String>,
     ) -> Result<Plugin, CoreError> {
         let request = Request::ConfirmPluginReview(proto::ConfirmPluginReview {
             review_id,
@@ -1591,7 +1585,6 @@ impl Client {
                 })
                 .collect(),
             accept_license,
-            granted_domains,
         });
         match self.request(key, request).await? {
             Response::Plugin(plugin) => Ok(convert::plugin(plugin)),
@@ -1616,20 +1609,6 @@ impl Client {
     ) -> Result<Plugin, CoreError> {
         let request =
             Request::SetPluginPermissions(proto::SetPluginPermissions { plugin_id, granted });
-        match self.request(key, request).await? {
-            Response::Plugin(plugin) => Ok(convert::plugin(plugin)),
-            other => Err(unexpected(&other)),
-        }
-    }
-
-    pub async fn set_plugin_web_domains(
-        &self,
-        key: &str,
-        plugin_id: String,
-        granted: Vec<String>,
-    ) -> Result<Plugin, CoreError> {
-        let request =
-            Request::SetPluginWebDomains(proto::SetPluginWebDomains { plugin_id, granted });
         match self.request(key, request).await? {
             Response::Plugin(plugin) => Ok(convert::plugin(plugin)),
             other => Err(unexpected(&other)),

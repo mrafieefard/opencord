@@ -132,8 +132,6 @@ pub fn init(id: &str, parent_dir: &Path) -> Result<(), String> {
   server = {{ "server/main.luau" }},
   web = {{
     entry = "web/index.html",
-    -- Websites the page may reach, once an admin approves them:
-    -- domains = {{ "api.example.com" }},
   }},
 }}
 "#

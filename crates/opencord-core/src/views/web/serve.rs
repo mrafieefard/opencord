@@ -1,5 +1,5 @@
 //! Answering a page (web apps design §6): every URL the engine asks for in
-//! the page's origin, each answer with the view's content policy and
+//! the page's origin, each answer with the content policy and
 //! `nosniff`.
 //!
 //! - `/<p>`: the package file `web/<p>`, by the hash `ViewOpened` listed,
@@ -22,7 +22,7 @@ use super::files::{FILE_IMAGE_MAX_BYTES, Known, TOKEN_MAX_CHARS, URL_MAX_BYTES};
 use super::{PICKED_FOR, Shared, check_path};
 use crate::api::types::{CoreError, WebAppBody, WebAppResponse};
 use crate::views::web::origin::{self, OPENCORD_PREFIX};
-use crate::views::web::policy::{self, OCTET_STREAM};
+use crate::views::web::policy::{self, CONTENT_POLICY, OCTET_STREAM};
 
 /// The `/_opencord/` files one page can have on their way at once: each is
 /// held whole in memory, and a page may ask for hundreds.
@@ -33,7 +33,6 @@ struct Page {
     key: String,
     plugin_id: String,
     host: String,
-    policy: String,
     fetches: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
@@ -54,20 +53,19 @@ pub(super) async fn fetch(
             key: view.key.clone(),
             plugin_id: view.plugin_id.clone(),
             host: view.host.clone(),
-            policy: view.policy.clone(),
             fetches: view.fetches.clone(),
         }
     };
     let began = Instant::now();
     let Some(asked) = origin::read_url(url).filter(|asked| asked.host == page.host) else {
         tracing::debug!(view = %view_id, "a page asked for another origin, or a bad URL");
-        return Ok(not_found(&page.policy));
+        return Ok(not_found(CONTENT_POLICY));
     };
     let answer = match asked.path.strip_prefix(OPENCORD_PREFIX) {
         Some(rest) => opencord_path(shared, view_id, &page, rest, &asked.query).await,
         None => package_file(shared, view_id, &page, &asked.path).await,
     };
-    let response = answer.unwrap_or_else(|| not_found(&page.policy));
+    let response = answer.unwrap_or_else(|| not_found(CONTENT_POLICY));
     tracing::debug!(view = %view_id, status = response.status, after_ms = began.elapsed().as_millis() as u64, "a page's request answered");
     Ok(response)
 }
@@ -91,7 +89,7 @@ async fn package_file(
     {
         Ok(cached) => Some(WebAppResponse {
             status: 200,
-            headers: policy::headers(&page.policy, policy::content_type(&package_path)),
+            headers: policy::headers(CONTENT_POLICY, policy::content_type(&package_path)),
             body: WebAppBody::File(cached.to_string_lossy().into_owned()),
         }),
         Err(error) => {
@@ -158,7 +156,7 @@ async fn opencord_path(
             );
             shared.fetch(&page.key, route, IMAGE_FETCH_MAX_BYTES).await
         }
-        "picked" => return picked(shared, view_id, page, value),
+        "picked" => return picked(shared, view_id, value),
         _ => return None,
     };
     match fetched {
@@ -166,7 +164,7 @@ async fn opencord_path(
             let content_type = policy::media_type(&bytes, value);
             Some(WebAppResponse {
                 status: 200,
-                headers: policy::headers(&page.policy, content_type),
+                headers: policy::headers(CONTENT_POLICY, content_type),
                 body: WebAppBody::Bytes(bytes),
             })
         }
@@ -179,7 +177,7 @@ async fn opencord_path(
 
 /// A picked file, for its own view only, while its token is fresh: a big
 /// file is read in pieces, a request each (owner, 2026-12-07).
-fn picked(shared: &Shared, view_id: &str, page: &Page, token: &str) -> Option<WebAppResponse> {
+fn picked(shared: &Shared, view_id: &str, token: &str) -> Option<WebAppResponse> {
     let path = {
         let mut state = shared.lock();
         let picked = state.picked.get(token)?;
@@ -194,7 +192,7 @@ fn picked(shared: &Shared, view_id: &str, page: &Page, token: &str) -> Option<We
     };
     Some(WebAppResponse {
         status: 200,
-        headers: policy::headers(&page.policy, OCTET_STREAM),
+        headers: policy::headers(CONTENT_POLICY, OCTET_STREAM),
         body: WebAppBody::File(path.to_string_lossy().into_owned()),
     })
 }

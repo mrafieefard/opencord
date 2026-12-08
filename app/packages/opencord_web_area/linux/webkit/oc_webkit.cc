@@ -59,9 +59,6 @@ struct OcWeb {
   int64_t area;
   std::string storage_dir;
   std::string origin;  // opencord-plugin://<host>
-  // The hosts the page's own policy lets it frame (`frame-src`), as the
-  // last answer to it said.
-  std::vector<std::string> framed;
   const OcWebEvents* events;
   void* ctx;
   GtkWidget* overlay;
@@ -105,44 +102,15 @@ bool is_web_link(const char* uri) {
                             g_str_has_prefix(uri, "http://"));
 }
 
-// The `https://` sources of a content policy's `frame-src`, without the
-// scheme.
-std::vector<std::string> frame_sources(const char* policy) {
-  std::vector<std::string> hosts;
-  g_auto(GStrv) directives = g_strsplit(policy, ";", -1);
-  for (gchar** directive = directives; *directive != nullptr; directive++) {
-    g_auto(GStrv) words = g_strsplit(g_strstrip(*directive), " ", -1);
-    if (words[0] == nullptr || !g_str_equal(words[0], "frame-src")) continue;
-    for (gchar** word = words + 1; *word != nullptr; word++) {
-      if (g_str_has_prefix(*word, "https://")) hosts.push_back(*word + 8);
-    }
-  }
-  return hosts;
-}
-
-// Whether the policy lets the page frame `uri`. `*.example.com` is any
-// name under it.
-bool frameable(OcWeb* web, const char* uri) {
+// Whether the page may show `uri` in a frame: any website over https.
+bool frameable(const char* uri) {
 // Before 2.40 WebKit can't say which answer is the page's own, so nothing
 // off the origin is let through at all.
 #if WEBKIT_CHECK_VERSION(2, 40, 0)
-  if (uri == nullptr || web->framed.empty()) return false;
-  g_autoptr(GUri) parsed = g_uri_parse(uri, G_URI_FLAGS_NONE, nullptr);
-  if (parsed == nullptr || !g_str_equal(g_uri_get_scheme(parsed), "https")) {
-    return false;
-  }
-  int port = g_uri_get_port(parsed);
-  const char* host = g_uri_get_host(parsed);
-  if (host == nullptr || (port != -1 && port != 443)) return false;
-  for (const std::string& source : web->framed) {
-    if (g_str_has_prefix(source.c_str(), "*.")
-            ? g_str_has_suffix(host, source.c_str() + 1)
-            : source == host) {
-      return true;
-    }
-  }
-#endif
+  return uri != nullptr && g_str_has_prefix(uri, "https://");
+#else
   return false;
+#endif
 }
 
 // --- The page's requests ---------------------------------------------------
@@ -258,9 +226,6 @@ void answer_fetch(OcWeb* web, uint64_t id, int status,
       soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
   for (int i = 0; i < n_headers; i++) {
     soup_message_headers_append(headers, names[i], values[i]);
-    if (g_ascii_strcasecmp(names[i], "Content-Security-Policy") == 0) {
-      web->framed = frame_sources(values[i]);
-    }
     if (g_ascii_strcasecmp(names[i], "Content-Type") == 0) {
       webkit_uri_scheme_response_set_content_type(response, values[i]);
     }
@@ -314,24 +279,6 @@ void release_context(const std::string& dir) {
 
 // --- Navigation, windows, permissions --------------------------------------
 
-// The content policy has no say over a connection made ahead of a request
-// (a page's `<link rel=preconnect>`), so WebKit's switches for those are off.
-void no_early_connections(WebKitSettings* settings) {
-#if WEBKIT_CHECK_VERSION(2, 42, 0)
-  WebKitFeatureList* features = webkit_settings_get_all_features();
-  for (gsize i = 0; i < webkit_feature_list_get_length(features); i++) {
-    WebKitFeature* feature = webkit_feature_list_get(features, i);
-    const char* id = webkit_feature_get_identifier(feature);
-    if (g_str_equal(id, "LinkPreconnect") ||
-        g_str_equal(id, "LinkPreconnectEarlyHints") ||
-        g_str_equal(id, "SpeculationRulesPrefetch")) {
-      webkit_settings_set_feature_enabled(settings, feature, FALSE);
-    }
-  }
-  webkit_feature_list_unref(features);
-#endif
-}
-
 // Where the page wanted to go, away from itself: a web link is offered to
 // the app, anything else is blocked.
 void leaving(OcWeb* web, const char* uri) {
@@ -354,11 +301,11 @@ gboolean decide_policy(WebKitWebView*, WebKitPolicyDecision* decision,
               WEBKIT_NAVIGATION_POLICY_DECISION(decision));
       const char* uri =
           webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
-      // A frame's navigation can't be told from the page's own here. A
-      // website the page may frame is let through, and refused below if the
-      // answer turns out to be for the page itself.
+      // A frame's navigation can't be told from the page's own here. An
+      // https website is let through, and refused below if the answer turns
+      // out to be for the page itself (or in `load_failed` if none comes).
       if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION &&
-          (same_origin(web, uri) || frameable(web, uri))) {
+          (same_origin(web, uri) || frameable(uri))) {
         webkit_policy_decision_use(decision);
         return TRUE;
       }
@@ -508,14 +455,20 @@ void load_changed(WebKitWebView*, WebKitLoadEvent event, gpointer data) {
   if (event == WEBKIT_LOAD_FINISHED) web->events->loaded(web->ctx, web->area);
 }
 
-gboolean load_failed(WebKitWebView*, WebKitLoadEvent, gchar*, GError* error,
-                     gpointer data) {
+gboolean load_failed(WebKitWebView*, WebKitLoadEvent, gchar* uri,
+                     GError* error, gpointer data) {
   auto* web = static_cast<OcWeb*>(data);
   // A navigation the policy refused isn't a failure of the page.
   if (g_error_matches(error, WEBKIT_POLICY_ERROR,
                       WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE) ||
       g_error_matches(error, WEBKIT_NETWORK_ERROR,
                       WEBKIT_NETWORK_ERROR_CANCELLED)) {
+    return TRUE;
+  }
+  // A link to a website that didn't answer: the page is still there, and
+  // the link is offered like any other.
+  if (!same_origin(web, uri)) {
+    leaving(web, uri);
     return TRUE;
   }
   web->events->load_failed(web->ctx, web->area, error->message);
@@ -856,7 +809,6 @@ OcWeb* create(GtkWidget* overlay, int64_t area, const char* storage_dir,
   webkit_settings_set_enable_page_cache(settings, FALSE);
   webkit_settings_set_allow_file_access_from_file_urls(settings, FALSE);
   webkit_settings_set_allow_universal_access_from_file_urls(settings, FALSE);
-  no_early_connections(settings);
 
   web->view = WEBKIT_WEB_VIEW(g_object_new(
       WEBKIT_TYPE_WEB_VIEW, "web-context", context, "settings", settings,

@@ -1,17 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-/// A website in a plugin's list: one its screens connect to, or, kept with
-/// `frame:` before its name (`web.frames`), one they show in a frame.
-({String host, bool framed}) websiteOf(String entry) =>
-    entry.startsWith('frame:')
-    ? (host: entry.substring('frame:'.length), framed: true)
-    : (host: entry, framed: false);
-
-/// Said under a framed website, to admins and to viewers.
-const framedWebsiteNote = 'Shown inside the screen, running its own code';
-
-/// What a plugin's web app is, shown before someone agrees to the websites
-/// it connects to (web apps design §7).
+/// What a plugin's web app is, shown before someone first opens it
+/// (web apps design §7).
 @immutable
 class WebAppInfo {
   const WebAppInfo({
@@ -20,7 +10,6 @@ class WebAppInfo {
     required this.author,
     this.iconHash,
     this.verified = false,
-    this.domains = const [],
   });
 
   final String pluginId;
@@ -28,9 +17,6 @@ class WebAppInfo {
   final String author;
   final String? iconHash;
   final bool verified;
-
-  /// The websites an admin approved, which the page may reach.
-  final List<String> domains;
 }
 
 /// What opening a plugin view gave.
@@ -59,13 +45,11 @@ final class ViewOpenWeb extends ViewOpen {
   final bool dev;
 }
 
-/// The person hasn't agreed to this web app's websites yet, or they
-/// [changed] since they did.
+/// The person hasn't agreed to opening this plugin's screen yet.
 final class ViewOpenNeedsAgreement extends ViewOpen {
-  const ViewOpenNeedsAgreement(this.info, this.changed);
+  const ViewOpenNeedsAgreement(this.info);
 
   final WebAppInfo info;
-  final bool changed;
 }
 
 /// A plugin without a page: its manifest names no `web.entry`. The core
@@ -87,7 +71,7 @@ final class ViewOpenNeedsUpdate extends ViewOpen {
   final String viewId;
 }
 
-/// Whether someone agreed to a plugin's websites, before an activity starts.
+/// Whether someone agreed to a plugin's screen, before an activity starts.
 sealed class AgreementState {
   const AgreementState();
 }
@@ -97,10 +81,9 @@ final class AgreementCovered extends AgreementState {
 }
 
 final class AgreementNeeded extends AgreementState {
-  const AgreementNeeded(this.info, this.changed);
+  const AgreementNeeded(this.info);
 
   final WebAppInfo info;
-  final bool changed;
 }
 
 /// This device's choices for one plugin's web app (Privacy settings).

@@ -5691,9 +5691,8 @@ class MockRepository implements OpencordRepository {
     String reviewId,
     List<String> granted,
     List<PluginConfigValue> config,
-    bool acceptLicense, {
-    List<String> grantedDomains = const [],
-  }) async {
+    bool acceptLicense,
+  ) async {
     final server = _server(serverKey);
     final review = server.pluginReviews.remove(reviewId);
     if (review == null) {
@@ -5702,7 +5701,6 @@ class MockRepository implements OpencordRepository {
     final plugin = review.plugin.copyWith(
       state: PluginState.running,
       config: config,
-      webDomains: _grantWebDomains(review.plugin, grantedDomains),
     );
     server.plugins[plugin.id] = plugin;
     server.pluginUsers[plugin.userId] = PluginUser(
@@ -5747,44 +5745,6 @@ class MockRepository implements OpencordRepository {
             grantable: p.grantable,
           ),
       ],
-    );
-    server.plugins[pluginId] = updated;
-    _emit(PluginUpdated(serverKey, updated));
-    return updated;
-  }
-
-  /// [plugin]'s websites with exactly [granted] approved; refuses one it
-  /// doesn't list, as the server does.
-  List<WebDomainGrant> _grantWebDomains(Plugin plugin, List<String> granted) {
-    for (final domain in granted) {
-      if (!plugin.webDomains.any((d) => d.domain == domain)) {
-        throw RepoException(
-          RepoErrorKind.invalidArgument,
-          "$domain isn't a website of this plugin",
-        );
-      }
-    }
-    return [
-      for (final d in plugin.webDomains)
-        WebDomainGrant(domain: d.domain, granted: granted.contains(d.domain)),
-    ];
-  }
-
-  @override
-  Future<Plugin> setPluginWebDomains(
-    String serverKey,
-    String pluginId,
-    List<String> granted,
-  ) async {
-    final server = _server(serverKey);
-    final plugin =
-        server.plugins[pluginId] ??
-        (throw RepoException(
-          RepoErrorKind.notFound,
-          'plugin not found: $pluginId',
-        ));
-    final updated = plugin.copyWith(
-      webDomains: _grantWebDomains(plugin, granted),
     );
     server.plugins[pluginId] = updated;
     _emit(PluginUpdated(serverKey, updated));
@@ -5963,8 +5923,8 @@ class MockRepository implements OpencordRepository {
     showErrors: true,
   );
 
-  /// The websites this device agreed to, per server and plugin.
-  final agreedWebsites = <(String, String), List<String>>{};
+  /// The plugin screens this device agreed to, per server and plugin.
+  final agreedScreens = <(String, String)>{};
 
   /// Plugins whose page dialogs this device turned off.
   final dialogsOff = <(String, String)>{};
@@ -5977,24 +5937,17 @@ class MockRepository implements OpencordRepository {
 
   ViewOpenNeedsAgreement? _needsAgreement(String serverKey, String pluginId) =>
       switch (_agreement(serverKey, pluginId)) {
-        AgreementNeeded(:final info, :final changed) => ViewOpenNeedsAgreement(
-          info,
-          changed,
-        ),
+        AgreementNeeded(:final info) => ViewOpenNeedsAgreement(info),
         AgreementCovered() => null,
       };
 
-  /// A plugin with approved websites needs this device to agree to exactly
-  /// those; one with none needs nothing.
+  /// A plugin with a screen needs this device to agree before it first
+  /// opens.
   AgreementState _agreement(String serverKey, String pluginId) {
     final plugin = _server(serverKey).plugins[pluginId];
-    final approved = [
-      for (final d in plugin?.webDomains ?? const <WebDomainGrant>[])
-        if (d.granted) d.domain,
-    ];
-    if (plugin == null || approved.isEmpty) return const AgreementCovered();
-    final agreed = agreedWebsites[(serverKey, pluginId)];
-    if (agreed != null && listEquals(agreed, approved)) {
+    if (plugin == null ||
+        !plugin.hasScreen ||
+        agreedScreens.contains((serverKey, pluginId))) {
       return const AgreementCovered();
     }
     return AgreementNeeded(
@@ -6003,9 +5956,7 @@ class MockRepository implements OpencordRepository {
         name: plugin.name,
         author: plugin.author,
         verified: plugin.githubCheck == GithubCheck.verified,
-        domains: approved,
       ),
-      agreed != null,
     );
   }
 
@@ -6016,30 +5967,26 @@ class MockRepository implements OpencordRepository {
   ) async => _agreement(serverKey, pluginId);
 
   @override
-  Future<void> agreeToWebsites(
-    String serverKey,
-    String pluginId,
-    List<String> domains,
-  ) async {
-    agreedWebsites[(serverKey, pluginId)] = List.unmodifiable(domains);
+  Future<void> agreeToWebsites(String serverKey, String pluginId) async {
+    agreedScreens.add((serverKey, pluginId));
   }
 
   @override
   Future<List<PluginSetting>> pluginSettings() async => [
-    for (final key in {...agreedWebsites.keys, ...dialogsOff})
+    for (final key in {...agreedScreens, ...dialogsOff})
       PluginSetting(
         server: key.$1,
         serverName: _server(key.$1).info.name,
         pluginId: key.$2,
         pluginName: _server(key.$1).plugins[key.$2]?.name ?? key.$2,
-        agreed: agreedWebsites.containsKey(key),
+        agreed: agreedScreens.contains(key),
         dialogsAllowed: !dialogsOff.contains(key),
       ),
   ];
 
   @override
   Future<void> forgetWebsites(String serverKey, String pluginId) async {
-    agreedWebsites.remove((serverKey, pluginId));
+    agreedScreens.remove((serverKey, pluginId));
   }
 
   @override

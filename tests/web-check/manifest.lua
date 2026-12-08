@@ -10,9 +10,5 @@ return {
   permissions = { "create_channel_types", "accept_uploads" },
 
   server = { "server/main.luau" },
-  web = {
-    entry = "web/index.html",
-    -- google.com redirects to www.google.com, which is not listed.
-    domains = { "example.com", "google.com" },
-  },
+  web = { entry = "web/index.html" },
 }

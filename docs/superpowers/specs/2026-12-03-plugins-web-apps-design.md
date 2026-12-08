@@ -2,6 +2,8 @@
 
 **Status:** the owner answered the open questions on 2026-12-03 and 2026-12-05 (§2, §17); the design stands with those answers. Nothing is built yet.
 
+**Changed 2026-12-08 (owner; D108):** plugin pages may use any `https` website, scripts included. The website lists (`web.domains`, `web.frames`), the admin's approval and the hash of the agreed list are gone. §7 and §12 describe what is built; where §1–§3, §5, §10, §14–§17 speak of domains, they are history.
+
 **Changes:** `2026-11-07-plugins-design.md` (the approved plugin design).
 This document replaces its §11 (client runtime), §12 (blocks), §13.1 and
 §13.3 (images and uploads, client side), §16 (rendering on desktop), §18
@@ -234,32 +236,31 @@ separate list and don't change.
 
 ### 7.1 The lock
 
-The rule: a plugin's page reaches its own origin, plus the domains the
-admin approved and the viewer agreed to. Nothing else. Three layers keep
-it:
+The rule: a plugin's page reaches its own origin and any website over
+`https` and `wss`, and nothing over plain `http`. The page itself never
+leaves its origin. Three layers keep it:
 
 1. **The content policy header on every response.**
    - Allowed sources:
-     - scripts: the origin only, from the package, plus WebAssembly
-       (owner, 2026-12-05);
-     - styles: the origin and inline;
-     - images, media and fonts: the origin, `data:` and `blob:`, plus the
-       domains;
-     - fetch and WebSockets: the origin plus the domains, `https://` and
-       `wss://` only;
-     - workers: the origin.
-   - Frames: only the websites in `web.frames` (owner, 2026-12-08); the
-     framed site runs its own code and isn't bound by this policy.
+     - scripts: the origin and `https:`, plus WebAssembly; never inline
+       or `eval`;
+     - styles: the origin, `https:` and inline;
+     - images, media and fonts: the origin, `data:`, `blob:` and `https:`;
+     - fetch and WebSockets: the origin, `https:` and `wss:`;
+     - workers: the origin;
+     - frames: `https:`.
    - Blocked entirely: objects, forms and `<base>`.
 2. **Engine settings and navigation rules,** for what the policy doesn't
    cover:
-   - WebRTC off: it can reveal the IP to any STUN server.
+   - WebRTC off: it would send the viewer's address without a request the
+     policy sees.
    - New windows refused, and the main frame can't leave the origin.
-   - No DNS prefetching.
+   - A frame shows the page's own files or an `https` address, never a
+     document the page writes itself (`srcdoc`).
    - Camera, microphone, location, notifications and downloads refused.
    - Links leave only after a press in the page and the viewer's
      confirmation in Opencord's "Leave Opencord?" dialog (§8).
-3. **A canary test** on each platform (§12) that proves both layers.
+3. **Tests** on each platform (§12) that prove both layers.
 
 | | Linux: WebKitGTK 4.1 | Windows: WebView2 | macOS, iPhone: WKWebView | Android: WebView |
 |---|---|---|---|---|
@@ -274,48 +275,35 @@ first checks on each system.
 
 ### 7.2 The admin's review
 
-The install and update reviews (old §9.1–§9.2) list the web app's domains
-under "Websites this plugin's screens connect to". New domains on an
-update start unapproved. The plugin's page has the same switches, so an
-admin can approve or withdraw a domain later.
-
-A page's policy lists only domains that are approved **and** agreed to by
-the viewer: a domain approved while a view opens doesn't reach that page.
+The install and update reviews (old §9.1–§9.2) and the plugin's page say,
+for a plugin with screens: "This plugin has screens. They can run code
+from, and contact, any https website, which can see the IP address of
+everyone who opens them." There is nothing to switch.
 
 ### 7.3 The viewer's popup
 
-**When:** before a plugin channel or an activity opens, if the plugin has
-approved domains and this device hasn't agreed to exactly that list. The
-device keeps a hash of the list it agreed to (SHA-256 of the domains,
-sorted and joined by line breaks), not the list itself. Any change gives a
-different hash, so it asks again.
-- Plugins without domains never show it.
-- For an activity, the person starting it sees it before starting, and
-  each person opening the tile sees it before opening.
+**When:** before a plugin's channel or activity first opens, once per
+server, plugin and device. For an activity, the person starting it sees it
+before starting, and each person opening the tile sees it before opening.
 
 **What it says** (desktop dialog, phone sheet):
 
-> **{Plugin} connects to other websites**
+> **Open {Plugin}?**
 >
-> While it's open, {Plugin} talks to websites outside {Server}. They'll
-> see your IP address and whatever the plugin sends them.
+> While it is open, {Plugin} can contact other websites and run code from
+> them.
 >
-> ▸ Show the websites (3)
+> Those websites can see your IP address, and the plugin can send them
+> what you do in it.
 >
 > [Cancel] [Open]
 
-- **Expanded,** it lists each domain. A `*.` domain reads "any address
-  ending in .cdn.example.com".
-- **When the hash changed** (an update changed the list), the title is
-  "{Plugin}'s websites have changed", and the expander lists the new list.
-  The device can't tell which domains are new, since it keeps only the
-  hash.
-- The plugin's name, icon, author and "Verified" badge (old §9.4) show at
-  the top, so the viewer knows who's asking.
+The plugin's name, icon, author and "Verified" badge (old §9.4) show at
+the top.
 
-**Declining** leaves the area showing "{Plugin} needs to connect to other
-websites", with **Review** reopening the popup. Nothing loads, and nothing
-is fetched.
+**Declining** leaves the area showing "{Plugin} opens after you agree to
+it", with **Review** reopening the popup. Nothing loads, and nothing is
+fetched.
 
 **Taking it back:** User settings → Privacy → "Plugins" lists each server
 and plugin the viewer agreed to or turned dialogs off for: **Remove** forgets
@@ -466,34 +454,30 @@ Old §21 stands. These are new or changed:
 
 **Old anti-goal 2** becomes:
 
-> A viewer's device contacts any host other than its Opencord server and
-> the websites the viewer agreed to, because of a plugin.
+> A viewer's device contacts another host because of a plugin's screen
+> only after the viewer agreed to open it, and never over plain `http`.
 
 | Threat | What stops it |
 |---|---|
-| The page reaches a host it didn't list | §7.1's three layers |
-| The page reveals the viewer's IP to a host it didn't list | Those layers, plus WebRTC off |
+| A website learns the viewer's IP without their knowledge | The popup before the screen first opens (§7.3) |
+| Someone on the way reads or changes what the page loads | `https` only (§7.1) |
+| Another member's text runs as the plugin | No inline script or `eval`, and no written frames (§7.1). Injected markup can still make the page contact a website: authors use `textContent` |
+| The page changes after review | Not stopped: a script may come from any `https` address (owner, D108) |
 | One plugin reads another's storage | A private origin per plugin and server (§6) |
 | The page uses Opencord's credentials | The core fetches Opencord media; tokens never enter the page (§6) |
 | A frame or another origin drives the bridge | Main frame and origin checks (§8); on Linux, no frame can see the handler; the bridge is made only in the top frame |
 | The page passes for Opencord | It's confined to its area; its dialogs are headed with its own icon and name, one at a time, and can be turned off; no new windows; fullscreen stays inside its area (§3, item 6) |
 | The page reads the disk | It gets only files the viewer picks in Opencord's picker (§3, item 7) |
-| The page changes after review | JavaScript only from the signed package, no blob workers (§3, item 2). WebAssembly can come from a listed website: the owner accepted this, as Telegram and Discord do (§2, item 10) |
-| A listed domain is later pointed at the viewer's own network | Not fully preventable from a web view. Special-use names are refused (§5), and the viewer agreed to that name. Noted as a known limit. |
+| The page reaches the viewer's own network | Only an address answering over `https` with a trusted certificate. Known limit. |
 
-**The canary test,** on each system:
-1. A test plugin lists one domain, and a canary server on the test machine
-   logs every request and UDP packet.
-2. The page tries every route out:
-   - fetch, XHR, images, media, fonts, CSS imports;
-   - workers loading scripts, WebSocket, EventSource, `sendBeacon`;
-   - frames, prefetch, preconnect;
-   - form posts, link clicks with `ping`, navigation, meta refresh,
-     `window.open`;
-   - WebRTC with a STUN server;
-   - a redirect from the listed domain to an unlisted one.
-3. It passes only if the canary logs nothing and the listed domain is
-   reached.
+**The tests:**
+1. A smoke test on each desktop: `https` is reached, nothing is sent over
+   `http`, a written frame asks for nothing, and a link leaves the page in
+   place.
+2. A canary on Linux with real TLS (`tests/canary/`): every route to a
+   plain `http` and UDP listener, redirects from `https` to `http`, forms,
+   objects, other origins' workers, WebRTC, and a framed site looking for
+   the bridge.
 
 ## 13. The Linux test build (2026-12-03)
 

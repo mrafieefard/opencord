@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """The canary server (web apps plan Task 8, design section 12).
 
-Logs every TCP request and UDP packet it gets, one JSON object per line,
-to the log file. A plugin page may reach it only as the listed site: over
-HTTPS, with the listed name. Anything else in the log is a way out.
+Logs every request and UDP packet it gets, one JSON object per line, to the
+log file. A plugin page may reach any website over https: anything it sends
+to the plain port, or over UDP, is a way out. A bare connection with nothing
+sent is not logged.
 
   canary.py --log LOG --port PORT
-      [--tls-port 443 --cert CERT --key KEY
-       --listed NAME --unlisted NAME --framed NAME]
+      [--tls-port 443 --cert CERT --key KEY --site NAME --other NAME]
 
 HTTP (and UDP, for STUN) on PORT at 127.0.0.1. With --tls-port, HTTPS for
-the names (the hosts file points them here); the listed one answers
-`/ok.json`, `/add.wasm` (with CORS) and `/redirect` (to the unlisted name),
-and the framed one `/framed.html`, a page that tries to act as the plugin.
+the two names (the hosts file points them here), answering JSON, pictures,
+scripts, styles and WebAssembly with CORS; `/redirect` goes to the other
+name, `/plain/…` to the plain port, and `/framed.html` is a page that tries
+to act as the plugin.
 """
 
 import argparse
@@ -79,16 +80,19 @@ def handler(args, tls):
                 "host": host,
                 "path": self.path,
             })
-            listed = tls and host == args.listed
             path = self.path.split("?")[0]
-            if listed and path == "/redirect":
+            moved = None
+            if tls and path == "/redirect":
+                moved = f"https://{args.other}/ok.json"
+            elif tls and path.startswith("/plain/"):
+                moved = f"http://127.0.0.1:{args.port}/downgraded{path[6:]}"
+            if moved:
                 self.send_response(302)
-                self.send_header(
-                    "Location", f"https://{args.unlisted}/redirected.json")
+                self.send_header("Location", moved)
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 return
-            if listed and path == "/add.wasm":
+            if path.endswith(".wasm"):
                 body, kind = ADD_WASM, "application/wasm"
             elif path == "/framed.html":
                 body, kind = FRAMED_HTML, "text/html"
@@ -99,8 +103,6 @@ def handler(args, tls):
                 kind = "text/javascript"
             elif path.endswith(".css"):
                 body, kind = b"body { color: red }", "text/css"
-            elif path.endswith(".wasm"):
-                body, kind = ADD_WASM, "application/wasm"
             else:
                 body, kind = b'{"ok": true}', "application/json"
             self.send_response(200)
@@ -123,15 +125,6 @@ def handler(args, tls):
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
-    # Set on the plain port: a connection is a way out even if no request
-    # follows it (a preconnect).
-    log_to = None
-
-    def get_request(self):
-        request = super().get_request()
-        if self.log_to:
-            log(self.log_to, {"kind": "tcp"})
-        return request
 
 
 def udp(args):
@@ -149,15 +142,13 @@ def main():
     parser.add_argument("--tls-port", type=int)
     parser.add_argument("--cert")
     parser.add_argument("--key")
-    parser.add_argument("--listed", default="listed.canary.test")
-    parser.add_argument("--unlisted", default="unlisted.canary.test")
-    parser.add_argument("--framed", default="framed.canary.test")
+    parser.add_argument("--site", default="site.canary.test")
+    parser.add_argument("--other", default="other.canary.test")
     args = parser.parse_args()
 
     open(args.log, "a").close()
     threading.Thread(target=udp, args=(args,), daemon=True).start()
     plain = Server(("127.0.0.1", args.port), handler(args, False))
-    plain.log_to = args.log
     threading.Thread(target=plain.serve_forever, daemon=True).start()
     if args.tls_port:
         secure = Server(("127.0.0.1", args.tls_port), handler(args, True))

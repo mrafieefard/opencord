@@ -11,9 +11,9 @@ import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/settings/server/plugins/plugin_config_fields.dart';
+import 'package:opencord/features/settings/server/plugins/plugin_screen_warning.dart';
 import 'package:opencord/features/settings/server/plugins/plugins_page.dart';
 import 'package:opencord/features/settings/server/plugins/review_dialog.dart';
-import 'package:opencord/ui/widgets/badges.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
@@ -136,7 +136,6 @@ class _FakePluginsRepository implements OpencordRepository {
   Duration confirmDelay = Duration.zero;
   String? confirmedReviewId;
   List<PluginConfigValue>? lastConfirmedConfig;
-  List<String>? lastConfirmedDomains;
 
   @override
   Stream<RepoEvent> get events => _events.stream;
@@ -191,11 +190,9 @@ class _FakePluginsRepository implements OpencordRepository {
     String reviewId,
     List<String> granted,
     List<PluginConfigValue> config,
-    bool acceptLicense, {
-    List<String> grantedDomains = const [],
-  }) async {
+    bool acceptLicense,
+  ) async {
     lastConfirmedConfig = config;
-    lastConfirmedDomains = grantedDomains;
     if (emitRemovalBeforeConfirm) {
       reviews.remove(reviewId);
       _events.add(PluginReviewRemoved(serverKey, reviewId));
@@ -774,113 +771,28 @@ void main() {
     expect(find.text('Open Dialog'), findsOneWidget);
   });
 
-  testWidgets('review_lists_web_domains_with_new_tags', (tester) async {
-    final review = _websitesReview();
-    final repo = _FakePluginsRepository(initialReviews: [review]);
-    await tester.pumpWidget(
-      _wrap(
-        ReviewDialog(serverKey: _devKey, review: review),
-        repository: repo,
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(
-      find.textContaining(
-        RegExp(
-          "^websites this plugin's screens connect to\$",
-          caseSensitive: false,
-        ),
-      ),
-      findsOne,
-    );
-    final rows = tester.widgetList<WebDomainRow>(find.byType(WebDomainRow));
-    expect(
-      [for (final r in rows) (r.domain, r.granted, r.isNew)],
-      [
-        ('api.support.example.com', true, false),
-        ('cdn.example.net', false, true),
-      ],
-    );
-    // The tag is the permissions' own New tag.
-    expect(
-      find.descendant(
-        of: find.ancestor(
-          of: find.text('cdn.example.net'),
-          matching: find.byType(WebDomainRow),
-        ),
-        matching: find.byType(NewBadge),
-      ),
-      findsOne,
-    );
-  });
-
-  // Fails if the admin can't tell a website shown in a frame from one the
-  // screens only connect to, or the grant loses the entry's own form.
-  testWidgets('review_says_which_website_is_framed', (tester) async {
-    final base = _websitesReview();
-    final review = PluginReview(
-      reviewId: base.reviewId,
-      plugin: base.plugin.copyWith(
-        webDomains: const [
-          WebDomainGrant(domain: 'frame:www.google.com', granted: true),
-        ],
-      ),
-      expiresAt: base.expiresAt,
-    );
-    final repo = _FakePluginsRepository(initialReviews: [review]);
-    await tester.pumpWidget(
-      _wrap(
-        ReviewDialog(serverKey: _devKey, review: review),
-        repository: repo,
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    final row = find.byType(WebDomainRow);
-    expect(tester.widget<WebDomainRow>(row).domain, 'frame:www.google.com');
-    expect(
-      find.descendant(of: row, matching: find.text('www.google.com')),
-      findsOne,
-    );
-    expect(
-      find.descendant(
-        of: row,
-        matching: find.text('Shown inside the screen, running its own code'),
-      ),
-      findsOne,
-    );
-    expect(find.textContaining('frame:'), findsNothing);
-  });
-
-  testWidgets('confirming_sends_the_ticked_domains', (tester) async {
-    final review = _websitesReview();
-    final repo = _FakePluginsRepository(initialReviews: [review]);
-    await tester.pumpWidget(
-      _wrap(
-        ReviewDialog(serverKey: _devKey, review: review),
-        repository: repo,
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    // Untick the approved one, tick the new one.
-    for (final domain in ['api.support.example.com', 'cdn.example.net']) {
-      await tester.tap(
-        find.descendant(
-          of: find.ancestor(
-            of: find.text(domain),
-            matching: find.byType(WebDomainRow),
+  // Fails if an admin installs a plugin with a screen without being told
+  // what it can reach, or is told it about a plugin with none.
+  testWidgets('review_says_what_a_screen_can_do', (tester) async {
+    for (final hasScreen in [true, false]) {
+      final review = _screenReview(hasScreen: hasScreen);
+      await tester.pumpWidget(
+        _wrap(
+          ReviewDialog(
+            key: ValueKey(hasScreen),
+            serverKey: _devKey,
+            review: review,
           ),
-          matching: find.byType(OcSwitch),
+          repository: _FakePluginsRepository(initialReviews: [review]),
         ),
       );
       await tester.pumpAndSettle();
-    }
-    await tester.tap(find.widgetWithText(OcButton, 'Update'));
-    await tester.pumpAndSettle();
 
-    expect(repo.lastConfirmedDomains, ['cdn.example.net']);
+      expect(
+        find.text(PluginScreenWarning.message),
+        hasScreen ? findsOne : findsNothing,
+      );
+    }
   });
 
   testWidgets('an_untouched_choice_sends_what_it_shows', (tester) async {
@@ -1285,11 +1197,13 @@ void main() {
     });
 
     for (final (width, size) in [('', 800.0), ('narrow_', 540.0)]) {
-      testWidgets('review dialog websites ${width}in $name', (tester) async {
+      testWidgets('review dialog screen warning ${width}in $name', (
+        tester,
+      ) async {
         tester.view.physicalSize = Size(size, 1100);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.reset);
-        final review = _websitesReview();
+        final review = _screenReview(hasScreen: true);
         final repo = _FakePluginsRepository(initialReviews: [review]);
 
         await tester.pumpWidget(
@@ -1303,7 +1217,9 @@ void main() {
 
         await expectLater(
           find.byType(ReviewDialog),
-          matchesGoldenFile('goldens/review_dialog_websites_$width$name.png'),
+          matchesGoldenFile(
+            'goldens/review_dialog_screen_warning_$width$name.png',
+          ),
         );
       });
     }
@@ -1339,24 +1255,12 @@ void main() {
   }
 }
 
-/// An update whose web app keeps one approved website and adds one.
-PluginReview _websitesReview() {
-  final installed = _samplePlugin(id: 'new-plugin').copyWith(
-    webDomains: const [
-      WebDomainGrant(domain: 'api.support.example.com', granted: true),
-    ],
-  );
+/// An install of a plugin with, or without, a screen.
+PluginReview _screenReview({required bool hasScreen}) {
   final base = _sampleReview(reviewId: 'rev-web');
   return PluginReview(
     reviewId: base.reviewId,
-    plugin: base.plugin.copyWith(
-      webDomains: const [
-        WebDomainGrant(domain: 'api.support.example.com', granted: true),
-        WebDomainGrant(domain: 'cdn.example.net', granted: false),
-      ],
-    ),
-    installed: installed,
-    newWebDomains: const ['cdn.example.net'],
+    plugin: base.plugin.copyWith(hasScreen: hasScreen),
     expiresAt: base.expiresAt,
   );
 }

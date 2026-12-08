@@ -14,14 +14,15 @@ import 'package:opencord_web_area/opencord_web_area.dart';
 // isn't installed, those tests skip with a note. Nothing here touches a
 // real desktop session: without Xvfb's DISPLAY the xdotool tests skip too.
 
-/// The policy the core sends for a plugin without websites.
+/// The policy the core sends with a plugin's page.
 const _policy =
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
-    "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
-    "media-src 'self' data: blob:; font-src 'self' data:; "
-    "connect-src 'self'; worker-src 'self'; frame-src 'none'; "
-    "child-src 'none'; object-src 'none'; form-action 'none'; "
-    "base-uri 'none'; manifest-src 'none'; frame-ancestors 'none'";
+    "default-src 'none'; script-src 'self' https: 'wasm-unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline' https:; "
+    "img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; "
+    "font-src 'self' data: https:; connect-src 'self' https: wss:; "
+    "worker-src 'self'; frame-src https:; child-src 'none'; "
+    "object-src 'none'; form-action 'none'; base-uri 'none'; "
+    "manifest-src 'none'; frame-ancestors 'none'";
 
 /// The bridge's way out, enough for these tests (the real bridge is the
 /// canary test's).

@@ -315,57 +315,6 @@ pub async fn replace_permissions(
     Ok(())
 }
 
-/// A website of a plugin's web app an admin approved.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WebDomainRow {
-    pub domain: String,
-    pub granted_by: i64,
-    pub granted_at: i64,
-}
-
-pub async fn web_domain_rows(
-    conn: &mut SqliteConnection,
-    plugin_id: &str,
-) -> Result<Vec<WebDomainRow>, sqlx::Error> {
-    sqlx::query_as!(
-        WebDomainRow,
-        "SELECT domain, granted_by, granted_at FROM plugin_web_domains
-         WHERE plugin_id = $1 ORDER BY domain",
-        plugin_id
-    )
-    .fetch_all(conn)
-    .await
-}
-
-/// The plugin's approved websites become exactly `rows`: one the rows
-/// leave out, such as one its new version no longer lists, loses its
-/// approval.
-pub async fn replace_web_domains(
-    conn: &mut SqliteConnection,
-    plugin_id: &str,
-    rows: &[WebDomainRow],
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "DELETE FROM plugin_web_domains WHERE plugin_id = $1",
-        plugin_id
-    )
-    .execute(&mut *conn)
-    .await?;
-    for row in rows {
-        sqlx::query!(
-            "INSERT INTO plugin_web_domains (plugin_id, domain, granted_by, granted_at)
-             VALUES ($1, $2, $3, $4)",
-            plugin_id,
-            row.domain,
-            row.granted_by,
-            row.granted_at
-        )
-        .execute(&mut *conn)
-        .await?;
-    }
-    Ok(())
-}
-
 /// The plugin's settings become exactly `rows`.
 pub async fn replace_config(
     conn: &mut SqliteConnection,
