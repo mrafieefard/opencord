@@ -510,6 +510,59 @@ void main() {
     await controller.dispose();
   });
 
+  // Fails if a clicked `window.open` reaches no one: WebKit asks for a
+  // window for it, not for a navigation. A clicked link that targets a new
+  // window must be offered once, not twice.
+  testWidgets('a_clicked_new_window_is_offered_to_the_app', (tester) async {
+    if (!_xdotool()) {
+      markTestSkipped('xdotool or DISPLAY missing: needs a click');
+      return;
+    }
+    const fill = 'position:fixed;left:0;width:100%;height:50%';
+    final (:controller, files: _) = _area({
+      '/index.html': _page(
+        body:
+            '<button id="open" style="$fill;top:0">open</button>'
+            '<a href="https://example.com/blank" target="_blank" '
+            'style="$fill;top:50%">link</a>',
+      ),
+      '/app.js': '''
+        document.addEventListener('DOMContentLoaded', function () {
+          document.getElementById('open').addEventListener('click', function () {
+            window.open('https://example.com/opened');
+          });
+          ocPost({t: 'ready'});
+        });
+      ''',
+    });
+    final seen = _collect(controller);
+    final links = <WebAreaOpenLink>[];
+    controller.events.listen((e) {
+      if (e is WebAreaOpenLink) links.add(e);
+    });
+    await _show(tester, controller);
+    await _until(tester, 'the page', () => seen.isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final window = await _window();
+    await _xdo(['mousemove', '--window', window, '200', '90']);
+    await _xdo(['click', '1']);
+    await _until(tester, 'the window.open', () => links.isNotEmpty);
+    await _xdo(['mousemove', '--window', window, '200', '270']);
+    await _xdo(['click', '1']);
+    await _until(tester, 'the link', () => links.length > 1);
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(links.map((e) => e.url), [
+      'https://example.com/opened',
+      'https://example.com/blank',
+    ]);
+    for (final link in links) {
+      expect(link.sincePressMs, isNotNull, reason: link.url);
+    }
+    await controller.dispose();
+  });
+
   // Fails if typing (an accented letter too) doesn't reach the page, or an
   // app shortcut reaches it instead of the app.
   testWidgets('keystrokes_reach_the_page_and_app_shortcuts_do_not', (

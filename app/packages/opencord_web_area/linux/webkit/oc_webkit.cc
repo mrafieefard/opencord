@@ -265,6 +265,19 @@ void release_context(const std::string& dir) {
 
 // --- Navigation, windows, permissions --------------------------------------
 
+// Where the page wanted to go, away from itself: a web link is offered to
+// the app, anything else is blocked.
+void leaving(OcWeb* web, WebKitNavigationAction* action) {
+  const char* uri =
+      webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+  if (is_web_link(uri)) {
+    web->events->open_link(web->ctx, web->area, uri, since_press(web));
+  } else {
+    web->events->navigation_blocked(web->ctx, web->area,
+                                    uri != nullptr ? uri : "");
+  }
+}
+
 gboolean decide_policy(WebKitWebView*, WebKitPolicyDecision* decision,
                        WebKitPolicyDecisionType type, gpointer data) {
   auto* web = static_cast<OcWeb*>(data);
@@ -281,12 +294,7 @@ gboolean decide_policy(WebKitWebView*, WebKitPolicyDecision* decision,
         webkit_policy_decision_use(decision);
         return TRUE;
       }
-      if (is_web_link(uri)) {
-        web->events->open_link(web->ctx, web->area, uri, since_press(web));
-      } else {
-        web->events->navigation_blocked(web->ctx, web->area,
-                                        uri != nullptr ? uri : "");
-      }
+      leaving(web, action);
       webkit_policy_decision_ignore(decision);
       return TRUE;
     }
@@ -310,7 +318,11 @@ gboolean refuse_permission(WebKitWebView*, WebKitPermissionRequest* request,
   return TRUE;
 }
 
-GtkWidget* no_window(WebKitWebView*, WebKitNavigationAction*, gpointer) {
+// `window.open` asks for a window, not for a navigation, so `decide_policy`
+// never hears of it. No window is made.
+GtkWidget* no_window(WebKitWebView*, WebKitNavigationAction* action,
+                     gpointer data) {
+  leaving(static_cast<OcWeb*>(data), action);
   return nullptr;
 }
 
