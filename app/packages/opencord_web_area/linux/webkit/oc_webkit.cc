@@ -751,6 +751,14 @@ OcWeb* create(GtkWidget* overlay, int64_t area, const char* storage_dir,
   return web;
 }
 
+// A hidden or removed widget keeps no keyboard, and GTK passes it to no
+// other: hand it to Flutter, the overlay's own child.
+void give_back_keys(OcWeb* web) {
+  if (!gtk_widget_is_focus(GTK_WIDGET(web->view))) return;
+  GtkWidget* flutter = gtk_bin_get_child(GTK_BIN(web->overlay));
+  if (flutter != nullptr) gtk_widget_grab_focus(flutter);
+}
+
 void set_frame(OcWeb* web, double x, double y, double width, double height,
                double clip_x, double clip_y, double clip_width,
                double clip_height, int visible) {
@@ -768,7 +776,9 @@ void set_frame(OcWeb* web, double x, double y, double width, double height,
                               web->frame.height);
   gtk_layout_move(GTK_LAYOUT(web->clip), GTK_WIDGET(web->view),
                   web->frame.x - shown.x, web->frame.y - shown.y);
-  gtk_widget_set_visible(web->clip, visible != 0 && any);
+  const bool show = visible != 0 && any;
+  if (!show) give_back_keys(web);
+  gtk_widget_set_visible(web->clip, show);
   gtk_widget_queue_resize(web->overlay);
 }
 
@@ -834,6 +844,7 @@ void destroy(OcWeb* web) {
   webkit_user_content_manager_unregister_script_message_handler(content,
                                                                 "opencord");
   g_object_set_data(G_OBJECT(web->view), "oc-web", nullptr);
+  give_back_keys(web);
   webkit_web_view_try_close(web->view);
   gtk_container_remove(GTK_CONTAINER(web->clip), GTK_WIDGET(web->view));
   gtk_container_remove(GTK_CONTAINER(web->overlay), web->clip);

@@ -636,6 +636,78 @@ void main() {
 
   // Fails if two storage ids share `localStorage`, or a storage loses it
   // when its context goes and comes back.
+  // Fails if a hidden or closed area keeps the keyboard: keys would go
+  // nowhere while an Opencord dialog or menu is over the page.
+  testWidgets('a_hidden_page_gives_the_keyboard_back', (tester) async {
+    if (!_xdotool()) {
+      markTestSkipped('xdotool or DISPLAY missing: typing needs it');
+      return;
+    }
+    final app = <LogicalKeyboardKey>[];
+    bool record(KeyEvent event) {
+      if (event is KeyDownEvent) app.add(event.logicalKey);
+      return false;
+    }
+
+    HardwareKeyboard.instance.addHandler(record);
+    addTearDown(() => HardwareKeyboard.instance.removeHandler(record));
+    final (:controller, files: _) = _area({
+      '/index.html': _page(
+        body:
+            '<input id="i" '
+            'style="position:fixed;left:0;top:0;width:100%;height:100%">',
+      ),
+      '/app.js': '''
+        document.addEventListener('DOMContentLoaded', function () {
+          const input = document.getElementById('i');
+          input.addEventListener('input', function () {
+            ocPost({t: 'text', value: input.value});
+          });
+          ocPost({t: 'ready'});
+        });
+      ''',
+    });
+    final seen = _collect(controller);
+    String? typed() =>
+        seen.lastWhere((m) => m['t'] == 'text', orElse: () => {})['value']
+            as String?;
+    await _show(tester, controller);
+    await _until(tester, 'the page', () => seen.isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final window = await _window();
+    await _xdo(['mousemove', '--window', window, '200', '150']);
+    await _xdo(['click', '1']);
+    await _until(tester, 'the page focused', () => controller.pageFocused);
+    await _xdo(['key', 'a']);
+    await _until(tester, 'a in the page', () => typed() == 'a');
+    expect(app, isNot(contains(LogicalKeyboardKey.keyA)));
+
+    await _show(tester, controller, covered: true);
+    await tester.pump(const Duration(seconds: 1));
+    await _xdo(['key', 'b']);
+    await _until(
+      tester,
+      'b in the app while covered',
+      () => app.contains(LogicalKeyboardKey.keyB),
+    );
+
+    await _show(tester, controller);
+    await tester.pump(const Duration(milliseconds: 500));
+    await _xdo(['key', 'c']);
+    await _until(tester, 'c back in the page', () => typed() == 'ac');
+
+    await tester.pumpWidget(const SizedBox());
+    await controller.dispose();
+    await tester.pump(const Duration(milliseconds: 300));
+    await _xdo(['key', 'd']);
+    await _until(
+      tester,
+      'd in the app once the page is gone',
+      () => app.contains(LogicalKeyboardKey.keyD),
+    );
+  });
+
   testWidgets('storage_is_per_storage_id', (tester) async {
     Map<String, Object> files() => {
       '/index.html': _page(),

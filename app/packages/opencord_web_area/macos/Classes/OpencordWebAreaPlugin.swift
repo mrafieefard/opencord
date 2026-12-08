@@ -374,6 +374,7 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
     tasks.removeAll()
     web.stopLoading()
     web.configuration.userContentController.removeScriptMessageHandler(forName: "opencord")
+    giveBackKeys()
     web.removeFromSuperview()
     container.removeFromSuperview()
   }
@@ -407,7 +408,17 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
     web.frame = NSRect(
       x: frame.minX - visiblePart.minX, y: frame.minY - visiblePart.minY,
       width: frame.width, height: frame.height)
+    if !(visible && any) { giveBackKeys() }
     container.isHidden = !(visible && any)
+  }
+
+  /// A hidden or removed view keeps no keyboard: hand it to Flutter's,
+  /// which holds this area.
+  private func giveBackKeys() {
+    guard let window = web.window, let responder = window.firstResponder as? NSView,
+      responder === web || responder.isDescendant(of: web), let flutter = container.superview
+    else { return }
+    window.makeFirstResponder(flutter)
   }
 
   func owns(_ event: NSEvent) -> Bool {

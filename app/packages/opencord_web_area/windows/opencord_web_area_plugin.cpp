@@ -290,6 +290,7 @@ class Area {
 
  private:
   bool SameOrigin(const std::string& uri) const;
+  void GiveBackKeys();
   int64_t SincePress() const;
   EncodableMap Args() const { return EncodableMap{{"area", id_}}; }
   void Answer(ICoreWebView2WebResourceRequestedEventArgs* args,
@@ -309,6 +310,7 @@ class Area {
   // The visible part, in the Flutter view's physical pixels.
   RECT shown_{0, 0, 1, 1};
   bool closed_ = false;
+  bool focused_ = false;
   // What's waiting for Dart or WebView2, completed when the area goes.
   std::vector<ComPtr<ICoreWebView2Deferral>> waiting_;
   std::vector<std::unique_ptr<flutter::MethodResult<EncodableValue>>> shots_;
@@ -368,8 +370,14 @@ class Plugin : public flutter::Plugin {
 
 // --- Area ------------------------------------------------------------------
 
+// A hidden or closed window keeps the keyboard: hand it to Flutter's.
+void Area::GiveBackKeys() {
+  if (focused_ && parent_ != nullptr) SetFocus(parent_);
+}
+
 Area::~Area() {
   closed_ = true;
+  GiveBackKeys();
   for (auto& deferral : waiting_) deferral->Complete();
   waiting_.clear();
   for (auto& shot : shots_) shot->Success(EncodableValue());
@@ -742,6 +750,7 @@ void Area::Wire(const std::string& script, bool dev_tools) {
   controller_->add_GotFocus(
       Callback<ICoreWebView2FocusChangedEventHandler>(
           [this](ICoreWebView2Controller*, IUnknown*) -> HRESULT {
+            focused_ = true;
             EncodableMap tell = Args();
             tell[EncodableValue("focused")] = EncodableValue(true);
             plugin_->Tell("focus", std::move(tell));
@@ -752,6 +761,7 @@ void Area::Wire(const std::string& script, bool dev_tools) {
   controller_->add_LostFocus(
       Callback<ICoreWebView2FocusChangedEventHandler>(
           [this](ICoreWebView2Controller*, IUnknown*) -> HRESULT {
+            focused_ = false;
             EncodableMap tell = Args();
             tell[EncodableValue("focused")] = EncodableValue(false);
             plugin_->Tell("focus", std::move(tell));
@@ -845,6 +855,7 @@ void Area::SetFrame(double x, double y, double width, double height,
   bool any = IntersectRect(&shown, &frame, &clip) != FALSE;
   if (!any) shown = RECT{frame.left, frame.top, frame.left + 1, frame.top + 1};
   shown_ = shown;
+  if (!(visible && any)) GiveBackKeys();
   SetWindowPos(host_, HWND_TOP, shown.left, shown.top,
                shown.right - shown.left, shown.bottom - shown.top,
                SWP_NOACTIVATE | (visible && any ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
