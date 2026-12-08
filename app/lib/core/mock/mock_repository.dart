@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:clock/clock.dart';
@@ -27,6 +28,7 @@ import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord_web_area/opencord_web_area.dart' show WebAreaResponse;
 
 export 'package:opencord/core/mock/mock_world.dart' show mockMutedServers;
 
@@ -5881,14 +5883,175 @@ class MockRepository implements OpencordRepository {
   Stream<ViewOutput> get viewOutputs => _viewOutputsController.stream;
 
   @override
-  Future<String> openView(
-    String serverKey,
-    int channelId,
-    String contextJson,
-  ) async {
+  Future<ViewOpen> openView(String serverKey, int channelId) async {
+    viewOpens++;
     final server = _server(serverKey);
-    final channel = server.channels[channelId];
-    return _openMockView(channel?.pluginId ?? 'counter');
+    final pluginId = server.channels[channelId]?.pluginId ?? 'counter';
+    if (_needsAgreement(serverKey, pluginId) case final needs?) return needs;
+    final viewId = _openMockView(pluginId);
+    return openAs?.call(pluginId, viewId) ?? _webOpen(pluginId, viewId);
+  }
+
+  /// How many times a view was asked to open, channel or activity.
+  int viewOpens = 0;
+
+  /// The urls [fetchForView] was asked for, in order.
+  final viewFetches = <String>[];
+
+  /// When set, [viewUpload] answers only once it completes, for a test of
+  /// what happens while an upload is on its way to the server.
+  Completer<void>? uploadGate;
+
+  /// What opening a view gives instead of the plugin's web app, for tests
+  /// of the other answers; null opens the web app.
+  ViewOpen? Function(String pluginId, String viewId)? openAs;
+
+  /// Sends [json] to [viewId]'s page, as the core passes on what the server
+  /// sends a view.
+  void sendToView(String viewId, String json) {
+    if (_viewOutputsController.isClosed) return;
+    _viewOutputsController.add(ViewOutput(viewId: viewId, json: json));
+  }
+
+  /// A mock web app view: its storage and origin are named after the
+  /// plugin, as the core names them after the server and plugin.
+  ViewOpenWeb _webOpen(String pluginId, String viewId) => ViewOpenWeb(
+    viewId: viewId,
+    storageId: 'mock-$pluginId',
+    origin: 'opencord-plugin://mock-$pluginId',
+    entryUrl: 'opencord-plugin://mock-$pluginId/web/index.html',
+    showErrors: true,
+  );
+
+  /// The plugin screens this device agreed to, per server and plugin.
+  final agreedScreens = <(String, String)>{};
+
+  /// Plugins whose page dialogs this device turned off.
+  final dialogsOff = <(String, String)>{};
+
+  /// Web app data on this device; tests add to it.
+  final storedWebApps = <WebStorage>[];
+
+  /// What [readClipboardText] gives.
+  String? clipboardText;
+
+  ViewOpenNeedsAgreement? _needsAgreement(String serverKey, String pluginId) =>
+      switch (_agreement(serverKey, pluginId)) {
+        AgreementNeeded(:final info) => ViewOpenNeedsAgreement(info),
+        AgreementCovered() => null,
+      };
+
+  /// A plugin with a screen needs this device to agree before it first
+  /// opens.
+  AgreementState _agreement(String serverKey, String pluginId) {
+    final plugin = _server(serverKey).plugins[pluginId];
+    if (plugin == null ||
+        !plugin.hasScreen ||
+        agreedScreens.contains((serverKey, pluginId))) {
+      return const AgreementCovered();
+    }
+    return AgreementNeeded(
+      WebAppInfo(
+        pluginId: pluginId,
+        name: plugin.name,
+        author: plugin.author,
+        verified: plugin.githubCheck == GithubCheck.verified,
+      ),
+    );
+  }
+
+  @override
+  Future<AgreementState> websiteAgreement(
+    String serverKey,
+    String pluginId,
+  ) async => _agreement(serverKey, pluginId);
+
+  @override
+  Future<void> agreeToWebsites(String serverKey, String pluginId) async {
+    agreedScreens.add((serverKey, pluginId));
+  }
+
+  @override
+  Future<List<PluginSetting>> pluginSettings() async => [
+    for (final key in {...agreedScreens, ...dialogsOff})
+      PluginSetting(
+        server: key.$1,
+        serverName: _server(key.$1).info.name,
+        pluginId: key.$2,
+        pluginName: _server(key.$1).plugins[key.$2]?.name ?? key.$2,
+        agreed: agreedScreens.contains(key),
+        dialogsAllowed: !dialogsOff.contains(key),
+      ),
+  ];
+
+  @override
+  Future<void> forgetWebsites(String serverKey, String pluginId) async {
+    agreedScreens.remove((serverKey, pluginId));
+  }
+
+  @override
+  Future<void> setDialogsAllowed(
+    String serverKey,
+    String pluginId,
+    bool allowed,
+  ) async {
+    allowed
+        ? dialogsOff.remove((serverKey, pluginId))
+        : dialogsOff.add((serverKey, pluginId));
+  }
+
+  /// Called before the init script is made; a test closes the view here, as
+  /// the server can between opening it and this call.
+  void Function(String viewId)? onInitScript;
+
+  @override
+  Future<String> webAppInitScript(String viewId, String startJson) async {
+    onInitScript?.call(viewId);
+    return 'window.__opencordStart = $startJson;';
+  }
+
+  @override
+  Future<String?> readClipboardText() async {
+    clipboardReads++;
+    return clipboardText;
+  }
+
+  /// How often [readClipboardText] read the clipboard.
+  int clipboardReads = 0;
+
+  @override
+  Future<PickedFile> webAppPick(String viewId, String path) async {
+    final name = path.split(RegExp(r'[/\\]')).last;
+    return PickedFile(
+      token: 'mock-pick-${++_nextPick}',
+      name: name,
+      type: 'application/octet-stream',
+      size: 0,
+    );
+  }
+
+  int _nextPick = 0;
+
+  @override
+  Future<List<WebStorage>> webStorages() async => List.of(storedWebApps);
+
+  @override
+  Future<void> forgetWebStorage(String storageId) async {
+    storedWebApps.removeWhere((storage) => storage.storageId == storageId);
+  }
+
+  /// What [fetchForView] answers; by default every url is a 404.
+  Future<WebAreaResponse> Function(String viewId, String url)? onFetchForView;
+
+  @override
+  Future<WebAreaResponse> fetchForView(String viewId, String url) async {
+    viewFetches.add(url);
+    return await onFetchForView?.call(viewId, url) ??
+        WebAreaResponse.bytes(
+          status: 404,
+          headers: const {},
+          bytes: Uint8List(0),
+        );
   }
 
   /// Starts [pluginId]'s mock script for a new view. Its first batch goes
@@ -5921,8 +6084,12 @@ class MockRepository implements OpencordRepository {
     return viewId;
   }
 
+  /// Every view input, as (view id, json).
+  final viewInputs = <(String, String)>[];
+
   @override
   void viewInput(String viewId, String json) {
+    viewInputs.add((viewId, json));
     final script = _activeMockViews[viewId];
     if (script != null) {
       final batch = script(json);
@@ -5963,25 +6130,16 @@ class MockRepository implements OpencordRepository {
     }
   }
 
-  /// As the core does when the server closes a view: one last batch with
-  /// the `closed` op, then nothing more from its script. The app still
+  /// As the core does when the server closes a view: a `closed` state for
+  /// the page, then nothing more from its script. The app still
   /// calls [closeView] when it lets the view go.
   void _closeViewWith(String viewId, String reason) {
     _activityViews.remove(viewId);
     if (_activeMockViews.remove(viewId) == null) return;
-    final seq = (_viewSeqs.remove(viewId) ?? 0) + 1;
-    if (_viewOutputsController.isClosed) return;
-    _viewOutputsController.add(
-      ViewOutput(
-        viewId: viewId,
-        json: jsonEncode({
-          'view': viewId,
-          'seq': seq,
-          'ops': [
-            {'op': 'closed', 'reason': reason},
-          ],
-        }),
-      ),
+    _viewSeqs.remove(viewId);
+    sendToView(
+      viewId,
+      jsonEncode({'t': 'state', 'state': 'closed', 'reason': reason}),
     );
   }
 
@@ -6076,11 +6234,11 @@ class MockRepository implements OpencordRepository {
   }
 
   @override
-  Future<String> openActivityView(
+  Future<ViewOpen> openActivityView(
     String serverKey,
     ActivitySession session,
-    String contextJson,
   ) async {
+    viewOpens++;
     final server = _server(serverKey);
     final running =
         server.activitySessions[session.id] ??
@@ -6094,10 +6252,14 @@ class MockRepository implements OpencordRepository {
         'join the call to open this activity',
       );
     }
+    if (_needsAgreement(serverKey, running.pluginId) case final needs?) {
+      return needs;
+    }
     final viewId = _openMockView(running.pluginId);
     _activityViews[viewId] = (server: serverKey, session: running.id);
     _setViewer(server, running.id, viewing: true);
-    return viewId;
+    return openAs?.call(running.pluginId, viewId) ??
+        _webOpen(running.pluginId, viewId);
   }
 
   /// Adds the current user to a session's viewers, or takes them off, and
@@ -6165,7 +6327,10 @@ class MockRepository implements OpencordRepository {
 
   String Function(String serverKey, String pluginId, String path)?
   onPluginAssetFile;
-  final List<(String, int, String)> uploadedViews = [];
+  final List<(String, String)> uploadedViews = [];
+
+  /// What each uploaded file held when [viewUpload] read it.
+  final uploadedBytes = <List<int>>[];
 
   @override
   Future<String> pluginAssetFile(
@@ -6177,15 +6342,12 @@ class MockRepository implements OpencordRepository {
       onPluginAssetFile?.call(serverKey, pluginId, path) ?? 'assets/$path';
 
   @override
-  Future<String?> pluginImageFile(
-    String serverKey,
-    String pluginId,
-    Map<String, Object?> source,
-  ) async => null;
-
-  @override
-  Future<void> viewUpload(String viewId, int nodeId, String path) async {
-    uploadedViews.add((viewId, nodeId, path));
+  Future<UploadedFile> viewUpload(String viewId, String path) async {
+    uploadedViews.add((viewId, path));
+    final file = File(path);
+    if (file.existsSync()) uploadedBytes.add(file.readAsBytesSync());
+    await uploadGate?.future;
+    return UploadedFile(name: path.split(RegExp(r'[/\\]')).last, size: 0);
   }
 
   @override

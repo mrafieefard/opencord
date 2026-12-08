@@ -140,6 +140,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
     // The core hears which call is live and each call's flags (voice tabs).
     ref.listenManual(voiceFocusSyncProvider, (_, _) {});
     ref.listenManual(voiceTabsProvider, (_, _) {});
+    // An uninstalled plugin's storage on this device is cleared.
+    ref.listenManual(webStorageJanitorProvider, (_, _) {});
     // Whatever asks for Music opens the pane too (§5.9), `/music` for one.
     ref.listenManual(rightPanelModeProvider, (_, mode) {
       if (mode == RightPanelMode.music && mounted) _openRightPanel();

@@ -8,6 +8,7 @@ import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/oc_float.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 
 /// A drawer overlay over the shell (§5.18).
 ///
@@ -136,81 +137,84 @@ class ShellDrawerState extends State<ShellDrawer>
     final distance = fromRight ? widget.width + OcFloats.gap + 24.0 : 24.0;
     final offset = (1.0 - progress) * distance;
 
+    // The scrim and the drawer are over the page: plugin pages hide.
     return Positioned.fill(
-      child: Shortcuts(
-        shortcuts: const {
-          SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
-        },
-        child: Actions(
-          actions: {
-            DismissIntent: CallbackAction<DismissIntent>(
-              onInvoke: (_) => close(),
-            ),
+      child: WebAreaCover(
+        child: Shortcuts(
+          shortcuts: const {
+            SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
           },
-          child: FocusScope(
-            node: _scope,
-            child: Stack(
-              children: [
-                // Scrim covering full area under titlebar.
-                if (!_closing)
-                  Positioned.fill(
-                    child: GestureDetector(
-                      key: ShellKeys.scrim,
-                      behavior: HitTestBehavior.opaque,
-                      onTap: close,
-                      child: TweenAnimationBuilder<double>(
-                        tween: Tween(begin: 0, end: colors.scrim.a * 0.6),
-                        duration: motion.fade,
-                        curve: OcMotion.curve,
-                        builder: (context, alpha, _) => ColoredBox(
-                          color: colors.scrim.withValues(alpha: alpha),
+          child: Actions(
+            actions: {
+              DismissIntent: CallbackAction<DismissIntent>(
+                onInvoke: (_) => close(),
+              ),
+            },
+            child: FocusScope(
+              node: _scope,
+              child: Stack(
+                children: [
+                  // Scrim covering full area under titlebar.
+                  if (!_closing)
+                    Positioned.fill(
+                      child: GestureDetector(
+                        key: ShellKeys.scrim,
+                        behavior: HitTestBehavior.opaque,
+                        onTap: close,
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0, end: colors.scrim.a * 0.6),
+                          duration: motion.fade,
+                          curve: OcMotion.curve,
+                          builder: (context, alpha, _) => ColoredBox(
+                            color: colors.scrim.withValues(alpha: alpha),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                // Drawer float.
-                if (fromRight)
-                  SpringValue(
-                    target: widget.width,
-                    spring: OcSpring.pane,
-                    falling: OcSpring.paneOut,
-                    builder: (context, width, float) => Positioned(
-                      key: ShellKeys.side,
-                      top: 0,
-                      bottom: OcFloats.gap,
-                      right: OcFloats.gap - offset,
-                      width: width,
-                      child: float!,
-                    ),
-                    child: OcFloat(
-                      key: ShellKeys.panel,
-                      color: colors.sidebar,
-                      child: widget.child,
-                    ),
-                  )
-                else
-                  Positioned(
-                    top: 0,
-                    bottom: OcFloats.gap,
-                    left: widget.inset - offset,
-                    width: widget.width,
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween(begin: 0, end: 1),
-                      duration: motion.fade == Duration.zero
-                          ? Duration.zero
-                          : _leftFade,
-                      curve: OcMotion.curve,
-                      builder: (context, fade, child) => Opacity(
-                        opacity: _closing ? progress.clamp(0.0, 1.0) : fade,
-                        child: child,
+                  // Drawer float.
+                  if (fromRight)
+                    SpringValue(
+                      target: widget.width,
+                      spring: OcSpring.pane,
+                      falling: OcSpring.paneOut,
+                      builder: (context, width, float) => Positioned(
+                        key: ShellKeys.side,
+                        top: 0,
+                        bottom: OcFloats.gap,
+                        right: OcFloats.gap - offset,
+                        width: width,
+                        child: float!,
                       ),
-                      child: KeyedSubtree(
-                        key: ShellKeys.left,
+                      child: OcFloat(
+                        key: ShellKeys.panel,
+                        color: colors.sidebar,
                         child: widget.child,
                       ),
+                    )
+                  else
+                    Positioned(
+                      top: 0,
+                      bottom: OcFloats.gap,
+                      left: widget.inset - offset,
+                      width: widget.width,
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: 1),
+                        duration: motion.fade == Duration.zero
+                            ? Duration.zero
+                            : _leftFade,
+                        curve: OcMotion.curve,
+                        builder: (context, fade, child) => Opacity(
+                          opacity: _closing ? progress.clamp(0.0, 1.0) : fade,
+                          child: child,
+                        ),
+                        child: KeyedSubtree(
+                          key: ShellKeys.left,
+                          child: widget.child,
+                        ),
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

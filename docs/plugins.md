@@ -8,7 +8,7 @@ Plugins are written in [Luau](https://luau.org), a fast, embeddable scripting la
 
 ## What a plugin is
 
-A plugin is an archive or directory containing a manifest, scripts, and static assets. Each plugin has an isolated virtual machine, its own SQLite database, dedicated file storage, and a managed server role and bot user identity.
+A plugin is an archive or directory containing a manifest, scripts, an optional web app, and static assets. Each plugin has an isolated virtual machine, its own SQLite database, dedicated file storage, and a managed server role and bot user identity.
 
 Plugins can:
 - Listen to server events (messages, members, channels, voice, etc.)
@@ -18,23 +18,24 @@ Plugins can:
 - Schedule one-shot or recurring timers
 - Store structured data in SQLite and binary files in dedicated storage
 - Communicate with external services over HTTPS (with permission)
+- Show their own screens in custom channels and voice-call activities, as web apps
 
 ---
 
 ## The package structure
 
-A plugin is distributed as a standard zip archive (maximum 50 MB, deflated without encryption or symlinks) with files arranged in three folders plus the root files:
+A plugin is distributed as a standard zip archive (maximum 50 MB, deflated without encryption or symlinks) with files arranged in four folders plus the root files:
 
 ```
 manifest.lua          -- required manifest at root
 SIGNATURE             -- optional signature file created by opencord-plugin pack
 KEY-ROTATION          -- optional key rotation statement created by opencord-plugin rotate-key
 server/               -- server Luau scripts (.lua or .luau)
-client/               -- client Luau scripts (.lua or .luau, future milestones)
+web/                  -- the web app of api 2 plugins: html, css, js, wasm, images, fonts, sounds, video
 assets/               -- images (png, jpg, webp, gif), fonts (ttf, otf), sounds (ogg, mp3, wav)
 ```
 
-No files other than `manifest.lua`, `SIGNATURE`, and `KEY-ROTATION` may be placed at the root of the package. Development files such as `opencord.d.luau`, `.luaurc`, and `.gitignore` are used for editor tooling and are automatically excluded when packing.
+No files other than `manifest.lua`, `SIGNATURE`, and `KEY-ROTATION` may be placed at the root of the package. Development files such as `opencord.d.luau`, `opencord.d.ts`, `.luaurc`, and `.gitignore` are used for editor tooling and are automatically excluded when packing.
 
 ---
 
@@ -51,7 +52,7 @@ return {
   description = "Greets members, moderates banned words, and rolls dice.",
   github = "https://github.com/opencord/welcome-bot", -- optional
   license = "MIT",                -- SPDX id, "All rights reserved", or URL
-  api = 1,                        -- plugin API version (currently 1)
+  api = 2,                        -- plugin API version (1, or 2 for plugins with a web app)
   icon = "assets/icon.png",       -- optional icon under assets/
 
   public_key = "ed25519:…",       -- optional; added automatically by `opencord-plugin pack`
@@ -71,7 +72,7 @@ return {
   },
 
   server = { "server/main.luau" }, -- scripts executed sequentially at startup
-  client = "client/main.luau",     -- entry point for client views
+  web = { entry = "web/index.html" }, -- the plugin's screens (api 2)
 }
 ```
 
@@ -86,14 +87,14 @@ return {
 | `description` | `string` | No | Short description (up to 280 characters). |
 | `github` | `string` | No | URL of the form `https://github.com/<owner>/<repo>`. |
 | `license` | `string` | Yes | SPDX identifier (e.g. `MIT`, `Apache-2.0`), `"All rights reserved"`, or a URL. |
-| `api` | `number` | Yes | Plugin API version (`1`). |
-| `icon` | `string` | No | Relative path to a `.png`, `.jpg`, `.jpeg`, or `.webp` file under `assets/`. |
+| `api` | `number` | Yes | Plugin API version: `1`, or `2` for a plugin with a web app. |
+| `icon` | `string` | No | Relative path to a `.png`, `.jpg`, `.jpeg`, or `.webp` file under `assets/`. The plugin's picture: on its messages and in the dialogs of its page. Without one its initials show. |
 | `public_key` | `string` | No | Public signing key (`ed25519:...`), added by `opencord-plugin pack`. |
 | `permissions` | `{ string }` | No | Array of permission names requested by the plugin. |
 | `domains` | `{ string }` | No | Array of allowed hostnames when requesting the `internet` permission. |
 | `config` | `{ table }` | No | Configuration fields for server admins to provide. |
 | `server` | `{ string }` | No | Array of script paths under `server/` to execute on start. |
-| `client` | `string` | No | Client script path under `client/` (future milestone). |
+| `web` | `table` | No | `api = 2` only: `entry` (an `.html` file under `web/`). See Web Apps and Custom Channels. |
 
 ### Config fields
 
@@ -113,7 +114,7 @@ All sensitive operations require explicit permissions declared in the manifest a
 
 | Permission | Description |
 |---|---|
-| `read_messages` | Read message history and receive message creation/edit/delete events. |
+| `read_messages` | Read message history and receive message creation/edit/delete events. Its pages may show that history's attachments. |
 | `send_messages` | Send and edit messages in channels where the plugin's role has permission. |
 | `manage_messages` | Delete messages sent by other members. |
 | `attach_files` | Send attachments, images, and files with messages. |
@@ -140,7 +141,7 @@ All sensitive operations require explicit permissions declared in the manifest a
 | `control_music` | Add tracks, skip, pause, and resume music. |
 | `internet` | Make outbound HTTPS requests to approved domains. |
 | `receive_web_requests` | Expose incoming HTTP web hooks under `/plugins/{id}/hooks`. |
-| `accept_uploads` | Accept files through interactive blocks. |
+| `accept_uploads` | Accept files uploaded from a plugin's page. |
 | `talk_to_plugins` | Emit and listen to inter-plugin bus events. |
 
 ### Member Permissions
@@ -263,7 +264,7 @@ The `opencord-plugin` command-line tool assists in creating, testing, packaging,
 ```bash
 opencord-plugin init my-bot
 ```
-Creates a new directory `my-bot/` with `manifest.lua`, `server/main.luau`, `opencord.d.luau`, `.luaurc`, and `.gitignore`.
+Creates a new directory `my-bot/` with a starter web app: `manifest.lua` (`api = 2`, `web`), `server/main.luau`, `web/index.html`, `web/app.js`, `web/style.css`, `opencord.d.ts` (types for `window.opencord`), `opencord.d.luau` (types for the server API), `.luaurc`, `.vscode/settings.json` and `.gitignore`.
 
 ### 2. Generate a signing key
 ```bash
@@ -292,194 +293,165 @@ Creates a `KEY-ROTATION` statement signed by the old key proving ownership trans
 ```bash
 opencord-plugin dev --server <host:port> --token <ocdev_...> [--fingerprint <hex>] [<folder>]
 ```
-Watches the plugin directory for file changes (polling every 300 ms). On start and on every save, it creates an unsigned package and pushes it directly to the server. Pushes asking for new permissions wait for admin approval on the Plugins page; pushes with existing permissions hot-reload immediately without losing stored data. It connects to the live log stream and outputs timestamped logs in real time, automatically reconnecting if the server restarts.
+Watches the plugin directory for file changes (polling every 300 ms). On start and on every save, it creates an unsigned package and pushes it directly to the server. Pushes asking for new permissions wait for admin approval on the Plugins page; pushes with existing permissions hot-reload immediately without losing stored data. Open pages reload within about a second. It connects to the live log stream and outputs timestamped logs in real time, including the page's uncaught errors, automatically reconnecting if the server restarts.
 
 ---
 
-## Client Scripts and Custom Channels
+## Web Apps and Custom Channels
 
-Plugins can register custom channel types and provide interactive user interfaces using client-side scripts. Client scripts run on member devices inside Opencord's core (`opencord-core`), executing in dedicated Luau virtual machines sandboxed with strict memory and CPU limits.
+A plugin shows its own screens as a **web app**: ordinary HTML, CSS and JavaScript (or WebAssembly) packaged under `web/`. Opencord opens it in the system's web view inside a custom channel (`ui.register_channel_type`) or an activity (`ui.register_activity`). The server script stays in Luau and keeps all the plugin's data; the page talks to it through four calls.
 
-### 1. The Redraw Model
+A plugin with no screen (a bot) has no `web` in its manifest and no `web/` folder.
 
-- **One VM per View:** Opening a plugin channel starts an isolated Luau VM for that view.
-- **Initialization:** The script defines `init(ctx)`, which receives the view context (`ctx.viewer`, `ctx.place`, `ctx.size`, `ctx.theme`, `ctx.platform`) and returns the view's initial state table.
-- **Rendering:** `render(state)` returns a declarative tree of blocks created with `ui.<block>(props, children?)`. The core reconciles the returned tree against the previous tree and emits compact diff batches to the host renderer.
-- **State Updates:** Calling `app.set(function(state) ... end)` modifies the state and marks the view dirty. The core re-renders the view after the current turn. Calling `app.set` directly inside `render` is forbidden.
-- **Hot Reloading:** In live development mode, updated client scripts preserve state across reloads. If the script defines `migrate(old_state)`, its return value becomes the new state; otherwise, the existing state is preserved as-is. Note that state must consist of plain JSON-compatible data (booleans, numbers, strings, tables)—functions and userdata cannot cross reload boundaries.
+### 1. The manifest and the package
 
-### 2. Client API (`app`)
-
-Client scripts access view state, server messaging, device storage, timers, and dialogs via the global `app` table:
-
-#### Methods
-- `app.set(fn)`: updates the view's state table and queues a re-render.
-- `app.send(name, data)`: sends a view event (up to 64 KiB JSON) to the plugin's server script, delivered to `ui.on(name, handler)`.
-- `app.on(name, handler)`: registers a handler for events sent by the server via `view:send(name, data)`.
-- `app.listen(event_name, handler)`: listens for view lifecycle and input events (`"close"`, `"pause"`, `"resume"`, `"resize"`, `"theme_change"`, `"connection_change"`, `"focus"`, `"blur"`, `"key_down"`, `"key_up"`).
-- `app.copy(text)`: copies text to the system clipboard (allowed only during press handlers).
-- `app.on_back(handler)`: on the phone, the system back button or gesture first closes the plugin's top modal, sheet or dialog; with none open it calls `handler`. Return `true` when the plugin went back itself (a detail screen back to its list); anything else, an error, or no answer within half a second leaves the plugin, so `handler` must answer at once: it can't wait on `app.confirm` or another dialog. To ask before leaving, open your own modal and return `true`. The desktop never calls it.
-- `app.open_link(url)`: prompts the user to open an external HTTP or HTTPS URL.
-- `app.open_channel(channel_id)`: navigates to a channel.
-- `app.play_sound(asset, options?)`: plays a local audio asset from `assets/` with optional volume and `on_end` callback.
-- `app.confirm(text)`: displays a confirmation dialog and pauses the handler coroutine until answered (`true` or `false`).
-- `app.alert(text)`: displays an alert dialog and pauses until dismissed.
-- `app.prompt(text, default?)`: prompts for text input and returns the typed string or `nil`.
-- `app.after(seconds, handler)`: schedules a one-shot timer (up to 100 active timers per view).
-- `app.every(seconds, handler)`: schedules a repeating timer (minimum 100 ms interval).
-- `app.cancel(timer_id)`: cancels an active timer.
-- `app.on_frame(handler)`: runs a handler on each animation frame (`dt` in seconds) within an 8 ms budget; pauses when hidden.
-- `app.off_frame()`: stops the frame loop.
-- `app.modal.open(name, props?)`: opens a modal registered in `app.modals` and returns a handle with `:close(result?)` and `:update(props)`.
-- `app.modal.ask(name, props?)`: opens a modal and pauses until the modal closes with a result.
-- `app.modal.close(name_or_result?)`: closes the named modal or the topmost modal.
-- `app.modal.close_all()`: closes all open modals.
-- `app.modal.is_open(name)`: returns whether a modal is currently open.
-- `app.modals`: table of modal rendering functions `app.modals[name] = function(state, props) ... end`.
-- `app.storage.get(key)`: retrieves plain data from device storage.
-- `app.storage.set(key, value)`: stores plain data in device storage (up to 1 MB per plugin).
-- `app.storage.delete(key)`: removes a key from device storage.
-
-#### Context Fields
-- `app.state`: read-only access to the current state table.
-- `app.viewer`: `{ id: string, name: string, roles: { string } }`.
-- `app.place`: `{ kind: "channel", channel_id: string }`.
-- `app.platform`: `"desktop"` or `"phone"`; `init`'s `ctx.platform` and the server's `view.platform` say the same.
-- `app.size`: `{ width: number, height: number }`.
-- `app.safe_area`: `{ top: number, right: number, bottom: number, left: number }`.
-- `app.theme`: `"dark"` or `"light"`.
-- `app.breakpoint`: `"compact"` (< 600px), `"medium"` (600–840px), or `"expanded"` (> 840px).
-- `app.input`: `"mouse"` or `"touch"`.
-- `app.text_scale`: system font scaling factor.
-
-### 3. Block Catalog
-
-Blocks are organized into six functional groups:
-
-#### Layout
-| Block | Props | Events | Description |
-|---|---|---|---|
-| `row` | `gap`, `align`, `cross`, `wrap` | — | Flex row container |
-| `column` | `gap`, `align`, `cross`, `wrap` | — | Flex column container |
-| `stack` | — | — | Layered container; children position with `x`, `y`, `right`, `bottom` |
-| `grid` | `columns`, `min_column_width`, `gap` | — | Multi-column grid |
-| `scroll` | `direction` (`"vertical"` / `"horizontal"`) | `on_scroll`, `on_reach_start`, `on_reach_end` | Scrollable viewport |
-| `box` | — | `on_press`, `on_double_press`, `on_long_press`, `on_secondary_press`, `on_hover_enter`, `on_hover_exit` | Tappable styled container |
-| `spacer` | `size` | — | Flexible or fixed spacing |
-| `divider` | `color`, `thickness` | — | Horizontal or vertical separator |
-
-Containers (`row`, `column`, `stack`, `grid`, `scroll`, `box`, `list`) accept `background`, `border`, `radius`, and `shadow`. All blocks accept common layout props (`width`, `height`, `min_width`, `max_width`, `min_height`, `max_height`, `flex`, `padding`, `opacity`, `visible`, `tooltip`, `label`, `animate`, `enter`, `exit`, `key`) and `on_animation_end`.
-
-#### Lists
-| Block | Props | Events | Description |
-|---|---|---|---|
-| `list` | `count`, `reverse`, `gap`, `item_height`, `item(index)` | `on_scroll`, `on_reach_start`, `on_reach_end` | Virtualized lazy list |
-
-#### Content
-| Block | Props | Events | Description |
-|---|---|---|---|
-| `text` | `text`, `size`, `weight`, `italic`, `color`, `align`, `max_lines`, `selectable`, `font` | — | Formatted text |
-| `rich_text` | `text` | — | Markdown text with emoji, mentions, links |
-| `image` | `asset`, `file`, `file_token`, `url`, `attachment`, `bytes`, `fit`, `radius`, `placeholder`, `version` | `on_load`, `on_error` | Image renderer |
-| `icon` | `name`, `size`, `color` | — | System icon |
-| `user` | `id`, `size`, `show_name` | — | User avatar and display name |
-| `badge` | `text`, `tone` (`"neutral"`, `"accent"`, `"danger"`) | — | Status badge |
-| `progress` | `value` (0.0 to 1.0), `style` (`"bar"`, `"ring"`) | — | Progress indicator |
-| `spinner` | `size` | — | Activity spinner |
-
-#### Controls
-| Block | Props | Events | Description |
-|---|---|---|---|
-| `button` | `text`, `variant` (`"primary"`, `"secondary"`, `"danger"`, `"plain"`), `icon`, `loading`, `disabled` | `on_press`, `on_long_press` | Push button |
-| `icon_button` | `icon`, `disabled` | `on_press` | Icon-only button |
-| `checkbox` | `value`, `text`, `disabled` | `on_change` | Checkbox toggle |
-| `switch` | `value`, `text`, `disabled` | `on_change` | Toggle switch |
-| `radio` | `value`, `text`, `disabled` | `on_change` | Radio option |
-| `slider` | `value`, `min`, `max`, `step`, `disabled` | `on_change`, `on_change_end` | Range slider |
-| `select` | `value`, `options`, `placeholder`, `disabled` | `on_change` | Dropdown picker |
-| `tabs` | `value`, `options` | `on_change` | Tab bar |
-| `segmented` | `value`, `options` | `on_change` | Segmented control |
-| `text_input` | `value`, `placeholder`, `password`, `max_length`, `lines`, `disabled` | `on_change`, `on_submit`, `on_focus`, `on_blur` | Text input field |
-| `image_picker` | `text` | `on_upload`, `on_upload_error` | Image upload button |
-| `file_picker` | `text`, `accept` | `on_upload`, `on_upload_error` | File upload button |
-
-#### Overlays
-| Block | Props | Events | Description |
-|---|---|---|---|
-| `modal` | `open`, `size` (`"small"`, `"medium"`, `"large"`, `"full"`), `sheet`, `dismissible`, `title` | `on_dismiss` | Modal dialog within plugin area |
-| `sheet` | `open`, `dismissible` | `on_dismiss` | Bottom sheet within plugin area |
-| `menu` | `items` | `on_select` | Context menu |
-| `tooltip` | `text` | — | Hover tooltip |
-| `toast` | `text`, `open`, `duration` | `on_dismiss` | Floating notification |
-
-#### Drawing
-| Block | Props | Events | Description |
-|---|---|---|---|
-| `canvas` | `items`, `ink` | `on_pointer_down`, `on_pointer_move`, `on_pointer_up`, `on_pointer_cancel`, `on_wheel`, `on_pan`, `on_scale`, `on_stroke` | Retained vector canvas with freehand ink |
-
-#### Event Data Shapes
-
-Event handlers receive a single data table matching the event's wire shape:
-
-| Event | Data shape | Description |
-|---|---|---|
-| `on_change` | `{ value: T }` | Value of input/control (`boolean` for checkbox/switch/radio, `number` for slider, `string` for text_input, `any` for select/tabs/segmented) |
-| `on_change_end` | `{ value: number }` | Slider final value when drag completes |
-| `on_submit` | `{ value: string }` | Text input submit / Enter pressed |
-| `on_scroll` | `{ offset: number, extent: number }` | Scroll position and maximum scroll extent in pixels |
-| `on_reach_start` | `{}` | Reached beginning of scroll viewport |
-| `on_reach_end` | `{}` | Reached end of scroll viewport |
-| `on_press` | `{}` | Tap or click |
-| `on_double_press` | `{}` | Double tap or double click |
-| `on_long_press` | `{}` | Long press |
-| `on_secondary_press` | `{ x: number, y: number }` | Secondary click / right click coordinates |
-| `on_hover_enter` | `{}` | Pointer entered bounding box |
-| `on_hover_exit` | `{}` | Pointer exited bounding box |
-| `on_load` | `{ width: number, height: number }` | Image loaded with dimensions |
-| `on_error` | `{ message: string }` | Image failed to load |
-| `on_upload` | `{ name: string, size: number }` | File picked and uploaded to server |
-| `on_upload_error` | `{ message: string }` | File upload failed with error reason |
-| `on_select` | `{ value: any }` | Menu item selected |
-| `on_dismiss` | `{}` | Modal, sheet, or toast dismissed |
-| `on_pointer_down` | `{ x, y, pointer, kind, buttons, pressure? }` | Canvas pointer down |
-| `on_pointer_move` | `{ x, y, pointer, kind, buttons, pressure? }` | Canvas pointer move |
-| `on_pointer_up` | `{ x, y, pointer, kind, buttons, pressure? }` | Canvas pointer up |
-| `on_pointer_cancel` | `{ x, y, pointer, kind, buttons, pressure? }` | Canvas pointer cancel |
-| `on_wheel` | `{ x, y, dx, dy }` | Canvas mouse wheel / touchpad scroll |
-| `on_pan` | `{ x, y, dx, dy, phase }` | Canvas pan gesture (`"start"`, `"update"`, `"end"`) |
-| `on_scale` | `{ x, y, scale, phase }` | Canvas pinch/scale gesture (`"start"`, `"update"`, `"end"`) |
-| `on_stroke` | `{ stroke, points, done }` | Freehand ink stroke batch with coordinates `[x, y, pressure, ...]` |
-| `on_animation_end` | `{}` | Entry, exit, or layout animation finished |
-
-Example reading `data.value`:
-```luau
-ui.text_input({
-    value = state.title,
-    placeholder = "Ticket title",
-    on_change = function(data)
-        app.set(function(s)
-            s.title = data.value
-        end)
-    end,
-})
+```lua
+api = 2,
+web = { entry = "web/index.html" }, -- an .html file under web/
 ```
 
-### 4. Images and Uploads
+- `api = 2` plugins use `web`. A manifest with `api = 2` and a `client` entry is refused, and so is `web` with `api = 1`.
+- Plugins with `api = 1` still install and run on the server, but their screens show "This plugin needs an update".
+- `web/` holds the app. Allowed file types: `html`, `css`, `js`, `mjs`, `json`, `wasm`, `data`; images (`png`, `jpg`, `jpeg`, `webp`, `gif`, `svg`); fonts (`woff2`, `woff`, `ttf`, `otf`); sounds (`ogg`, `mp3`, `wav`, `m4a`); video (`mp4`, `webm`). `web/_opencord` is reserved.
+- `assets/` keeps the images for channel types, activities and the plugin's icon.
 
-The `image` block supports five distinct sources:
-1. `asset = "assets/logo.png"`: bundled static asset.
-2. `file = "avatars/1.png"` or `file_token = token`: file stored in the plugin's dedicated files quota (optionally loaded with an authenticated token generated via server `files.token(path, view)`).
-3. `url = "https://..."`: external web image fetched through the server proxy.
-4. `attachment = id`: Opencord channel attachment image, fetched by its attachment ID.
-5. `bytes = data`: inline image raw bytes (base64 or buffer, capped at 256 KB).
+Each file is served with the content type its extension names: `html` as `text/html; charset=utf-8`, `css` as `text/css; charset=utf-8`, `js` and `mjs` as `text/javascript; charset=utf-8`, `json` as `application/json`, `wasm` as `application/wasm`, `data` as `application/octet-stream`, and the media types of the images, fonts, sounds and video above. Every response carries `X-Content-Type-Options: nosniff`, so the type must be right.
 
-#### Uploads Round Trip
+### 2. Where the page comes from
 
-When a user selects a file through `image_picker` or `file_picker`:
-1. The client app displays the file selector and uploads the selected file to the Opencord server.
-2. The client script receives the picker's `on_upload` event with `{ name = string, size = number }`.
-3. The server plugin receives the `file_uploaded` event via `opencord.on("file_uploaded", function(event) ... end)` with `event.view` (`{ id, place, user }`) and `event.file` (`{ id, name, size, content_type }`). Handling uploads requires the `accept_uploads` permission in the plugin manifest.
-4. The server script persists the file into plugin storage using `files.put(path, event.file)`.
+Each plugin on each server has a private origin. Two plugins, or one plugin on two servers, never share storage, cookies or a bridge. The page's own files are served by the Opencord app from the package.
+
+Opencord's own media is available to the page through the same origin, as plain `<img src>` or `<audio src>`:
+
+| Path | Serves |
+|---|---|
+| `/_opencord/avatar/<user id>` | A member's avatar |
+| `/_opencord/attachment/<id>` | An attachment the viewer may see, in a channel where your plugin holds `read_messages` and can read the history itself |
+| `/_opencord/file/<path>` | A public file of the plugin's storage |
+| `/_opencord/file-token/<token>` | A private file of the plugin's storage, through a token |
+| `/_opencord/image?url=…` | An internet image fetched by the server, under the server's own domains |
+| `/_opencord/picked/<token>` | A file the viewer picked in the page |
+
+These answer only image, audio, video and font types. Anything else, and every picked file, is sent as `application/octet-stream`, so a stored file or an attachment can never be loaded as a script or a style. The page never sees an Opencord token.
+
+#### Sound and video on Linux
+
+`<audio>` and `<video>` play the plugin's own files and the `/_opencord/` paths. On Linux a media element reads a file whole, so there it takes files up to 64 MiB only; a bigger one fails with `MEDIA_ERR_SRC_NOT_SUPPORTED`. Which formats play depends on the GStreamer plugins on the viewer's machine; Ogg, WAV and WebM are the safe ones.
+
+#### Big files
+
+Every file answer carries `Accept-Ranges: bytes`.
+
+- Without a `Range` header, a file up to 64 MiB comes whole (`200`). A bigger one gets `416`, empty, with `Content-Range: bytes */<size>`: ask for it in pieces.
+- With a `Range` header, the answer is `206` with at most 8 MiB of the first range. `bytes=N-` is cut to 8 MiB: ask again from the last byte plus one. `bytes=-N` gives the end of the file. A range past the end gets `416`, and a `Range` that makes no sense is ignored.
+- A file the viewer picked needs nothing from the page: its `File` is read in pieces for you. The same view can read it again for 10 minutes; another view gets `404`.
+
+The 8 MiB is the most one answer holds, not a limit on the page.
+
+### 3. Other websites
+
+A page may use any website over `https` (and `wss`), and nothing over plain `http`. There is no list of websites to write or approve: what your page loads and contacts is your responsibility.
+
+Opencord sends the content policy as a header on every response, never as a `<meta>` tag the page could change:
+
+- scripts: your files and any `https` address, plus WebAssembly. Inline scripts, `eval` and blob workers are blocked;
+- styles: your files, any `https` address and inline styles;
+- images, media and fonts: your files, `data:`, `blob:` and any `https` address;
+- `fetch` and WebSockets: your origin and any `https` or `wss` address;
+- workers: your files only;
+- frames: any `https` address (see below);
+- `<object>`, `<form>` targets and `<base>`: blocked.
+
+Besides the policy, Opencord turns WebRTC off, refuses new windows, downloads, camera, microphone, location and notification requests, and keeps the main frame on the plugin's origin. A redirect from `https` to `http` is not followed.
+
+**Put other people's text in with `textContent`, never `innerHTML`.** Markup from another member can't run a script, but it can make every viewer's page contact a website of that member's choosing, which then sees their IP address, or draw a fake form or button in your screen.
+
+**A script from another website is your code.** It runs with `window.opencord` and everything your page holds, and it can change after your plugin was reviewed. Packaging the libraries you use under `web/` is safer.
+
+**Websites in a frame.** A page can put any `https` website in an `<iframe>` to show a map, a video player or another site's widget:
+
+```html
+<iframe src="https://www.google.com/maps?output=embed&q=Tehran"
+        sandbox="allow-scripts allow-same-origin allow-popups"></iframe>
+```
+
+- The framed site runs its own code and isn't bound by your page's rules.
+- It gets no `window.opencord`, can't send events to your server script, and can't take your page away: the page itself never leaves its origin. Leave `allow-top-navigation` out of `sandbox`, and talk to a framed site only with `postMessage`, checking `event.origin`.
+- Many sites refuse to be framed (`X-Frame-Options` or `frame-ancestors`); use the address they give for embedding.
+- A link in the frame that opens a new window goes through "Leave Opencord?", like your own links.
+- A frame whose document you write yourself (`srcdoc`, `data:`, `blob:`) is not loaded, and neither is one of your own package files. Frames are for websites.
+
+**The admin is told.** The install and update reviews, and the plugin's page in the server settings, say that a plugin with screens can run code from, and contact, any `https` website. A development push that gives a plugin its first screen waits for review.
+
+**The viewer is asked once.** Before a plugin's channel or activity first opens on a device, Opencord asks "Open {Plugin}?" and says that while it is open the plugin can contact other websites and run code from them, and that those websites can see the viewer's IP address and receive what they do in it. If the viewer declines, the area says "{Plugin} opens after you agree to it", with **Review** to ask again, and nothing is loaded. User settings → Privacy → Plugins lists what the viewer agreed to; **Remove** forgets the agreement and closes the plugin's open pages.
+
+These rules are about the page. The server script still reaches only the hosts in the manifest's `domains`, with the `internet` permission.
+
+### 4. `window.opencord`
+
+Opencord defines `window.opencord` before the page's own scripts run. It is frozen, and nothing needs importing. `opencord.d.ts`, written by `opencord-plugin init`, has its types.
+
+| Call | What it does |
+|---|---|
+| `opencord.send(name, data?)` | Sends an event to the plugin's server script, which hears it with `ui.on(name, function(view, data) … end)`. `data` is anything JSON holds, up to 64 KB. |
+| `opencord.on(name, fn)` | Listens for events the server script sends with `view:send(name, data)` or `ui.send_place`, `ui.send_role` and `ui.send_all`. Returns a function that stops listening. |
+| `opencord.upload(file, name?)` | Uploads a `File` or `Blob` through Opencord's upload path (up to the server's upload limit, one at a time). The server script gets `file_uploaded`, and the promise gives `{ name, size }`. The plugin needs the `accept_uploads` permission. |
+| `opencord.readClipboard()` | Right after a press in the page (within a second), Opencord asks the viewer, without showing what is on the clipboard. After **Allow**, the promise gives the text. It gives `null` when refused, without a press, when the clipboard holds no text, or while an earlier question still waits. |
+
+**Lists in event data.** The server turns a table into JSON by its keys, so an empty one arrives as `{}`, not `[]`, and a page that loops over it fails. Where a list can be empty, say so: `rows` when it has items, else `json.decode("[]")`.
+
+Messages between the page and the app pass as JSON and are accepted only from the page's main frame and its own origin. Uncaught errors and rejected promises go to the plugin's log as view errors (at most one per view every 10 seconds); admins and developers also see them in a strip under the page.
+
+The page gets nothing about its viewer or where it is open from Opencord. The server script knows (`view_open` names the viewer and the place) and sends the page what it needs. The examples send a `hello` event with the viewer's id, name and roles.
+
+### 5. The standard web platform
+
+Everything else is the standard web platform. Where a browser would show its own interface, Opencord stands in:
+
+| Standard feature | What happens |
+|---|---|
+| `alert`, `confirm`, `prompt` | Opencord's own dialog. A viewer can turn a plugin's dialogs off for it. |
+| `element.requestFullscreen()` | The element fills the plugin's area. Right after a press (within a second), an activity's tile also moves to its large view. The element gets the class `opencord-fullscreen`, because the `:fullscreen` selector can't match. |
+| `<input type="file">` | Opencord's file picker; the chosen file is streamed from disk to the page, never held whole by Opencord. |
+| A link or `window.open` to `https://…` | After a press in the page, Opencord's "Leave Opencord?" dialog, then the system browser. It asks every time, also for domains the viewer trusts in messages. Without a recent press, or while an earlier link still waits, nothing. On Linux a link clicked in the page itself has already been requested from that website when the dialog shows. |
+| `history.pushState`, `history.back()` | Normal. |
+| `visibilitychange` | Fires when the area is hidden, the window is minimized, or the view is paused. |
+| `data-opencord-theme` on `<html>` (`dark` or `light`) | The app's theme, updated live. `prefers-color-scheme` follows the system, not the app. |
+| `--opencord-bg`, `--opencord-surface`, `--opencord-surface-raised`, `--opencord-text`, `--opencord-text-muted`, `--opencord-accent`, `--opencord-on-accent`, `--opencord-border`, `--opencord-danger`, `--opencord-success`, `--opencord-warning`, `--opencord-radius`, `--opencord-font` | The app's colors, radius and font, as CSS variables on `<html>`, updated live. |
+| `navigator.clipboard.writeText` | Allowed right after a press, where the engine allows it. Reading goes only through `opencord.readClipboard()`. |
+| `localStorage`, `sessionStorage`, IndexedDB | Kept per plugin and server by the private origin. |
+
+**Storage** shows in User settings → Windows & behavior → Plugin storage, with its size and **Clear**, which closes that plugin's open pages first. It is also cleared when the plugin is uninstalled or the viewer leaves the server.
+
+### 6. WebAssembly and game engines
+
+WebAssembly is allowed. Opencord's package zip already compresses the files, and the page is served with the content types above, so builds from game engines need these settings:
+
+- **Unity WebGL:** set *Compression Format* to **Disabled** (files ending in `.br` or `.gz` are not allowed) and turn *Decompression Fallback* off. Name the loader files with the extensions above (`.js`, `.wasm`, `.data`).
+- On iPhone, WebAssembly needs iOS 16 or later.
+- Inline scripts and `eval` are blocked, so bundle scripts into files under `web/`.
+
+### 7. Custom channel types, server side
+
+The server script registers what the page is shown in:
+
+```luau
+ui.register_channel_type("tickets", { name = "Tickets", description = "…", icon = "assets/ticket.png" })  -- permission create_channel_types
+ui.register_activity("paint", { name = "Paint together", description = "…", icon = "assets/paint.png" })   -- permission register_activities
+
+ui.on("ticket.create", function(view, data) … end)          -- an event from a page
+view:send("ticket.created", { ticket = ticket })            -- an event to one page
+ui.views(place?)                                            -- the open views
+ui.send_place(place, name, data)                            -- to every view of a channel or session
+ui.send_role(role_id, name, data)                           -- to the open views of members with a role
+ui.send_all(name, data)                                     -- to every open view
+```
+
+A `View` has `id`, `user` (with `roles`), `place` and `send`. `opencord.on("view_open", …)` and `opencord.on("view_close", …)` tell the script when a page opens and closes.
+
+#### Uploads
+
+When a page calls `opencord.upload(file)`, Opencord uploads it to the server. A file the viewer picks for the page stays on their device unless the page uploads it. The server script receives `file_uploaded` with `event.view` (`{ id, place, user }`) and `event.file` (`{ id, name, size, content_type }`). Handling uploads requires the `accept_uploads` permission. The script keeps the file with `files.put`:
 
 ```lua
 opencord.on("file_uploaded", function(event)
@@ -490,25 +462,13 @@ opencord.on("file_uploaded", function(event)
 end)
 ```
 
-### 5. Available Icons
+### 8. Dev mode and the phone
 
-The `icon` block and button controls support 43 standard icon names:
-`add`, `arrow_back`, `arrow_forward`, `arrow_up`, `arrow_down`, `check`, `close`, `delete`, `edit`, `search`, `settings`, `info`, `warning`, `error`, `star`, `person`, `group`, `chat`, `send`, `image`, `link`, `lock`, `lock_open`, `refresh`, `play`, `pause`, `stop`, `music`, `mic`, `volume`, `schedule`, `history`, `pin`, `tag`, `copy`, `download`, `upload`, `more`, `menu`, `visibility`, `visibility_off`, `palette`, `extension`.
+`opencord-plugin dev` pushes changed files as you save, and open pages reload within about a second. On a dev plugin, members who can manage plugins get developer tools (right-click the page, then inspect); a page that was already open at the first push gets them when it's opened again. The terminal's live log shows the page's uncaught errors and rejected promises.
+
+The phone apps don't open web apps yet: a web plugin's screens show that the plugin needs an app update there, and the server script and everything else about the plugin work as usual.
 
 ---
-
-### 6. On the phone
-
-The phone apps draw plugin channels and activities with the same renderer and the same blocks as the desktop, from the same client script. What differs:
-
-- `app.platform` is `"phone"`. `app.input` is `"touch"`, and a phone's area is usually narrower than 600 px, so `app.breakpoint` is `"compact"`. Lay out for it.
-- A modal is a sheet from the bottom at compact width, unless it sets `sheet = false`.
-- Nothing hovers: `on_hover_enter` and `on_hover_exit` never fire, and a `tooltip` doesn't show.
-- Controls get a touch target at least 44 points high and wide around what they draw. A small button looks the same but is easier to hit.
-- The system back closes your top dialog, modal or sheet first (a modal that isn't dismissible keeps it), then calls `app.on_back`.
-- An opened activity takes the call's whole stage, with the people in a strip above it.
-- `rich_text` shows code blocks in a monospace box, without syntax colours.
-- `app.on("pause")` is heard when the screen goes out of sight: another channel, the call sheet closed, the app in the background. `resume` follows when it's back. The script keeps its state in between.
 
 ## Activities
 
@@ -516,7 +476,7 @@ An activity is an interactive, collaborative application that members run togeth
 
 ### 1. Starting an Activity
 
-Any member connected to a voice channel who holds the `START_ACTIVITIES` permission (member permission bit 33, enabled for `@everyone` by default, or configured via channel permission overwrites) can start an activity from the call bar's Activities button. Starting an activity launches a session in that call; all participants in the voice call see its tile on the call's stage and can open its interactive view. Up to 4 activity sessions can run simultaneously in one call.
+Any member connected to a voice channel who holds the `START_ACTIVITIES` permission (member permission bit 33, enabled for `@everyone` by default, or configured via channel permission overwrites) can start an activity from the call bar's Activities button. Starting an activity launches a session in that call; all participants in the voice call see its tile on the call's stage and can open its interactive view. An opened activity's page fills its tile, with nothing of Opencord's drawn over or above it, so let the page fill whatever size and shape it is given: it is wide and large when shown large, and a short strip across the stage in the grid, where it takes no input. Up to 4 activity sessions can run simultaneously in one call.
 
 ### 2. Registering Activities
 
@@ -598,32 +558,11 @@ Server scripts query and broadcast to activity views using `ViewPlaceSelector` (
 - `ui.views(place?: ViewPlaceSelector): { View }`: passing `{ session_id = session.id }` returns all open views for that session.
 - `ui.send_place(place: ViewPlaceSelector, name: string, data: any): number`: passing `{ session_id = session.id }` broadcasts the event `name` with `data` payload to all members viewing that activity session.
 
-### 6. Client API: Call State and Presence
+On the desktop, **Open** shows the activity large on the call's stage. Back in the grid it is a live preview: it takes the stage's whole width, keeps running and drawing, and gets **no pointer or keyboard input**; a press on it makes it large again, and a right press offers **Close**. It has no fixed shape, so lay your page out for any width and height (a board of a fixed shape is centred in it by your own CSS or script).
 
-Client scripts running in an activity view access call participant and speaker information through `app.call`:
+### 6. Who Has an Activity Open
 
-```luau
-app.call: ViewCall?
--- {
---     channel_id: string,
---     members: { string },
---     speaking: { string },
--- }
-```
-
-In an activity view, `app.call` provides:
-- `channel_id`: the voice channel ID.
-- `members`: sorted decimal string user IDs of everyone in the call.
-- `speaking`: sorted decimal string user IDs of members currently speaking.
-(In a custom channel view, `app.call` is `nil`.)
-
-Client scripts listen for call changes with `app.listen`:
-- `app.listen("call_members_change", function(change: CallMembersChange) ... end)`:
-  - `change.members`: full sorted list of current participant IDs.
-  - `change.joined`: list of IDs who joined the call since the last update.
-  - `change.left`: list of IDs who left the call since the last update.
-- `app.listen("speaking_change", function(change: SpeakingChange) ... end)`:
-  - `change.speaking`: full sorted list of participant IDs currently speaking. Throttled to at most once per 100 ms.
+A page is told nothing about the call by Opencord: the server script knows who has an activity open and tells the page. `opencord.on("view_open", function(event) … end)` runs when a view of the session opens, and `opencord.on("view_close", …)` when one closes; `event.view` has the viewer (`user`) and the `place`. A script keeps the list of viewers per `session_id` and sends it to the session's views with `ui.send_place({ session_id = session_id }, "viewers", { viewers = list })`. The paint example does this, and also sends each new view a `hello` event with the viewer's own id, name and roles.
 
 ### 7. When a Session Ends
 
@@ -638,12 +577,12 @@ When ended, the activity's tile is removed from the stage, any open views receiv
 
 ### 8. View Pausing and Resuming
 
-An open activity view is paused (`app.listen("pause", ...)` and lifecycle event `pause`) whenever its area is not visible to the user:
+An open activity page is paused (it gets `visibilitychange`, with `document.visibilityState` set to `"hidden"`) whenever its area is not visible to the user:
 - The activity tile is collapsed into the stage's side strip because another tile is focused.
 - The user navigates to another channel, server, or settings screen.
 - The desktop window is minimized or hidden.
 
-When the view returns to the screen, it is resumed (`app.listen("resume", ...)` and lifecycle event `resume`). The view's memory, state, and timers are preserved across pauses.
+When the view returns to the screen, it is shown again (`visibilitychange` with `"visible"`). The page's memory, state, and timers are preserved across pauses.
 
 ### 9. Activity Limits
 
@@ -651,7 +590,6 @@ When the view returns to the screen, it is resumed (`app.listen("resume", ...)` 
 |---|---|---|
 | Activities per plugin | 20 | Maximum activities registered per plugin (`ACTIVITIES_PER_PLUGIN`) |
 | Activity sessions per call | 4 | Maximum active sessions in a single voice call (`ACTIVITY_SESSIONS_PER_CALL`) |
-| Call input IDs | 1,000 | Maximum IDs in members/speaking lists (`CALL_INPUT_MAX_IDS`) |
 | Activity key | 1–40 chars | ASCII letters, numbers, and underscores (`[a-z0-9_]`) |
 | Activity name | 1–60 chars | Display name in picker and stage tile |
 | Activity description | Up to 200 chars | Optional description in picker |
@@ -660,8 +598,8 @@ When the view returns to the screen, it is resumed (`app.listen("resume", ...)` 
 
 A complete shared whiteboard activity is located in `examples/plugins/paint/`:
 - `examples/plugins/paint/manifest.lua`: requests the `register_activities` permission.
-- `examples/plugins/paint/server/main.luau`: registers the `paint` activity with `ui.register_activity`, receives drawing strokes via `ui.on("stroke", ...)`, validates point coordinates and color choices, stores up to 300 strokes per session in memory, sends canvas history to new viewers in batches of 30 strokes, and broadcasts strokes with `ui.send_place({ session_id = session.id }, ...)`.
-- `examples/plugins/paint/client/main.luau`: renders an interactive 1600 × 1000 canvas with color palette buttons, stroke width selectors, a Clear button, touch/mouse path drawing, stroke thinning, and participant counters using `app.call.members` and `app.listen("call_members_change", ...)`.
+- `examples/plugins/paint/server/main.luau`: registers the `paint` activity with `ui.register_activity`, receives drawing strokes via `ui.on("stroke", ...)`, validates point coordinates (on the board or a margin around it) and color choices, stores up to 300 strokes per session in memory, sends canvas history to new viewers in batches of 30 strokes, and broadcasts strokes with `ui.send_place({ session_id = session.id }, ...)`.
+- `examples/plugins/paint/web/`: a `<canvas>` that fills the page, centred on a board of 1600 × 1000 units and showing more around it in a page of another shape (zooming out when someone has drawn further out), with color and width buttons, a Clear button, mouse and touch drawing with pointer events, stroke thinning, and a "You and 2 others" line from the viewers the server script sends (`hello` and `viewers`).
 
 ---
 
@@ -671,7 +609,7 @@ A complete shared whiteboard activity is located in `examples/plugins/paint/`:
 |---|---|
 | Unpacked zip files | Max 2,000 files, max 200 MB total |
 | Single package file | Max 50 MB |
-| Luau VM memory | 128 MB (server), 32 MB (client) |
+| Luau VM memory | 128 MB (server) |
 | CPU execution budget | 100 ms per event handler (~100,000,000 instructions) |
 | SQLite database | 1 GB per plugin |
 | File storage | 5 GB per plugin |
@@ -680,15 +618,8 @@ A complete shared whiteboard activity is located in `examples/plugins/paint/`:
 | CPU share | 25 % of one core, averaged over 10 seconds; past it, events wait in the queue. Plugin threads run at a lower priority. |
 | Registered commands | Max 100 commands per plugin |
 | Commands thinking at once | Max 100 per plugin |
-| Active timers | Max 1,000 active timers per plugin (server), max 100 active timers per view (client) |
+| Active timers | Max 1,000 active timers per plugin |
 | Log history | Kept up to 5,000 lines in memory and disk per plugin |
-| Client handler CPU time | 50 ms per handler |
-| Frame budget (`on_frame`) | 8 ms per frame |
-| Tree size | Max 20,000 blocks and max 64 deep per view |
-| Tree props total | Max 16 MiB per tree |
-| String props | Max 10,000 characters per string prop (`text` and `rich_text` text max 20,000) |
-| Canvas items | Max 20,000 items, max 10,000 points per path |
-| List range | Max 200 items requested per lazy list range |
 | Open views | Max 4 views open per session |
 | View bandwidth | Max 512 KiB/s to view, max 128 KiB/s from view |
 | View events rate | Max 60 to view / max 30 from view per second |
@@ -697,11 +628,9 @@ A complete shared whiteboard activity is located in `examples/plugins/paint/`:
 | Custom channel types | Max 20 channel types per plugin |
 | Activities per plugin | Max 20 activities per plugin |
 | Activity sessions per call | Max 4 activity sessions running in one call |
-| Call input IDs | Max 1,000 member / speaker IDs in call input |
-| Dialog text | Max 2,000 characters for confirm/alert/prompt |
 | Error reports | At most 1 per view per 10 seconds, max 2,000 characters |
-| Raw image bytes | Max 256 KB |
-| Device storage | 1 MB per plugin |
+| Web storage (`localStorage`, IndexedDB) | The web engine's own quota, per plugin and server |
+| Upload from a page | The server's upload limit |
 
 ---
 
@@ -710,14 +639,15 @@ A complete shared whiteboard activity is located in `examples/plugins/paint/`:
 Three complete, real-world examples are included in the repository under `examples/plugins/`:
 
 - **Welcome Bot** (`examples/plugins/welcome-bot/`): A server bot demonstrating slash commands, event handlers (member joins, message moderation), background statistics tracking with SQLite, and configuration options.
-- **Support Tickets** (`examples/plugins/tickets/`): A custom channel type and interactive view demonstrating custom channels (`ui.register_channel_type`), interactive UI with declarative client blocks, named modals (`app.modals.new_ticket`), responsive layouts (`app.breakpoint`), SQLite persistence for tickets and replies, and role-based permissions (`ui.send_role`).
-- **Shared Paint** (`examples/plugins/paint/`): A collaborative whiteboard activity for voice calls demonstrating `ui.register_activity`, activity sessions, `ui.send_place` by session, canvas block rendering, touch/mouse drawing synchronization across callers, and live call participant tracking with `app.call` and `call_members_change`.
+- **Maps** (`examples/plugins/maps/`): A custom channel type that shows Google Maps in a frame, with a search box.
+- **Support Tickets** (`examples/plugins/tickets/`): A custom channel type with a web app, demonstrating custom channels (`ui.register_channel_type`), plain HTML for the ticket list, a `<dialog>` for new tickets, a file input with `opencord.upload`, a layout that follows the window's width, SQLite persistence for tickets and replies, and role-based permissions (`ui.send_role`).
+- **Shared Paint** (`examples/plugins/paint/`): A collaborative whiteboard activity for voice calls demonstrating `ui.register_activity`, activity sessions, `ui.send_place` by session, a `<canvas>` web app with touch and mouse drawing synchronized across callers, and a live list of who has the board open from `view_open` and `view_close`.
 
 ---
 
 ## Protecting Your Work
 
-Code executed on Opencord cannot be hidden from the machines running it: server scripts run on the server administrator's hardware, and client scripts run on viewers' devices. Opencord does not support bytecode obfuscation or encryption.
+Code executed on Opencord cannot be hidden from the machines running it: server scripts run on the server administrator's hardware, and web apps run on viewers' devices. Opencord does not support bytecode obfuscation or encryption.
 
 To protect intellectual property and commercial offerings:
 1. **License & Terms:** State your terms clearly in the `license` field. Administrators must read and accept this license when installing the plugin.

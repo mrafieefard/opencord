@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,7 @@ import 'package:opencord/core/rust/identity_store.dart';
 import 'package:opencord/core/rust/rust_repository.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
 import 'package:opencord/src/rust/api/types.dart' as core;
+import 'package:opencord_web_area/opencord_web_area.dart';
 
 import '../../support/fake_core.dart';
 
@@ -126,27 +128,16 @@ void main() {
     expect(ready.pluginChannelTypes.first.name, 'Tickets');
   });
 
-  // Fails if output for one viewId is routed to another view controller.
+  // Fails if output for one viewId is routed to another view's page.
   test(
-    'a_view_output_reaches_only_its_controller (two views open: road core stream -> provider -> controller)',
+    'a_view_output_reaches_only_its_controller (two views open: repository stream -> provider -> controller -> page)',
     () async {
-      final fakeCore = FakeCoreApi();
-      final repository = await RustRepository.open(
-        core: fakeCore,
-        identities: MemoryIdentityStore(),
-        store: MemoryKeyValueStore(),
+      final repository = _ViewRepository(
+        (channelId) => channelId == 10 ? 'view_1' : 'view_2',
       );
-      repository.start();
-      addTearDown(repository.dispose);
-
-      final container = ProviderContainer(
-        overrides: [repositoryProvider.overrideWithValue(repository)],
-      );
+      final web = FakeWebAreaPlatform();
+      final container = _container(repository, web);
       addTearDown(container.dispose);
-
-      fakeCore.viewOpenHandler = (serverKey, channelId, contextJson) async {
-        return channelId == 10 ? 'view_1' : 'view_2';
-      };
 
       final sub1 = container.listen(
         pluginViewProvider(ChannelPlace('srv1', 10)),
@@ -156,293 +147,203 @@ void main() {
         pluginViewProvider(ChannelPlace('srv1', 20)),
         (_, _) {},
       );
-      final controller1 = sub1.read();
-      final controller2 = sub2.read();
-
-      controller1.send({'kind': 'context', 'width': 800.0, 'height': 600.0});
-      controller2.send({'kind': 'context', 'width': 800.0, 'height': 600.0});
-
-      // Wait for openView to complete
+      sub1.read().setTheme(_theme);
+      await pumpEventQueue();
+      final area1 = _areaOf(web, sub1.read());
+      sub2.read().setTheme(_theme);
+      await pumpEventQueue();
+      final area2 = _areaOf(web, sub2.read());
+      expect(area2, isNot(area1));
+      web
+        ..load(area1)
+        ..load(area2);
       await pumpEventQueue();
 
-      final batch1 = jsonEncode({
-        'view': 'view_1',
-        'seq': 1,
-        'ops': [
-          {
-            'op': 'create',
-            'id': 1,
-            'block': 'box',
-            'props': <String, Object?>{},
-            'events': <String>[],
-            'children': <int>[],
-          },
-          {'op': 'roots', 'main': 1, 'modals': <Object?>[]},
-        ],
-      });
-      final batch2 = jsonEncode({
-        'view': 'view_2',
-        'seq': 1,
-        'ops': [
-          {
-            'op': 'create',
-            'id': 2,
-            'block': 'box',
-            'props': <String, Object?>{},
-            'events': <String>[],
-            'children': <int>[],
-          },
-          {'op': 'roots', 'main': 2, 'modals': <Object?>[]},
-        ],
-      });
-
-      fakeCore.emitViewOutput(core.ViewOutput(viewId: 'view_1', json: batch1));
-      fakeCore.emitViewOutput(core.ViewOutput(viewId: 'view_2', json: batch2));
-
+      repository.outputs
+        ..add(ViewOutput(viewId: 'view_1', json: _event('one')))
+        ..add(ViewOutput(viewId: 'view_2', json: _event('two')));
       await pumpEventQueue();
 
-      // Controller 1 receives batch 1, NOT batch 2
-      expect(controller1.node(1), isNotNull);
-      expect(controller1.node(2), isNull);
-      expect(controller1.seq, 1);
-
-      // Controller 2 receives batch 2, NOT batch 1
-      expect(controller2.node(2), isNotNull);
-      expect(controller2.node(1), isNull);
-      expect(controller2.seq, 1);
+      expect(_events(web, area1), ['one']);
+      expect(_events(web, area2), ['two']);
     },
   );
 
-  // Fails if disposing the provider subscription does not close the view in repository and core.
+  // Fails if disposing the provider subscription does not close the view in
+  // the repository, or leaves its page.
   test('closing_the_provider_closes_the_view', () async {
-    final fakeCore = FakeCoreApi();
-    final repository = await RustRepository.open(
-      core: fakeCore,
-      identities: MemoryIdentityStore(),
-      store: MemoryKeyValueStore(),
-    );
-    repository.start();
-    addTearDown(repository.dispose);
-
-    final container = ProviderContainer(
-      overrides: [repositoryProvider.overrideWithValue(repository)],
-    );
-
-    fakeCore.viewOpenHandler = (serverKey, channelId, contextJson) async =>
-        'view_99';
+    final repository = _ViewRepository((_) => 'view_99');
+    final web = FakeWebAreaPlatform();
+    final container = _container(repository, web);
 
     final sub = container.listen(
       pluginViewProvider(ChannelPlace('srv1', 10)),
       (_, _) {},
     );
-    sub.read().send({'kind': 'context', 'width': 800.0, 'height': 600.0});
+    sub.read().setTheme(_theme);
     await pumpEventQueue();
+    final area = _areaOf(web, sub.read());
 
-    expect(fakeCore.closedViews, isEmpty);
+    expect(repository.closed, isEmpty);
 
     // Closing the subscription disposes the autoDispose provider
     sub.close();
     await pumpEventQueue();
 
-    expect(fakeCore.closedViews, contains('view_99'));
+    expect(repository.closed, contains('view_99'));
+    expect(web.calls, contains('dispose:$area'));
+    container.dispose();
   });
 
-  // Fails if viewOpen does not receive the area's width and context from BlocksView,
-  // or if inputs before open are dropped.
-  test('view_open_receives_context_and_queues_early_inputs', () async {
-    final fakeCore = FakeCoreApi();
-    final repository = await RustRepository.open(
-      core: fakeCore,
-      identities: MemoryIdentityStore(),
-      store: MemoryKeyValueStore(),
-    );
-    repository.start();
-    addTearDown(repository.dispose);
-
-    final container = ProviderContainer(
-      overrides: [repositoryProvider.overrideWithValue(repository)],
-    );
+  // Fails if the view opens before an area gives it its theme, or opens
+  // twice when the theme changes.
+  test('the_view_opens_with_the_first_theme', () async {
+    final repository = _ViewRepository((_) => 'view_ctx_1');
+    final container = _container(repository, FakeWebAreaPlatform());
     addTearDown(container.dispose);
-
-    String? capturedContext;
-    fakeCore.viewOpenHandler = (serverKey, channelId, contextJson) async {
-      capturedContext = contextJson;
-      return 'view_ctx_1';
-    };
 
     final sub = container.listen(
       pluginViewProvider(ChannelPlace('srv1', 10)),
       (_, _) {},
     );
-    final controller = sub.read();
-
-    // Send an early input before context
-    controller.send({'kind': 'early', 'data': 123});
-
-    // Send context input as BlocksView does on layout
-    controller.send({
-      'kind': 'context',
-      'width': 800.0,
-      'height': 600.0,
-      'theme': 'dark',
-      'input': 'mouse',
-      'safe_area': {'top': 0, 'right': 0, 'bottom': 0, 'left': 0},
-      'text_scale': 1.0,
-    });
-
     await pumpEventQueue();
+    expect(repository.opens, 0);
 
-    expect(capturedContext, isNotNull);
-    final decoded = jsonDecode(capturedContext!) as Map<String, Object?>;
-    expect(decoded['width'], 800.0);
-    expect(
-      fakeCore.viewInputs.any(
-        (i) => i.viewId == 'view_ctx_1' && i.json.contains('"data":123'),
-      ),
-      isTrue,
-    );
+    sub.read().setTheme(_theme);
+    await pumpEventQueue();
+    expect(repository.opens, 1);
+
+    sub.read().setTheme({..._theme, 'mode': 'light'});
+    await pumpEventQueue();
+    expect(repository.opens, 1);
   });
 
-  // Fails if repository openView error is swallowed instead of setting controller error state.
+  // Fails if repository openView error is swallowed instead of setting
+  // the error state.
   test('open_failure_sets_controller_error', () async {
-    final fakeCore = FakeCoreApi();
-    final repository = await RustRepository.open(
-      core: fakeCore,
-      identities: MemoryIdentityStore(),
-      store: MemoryKeyValueStore(),
-    );
-    repository.start();
-    addTearDown(repository.dispose);
-
-    final container = ProviderContainer(
-      overrides: [repositoryProvider.overrideWithValue(repository)],
-    );
-    addTearDown(container.dispose);
-
-    fakeCore.viewOpenHandler = (serverKey, channelId, contextJson) async {
-      throw const core.CoreError_InvalidInput(message: 'channel not found');
-    };
-
-    final sub = container.listen(
-      pluginViewProvider(ChannelPlace('srv1', 10)),
-      (_, _) {},
-    );
-    final controller = sub.read();
-
-    controller.send({'kind': 'context', 'width': 800.0, 'height': 600.0});
-    await pumpEventQueue();
-
-    expect(controller.error, isNotNull);
-    expect(controller.error!.message, 'channel not found');
-  });
-
-  // Fails if the mock repository initial batch does not reach the controller through the provider,
-  // or if counter press does not update the count.
-  test('the_mock_counter_counts', () async {
-    final mockRepo = MockRepository();
-    final container = ProviderContainer(
-      overrides: [repositoryProvider.overrideWithValue(mockRepo)],
-    );
-    addTearDown(container.dispose);
-
-    final sub = container.listen(
-      pluginViewProvider(ChannelPlace('opencord.example:7710', 10008)),
-      (_, _) {},
-    );
-    final controller = sub.read();
-
-    controller.send({'kind': 'context', 'width': 800.0, 'height': 600.0});
-    await pumpEventQueue();
-
-    // Initial batch received through provider into controller
-    expect(controller.roots, isNotNull);
-    expect(controller.seq, 1);
-    final textNode = controller.nodes.firstWhere((n) => n.block == 'text');
-    expect(textNode.props['text'], 'Count: 0');
-
-    // Press the button
-    controller.event(3, 'press');
-    await pumpEventQueue();
-
-    expect(controller.seq, 2);
-    expect(controller.node(textNode.id)?.props['text'], 'Count: 1');
-  });
-
-  // Fails if outputs emitted by core before viewOpen returns are lost or not delivered to controller.
-  test('outputs_emitted_before_view_open_returns_are_delivered', () async {
-    final fakeCore = FakeCoreApi();
-    final repository = await RustRepository.open(
-      core: fakeCore,
-      identities: MemoryIdentityStore(),
-      store: MemoryKeyValueStore(),
-    );
-    repository.start();
-    addTearDown(repository.dispose);
-
-    final container = ProviderContainer(
-      overrides: [repositoryProvider.overrideWithValue(repository)],
-    );
-    addTearDown(container.dispose);
-
-    final earlyBatch = jsonEncode({
-      'view': 'early_view',
-      'seq': 1,
-      'ops': [
-        {
-          'op': 'create',
-          'id': 1,
-          'block': 'box',
-          'props': <String, Object?>{},
-          'events': <String>[],
-          'children': <int>[],
-        },
-        {'op': 'roots', 'main': 1, 'modals': <Object?>[]},
-      ],
-    });
-
-    fakeCore.viewOpenHandler = (serverKey, channelId, contextJson) async {
-      fakeCore.emitViewOutput(
-        core.ViewOutput(viewId: 'early_view', json: earlyBatch),
+    final fakeCore = FakeCoreApi()
+      ..viewOpenError = const core.CoreError.invalidInput(
+        message: 'no such channel',
       );
-      return 'early_view';
-    };
+    final repository = await RustRepository.open(
+      core: fakeCore,
+      identities: MemoryIdentityStore(),
+      store: MemoryKeyValueStore(),
+    );
+    repository.start();
+    addTearDown(repository.dispose);
+
+    final container = _container(repository, FakeWebAreaPlatform());
+    addTearDown(container.dispose);
 
     final sub = container.listen(
       pluginViewProvider(ChannelPlace('srv1', 10)),
       (_, _) {},
     );
-    final controller = sub.read();
-    controller.send({'kind': 'context', 'width': 800.0, 'height': 600.0});
+    final controller = sub.read()..setTheme(_theme);
     await pumpEventQueue();
 
-    expect(controller.node(1), isNotNull);
-    expect(controller.roots, isNotNull);
-    expect(controller.seq, 1);
+    expect(
+      controller.state,
+      isA<PluginViewError>().having(
+        (state) => state.details,
+        'details',
+        contains('no such channel'),
+      ),
+    );
+  });
+
+  // Fails if outputs emitted before openView returns are lost, or reach the
+  // page before it loaded.
+  test('outputs_emitted_before_view_open_returns_are_delivered', () async {
+    late final _ViewRepository repository;
+    repository = _ViewRepository(
+      (_) => 'early_view',
+      beforeOpen: (viewId) => repository.outputs.add(
+        ViewOutput(viewId: viewId, json: _event('early')),
+      ),
+    );
+    final web = FakeWebAreaPlatform();
+    final container = _container(repository, web);
+    addTearDown(container.dispose);
+
+    final sub = container.listen(
+      pluginViewProvider(ChannelPlace('srv1', 10)),
+      (_, _) {},
+    );
+    sub.read().setTheme(_theme);
+    await pumpEventQueue();
+    final area = _areaOf(web, sub.read());
+    expect(_events(web, area), isEmpty);
+
+    web.load(area);
+    await pumpEventQueue();
+    expect(_events(web, area), ['early']);
   });
 
   // Fails if a failed open leaves the provider listening to every view's
   // output: with no view id to match, it would hold each one for good.
   test('a_failed_open_stops_listening_to_view_outputs', () async {
     final repository = _FailingOpenRepository();
-    final container = ProviderContainer(
-      overrides: [repositoryProvider.overrideWithValue(repository)],
-    );
+    final container = _container(repository, FakeWebAreaPlatform());
     addTearDown(container.dispose);
 
     final sub = container.listen(
       pluginViewProvider(ChannelPlace('srv1', 10)),
       (_, _) {},
     );
-    final controller = sub.read();
-    controller.send({'kind': 'context', 'width': 800.0, 'height': 600.0});
+    final controller = sub.read()..setTheme(_theme);
     await pumpEventQueue();
 
     expect(repository.opens, 1);
-    expect(controller.error?.message, 'channel not found');
+    expect(
+      controller.state,
+      isA<PluginViewError>().having(
+        (state) => state.details,
+        'details',
+        'channel not found',
+      ),
+    );
     // The page still shows the error, so the provider is alive.
     expect(repository.outputs.hasListener, isFalse);
   });
 }
+
+const Map<String, Object?> _theme = {
+  'mode': 'dark',
+  'vars': {'--opencord-bg': '#000000'},
+};
+
+ProviderContainer _container(
+  OpencordRepository repository,
+  FakeWebAreaPlatform web,
+) => ProviderContainer(
+  overrides: [
+    repositoryProvider.overrideWithValue(repository),
+    webAppsEnvironmentProvider.overrideWithValue(
+      WebAppsEnvironment(
+        platform: web,
+        uploadsDir: Directory.systemTemp.path,
+        pickFiles: ({required multiple, required accept}) async => const [],
+      ),
+    ),
+  ],
+);
+
+/// The fake's area for [controller]'s page: the newest one.
+int _areaOf(FakeWebAreaPlatform web, PluginViewController controller) {
+  expect(controller.web, isNotNull, reason: 'no page was made');
+  return web.areas.keys.last;
+}
+
+String _event(String name) =>
+    jsonEncode({'t': 'event', 'name': name, 'data': null});
+
+/// The names of the events posted to [area]'s page.
+List<String> _events(FakeWebAreaPlatform web, int area) => [
+  for (final json in web.areas[area]!.posted)
+    if (jsonDecode(json) case {'t': 'event', 'name': final String name}) name,
+];
 
 /// Refuses every open, and lets the test see who listens to view outputs.
 class _FailingOpenRepository extends MockRepository {
@@ -453,12 +354,46 @@ class _FailingOpenRepository extends MockRepository {
   Stream<ViewOutput> get viewOutputs => outputs.stream;
 
   @override
-  Future<String> openView(
-    String serverKey,
-    int channelId,
-    String contextJson,
-  ) async {
+  Future<ViewOpen> openView(String serverKey, int channelId) async {
     opens++;
     throw const RepoException(RepoErrorKind.notFound, 'channel not found');
   }
+}
+
+/// Opens every view as a web app with the id [viewIdFor] gives, and lets the
+/// test send outputs and see inputs and closes.
+class _ViewRepository extends MockRepository {
+  _ViewRepository(this.viewIdFor, {this.beforeOpen});
+
+  final String Function(int channelId) viewIdFor;
+
+  /// Runs inside the open, before it answers.
+  final void Function(String viewId)? beforeOpen;
+
+  final outputs = StreamController<ViewOutput>.broadcast();
+  final inputs = <(String, String)>[];
+  final closed = <String>[];
+  var opens = 0;
+
+  @override
+  Stream<ViewOutput> get viewOutputs => outputs.stream;
+
+  @override
+  Future<ViewOpen> openView(String serverKey, int channelId) async {
+    opens++;
+    final viewId = viewIdFor(channelId);
+    beforeOpen?.call(viewId);
+    return ViewOpenWeb(
+      viewId: viewId,
+      storageId: 's',
+      origin: 'opencord-plugin://s',
+      entryUrl: 'opencord-plugin://s/web/index.html',
+    );
+  }
+
+  @override
+  void viewInput(String viewId, String json) => inputs.add((viewId, json));
+
+  @override
+  Future<void> closeView(String viewId) async => closed.add(viewId);
 }

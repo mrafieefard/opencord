@@ -7,9 +7,10 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-/// Every plugin view's batches, as JSON in the wire format. Opening it
-/// again replaces the earlier stream; nothing is kept while none is open.
-/// A view's first batches can come before `view_open` returns its id.
+/// Every plugin view's messages for the app: `{"t":"event",…}` for the
+/// page, `{"t":"state",…}` for the app. Opening it again replaces the
+/// earlier stream; nothing is kept while none is open. A view's first
+/// messages can come before `view_open` returns its id.
 Stream<ViewOutput> viewOutputStream() =>
     RustLib.instance.api.crateApiViewsViewOutputStream();
 
@@ -19,34 +20,30 @@ Stream<ViewOutput> viewOutputStream() =>
 void setPluginFeatures({required List<String> features}) =>
     RustLib.instance.api.crateApiViewsSetPluginFeatures(features: features);
 
-/// Opens the plugin channel `channel_id`; the core's id for the view,
-/// kept when it opens again on a new session. `context_json` is the
-/// renderer's first `context` input, without `kind`.
-Future<String> viewOpen({
+/// Opens the plugin channel `channel_id`, or says why it can't open here.
+/// No `OpenView` is sent before this device agreed to the plugin's
+/// websites.
+Future<ViewOpen> viewOpen({
   required String serverKey,
   required PlatformInt64 channelId,
-  required String contextJson,
 }) => RustLib.instance.api.crateApiViewsViewOpen(
   serverKey: serverKey,
   channelId: channelId,
-  contextJson: contextJson,
 );
 
 /// Opens the activity session `session_id`, running in the call
 /// `channel_id`; as `view_open`. The server refuses it unless this device
 /// is in that call.
-Future<String> viewOpenActivity({
+Future<ViewOpen> viewOpenActivity({
   required String serverKey,
   required PlatformInt64 sessionId,
   required PlatformInt64 channelId,
   required String activityKey,
-  required String contextJson,
 }) => RustLib.instance.api.crateApiViewsViewOpenActivity(
   serverKey: serverKey,
   sessionId: sessionId,
   channelId: channelId,
   activityKey: activityKey,
-  contextJson: contextJson,
 );
 
 /// Starts a plugin's activity in the call `channel_id`, which this device
@@ -73,13 +70,86 @@ Future<void> endActivity({
   sessionId: sessionId,
 );
 
-/// An input from the view's renderer, as JSON in the wire format.
+/// A message from the view's page, as the bridge wrote it: only `send`
+/// and `error` are the core's; anything else is refused.
 void viewInput({required String viewId, required String json}) =>
     RustLib.instance.api.crateApiViewsViewInput(viewId: viewId, json: json);
 
 /// Closes the view; nothing more arrives for it.
 void viewClose({required String viewId}) =>
     RustLib.instance.api.crateApiViewsViewClose(viewId: viewId);
+
+/// Answers what the view's page asked for (`opencord-plugin://<host>/…`):
+/// a package file or a picked file as a file to stream, Opencord's media as
+/// bytes, each with the content policy; 404 for anything else. An unknown
+/// view is an error.
+Future<WebAppResponse> webAppFetch({
+  required String viewId,
+  required String url,
+}) => RustLib.instance.api.crateApiViewsWebAppFetch(viewId: viewId, url: url);
+
+/// The bridge script for the view's page, with the app's start settings
+/// (`{"theme": {"mode", "vars"}, "fileInputs": "engine"|"bridge"}`).
+String webAppInitScript({required String viewId, required String startJson}) =>
+    RustLib.instance.api.crateApiViewsWebAppInitScript(
+      viewId: viewId,
+      startJson: startJson,
+    );
+
+/// Hands the view's page a file the viewer picked: served to that page,
+/// and forgotten after 10 minutes or when the view closes.
+Future<PickedFile> webAppPick({required String viewId, required String path}) =>
+    RustLib.instance.api.crateApiViewsWebAppPick(viewId: viewId, path: path);
+
+/// Whether this device agreed to the plugin's websites, for starting an
+/// activity.
+Future<AgreementState> webAppAgreement({
+  required String serverKey,
+  required String pluginId,
+}) => RustLib.instance.api.crateApiViewsWebAppAgreement(
+  serverKey: serverKey,
+  pluginId: pluginId,
+);
+
+/// Agrees to the plugin's screen, as the viewer was told of it.
+Future<void> webAppAgree({
+  required String serverKey,
+  required String pluginId,
+}) => RustLib.instance.api.crateApiViewsWebAppAgree(
+  serverKey: serverKey,
+  pluginId: pluginId,
+);
+
+/// Every plugin this device agreed to, or turned dialogs off for.
+Future<List<PluginSetting>> webAppPluginSettings() =>
+    RustLib.instance.api.crateApiViewsWebAppPluginSettings();
+
+/// Forgets the agreement to a plugin's websites; its dialog setting stays.
+Future<void> webAppForget({
+  required String serverKey,
+  required String pluginId,
+}) => RustLib.instance.api.crateApiViewsWebAppForget(
+  serverKey: serverKey,
+  pluginId: pluginId,
+);
+
+Future<void> webAppSetDialogsAllowed({
+  required String serverKey,
+  required String pluginId,
+  required bool allowed,
+}) => RustLib.instance.api.crateApiViewsWebAppSetDialogsAllowed(
+  serverKey: serverKey,
+  pluginId: pluginId,
+  allowed: allowed,
+);
+
+/// The plugin storages this device has opened.
+Future<List<WebStorage>> webAppStorages() =>
+    RustLib.instance.api.crateApiViewsWebAppStorages();
+
+/// Forgets a storage's record, once the app has emptied it.
+Future<void> webAppForgetStorage({required String storageId}) =>
+    RustLib.instance.api.crateApiViewsWebAppForgetStorage(storageId: storageId);
 
 /// The cached file of a plugin's asset under `assets/`. An empty `sha256`
 /// takes the hash its views were given, or learns it by fetching.
@@ -109,18 +179,13 @@ Future<String> pluginImageFile({
   sourceJson: sourceJson,
 );
 
-/// Uploads the file a view's picker (block `node_id`) chose; the picker
-/// hears `upload` or `upload_error` through the view. Fails only for a
-/// view that isn't open.
-Future<void> viewUpload({
+/// Uploads the file at `path` for the view's page; the server script hears
+/// `file_uploaded`. A temporary file under `<data>/plugins/uploads/` is
+/// deleted afterwards.
+Future<UploadedFile> viewUpload({
   required String viewId,
-  required BigInt nodeId,
   required String path,
-}) => RustLib.instance.api.crateApiViewsViewUpload(
-  viewId: viewId,
-  nodeId: nodeId,
-  path: path,
-);
+}) => RustLib.instance.api.crateApiViewsViewUpload(viewId: viewId, path: path);
 
 /// A channel of the type `type_key` a plugin running on the server
 /// registered.

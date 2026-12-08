@@ -1,0 +1,514 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:opencord_web_area/opencord_web_area.dart';
+
+// The web area on every desktop (web apps plan Tasks 5-7, Step 0): one
+// page with its policy header, a message each way, and the init script
+// running first in every frame, so the bridge's WebRTC lock holds. CI runs
+// it on Linux (Xvfb), Windows and macOS.
+
+const _policy =
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; frame-src 'self'; "
+    "object-src 'none'; base-uri 'none'; form-action 'none'";
+
+// What the app sends with a plugin's page (core's `views/web/policy.rs`).
+const _appPolicy =
+    "default-src 'none'; script-src 'self' https: 'wasm-unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline' https:; "
+    "img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; "
+    "font-src 'self' data: https:; connect-src 'self' https: wss:; "
+    "worker-src 'self'; frame-src https:; child-src 'none'; "
+    "object-src 'none'; form-action 'none'; base-uri 'none'; "
+    "manifest-src 'none'; frame-ancestors 'none'";
+
+// Stands in for the bridge: its way out on each engine, and the lock.
+const _initScript = '''
+(function () {
+  var post = window.webkit && window.webkit.messageHandlers &&
+      window.webkit.messageHandlers.opencord
+    ? function (s) { window.webkit.messageHandlers.opencord.postMessage(s); }
+    : function (s) { window.chrome.webview.postMessage(s); };
+  window.ocPost = function (m) { post(JSON.stringify(m)); };
+  window.__opencordReceive = function (m) {
+    window.ocPost({t: 'echo', got: m});
+  };
+  delete window.RTCPeerConnection;
+  delete window.webkitRTCPeerConnection;
+  window.ocLocked = true;
+})();
+''';
+
+class _Files implements WebAreaFiles {
+  _Files(this.origin, {this.files = _page, this.policy = _policy, this.hold});
+
+  final String origin;
+  final Map<String, String> files;
+  final String policy;
+
+  /// What answers to `/held` wait for.
+  final Future<void>? hold;
+  var held = 0;
+
+  static const _page = {
+    '/index.html':
+        '<!doctype html><html><head><meta charset="utf-8">'
+        '<script>window.inlineRan = true;</script>'
+        '<script src="app.js"></script></head>'
+        '<body><iframe src="frame.html"></iframe></body></html>',
+    '/frame.html':
+        '<!doctype html><html><head><script src="frame.js"></script>'
+        '</head></html>',
+    '/frame.js':
+        "parent.postMessage({rtc: typeof RTCPeerConnection, "
+        "locked: window.ocLocked === true}, '*');",
+    '/app.js': '''
+      var frame = null;
+      window.addEventListener('message', function (e) {
+        frame = e.data;
+        report();
+      });
+      var loaded = false;
+      window.addEventListener('DOMContentLoaded', function () {
+        loaded = true;
+        report();
+      });
+      function report() {
+        if (!loaded || frame === null) return;
+        ocPost({
+          t: 'ran',
+          inline: window.inlineRan === true,
+          rtc: typeof RTCPeerConnection,
+          frameRtc: frame.rtc,
+          frameLocked: frame.locked
+        });
+      }
+    ''',
+  };
+
+  @override
+  Future<WebAreaResponse> fetch(String url) async {
+    var path = url.startsWith(origin) ? url.substring(origin.length) : '';
+    path = path.split('?').first;
+    if (path == '/held') {
+      held++;
+      await hold;
+    }
+    final text = files[path];
+    final type = path.endsWith('.js')
+        ? 'text/javascript; charset=utf-8'
+        : 'text/html; charset=utf-8';
+    return WebAreaResponse.bytes(
+      status: text == null ? 404 : 200,
+      headers: {
+        'Content-Security-Policy': policy,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Type': type,
+      },
+      bytes: Uint8List.fromList(utf8.encode(text ?? '')),
+    );
+  }
+}
+
+const _host =
+    '<!doctype html><html><head><script src="app.js"></script>'
+    '</head><body></body></html>';
+
+/// A platform with storage of its own, deleted when the test ends.
+void _freshPlatform() {
+  final root = Directory.systemTemp.createTempSync('web-area-smoke-');
+  addTearDown(() {
+    try {
+      root.deleteSync(recursive: true);
+    } on FileSystemException {
+      // The engine may still hold its files for a moment.
+    }
+  });
+  WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: root.path);
+}
+
+WebAreaController _controller(String id, _Files files) => WebAreaController(
+  WebAreaConfig(
+    storageId: id,
+    origin: files.origin,
+    entryUrl: '${files.origin}/index.html',
+    initScript: _initScript,
+    devTools: false,
+    files: files,
+  ),
+);
+
+Future<void> _show(WidgetTester tester, WebAreaController controller) =>
+    tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 400,
+            height: 300,
+            child: WebArea(key: ObjectKey(controller), controller: controller),
+          ),
+        ),
+      ),
+    );
+
+Future<void> _pumpFor(WidgetTester tester, Duration time) async {
+  final end = DateTime.now().add(time);
+  while (DateTime.now().isBefore(end)) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> _until(
+  WidgetTester tester,
+  String what,
+  bool Function() done,
+) async {
+  final end = DateTime.now().add(const Duration(seconds: 30));
+  while (!done()) {
+    if (DateTime.now().isAfter(end)) fail('timed out waiting for $what');
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  // Fails if the page doesn't load from the app's answers, the policy
+  // header doesn't apply, a message doesn't cross either way, or page code
+  // (in the page or a frame) runs before the init script.
+  testWidgets('a_page_loads_and_talks_both_ways', (tester) async {
+    final root = Directory.systemTemp.createTempSync('web-area-smoke-');
+    addTearDown(() {
+      try {
+        root.deleteSync(recursive: true);
+      } on FileSystemException {
+        // The engine may still hold its files for a moment.
+      }
+    });
+    WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: root.path);
+    const id = 'plugin--5a5a5a5a5a5a';
+    const origin = 'opencord-plugin://$id';
+    final controller = WebAreaController(
+      WebAreaConfig(
+        storageId: id,
+        origin: origin,
+        entryUrl: '$origin/index.html',
+        initScript: _initScript,
+        devTools: false,
+        files: _Files(origin),
+      ),
+    );
+    final seen = <Map<String, Object?>>[];
+    controller.messages.listen(
+      (json) => seen.add(jsonDecode(json) as Map<String, Object?>),
+    );
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 400,
+            height: 300,
+            child: WebArea(controller: controller),
+          ),
+        ),
+      ),
+    );
+
+    Future<void> until(String what, bool Function() done) async {
+      final end = DateTime.now().add(const Duration(seconds: 30));
+      while (!done()) {
+        if (DateTime.now().isAfter(end)) {
+          fail(
+            'timed out waiting for $what '
+            '(availability ${controller.availability.value}, seen $seen)',
+          );
+        }
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await until('the page', () => seen.isNotEmpty);
+    expect(seen.first, {
+      't': 'ran',
+      'inline': false,
+      'rtc': 'undefined',
+      'frameRtc': 'undefined',
+      'frameLocked': true,
+    });
+
+    controller.post('{"t":"event","name":"ping","data":1}');
+    await until('the echo', () => seen.length > 1);
+    expect(seen[1], {
+      't': 'echo',
+      'got': {'t': 'event', 'name': 'ping', 'data': 1},
+    });
+    await controller.dispose();
+  });
+
+  // Fails if a closed page keeps running: it would go on talking to its
+  // website after the viewer left or took the agreement back.
+  testWidgets('a_closed_page_stops_running', (tester) async {
+    _freshPlatform();
+    var requests = 0;
+    final server = await HttpServer.bind('127.0.0.1', 0);
+    server.listen((request) {
+      requests++;
+      request.response.headers.add('Access-Control-Allow-Origin', '*');
+      unawaited(request.response.close());
+    });
+    addTearDown(() => server.close(force: true));
+    final site = 'http://127.0.0.1:${server.port}';
+    const id = 'plugin--6b6b6b6b6b6b';
+    final controller = _controller(
+      id,
+      _Files(
+        'opencord-plugin://$id',
+        policy:
+            "default-src 'none'; script-src 'self'; "
+            'img-src $site; connect-src $site',
+        files: {
+          '/index.html': _host,
+          '/app.js':
+              '''
+            var n = 0;
+            setInterval(function () {
+              n += 1;
+              new Image().src = '$site/image?' + n;
+              fetch('$site/fetch?' + n, {mode: 'no-cors', cache: 'no-store'})
+                .catch(function () {});
+            }, 100);
+          ''',
+        },
+      ),
+    );
+    await _show(tester, controller);
+    await _until(tester, 'the page to talk', () => requests > 5);
+
+    await controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    // What was already on its way arrives.
+    await _pumpFor(tester, const Duration(seconds: 2));
+    final after = requests;
+    await _pumpFor(tester, const Duration(seconds: 2));
+    expect(requests, after);
+  });
+
+  // Fails (by crashing) if an answer for a closed page reaches into it.
+  testWidgets('answers_arriving_after_a_close_are_dropped', (tester) async {
+    _freshPlatform();
+    final release = Completer<void>();
+    const id = 'plugin--7c7c7c7c7c7c';
+    final files = _Files(
+      'opencord-plugin://$id',
+      hold: release.future,
+      files: {
+        '/index.html': _host,
+        '/app.js': "for (var n = 0; n < 8; n++) fetch('held?' + n);",
+        '/held': 'late',
+      },
+    );
+    final controller = _controller(id, files);
+    await _show(tester, controller);
+    await _until(tester, 'the requests', () => files.held > 0);
+
+    await controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    release.complete();
+    await _pumpFor(tester, const Duration(seconds: 2));
+
+    // The app still makes pages.
+    const next = 'plugin--8d8d8d8d8d8d';
+    final again = _controller(next, _Files('opencord-plugin://$next'));
+    final seen = <String>[];
+    again.messages.listen(seen.add);
+    await _show(tester, again);
+    await _until(tester, 'the next page', () => seen.isNotEmpty);
+    await again.dispose();
+  });
+
+  // Fails if a plugin page can't use another website over https: its data,
+  // scripts, pictures and frames are the plugin's to use.
+  testWidgets('a_page_reaches_https_websites', (tester) async {
+    final tried = await _tries(tester, 'plugin--9e9e9e9e9e9e', 'https');
+    expect(tried.sent.keys.where((kind) => tried.sent[kind] == 0), isEmpty);
+    // A frame is shown in the page, not offered to the app as a link.
+    expect(tried.events.whereType<WebAreaOpenLink>(), isEmpty);
+    expect(tried.events.whereType<WebAreaNavigationBlocked>(), isEmpty);
+  });
+
+  // Fails if anything of the page goes out over plain http, which anyone on
+  // the way can read and change. A bare connection with nothing sent is not
+  // counted: WebView2 opens one ahead of a request it then refuses.
+  testWidgets('a_page_sends_nothing_over_plain_http', (tester) async {
+    final tried = await _tries(tester, 'plugin--aeaeaeaeaeae', 'http');
+    expect(tried.sent.keys.where((kind) => tried.sent[kind] != 0), isEmpty);
+  });
+
+  // Fails if a frame the page writes itself can bring in a script: that
+  // frame would be the plugin's own page, and text from someone else put in
+  // as HTML could make one.
+  testWidgets('a_frame_written_by_the_page_asks_for_no_script', (tester) async {
+    _freshPlatform();
+    final site = await _Website.start();
+    const id = 'plugin--cececececece';
+    final controller = _controller(
+      id,
+      _Files(
+        'opencord-plugin://$id',
+        policy: _appPolicy,
+        files: {
+          '/index.html': _host,
+          '/app.js':
+              """
+            addEventListener('DOMContentLoaded', function () {
+              var holder = document.createElement('div');
+              document.body.append(holder);
+              holder.innerHTML = '<iframe srcdoc="<script ' +
+                  'src=https://127.0.0.1:${site.port}/in.js></' +
+                  'script>"></iframe>';
+              ocPost({t: 'tried'});
+            });
+          """,
+        },
+      ),
+    );
+    final seen = <String>[];
+    controller.messages.listen(seen.add);
+    await _show(tester, controller);
+    await _until(tester, 'the page to try', () => seen.isNotEmpty);
+    await _pumpFor(tester, const Duration(seconds: 3));
+    expect(site.received, 0);
+    await controller.dispose();
+  });
+
+  // Fails if a link to another website takes the page there, or makes the
+  // page look broken: it is offered to the app and the page stays.
+  testWidgets('a_link_to_another_website_leaves_the_page_in_place', (
+    tester,
+  ) async {
+    _freshPlatform();
+    final site = await _Website.start();
+    final url = 'https://127.0.0.1:${site.port}/clicked';
+    const id = 'plugin--bebebebebebe';
+    final controller = _controller(
+      id,
+      _Files(
+        'opencord-plugin://$id',
+        policy: _appPolicy,
+        files: {
+          '/index.html': _host,
+          '/app.js':
+              """
+            addEventListener('DOMContentLoaded', function () {
+              var anchor = document.createElement('a');
+              anchor.href = '$url';
+              document.body.append(anchor);
+              anchor.click();
+              ocPost({t: 'tried'});
+            });
+          """,
+        },
+      ),
+    );
+    final seen = <String>[];
+    final events = <WebAreaEvent>[];
+    controller.messages.listen(seen.add);
+    controller.events.listen(events.add);
+    await _show(tester, controller);
+    await _until(tester, 'the page to try', () => seen.isNotEmpty);
+    await _pumpFor(tester, const Duration(seconds: 3));
+
+    expect(events.whereType<WebAreaOpenLink>().map((e) => e.url), [url]);
+    expect(events.whereType<WebAreaLoadFailed>(), isEmpty);
+    // The page is still there.
+    controller.post('{"t":"ping"}');
+    await _until(tester, 'the page to answer', () => seen.length > 1);
+    await controller.dispose();
+  });
+}
+
+/// A website on this computer that notes how much is sent to it, then
+/// hangs up.
+class _Website {
+  _Website._(this._server);
+
+  final ServerSocket _server;
+  var received = 0;
+
+  int get port => _server.port;
+
+  static Future<_Website> start() async {
+    final server = await ServerSocket.bind('127.0.0.1', 0);
+    final website = _Website._(server);
+    server.listen((socket) {
+      socket.listen((bytes) {
+        website.received += bytes.length;
+        socket.destroy();
+      }, onError: (Object _) {});
+    });
+    addTearDown(server.close);
+    return website;
+  }
+}
+
+/// Loads a page that asks a website, over [scheme], for data, a script, a
+/// picture and a frame, and gives what was sent for each three seconds
+/// later.
+Future<({Map<String, int> sent, List<WebAreaEvent> events})> _tries(
+  WidgetTester tester,
+  String id,
+  String scheme,
+) async {
+  _freshPlatform();
+  final sites = {
+    for (final kind in ['data', 'script', 'picture', 'frame'])
+      kind: await _Website.start(),
+  };
+  String at(String kind) => '$scheme://127.0.0.1:${sites[kind]!.port}/';
+  final controller = _controller(
+    id,
+    _Files(
+      'opencord-plugin://$id',
+      policy: _appPolicy,
+      files: {
+        '/index.html': _host,
+        '/app.js':
+            """
+          addEventListener('DOMContentLoaded', function () {
+            fetch('${at('data')}').catch(function () {});
+            var script = document.createElement('script');
+            script.src = '${at('script')}';
+            document.head.append(script);
+            new Image().src = '${at('picture')}';
+            var frame = document.createElement('iframe');
+            frame.src = '${at('frame')}';
+            document.body.append(frame);
+            ocPost({t: 'tried'});
+          });
+        """,
+      },
+    ),
+  );
+  final seen = <String>[];
+  final events = <WebAreaEvent>[];
+  controller.messages.listen(seen.add);
+  controller.events.listen(events.add);
+  await _show(tester, controller);
+  await _until(tester, 'the page to try', () => seen.isNotEmpty);
+  await _pumpFor(tester, const Duration(seconds: 3));
+  await controller.dispose();
+  return (
+    sent: {
+      for (final MapEntry(:key, :value) in sites.entries) key: value.received,
+    },
+    events: events,
+  );
+}

@@ -183,6 +183,9 @@ class _ChatAreaState extends ConsumerState<ChatArea> {
                   child: PluginArea(
                     key: ValueKey(('plugin', open)),
                     place: ChannelPlace(open.server, open.channel),
+                    // The page reaches the bottom of the main float, inside
+                    // its border.
+                    bottomRadius: OcFloats.radius - 1,
                   ),
                 )
               else

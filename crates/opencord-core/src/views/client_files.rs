@@ -43,11 +43,11 @@ use crate::http::HttpResponse;
 /// Image files this run keeps on disk.
 pub(super) const IMAGE_FILES_KEPT: usize = 500;
 /// A plugin's stored file shown as an image.
-const FILE_IMAGE_MAX_BYTES: u64 = PACKAGE_MAX_FILE_BYTES;
+pub(super) const FILE_IMAGE_MAX_BYTES: u64 = PACKAGE_MAX_FILE_BYTES;
 /// An image's `url`, in bytes.
-const URL_MAX_BYTES: usize = 2048;
+pub(super) const URL_MAX_BYTES: usize = 2048;
 /// A `files.token`, in characters.
-const TOKEN_MAX_CHARS: usize = 64;
+pub(super) const TOKEN_MAX_CHARS: usize = 64;
 /// The keys an image's source is one of.
 const SOURCES: [&str; 6] = ["asset", "file", "file_token", "url", "attachment", "bytes"];
 
@@ -180,7 +180,7 @@ impl Shared {
 
     /// An asset by its hash: the cached copy when it was checked this run,
     /// else the cached or fetched copy, checked now.
-    async fn asset_by_hash(
+    pub(super) async fn asset_by_hash(
         &self,
         key: &str,
         plugin_id: &str,
@@ -270,7 +270,12 @@ impl Shared {
 
     /// `GET route`'s body, at most `limit` bytes; a refusal carries the
     /// server's reason.
-    async fn fetch(&self, key: &str, route: String, limit: u64) -> Result<Vec<u8>, CoreError> {
+    pub(super) async fn fetch(
+        &self,
+        key: &str,
+        route: String,
+        limit: u64,
+    ) -> Result<Vec<u8>, CoreError> {
         let read = usize::try_from(limit)
             .unwrap_or(usize::MAX)
             .saturating_add(1);

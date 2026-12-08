@@ -12,7 +12,10 @@ import 'package:opencord/core/model/music_session.dart';
 import 'package:opencord/core/model/network.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/model/plugins.dart';
+import 'package:opencord/core/model/web_apps.dart';
+import 'package:opencord_web_area/opencord_web_area.dart' show WebAreaResponse;
 export 'package:opencord/core/model/plugins.dart';
+export 'package:opencord/core/model/web_apps.dart';
 import 'package:opencord/core/model/presence.dart';
 import 'package:opencord/core/model/server.dart';
 import 'package:opencord/core/model/sound.dart';
@@ -1301,7 +1304,7 @@ abstract interface class OpencordRepository {
 
   // Plugin views and custom channels -----------------------------------------
 
-  Future<String> openView(String serverKey, int channelId, String contextJson);
+  Future<ViewOpen> openView(String serverKey, int channelId);
 
   void viewInput(String viewId, String json);
 
@@ -1322,11 +1325,43 @@ abstract interface class OpencordRepository {
 
   /// Opens this device's view of [session], which it must be in the call
   /// of; the view's outputs come on [viewOutputs] like a channel's.
-  Future<String> openActivityView(
+  Future<ViewOpen> openActivityView(String serverKey, ActivitySession session);
+
+  /// Whether this device agreed to [pluginId]'s screen, for starting an
+  /// activity (web apps design §7).
+  Future<AgreementState> websiteAgreement(String serverKey, String pluginId);
+
+  /// Agrees to [pluginId]'s screen, which may use other websites.
+  Future<void> agreeToWebsites(String serverKey, String pluginId);
+
+  /// Every plugin this device has choices for (Privacy settings).
+  Future<List<PluginSetting>> pluginSettings();
+
+  Future<void> forgetWebsites(String serverKey, String pluginId);
+
+  Future<void> setDialogsAllowed(
     String serverKey,
-    ActivitySession session,
-    String contextJson,
+    String pluginId,
+    bool allowed,
   );
+
+  /// The bridge script for [viewId], with the app's start settings
+  /// (`{"theme": {...}, "fileInputs": "engine"|"bridge"}`).
+  Future<String> webAppInitScript(String viewId, String startJson);
+
+  /// The app's own clipboard; read only after the person allowed it.
+  Future<String?> readClipboardText();
+
+  /// Hands the page a file the person picked.
+  Future<PickedFile> webAppPick(String viewId, String path);
+
+  /// Web app data stored on this device (Storage settings).
+  Future<List<WebStorage>> webStorages();
+
+  Future<void> forgetWebStorage(String storageId);
+
+  /// Answers what a view's page asks for.
+  Future<WebAreaResponse> fetchForView(String viewId, String url);
 
   Stream<ViewOutput> get viewOutputs;
 
@@ -1337,13 +1372,7 @@ abstract interface class OpencordRepository {
     String sha256,
   );
 
-  Future<String?> pluginImageFile(
-    String serverKey,
-    String pluginId,
-    Map<String, Object?> source,
-  );
-
-  Future<void> viewUpload(String viewId, int nodeId, String path);
+  Future<UploadedFile> viewUpload(String viewId, String path);
 
   Future<Channel> createPluginChannel(
     String serverKey, {

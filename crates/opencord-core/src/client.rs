@@ -19,17 +19,19 @@ use tokio::runtime::Handle;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::api::types::{
-    ActivitySession, AddServerOutcome, AttachmentVariant, AudioSettings, Ban, CameraStarted,
-    Channel, ChannelChanges, ChannelKind, ChannelPosition, CoreError, CoreEvent, CoreEventPayload,
-    CreatedPluginDevToken, ErrorCode, HotkeyBinding, HotkeySupport, IdentityInfo, Invite, KeyWords,
-    MediaEvent, MediaHandle, Member, Message, OutgoingFile, OverwriteTargetKind, OwnDevice,
-    PermissionOverwrite, PlaybackItem, Plugin, PluginConfigValue, PluginDevToken, PluginLogLine,
-    PluginReview, PresenceStatus, PrivacySettingsData, PrivateContact, PrivateEvent,
-    PrivateMessage, PrivateOpened, PrivateSettings, Role, RoleChanges, S3Config, ScreenProblem,
-    ScreenShareRequest, ScreenShareStarted, ScreenStream, Server, ServerChanges, ServerInfo,
-    SharedServer, SoundDraft, SoundSelection, SoundboardSound, SoundboardSoundChanges, StorageInfo,
-    StorageTestResult, StorageTestTarget, StreamSourceKind, UploadSettings, User, VideoWant,
+    ActivitySession, AddServerOutcome, AgreementState, AttachmentVariant, AudioSettings, Ban,
+    CameraStarted, Channel, ChannelChanges, ChannelKind, ChannelPosition, CoreError, CoreEvent,
+    CoreEventPayload, CreatedPluginDevToken, ErrorCode, HotkeyBinding, HotkeySupport, IdentityInfo,
+    Invite, KeyWords, MediaEvent, MediaHandle, Member, Message, OutgoingFile, OverwriteTargetKind,
+    OwnDevice, PermissionOverwrite, PickedFile, PlaybackItem, Plugin, PluginConfigValue,
+    PluginDevToken, PluginLogLine, PluginReview, PluginSetting, PresenceStatus,
+    PrivacySettingsData, PrivateContact, PrivateEvent, PrivateMessage, PrivateOpened,
+    PrivateSettings, Role, RoleChanges, S3Config, ScreenProblem, ScreenShareRequest,
+    ScreenShareStarted, ScreenStream, Server, ServerChanges, ServerInfo, SharedServer, SoundDraft,
+    SoundSelection, SoundboardSound, SoundboardSoundChanges, StorageInfo, StorageTestResult,
+    StorageTestTarget, StreamSourceKind, UploadSettings, UploadedFile, User, VideoWant, ViewOpen,
     VoiceCue, VoiceDraft, VoiceFocus, VoiceSettings, VoiceSettingsChanges, VoiceState,
+    WebAppResponse, WebStorage,
 };
 use crate::artwork::ArtworkCache;
 use crate::attachments::cache::{self, MediaCache};
@@ -159,6 +161,50 @@ impl ViewTransport for ClientTransport {
                 Arc::clone(&client.inner.media_tokens),
             );
             media.request(&client, &key, "GET", &path, &[], limit).await
+        })
+    }
+
+    fn avatar(&self, key: &str, hash: &str) -> BoxFuture<'static, Result<Vec<u8>, CoreError>> {
+        let client = self.0.upgrade().map(|inner| Client { inner });
+        let (key, hash) = (key.to_owned(), hash.to_owned());
+        Box::pin(async move {
+            let client = client.ok_or(CoreError::NotConnected)?;
+            let path = client.avatar_path(&key, &hash).await?;
+            tokio::fs::read(&path)
+                .await
+                .map_err(|error| CoreError::Storage {
+                    message: error.to_string(),
+                })
+        })
+    }
+
+    fn attachment(
+        &self,
+        key: &str,
+        plugin_id: &str,
+        attachment_id: i64,
+    ) -> BoxFuture<'static, Result<Vec<u8>, CoreError>> {
+        let client = self.0.upgrade().map(|inner| Client { inner });
+        let (key, plugin_id) = (key.to_owned(), plugin_id.to_owned());
+        Box::pin(async move {
+            let client = client.ok_or(CoreError::NotConnected)?;
+            client
+                .attachment_for_page(&key, &plugin_id, attachment_id)
+                .await
+        })
+    }
+
+    fn upload(
+        &self,
+        key: &str,
+        server_view: i64,
+        path: String,
+    ) -> BoxFuture<'static, Result<(String, u64), CoreError>> {
+        let client = self.0.upgrade().map(|inner| Client { inner });
+        let key = key.to_owned();
+        Box::pin(async move {
+            let client = client.ok_or(CoreError::NotConnected)?;
+            crate::attachments::view_upload::upload(&client, &key, server_view, path).await
         })
     }
 
@@ -369,18 +415,12 @@ impl Client {
         self.inner.views.outputs()
     }
 
-    /// Opens the plugin channel `channel_id` on server `key`; the core's id
-    /// for the view, kept when it opens again on a new session.
-    /// `context_json` is the renderer's first `context` input, without
-    /// `kind`.
-    pub async fn view_open(
-        &self,
-        key: &str,
-        channel_id: i64,
-        context_json: &str,
-    ) -> Result<String, CoreError> {
+    /// Opens the plugin channel `channel_id` on server `key`, or says why
+    /// it can't open here. No `OpenView` is sent before this device agreed
+    /// to the plugin's websites.
+    pub async fn view_open(&self, key: &str, channel_id: i64) -> Result<ViewOpen, CoreError> {
         let at = crate::views::client::At::Channel(channel_id);
-        self.inner.views.open(key, at, context_json).await
+        self.inner.views.open(key, at).await
     }
 
     /// Opens the activity session `session_id`, running in the call
@@ -392,14 +432,13 @@ impl Client {
         session_id: i64,
         channel_id: i64,
         activity_key: &str,
-        context_json: &str,
-    ) -> Result<String, CoreError> {
+    ) -> Result<ViewOpen, CoreError> {
         let at = crate::views::client::At::Activity {
             session_id,
             channel_id,
             activity_key: activity_key.to_owned(),
         };
-        self.inner.views.open(key, at, context_json).await
+        self.inner.views.open(key, at).await
     }
 
     /// Starts a plugin's activity in the call `channel_id`, which this
@@ -417,7 +456,17 @@ impl Client {
             activity_key,
         });
         match self.request(key, request).await? {
-            Response::ActivitySession(session) => Ok(convert::activity_session(session)),
+            Response::ActivitySession(session) => {
+                let session = convert::activity_session(session);
+                // The session's create event goes through the event task,
+                // which can run after this answer: the starter opens the
+                // view at once, so the views learn the session here too.
+                self.inner.views.observe(
+                    key,
+                    &CoreEventPayload::ActivitySessionCreate(session.clone()),
+                );
+                Ok(session)
+            }
             other => Err(unexpected(&other)),
         }
     }
@@ -429,7 +478,7 @@ impl Client {
         expect_ack(self.request(key, request).await?)
     }
 
-    /// An input from the view's renderer, as JSON (the wire format).
+    /// A message from the view's page, as the bridge wrote it.
     pub fn view_input(&self, view_id: &str, json: &str) {
         self.inner.views.input(view_id, json);
     }
@@ -469,41 +518,79 @@ impl Client {
             .await
     }
 
-    /// Uploads the file a view's picker (block `node_id`) chose, for that
-    /// view, and answers the picker with its `upload` event, or with
-    /// `upload_error` and the reason. Fails only for a view that isn't open.
+    /// Uploads the file at `path` for the view's page; the server script
+    /// hears `file_uploaded`. A temporary file of the bridge's, under
+    /// `<data>/plugins/uploads/`, is deleted afterwards.
     pub async fn view_upload(
         &self,
         view_id: &str,
-        node_id: u64,
         path: String,
+    ) -> Result<UploadedFile, CoreError> {
+        self.inner.views.upload(view_id, path).await
+    }
+
+    /// Answers what a view's page asked for.
+    pub async fn web_app_fetch(
+        &self,
+        view_id: &str,
+        url: &str,
+    ) -> Result<WebAppResponse, CoreError> {
+        self.inner.views.fetch(view_id, url).await
+    }
+
+    /// The bridge script for a view's page, with the app's start settings.
+    pub fn web_app_init_script(
+        &self,
+        view_id: &str,
+        start_json: &str,
+    ) -> Result<String, CoreError> {
+        self.inner.views.init_script(view_id, start_json)
+    }
+
+    /// Hands a view's page a file the viewer picked.
+    pub fn web_app_pick(&self, view_id: &str, path: &str) -> Result<PickedFile, CoreError> {
+        self.inner.views.pick(view_id, path)
+    }
+
+    /// Whether this device agreed to a plugin's websites on `key`.
+    pub async fn web_app_agreement(
+        &self,
+        key: &str,
+        plugin_id: &str,
+    ) -> Result<AgreementState, CoreError> {
+        self.inner.views.agreement(key, plugin_id).await
+    }
+
+    /// Agrees to the plugin's screen, as the viewer was told of it.
+    pub fn web_app_agree(&self, key: &str, plugin_id: &str) -> Result<(), CoreError> {
+        self.inner.views.agree(key, plugin_id)
+    }
+
+    pub fn web_app_plugin_settings(&self) -> Result<Vec<PluginSetting>, CoreError> {
+        self.inner.views.plugin_settings()
+    }
+
+    pub fn web_app_forget(&self, key: &str, plugin_id: &str) -> Result<(), CoreError> {
+        self.inner.views.forget(key, plugin_id)
+    }
+
+    pub fn web_app_set_dialogs_allowed(
+        &self,
+        key: &str,
+        plugin_id: &str,
+        allowed: bool,
     ) -> Result<(), CoreError> {
-        let (key, server_view) = self
-            .inner
+        self.inner
             .views
-            .place_of(view_id)
-            .ok_or_else(|| invalid_input("that view isn't open"))?;
-        let uploaded = match server_view {
-            Some(server_view) => {
-                crate::attachments::view_upload::upload(self, &key, server_view, path).await
-            }
-            None => Err(CoreError::NotConnected),
-        };
-        let input = match uploaded {
-            Ok((name, size)) => serde_json::json!({
-                "kind": "event", "node": node_id, "event": "upload",
-                "data": { "name": name, "size": size },
-            }),
-            Err(error) => {
-                tracing::info!(view = %view_id, ?error, "a view's upload failed");
-                serde_json::json!({
-                    "kind": "event", "node": node_id, "event": "upload_error",
-                    "data": { "message": error.to_string() },
-                })
-            }
-        };
-        self.inner.views.input(view_id, &input.to_string());
-        Ok(())
+            .set_dialogs_allowed(key, plugin_id, allowed)
+    }
+
+    pub fn web_app_storages(&self) -> Result<Vec<WebStorage>, CoreError> {
+        self.inner.views.storages()
+    }
+
+    pub fn web_app_forget_storage(&self, storage_id: &str) -> Result<(), CoreError> {
+        self.inner.views.forget_storage(storage_id)
     }
 
     pub fn identity_info(&self) -> Option<IdentityInfo> {
@@ -2690,19 +2777,10 @@ impl Client {
     fn observe(&self, event: &CoreEvent) {
         self.inner.soundboard.observe(self, event);
         let key = &event.server_key;
+        self.inner.views.observe(key, &event.payload);
         match &event.payload {
             CoreEventPayload::Ready(snapshot) => {
                 let self_id = snapshot.self_user.id;
-                let member = snapshot.members.iter().find(|m| m.user.id == self_id);
-                let viewer = match member {
-                    Some(member) => viewer_of(member),
-                    None => crate::views::Viewer {
-                        id: self_id.to_string(),
-                        name: snapshot.self_user.display_name.clone(),
-                        roles: Vec::new(),
-                    },
-                };
-                self.inner.views.set_viewer(key, viewer);
                 let rejoin = {
                     let mut voice = self.lock_voice();
                     voice.self_ids.insert(key.clone(), self_id);
@@ -2757,11 +2835,6 @@ impl Client {
                     }
                 }
                 self.sync_media();
-            }
-            CoreEventPayload::MemberUpdate(member)
-                if self.lock_voice().self_ids.get(key) == Some(&member.user.id) =>
-            {
-                self.inner.views.set_viewer(key, viewer_of(member));
             }
             // A plugin started, stopped or changed: its assets may have too.
             CoreEventPayload::PluginChannelTypesUpdate(_)
@@ -3039,17 +3112,6 @@ fn invalid_input(error: impl std::fmt::Display) -> CoreError {
 
 /// Who this device is on a server, for its plugin views: ids as decimal
 /// strings, the name members see.
-fn viewer_of(member: &Member) -> crate::views::Viewer {
-    crate::views::Viewer {
-        id: member.user.id.to_string(),
-        name: member
-            .nickname
-            .clone()
-            .unwrap_or_else(|| member.user.display_name.clone()),
-        roles: member.role_ids.iter().map(i64::to_string).collect(),
-    }
-}
-
 fn server_view(saved: &SavedServer, pin: Option<Fingerprint>) -> Server {
     Server {
         key: saved.key.clone(),
@@ -3333,6 +3395,17 @@ impl Client {
         variant: AttachmentVariant,
     ) -> Result<Vec<u8>, CoreError> {
         download::bytes(self, key, attachment_id, variant).await
+    }
+
+    /// An attachment's original for the page of the plugin `plugin_id`,
+    /// which the server answers only if the plugin may read it.
+    pub async fn attachment_for_page(
+        &self,
+        key: &str,
+        plugin_id: &str,
+        attachment_id: i64,
+    ) -> Result<Vec<u8>, CoreError> {
+        download::for_page(self, key, plugin_id, attachment_id).await
     }
 
     /// Turns the attachment cache on, sealed with this 32-byte key.
