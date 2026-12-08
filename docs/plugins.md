@@ -227,6 +227,8 @@ All Opencord IDs (user IDs, channel IDs, message IDs, role IDs) are represented 
 
 API errors throw Luau runtime errors. Use `pcall(fn)` to catch errors where a failure is expected or recoverable.
 
+Data sent with `view:send`, the `ui.send_*` functions or `plugins.emit` is at most 64 KiB of JSON and nests at most 128 tables deep. More than that throws an error.
+
 ---
 
 ## Storage, Files, Network, Web Hooks, and Timers

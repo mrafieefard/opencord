@@ -114,6 +114,51 @@ pub fn string_arg(value: Value, what: &str) -> mlua::Result<String> {
     }
 }
 
+/// How deep a table a plugin sends on may nest, as `json.encode` allows.
+const SENT_MAX_DEPTH: usize = 128;
+/// The most values it may hold. Each takes a byte or more of JSON, so more
+/// than this can't fit in the 64 KiB it may come to.
+const SENT_MAX_VALUES: usize = 64 * 1024;
+
+/// Checks a table a plugin sends on, before it is converted to JSON. The
+/// conversion recurses once a level and copies a table each time it meets
+/// it, outside the plugin's limits: a deep table overflows the thread's
+/// stack and a repeating one fills the server's memory, either of which
+/// ends the whole server. `too_big` is the code for too many values.
+pub fn check_sendable(data: &Value, too_big: &str) -> mlua::Result<()> {
+    check_value(data, 0, &mut 0, too_big)
+}
+
+fn check_value(value: &Value, depth: usize, met: &mut usize, too_big: &str) -> mlua::Result<()> {
+    *met += 1;
+    if *met > SENT_MAX_VALUES {
+        return Err(raise(format!(
+            "{too_big}: data holds more than {SENT_MAX_VALUES} values"
+        )));
+    }
+    let Value::Table(table) = value else {
+        return Ok(());
+    };
+    if depth >= SENT_MAX_DEPTH {
+        return Err(raise(format!(
+            "INVALID_ARGUMENT: data nests deeper than {SENT_MAX_DEPTH} levels, or contains itself"
+        )));
+    }
+    // The entries the conversion visits: a list by its indexes, holes
+    // included, anything else by its keys.
+    let length = table.raw_len();
+    if length > 0 {
+        for index in 1..=length {
+            check_value(&table.raw_get(index)?, depth + 1, met, too_big)?;
+        }
+    } else {
+        for pair in table.pairs::<Value, Value>() {
+            check_value(&pair?.1, depth + 1, met, too_big)?;
+        }
+    }
+    Ok(())
+}
+
 /// Converts a serde_json::Value into an mlua::Value without userdata metatables.
 pub fn to_lua_value(lua: &Lua, val: &serde_json::Value) -> mlua::Result<Value> {
     let options = mlua::SerializeOptions::new()

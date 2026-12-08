@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mlua::{Lua, LuaSerdeExt, Table, Value};
 
-use super::{PluginEnv, function, raise, string_arg};
+use super::{PluginEnv, check_sendable, function, raise, string_arg};
 use crate::plugins::permissions::PluginPermission;
 
 pub const BUS_LISTENERS: &str = "__opencord_bus_listeners";
@@ -23,6 +23,7 @@ pub fn install(lua: &Lua, env: &Arc<PluginEnv>) -> mlua::Result<()> {
             env_emit.require(PluginPermission::TalkToPlugins)?;
             let name = string_arg(name_val, "name")?;
             env_emit.check_rate_limit()?;
+            check_sendable(&data, "INVALID_ARGUMENT")?;
             let data_json: serde_json::Value = lua
                 .from_value(data)
                 .map_err(|e| raise(format!("INVALID_ARGUMENT: {e}")))?;

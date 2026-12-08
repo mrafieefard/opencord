@@ -11,7 +11,7 @@ use opencord_plugins::limits::{
 };
 use opencord_proto::v1 as proto;
 
-use super::{async_function, function, id_arg, raise, string_arg, string_arg_opt};
+use super::{async_function, check_sendable, function, id_arg, raise, string_arg, string_arg_opt};
 use crate::guild::Guild;
 use crate::handlers::channels::valid_type_key;
 use crate::plugins::activities;
@@ -297,6 +297,7 @@ fn event_name(name: Value) -> mlua::Result<String> {
 /// The event's name, and its data as JSON text of at most 64 KiB.
 fn event(lua: &Lua, name: Value, data: Value) -> mlua::Result<(String, String)> {
     let name = event_name(name)?;
+    check_sendable(&data, "PLUGIN_LIMIT")?;
     let data: serde_json::Value = lua
         .from_value(data)
         .map_err(|error| raise(format!("INVALID_ARGUMENT: data can't be sent: {error}")))?;
