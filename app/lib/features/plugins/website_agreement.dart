@@ -182,6 +182,10 @@ class _WebsiteAgreementDialogState extends State<WebsiteAgreementDialog> {
             'the plugin sends them.',
             style: OcText.body.copyWith(color: colors.text),
           ),
+          if (_framedText(info.domains) case final framed?) ...[
+            const SizedBox(height: OcSpace.s12),
+            Text(framed, style: OcText.body.copyWith(color: colors.text)),
+          ],
           const SizedBox(height: OcSpace.s12),
           Align(
             alignment: Alignment.centerLeft,
@@ -235,8 +239,25 @@ class _WebsiteAgreementDialogState extends State<WebsiteAgreementDialog> {
   }
 }
 
+/// What to say about the websites among [domains] shown in a frame: what
+/// they load there isn't limited to the list. Null when there are none.
+String? _framedText(List<String> domains) {
+  final hosts = [
+    for (final website in domains.map(websiteOf))
+      if (website.framed) website.host,
+  ];
+  if (hosts.isEmpty) return null;
+  final one = hosts.length == 1;
+  final names = one
+      ? hosts.single
+      : '${hosts.sublist(0, hosts.length - 1).join(', ')} and ${hosts.last}';
+  return 'It also shows $names inside its screen. '
+      '${one ? 'That website runs its' : 'Those websites run their'} own code '
+      'there and can load other websites.';
+}
+
 /// One website, as the plugin wrote it; a wildcard also says what it
-/// reaches.
+/// reaches, and a framed one that it is.
 class _DomainRow extends StatelessWidget {
   const _DomainRow({required this.domain});
 
@@ -245,7 +266,8 @@ class _DomainRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
-    final rest = domain.startsWith('*.') ? domain.substring(2) : null;
+    final (:host, :framed) = websiteOf(domain);
+    final rest = host.startsWith('*.') ? host.substring(2) : null;
     return Padding(
       padding: const EdgeInsets.only(left: OcSpace.s20, top: OcSpace.s4),
       child: Row(
@@ -261,7 +283,7 @@ class _DomainRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  domain,
+                  host,
                   style: OcText.mono.copyWith(
                     color: colors.text,
                     fontSize: 12.5,
@@ -270,6 +292,11 @@ class _DomainRow extends StatelessWidget {
                 if (rest != null)
                   Text(
                     'Any address ending in .$rest',
+                    style: OcText.small.copyWith(color: colors.textMuted),
+                  ),
+                if (framed)
+                  Text(
+                    framedWebsiteNote,
                     style: OcText.small.copyWith(color: colors.textMuted),
                   ),
               ],

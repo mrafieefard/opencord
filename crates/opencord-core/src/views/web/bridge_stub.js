@@ -4,6 +4,7 @@
 const posted = [];
 let nativeClicks = 0;
 globalThis.window = globalThis;
+globalThis.top = globalThis;
 globalThis.addEventListener = () => {};
 globalThis.webkit = { messageHandlers: { opencord: { postMessage: (m) => posted.push(m) } } };
 class Element {

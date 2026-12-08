@@ -59,6 +59,9 @@ struct OcWeb {
   int64_t area;
   std::string storage_dir;
   std::string origin;  // opencord-plugin://<host>
+  // The hosts the page's own policy lets it frame (`frame-src`), as the
+  // last answer to it said.
+  std::vector<std::string> framed;
   const OcWebEvents* events;
   void* ctx;
   GtkWidget* overlay;
@@ -100,6 +103,46 @@ bool same_origin(OcWeb* web, const char* uri) {
 bool is_web_link(const char* uri) {
   return uri != nullptr && (g_str_has_prefix(uri, "https://") ||
                             g_str_has_prefix(uri, "http://"));
+}
+
+// The `https://` sources of a content policy's `frame-src`, without the
+// scheme.
+std::vector<std::string> frame_sources(const char* policy) {
+  std::vector<std::string> hosts;
+  g_auto(GStrv) directives = g_strsplit(policy, ";", -1);
+  for (gchar** directive = directives; *directive != nullptr; directive++) {
+    g_auto(GStrv) words = g_strsplit(g_strstrip(*directive), " ", -1);
+    if (words[0] == nullptr || !g_str_equal(words[0], "frame-src")) continue;
+    for (gchar** word = words + 1; *word != nullptr; word++) {
+      if (g_str_has_prefix(*word, "https://")) hosts.push_back(*word + 8);
+    }
+  }
+  return hosts;
+}
+
+// Whether the policy lets the page frame `uri`. `*.example.com` is any
+// name under it.
+bool frameable(OcWeb* web, const char* uri) {
+// Before 2.40 WebKit can't say which answer is the page's own, so nothing
+// off the origin is let through at all.
+#if WEBKIT_CHECK_VERSION(2, 40, 0)
+  if (uri == nullptr || web->framed.empty()) return false;
+  g_autoptr(GUri) parsed = g_uri_parse(uri, G_URI_FLAGS_NONE, nullptr);
+  if (parsed == nullptr || !g_str_equal(g_uri_get_scheme(parsed), "https")) {
+    return false;
+  }
+  int port = g_uri_get_port(parsed);
+  const char* host = g_uri_get_host(parsed);
+  if (host == nullptr || (port != -1 && port != 443)) return false;
+  for (const std::string& source : web->framed) {
+    if (g_str_has_prefix(source.c_str(), "*.")
+            ? g_str_has_suffix(host, source.c_str() + 1)
+            : source == host) {
+      return true;
+    }
+  }
+#endif
+  return false;
 }
 
 // --- The page's requests ---------------------------------------------------
@@ -215,6 +258,9 @@ void answer_fetch(OcWeb* web, uint64_t id, int status,
       soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
   for (int i = 0; i < n_headers; i++) {
     soup_message_headers_append(headers, names[i], values[i]);
+    if (g_ascii_strcasecmp(names[i], "Content-Security-Policy") == 0) {
+      web->framed = frame_sources(values[i]);
+    }
     if (g_ascii_strcasecmp(names[i], "Content-Type") == 0) {
       webkit_uri_scheme_response_set_content_type(response, values[i]);
     }
@@ -288,9 +334,7 @@ void no_early_connections(WebKitSettings* settings) {
 
 // Where the page wanted to go, away from itself: a web link is offered to
 // the app, anything else is blocked.
-void leaving(OcWeb* web, WebKitNavigationAction* action) {
-  const char* uri =
-      webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+void leaving(OcWeb* web, const char* uri) {
   if (is_web_link(uri)) {
     web->events->open_link(web->ctx, web->area, uri, since_press(web));
   } else {
@@ -310,16 +354,33 @@ gboolean decide_policy(WebKitWebView*, WebKitPolicyDecision* decision,
               WEBKIT_NAVIGATION_POLICY_DECISION(decision));
       const char* uri =
           webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+      // A frame's navigation can't be told from the page's own here. A
+      // website the page may frame is let through, and refused below if the
+      // answer turns out to be for the page itself.
       if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION &&
-          same_origin(web, uri)) {
+          (same_origin(web, uri) || frameable(web, uri))) {
         webkit_policy_decision_use(decision);
         return TRUE;
       }
-      leaving(web, action);
+      leaving(web, uri);
       webkit_policy_decision_ignore(decision);
       return TRUE;
     }
     case WEBKIT_POLICY_DECISION_TYPE_RESPONSE: {
+#if WEBKIT_CHECK_VERSION(2, 40, 0)
+      // The page itself never leaves its origin.
+      auto* answer = WEBKIT_RESPONSE_POLICY_DECISION(decision);
+      if (webkit_response_policy_decision_is_main_frame_main_resource(
+              answer)) {
+        const char* uri = webkit_uri_request_get_uri(
+            webkit_response_policy_decision_get_request(answer));
+        if (!same_origin(web, uri)) {
+          leaving(web, uri);
+          webkit_policy_decision_ignore(decision);
+          return TRUE;
+        }
+      }
+#endif
       // What the engine can't show would be a download.
       if (!webkit_response_policy_decision_is_mime_type_supported(
               WEBKIT_RESPONSE_POLICY_DECISION(decision))) {
@@ -343,7 +404,9 @@ gboolean refuse_permission(WebKitWebView*, WebKitPermissionRequest* request,
 // never hears of it. No window is made.
 GtkWidget* no_window(WebKitWebView*, WebKitNavigationAction* action,
                      gpointer data) {
-  leaving(static_cast<OcWeb*>(data), action);
+  leaving(static_cast<OcWeb*>(data),
+          webkit_uri_request_get_uri(
+              webkit_navigation_action_get_request(action)));
   return nullptr;
 }
 
@@ -463,6 +526,39 @@ void process_gone(WebKitWebView*, WebKitWebProcessTerminationReason,
                   gpointer data) {
   auto* web = static_cast<OcWeb*>(data);
   web->events->process_gone(web->ctx, web->area);
+}
+
+// WebKitGTK doesn't say which frame posted a message, and a handler of the
+// page's own world is there for every frame, a framed website's too. So the
+// handler lives in a world of its own that no page script sees, and only the
+// plugin's top page gets a way to it: what the bridge finds as the handler
+// raises an event on the document, which a script in that world passes on. A
+// framed document can't raise events on another's.
+constexpr const char* kWorld = "opencord";
+
+constexpr const char* kRelay = R"JS((() => {
+  const handler = window.webkit.messageHandlers.opencord;
+  document.addEventListener('opencord-post',
+      (event) => handler.postMessage(event.detail));
+})();)JS";
+
+constexpr const char* kPageHandler = R"JS((() => {
+  const dispatch = document.dispatchEvent.bind(document);
+  const Post = CustomEvent;
+  const opencord = Object.freeze({
+    postMessage(message) {
+      dispatch(new Post('opencord-post', {detail: message}));
+    },
+  });
+  window.webkit = {messageHandlers: {opencord}};
+})();)JS";
+
+void add_script(WebKitUserContentManager* content, const char* source,
+                WebKitUserContentInjectedFrames frames) {
+  g_autoptr(WebKitUserScript) script = webkit_user_script_new(
+      source, frames, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr,
+      nullptr);
+  webkit_user_content_manager_add_script(content, script);
 }
 
 void script_message(WebKitUserContentManager*, WebKitJavascriptResult* result,
@@ -735,13 +831,16 @@ OcWeb* create(GtkWidget* overlay, int64_t area, const char* storage_dir,
   // Connected before the name is registered (WebKit's advice).
   g_signal_connect(content, "script-message-received::opencord",
                    G_CALLBACK(script_message), web);
-  webkit_user_content_manager_register_script_message_handler(content,
-                                                              "opencord");
-  // The bridge, and with it the WebRTC lock, before anything of the page.
-  g_autoptr(WebKitUserScript) bridge = webkit_user_script_new(
-      init_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-      WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
-  webkit_user_content_manager_add_script(content, bridge);
+  webkit_user_content_manager_register_script_message_handler_in_world(
+      content, "opencord", kWorld);
+  g_autoptr(WebKitUserScript) relay = webkit_user_script_new_for_world(
+      kRelay, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+      WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kWorld, nullptr, nullptr);
+  webkit_user_content_manager_add_script(content, relay);
+  add_script(content, kPageHandler, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME);
+  // The bridge before anything of the page. In every frame: in a framed
+  // document it only takes WebRTC away.
+  add_script(content, init_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES);
 
   g_autoptr(WebKitSettings) settings = webkit_settings_new();
   webkit_settings_set_enable_webrtc(settings, FALSE);
@@ -916,8 +1015,8 @@ void destroy(OcWeb* web) {
   WebKitUserContentManager* content =
       webkit_web_view_get_user_content_manager(web->view);
   g_signal_handlers_disconnect_by_data(content, web);
-  webkit_user_content_manager_unregister_script_message_handler(content,
-                                                                "opencord");
+  webkit_user_content_manager_unregister_script_message_handler_in_world(
+      content, "opencord", kWorld);
   g_object_set_data(G_OBJECT(web->view), "oc-web", nullptr);
   give_back_keys(web);
   webkit_web_view_try_close(web->view);

@@ -20,6 +20,8 @@ tls=false
 [[ "${1:-}" == "--tls" ]] && tls=true
 listed=listed.canary.test
 unlisted=unlisted.canary.test
+# Shown in a frame (web.frames), never fetched from.
+framed=framed.canary.test
 
 rm -rf "$out"
 mkdir -p "$out"
@@ -37,26 +39,26 @@ if [[ "$(uname -s)" == Linux ]]; then
 fi
 
 # The core's own policy and bridge (views/web/tests.rs).
-OPENCORD_CANARY_OUT="$out" OPENCORD_CANARY_DOMAIN="$listed" \
+OPENCORD_CANARY_OUT="$out" OPENCORD_CANARY_DOMAIN="$listed" OPENCORD_CANARY_FRAMED="$framed" \
   cargo test -p opencord_core --lib views::web::tests::write_canary_files \
   -- --ignored --exact >/dev/null
 
 server_args=(--log "$log" --port "$port")
 if $tls; then
   # A throwaway CA, trusted by the system (WebKitGTK reads its store),
-  # and a certificate for both names.
+  # and a certificate for the three names.
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Opencord canary CA" \
     -keyout "$out/ca.key" -out "$out/ca.crt" 2>/dev/null
   openssl req -newkey rsa:2048 -nodes -subj "/CN=$listed" \
     -keyout "$out/site.key" -out "$out/site.csr" 2>/dev/null
-  printf 'subjectAltName=DNS:%s,DNS:%s\nbasicConstraints=CA:FALSE\n' "$listed" "$unlisted" > "$out/ext.cnf"
+  printf 'subjectAltName=DNS:%s,DNS:%s,DNS:%s\nbasicConstraints=CA:FALSE\n' "$listed" "$unlisted" "$framed" > "$out/ext.cnf"
   openssl x509 -req -in "$out/site.csr" -CA "$out/ca.crt" -CAkey "$out/ca.key" \
     -CAcreateserial -days 2 -extfile "$out/ext.cnf" -out "$out/site.crt" 2>/dev/null
   sudo cp "$out/ca.crt" /usr/local/share/ca-certificates/opencord-canary.crt
   sudo update-ca-certificates >/dev/null
-  grep -q "$listed" /etc/hosts || echo "127.0.0.1 $listed $unlisted" | sudo tee -a /etc/hosts >/dev/null
+  grep -q "$framed" /etc/hosts || echo "127.0.0.1 $listed $unlisted $framed" | sudo tee -a /etc/hosts >/dev/null
   server_args+=(--tls-port 443 --cert "$out/site.crt" --key "$out/site.key"
-    --listed "$listed" --unlisted "$unlisted")
+    --listed "$listed" --unlisted "$unlisted" --framed "$framed")
   launch=(sudo python3)
 else
   launch=(python3)

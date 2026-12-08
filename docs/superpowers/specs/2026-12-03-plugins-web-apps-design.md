@@ -248,7 +248,9 @@ it:
      - fetch and WebSockets: the origin plus the domains, `https://` and
        `wss://` only;
      - workers: the origin.
-   - Blocked entirely: frames, objects, forms and `<base>`.
+   - Frames: only the websites in `web.frames` (owner, 2026-12-08); the
+     framed site runs its own code and isn't bound by this policy.
+   - Blocked entirely: objects, forms and `<base>`.
 2. **Engine settings and navigation rules,** for what the policy doesn't
    cover:
    - WebRTC off: it can reveal the IP to any STUN server.
@@ -265,7 +267,7 @@ it:
 | Content policy | Response header | Response header | Response header | Response header |
 | WebRTC off | Engine setting | Browser switch that stops direct UDP, plus a script at document start in every frame | Script at document start in every frame | Script at document start in every frame |
 | Navigation | `decide-policy` | Navigation starting | Navigation policy | URL loading override |
-| Bridge origin check | One page per view, no frames | Message source checked | Main frame and origin checked | Message listener with an allowed-origin rule |
+| Bridge origin check | The message handler is in an isolated world, with a relay in the top frame only | Message source checked; frames have their own channel | Main frame and origin checked | Message listener with an allowed-origin rule |
 
 Only the Linux column is proven so far (§13). The others are the plan's
 first checks on each system.
@@ -473,7 +475,7 @@ Old §21 stands. These are new or changed:
 | The page reveals the viewer's IP to a host it didn't list | Those layers, plus WebRTC off |
 | One plugin reads another's storage | A private origin per plugin and server (§6) |
 | The page uses Opencord's credentials | The core fetches Opencord media; tokens never enter the page (§6) |
-| A frame or another origin drives the bridge | Main frame and origin checks, and no frames (§8) |
+| A frame or another origin drives the bridge | Main frame and origin checks (§8); on Linux, no frame can see the handler; the bridge is made only in the top frame |
 | The page passes for Opencord | It's confined to its area; its dialogs are headed with its own icon and name, one at a time, and can be turned off; no new windows; fullscreen stays inside its area (§3, item 6) |
 | The page reads the disk | It gets only files the viewer picks in Opencord's picker (§3, item 7) |
 | The page changes after review | JavaScript only from the signed package, no blob workers (§3, item 2). WebAssembly can come from a listed website: the owner accepted this, as Telegram and Discord do (§2, item 10) |

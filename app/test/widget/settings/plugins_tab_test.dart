@@ -815,6 +815,44 @@ void main() {
     );
   });
 
+  // Fails if the admin can't tell a website shown in a frame from one the
+  // screens only connect to, or the grant loses the entry's own form.
+  testWidgets('review_says_which_website_is_framed', (tester) async {
+    final base = _websitesReview();
+    final review = PluginReview(
+      reviewId: base.reviewId,
+      plugin: base.plugin.copyWith(
+        webDomains: const [
+          WebDomainGrant(domain: 'frame:www.google.com', granted: true),
+        ],
+      ),
+      expiresAt: base.expiresAt,
+    );
+    final repo = _FakePluginsRepository(initialReviews: [review]);
+    await tester.pumpWidget(
+      _wrap(
+        ReviewDialog(serverKey: _devKey, review: review),
+        repository: repo,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final row = find.byType(WebDomainRow);
+    expect(tester.widget<WebDomainRow>(row).domain, 'frame:www.google.com');
+    expect(
+      find.descendant(of: row, matching: find.text('www.google.com')),
+      findsOne,
+    );
+    expect(
+      find.descendant(
+        of: row,
+        matching: find.text('Shown inside the screen, running its own code'),
+      ),
+      findsOne,
+    );
+    expect(find.textContaining('frame:'), findsNothing);
+  });
+
   testWidgets('confirming_sends_the_ticked_domains', (tester) async {
     final review = _websitesReview();
     final repo = _FakePluginsRepository(initialReviews: [review]);

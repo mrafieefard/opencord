@@ -291,6 +291,8 @@ class Area {
 
  private:
   bool SameOrigin(const std::string& uri) const;
+  // Whether the page's own policy lets it frame `uri`.
+  bool Frameable(const std::string& uri) const;
   void GiveBackKeys();
   void SetInteractive(bool interactive);
   void RoundCorners(const RECT& frame, LONG top, LONG bottom);
@@ -303,6 +305,9 @@ class Area {
   Plugin* plugin_;
   int64_t id_;
   std::string origin_;
+  // The `https://` sources of its `frame-src`, without the scheme, as the
+  // last answer to the page said.
+  std::vector<std::string> framed_;
   HWND parent_ = nullptr;
   HWND host_ = nullptr;
   ComPtr<ICoreWebView2Environment> environment_;
@@ -392,6 +397,59 @@ Area::~Area() {
   shots_.clear();
   if (controller_) controller_->Close();
   if (host_ != nullptr) DestroyWindow(host_);
+}
+
+// The `https://` sources of a content policy's `frame-src`, without the
+// scheme.
+std::vector<std::string> FrameSources(const std::string& policy) {
+  std::vector<std::string> hosts;
+  size_t start = 0;
+  while (start < policy.size()) {
+    size_t end = policy.find(';', start);
+    if (end == std::string::npos) end = policy.size();
+    std::string directive = policy.substr(start, end - start);
+    start = end + 1;
+    bool first = true;
+    size_t at = 0;
+    while ((at = directive.find_first_not_of(' ', at)) != std::string::npos) {
+      size_t after = directive.find(' ', at);
+      if (after == std::string::npos) after = directive.size();
+      std::string word = directive.substr(at, after - at);
+      at = after;
+      if (first) {
+        if (word != "frame-src") break;
+        first = false;
+      } else if (word.rfind("https://", 0) == 0) {
+        hosts.push_back(word.substr(8));
+      }
+    }
+  }
+  return hosts;
+}
+
+// `*.example.com` is any name under it.
+bool Area::Frameable(const std::string& uri) const {
+  if (uri.rfind("https://", 0) != 0) return false;
+  std::string host = uri.substr(8, uri.find_first_of("/?#", 8) - 8);
+  if (host.find('@') != std::string::npos) return false;
+  size_t colon = host.find(':');
+  if (colon != std::string::npos) {
+    if (host.substr(colon) != ":443") return false;
+    host.resize(colon);
+  }
+  for (const std::string& source : framed_) {
+    if (source.rfind("*.", 0) == 0) {
+      std::string suffix = source.substr(1);
+      if (host.size() > suffix.size() &&
+          host.compare(host.size() - suffix.size(), suffix.size(), suffix) ==
+              0) {
+        return true;
+      }
+    } else if (host == source) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool Area::SameOrigin(const std::string& uri) const {
@@ -549,15 +607,16 @@ void Area::Wire(const std::string& script, bool dev_tools) {
           .Get(),
       &token);
 
-  // Frames can't load anything but the origin either (the policy forbids
-  // them; this is the second lock).
+  // Frames load only what the page's policy lets it frame (the policy says
+  // the same; this is the second lock).
   view_->add_FrameNavigationStarting(
       Callback<ICoreWebView2NavigationStartingEventHandler>(
           [this](ICoreWebView2*,
                  ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
             CoString uri;
             args->get_Uri(uri.put());
-            if (!SameOrigin(uri.narrow())) args->put_Cancel(TRUE);
+            std::string url = uri.narrow();
+            if (!SameOrigin(url) && !Frameable(url)) args->put_Cancel(TRUE);
             return S_OK;
           })
           .Get(),
@@ -802,6 +861,9 @@ void Area::Answer(ICoreWebView2WebResourceRequestedEventArgs* args,
         const auto* n = std::get_if<std::string>(&name);
         const auto* v = std::get_if<std::string>(&value);
         if (n && v) headers += Wide(*n) + L": " + Wide(*v) + L"\r\n";
+        if (n && v && *n == "Content-Security-Policy") {
+          framed_ = FrameSources(*v);
+        }
       }
     }
   }

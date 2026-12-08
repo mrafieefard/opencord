@@ -563,6 +563,7 @@ fn the_example_plugins_pack() {
     assert_eq!(
         checked,
         [
+            ("maps".to_owned(), true),
             ("paint".to_owned(), true),
             ("tickets".to_owned(), true),
             ("welcome-bot".to_owned(), false),

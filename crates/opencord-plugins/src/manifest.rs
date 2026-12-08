@@ -43,9 +43,15 @@ pub struct WebApp {
     /// An `.html` file under `web/`.
     pub entry: String,
     /// The websites its pages may reach, as written: host names, some
-    /// starting `*.`. Not the server's `domains`.
+    /// starting `*.`. Not the server's `domains`. After them, each website
+    /// it shows in a frame (`web.frames`), with [`FRAME_PREFIX`]: one list,
+    /// so the admin approves and the viewer agrees to both the same way.
     pub domains: Vec<String>,
 }
+
+/// What a website in [`WebApp::domains`] starts with when the page shows it
+/// in a frame instead of reaching it. A host name can't hold a `:`.
+pub const FRAME_PREFIX: &str = "frame:";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubRepo {
@@ -166,7 +172,7 @@ const FIELDS: &[&str] = &[
     "web",
 ];
 const CONFIG_FIELDS: &[&str] = &["key", "label", "kind", "choices", "required"];
-const WEB_FIELDS: &[&str] = &["entry", "domains"];
+const WEB_FIELDS: &[&str] = &["entry", "domains", "frames"];
 /// The plugin API that replaced client scripts with `web`.
 const WEB_API: u32 = 2;
 /// Names a web app's domains can't use: `localhost` and special-use
@@ -342,7 +348,15 @@ fn read_web(table: &Table, api: u32) -> Result<Option<WebApp>, ManifestError> {
     if !valid_web_entry(&entry) {
         return Err(invalid("web.entry", "must be an .html file under web/"));
     }
-    let domains = read_web_domains(&web)?;
+    let mut domains = read_web_hosts(&web, "domains", "web.domains")?;
+    let frames = read_web_hosts(&web, "frames", "web.frames")?;
+    if domains.len() + frames.len() > MAX_DOMAINS {
+        return Err(invalid(
+            "web.frames",
+            format!("has more than {MAX_DOMAINS} names with web.domains"),
+        ));
+    }
+    domains.extend(frames.iter().map(|host| format!("{FRAME_PREFIX}{host}")));
     Ok(Some(WebApp { entry, domains }))
 }
 
@@ -354,11 +368,11 @@ fn valid_web_entry(path: &str) -> bool {
             .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("html"))
 }
 
-/// `web.domains`: what a page may reach. No `internet` permission is
-/// needed; the server script's own `domains` stay apart.
-fn read_web_domains(web: &Table) -> Result<Vec<String>, ManifestError> {
-    let field = "web.domains";
-    let Some(items) = list(web, "domains").map_err(|error| match error {
+/// `web.domains` (what a page may reach) or `web.frames` (what it shows in
+/// a frame). No `internet` permission is needed; the server script's own
+/// `domains` stay apart.
+fn read_web_hosts(web: &Table, key: &str, field: &str) -> Result<Vec<String>, ManifestError> {
+    let Some(items) = list(web, key).map_err(|error| match error {
         ManifestError::Invalid { problem, .. } => invalid(field, problem),
         other => other,
     })?
@@ -1246,6 +1260,53 @@ return m
         // It survives a trip through JSON, as the server stores it.
         let json = serde_json::to_string(&manifest).unwrap();
         assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), manifest);
+    }
+
+    // Catches: a framed website that can't be told from one the page only
+    // fetches from, a frame entry that skips the domain rules, or `domains`
+    // taking the prefix a frame is kept with.
+    #[test]
+    fn framed_websites_are_kept_apart_from_the_others() {
+        let manifest = evaluate(&web_manifest_with(
+            r#"m.web.domains = { "api.example.com" }
+               m.web.frames = { "www.example.com", "*.video.example.com" }"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            manifest.web.unwrap().domains,
+            [
+                "api.example.com",
+                "frame:www.example.com",
+                "frame:*.video.example.com"
+            ]
+        );
+
+        let framing =
+            |frames: &str| refused(&web_manifest_with(&format!("m.web.frames = {frames}")));
+        assert_eq!(
+            framing("{ 'localhost' }"),
+            "manifest: web.frames can't be a local name: localhost"
+        );
+        assert_eq!(
+            framing("{ 'https://x.com' }"),
+            "manifest: web.frames has an invalid name: https://x.com"
+        );
+        assert_eq!(
+            refused(&web_manifest_with("m.web.domains = { 'frame:x.com' }")),
+            "manifest: web.domains has an invalid name: frame:x.com"
+        );
+
+        // Both lists share the one limit.
+        assert_eq!(
+            refused(&web_manifest_with(
+                r#"m.web.domains = {} m.web.frames = {}
+                   for i = 1, 11 do
+                     m.web.domains[i] = "a" .. i .. ".com"
+                     m.web.frames[i] = "b" .. i .. ".com"
+                   end"#
+            )),
+            "manifest: web.frames has more than 20 names with web.domains"
+        );
     }
 
     // Catches: accepting a client script with api 2, or `web` with api 1.

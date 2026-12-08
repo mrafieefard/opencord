@@ -6,6 +6,9 @@
 // standing in: dialogs, links and the engine's file chooser go through the
 // native side, the rest through the messages below.
 //
+// A framed document (another website's, `web.frames`) gets none of that:
+// only WebRTC is taken from it.
+//
 // Page → app: send, error, upload_start, upload_chunk, upload_end,
 // pick_files, fullscreen, read_clipboard. App → page, through
 // `__opencordReceive`: event, uploaded, picked, theme, fullscreen_exit,
@@ -74,6 +77,9 @@
       // Already locked by the engine: then it was never there.
     }
   }
+
+  // Everything below is the plugin's own page's. `top` can't be redefined.
+  if (win.top !== win) return;
 
   let nextId = 1;
   const listeners = new Map();

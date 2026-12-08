@@ -311,6 +311,7 @@ api = 2,
 web = {
   entry = "web/index.html",                              -- an .html file under web/
   domains = { "api.example.com", "*.cdn.example.com" },  -- optional
+  frames = { "www.example.org" },                        -- optional
 },
 ```
 
@@ -369,11 +370,25 @@ A page may reach its own origin and nothing else, plus the `web.domains` the adm
 - images, media and fonts: the plugin's own files, `data:` and `blob:`, plus the approved domains;
 - `fetch` and WebSockets: the plugin's own origin plus the approved domains, over `https` and `wss` only;
 - workers: the plugin's own files;
-- frames, `<object>`, `<form>` targets and `<base>`: blocked.
+- frames: only the websites in `web.frames` (see below);
+- `<object>`, `<form>` targets and `<base>`: blocked.
 
 Besides the policy, Opencord turns WebRTC off (it would reveal the viewer's IP address), refuses new windows, downloads, camera, microphone, location and notification requests, and keeps the main frame on the plugin's origin.
 
 **Domain rules,** checked at install and by `opencord-plugin pack`: a lowercase host name (internationalized names in punycode), optionally starting with `*.` for any subdomain; no bare `*`, IP addresses, ports or paths; not `localhost` or names ending in `.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa`, `.invalid` or `.test`; at most 20 domains. These are separate from the server-side `domains` of the `internet` permission.
+
+**Websites shown in a frame** go in `web.frames`, written like `web.domains` and sharing its limit of 20. A page can put them in an `<iframe>` (over `https`) to show a map, a video player or another site's widget:
+
+```html
+<iframe src="https://www.google.com/maps?output=embed&q=Tehran"
+        sandbox="allow-scripts allow-same-origin allow-popups"></iframe>
+```
+
+- A site in `web.frames` can only be framed. To `fetch` from it too, list it in `web.domains` as well.
+- **The framed site is not bound by your plugin's rules.** It runs its own code there and can load and contact whatever it likes, so the admin and the viewer are told which sites are framed. List only sites you would send your viewers to.
+- It gets no `window.opencord`, can't send events to your server script, and can't take your page away: the page itself never leaves its origin. Leave `allow-top-navigation` out of `sandbox`, and talk to a framed site only with `postMessage`, checking `event.origin`.
+- Many sites refuse to be framed (`X-Frame-Options` or `frame-ancestors`); use the address they give for embedding.
+- A link in the frame that opens a new window goes through "Leave Opencord?", like your own links.
 
 **The admin approves them.** The install and update reviews list them under "Websites this plugin's screens connect to". A domain added by an update starts unapproved. The plugin's page in the server settings has the same switches, so an admin can approve or withdraw a domain later.
 
@@ -623,7 +638,7 @@ A complete shared whiteboard activity is located in `examples/plugins/paint/`:
 | Activities per plugin | Max 20 activities per plugin |
 | Activity sessions per call | Max 4 activity sessions running in one call |
 | Error reports | At most 1 per view per 10 seconds, max 2,000 characters |
-| Websites a web app may reach | Max 20 domains |
+| Websites a web app may reach or frame | Max 20 domains |
 | Web storage (`localStorage`, IndexedDB) | The web engine's own quota, per plugin and server |
 | Upload from a page | The server's upload limit |
 
@@ -634,6 +649,7 @@ A complete shared whiteboard activity is located in `examples/plugins/paint/`:
 Three complete, real-world examples are included in the repository under `examples/plugins/`:
 
 - **Welcome Bot** (`examples/plugins/welcome-bot/`): A server bot demonstrating slash commands, event handlers (member joins, message moderation), background statistics tracking with SQLite, and configuration options.
+- **Maps** (`examples/plugins/maps/`): A custom channel type that shows Google Maps in a frame (`web.frames`), with a search box.
 - **Support Tickets** (`examples/plugins/tickets/`): A custom channel type with a web app, demonstrating custom channels (`ui.register_channel_type`), plain HTML for the ticket list, a `<dialog>` for new tickets, a file input with `opencord.upload`, a layout that follows the window's width, SQLite persistence for tickets and replies, and role-based permissions (`ui.send_role`).
 - **Shared Paint** (`examples/plugins/paint/`): A collaborative whiteboard activity for voice calls demonstrating `ui.register_activity`, activity sessions, `ui.send_place` by session, a `<canvas>` web app with touch and mouse drawing synchronized across callers, and a live list of who has the board open from `view_open` and `view_close`.
 

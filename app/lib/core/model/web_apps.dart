@@ -1,5 +1,15 @@
 import 'package:flutter/foundation.dart';
 
+/// A website in a plugin's list: one its screens connect to, or, kept with
+/// `frame:` before its name (`web.frames`), one they show in a frame.
+({String host, bool framed}) websiteOf(String entry) =>
+    entry.startsWith('frame:')
+    ? (host: entry.substring('frame:'.length), framed: true)
+    : (host: entry, framed: false);
+
+/// Said under a framed website, to admins and to viewers.
+const framedWebsiteNote = 'Shown inside the screen, running its own code';
+
 /// What a plugin's web app is, shown before someone agrees to the websites
 /// it connects to (web apps design §7).
 @immutable

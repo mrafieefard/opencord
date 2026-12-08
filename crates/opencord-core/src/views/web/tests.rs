@@ -400,6 +400,28 @@ form-action 'none'; base-uri 'none'; manifest-src 'none'; frame-ancestors 'none'
     );
 }
 
+// Fails if a framed website may also be fetched from, if one the page only
+// reaches may be framed, or if the frame's entry reaches another directive.
+#[test]
+fn only_framed_websites_may_be_framed() {
+    let domains = [
+        "api.example.com".to_owned(),
+        "frame:www.example.com".to_owned(),
+        "frame:*.video.example.com".to_owned(),
+    ];
+    assert_eq!(
+        content_policy(&domains),
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; \
+style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.example.com; \
+media-src 'self' data: blob: https://api.example.com; \
+font-src 'self' data: https://api.example.com; \
+connect-src 'self' https://api.example.com wss://api.example.com; worker-src 'self'; \
+frame-src https://www.example.com https://*.video.example.com; \
+child-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; \
+manifest-src 'none'; frame-ancestors 'none'"
+    );
+}
+
 // Fails if any of `serve`'s answers (a file, a 404, an Opencord path, a
 // bad path) leaves out the policy or `nosniff`.
 #[tokio::test]
@@ -1284,6 +1306,11 @@ async fn the_init_script_embeds_nothing_from_others() {
 /// Runs `bridge.js` with `start` in Node with a small DOM stand-in, then
 /// `check`, a script that prints one JSON line. `None` without Node.
 fn run_bridge(start: &str, check: &str) -> Option<serde_json::Value> {
+    run_bridge_after("", start, check)
+}
+
+/// [`run_bridge`] with `setup` run before the bridge.
+fn run_bridge_after(setup: &str, start: &str, check: &str) -> Option<serde_json::Value> {
     if std::process::Command::new("node")
         .arg("--version")
         .output()
@@ -1294,7 +1321,7 @@ fn run_bridge(start: &str, check: &str) -> Option<serde_json::Value> {
     }
     let dir = tempfile::tempdir().unwrap();
     let script = format!(
-        "{}\n{}({start});\n{check}\n",
+        "{}\n{setup}\n{}({start});\n{check}\n",
         include_str!("bridge_stub.js"),
         include_str!("../../../../opencord-plugins/web/bridge.js").trim_end()
     );
@@ -1358,6 +1385,42 @@ fn bridge_exposes_only_its_four_calls() {
             "webkitRtc": "undefined",
             "theme": "dark",
             "bg": "#000",
+        })
+    );
+}
+
+// Fails if a framed document (another website's, `web.frames`) gets
+// `window.opencord`, a way to post to the app, or keeps WebRTC.
+#[test]
+fn a_framed_document_gets_no_bridge() {
+    let Some(result) = run_bridge_after(
+        "globalThis.top = {};",
+        START_BRIDGE,
+        r#"
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.click();
+        console.log(JSON.stringify({
+          opencord: typeof window.opencord,
+          receive: typeof window.__opencordReceive,
+          rtc: typeof window.RTCPeerConnection,
+          theme: document.documentElement.dataset.opencordTheme || null,
+          posted: posted.length,
+          nativeClicks,
+        }));
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result,
+        serde_json::json!({
+            "opencord": "undefined",
+            "receive": "undefined",
+            "rtc": "undefined",
+            "theme": null,
+            "posted": 0,
+            "nativeClicks": 1,
         })
     );
 }
@@ -1555,9 +1618,11 @@ fn the_definitions_cover_the_bridge() {
 fn write_canary_files() {
     let out = std::env::var("OPENCORD_CANARY_OUT").expect("OPENCORD_CANARY_OUT");
     let domain = std::env::var("OPENCORD_CANARY_DOMAIN").expect("OPENCORD_CANARY_DOMAIN");
+    let framed = std::env::var("OPENCORD_CANARY_FRAMED").expect("OPENCORD_CANARY_FRAMED");
     let out = Path::new(&out);
     std::fs::create_dir_all(out).unwrap();
-    std::fs::write(out.join("policy.txt"), content_policy(&[domain])).unwrap();
+    let domains = [domain, format!("frame:{framed}")];
+    std::fs::write(out.join("policy.txt"), content_policy(&domains)).unwrap();
     let script =
         super::bridge::init_script(r#"{"theme":{"mode":"dark","vars":{}},"fileInputs":"engine"}"#)
             .unwrap();

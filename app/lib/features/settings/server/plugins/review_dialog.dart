@@ -686,6 +686,7 @@ class WebDomainRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
+    final (:host, :framed) = websiteOf(domain);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -693,22 +694,32 @@ class WebDomainRow extends StatelessWidget {
           Icon(OcIcons.dns, size: 14, color: colors.textSecondary),
           const SizedBox(width: OcSpace.s6),
           Expanded(
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Flexible(
-                  child: Text(
-                    domain,
-                    overflow: TextOverflow.ellipsis,
-                    style: OcText.mono.copyWith(
-                      color: colors.text,
-                      fontSize: 12.5,
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        host,
+                        overflow: TextOverflow.ellipsis,
+                        style: OcText.mono.copyWith(
+                          color: colors.text,
+                          fontSize: 12.5,
+                        ),
+                      ),
                     ),
-                  ),
+                    if (isNew) ...[
+                      const SizedBox(width: OcSpace.s6),
+                      const NewBadge(),
+                    ],
+                  ],
                 ),
-                if (isNew) ...[
-                  const SizedBox(width: OcSpace.s6),
-                  const NewBadge(),
-                ],
+                if (framed)
+                  Text(
+                    framedWebsiteNote,
+                    style: OcText.small.copyWith(color: colors.textMuted),
+                  ),
               ],
             ),
           ),

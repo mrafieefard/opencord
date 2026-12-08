@@ -145,10 +145,42 @@ void main() {
     );
     expect(_inPopup(find.text('Show the websites (2)')), findsOneWidget);
     expect(_inPopup(find.text('api.example.com')), findsNothing);
+    // Nothing is framed, so nothing is said about frames.
+    expect(_inPopup(find.textContaining('inside its screen')), findsNothing);
     expect(_inPopup(find.widgetWithText(OcButton, 'Cancel')), findsOneWidget);
     expect(_inPopup(find.widgetWithText(OcButton, 'Open')), findsOneWidget);
     // Nothing loads behind it.
     expect(app.webAreas.areas, isEmpty);
+    await app.dispose(tester);
+  });
+
+  // Fails if the popup doesn't warn that a framed website runs its own
+  // code, or shows the entry as it is kept (`frame:`).
+  testWidgets('a_framed_website_is_named_and_warned_about', (tester) async {
+    final app = await MockApp.pump(tester, size: const Size(1440, 1000));
+    _withWebsites(
+      app,
+      domains: const ['api.example.com', 'frame:www.google.com'],
+    );
+    await _openTickets(tester, app);
+
+    expect(
+      _inPopup(
+        find.text(
+          'It also shows www.google.com inside its screen. That website '
+          'runs its own code there and can load other websites.',
+        ),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(_inPopup(find.text('Show the websites (2)')));
+    await _pumpFor(tester, 300);
+    expect(_inPopup(find.text('www.google.com')), findsOneWidget);
+    expect(
+      _inPopup(find.text('Shown inside the screen, running its own code')),
+      findsOneWidget,
+    );
+    expect(_inPopup(find.textContaining('frame:')), findsNothing);
     await app.dispose(tester);
   });
 

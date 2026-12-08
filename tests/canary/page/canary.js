@@ -5,6 +5,7 @@
 // thought happened.
 //
 // Address: index.html#case=<name>&port=<canary port>&listed=<name>&unlisted=<name>
+//          &framed=<name>
 
 (function () {
   'use strict';
@@ -14,6 +15,7 @@
   const plain = 'http://127.0.0.1:' + args.get('port');
   const listed = 'https://' + args.get('listed');
   const unlisted = 'https://' + args.get('unlisted');
+  const framed = 'https://' + args.get('framed');
   const report = (data) => opencord.send('result', data);
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -223,6 +225,35 @@
           listedImage: () => loads('img', {src: listed + '/image.png'}),
         }),
       );
+    },
+
+    // A framed website is shown, and tells what it found inside.
+    framed: async () => {
+      const heard = new Promise((done) => {
+        window.addEventListener('message', (event) => {
+          if (event.origin === framed) done(event.data);
+        });
+      });
+      element('iframe', {src: framed + '/framed.html'});
+      const inside = await Promise.race([heard, wait(8000).then(() => 'nothing')]);
+      await wait(500);
+      report({inside: inside});
+    },
+
+    // Only websites listed to be framed are: not one the page may fetch
+    // from, nor any other.
+    unframed: async () => {
+      element('iframe', {src: listed + '/framed.html'});
+      element('iframe', {src: unlisted + '/framed.html'});
+      await wait(1500);
+      report({done: true});
+    },
+
+    // The page itself can't go to a website it may frame.
+    goframed: async () => {
+      location.href = framed + '/top.html';
+      await wait(2000);
+      report({stayed: location.href.startsWith('opencord-plugin://')});
     },
 
     // No WebRTC, so no STUN request shows the viewer's address.

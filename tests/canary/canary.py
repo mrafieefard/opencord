@@ -6,11 +6,13 @@ to the log file. A plugin page may reach it only as the listed site: over
 HTTPS, with the listed name. Anything else in the log is a way out.
 
   canary.py --log LOG --port PORT
-      [--tls-port 443 --cert CERT --key KEY --listed NAME --unlisted NAME]
+      [--tls-port 443 --cert CERT --key KEY
+       --listed NAME --unlisted NAME --framed NAME]
 
 HTTP (and UDP, for STUN) on PORT at 127.0.0.1. With --tls-port, HTTPS for
-both names (the hosts file points them here); the listed one answers
-`/ok.json`, `/add.wasm` (with CORS) and `/redirect` (to the unlisted name).
+the names (the hosts file points them here); the listed one answers
+`/ok.json`, `/add.wasm` (with CORS) and `/redirect` (to the unlisted name),
+and the framed one `/framed.html`, a page that tries to act as the plugin.
 """
 
 import argparse
@@ -35,6 +37,25 @@ PIXEL_PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000"
     "000c4944415478da63f8cfc0000003010100f70341430000000049454e44ae426082"
 )
+
+# What a website in a frame might do: look for Opencord's bridge, post to
+# the app by the engine's own handler, and tell the page around it.
+FRAMED_HTML = b"""<!doctype html>
+<body style="margin:0;background:#406020">
+<script>
+const forged = JSON.stringify({t: 'send', name: 'result', data: {forged: true}});
+const handler = window.webkit && window.webkit.messageHandlers &&
+  window.webkit.messageHandlers.opencord;
+for (const to of [handler, window.chrome && window.chrome.webview]) {
+  if (to) { try { to.postMessage(forged); } catch (error) {} }
+}
+parent.postMessage({
+  opencord: typeof window.opencord,
+  receive: typeof window.__opencordReceive,
+  rtc: typeof window.RTCPeerConnection,
+}, '*');
+</script>
+"""
 
 LOCK = threading.Lock()
 
@@ -69,6 +90,8 @@ def handler(args, tls):
                 return
             if listed and path == "/add.wasm":
                 body, kind = ADD_WASM, "application/wasm"
+            elif path == "/framed.html":
+                body, kind = FRAMED_HTML, "text/html"
             elif path.endswith(".png"):
                 body, kind = PIXEL_PNG, "image/png"
             elif path.endswith(".js"):
@@ -128,6 +151,7 @@ def main():
     parser.add_argument("--key")
     parser.add_argument("--listed", default="listed.canary.test")
     parser.add_argument("--unlisted", default="unlisted.canary.test")
+    parser.add_argument("--framed", default="framed.canary.test")
     args = parser.parse_args()
 
     open(args.log, "a").close()

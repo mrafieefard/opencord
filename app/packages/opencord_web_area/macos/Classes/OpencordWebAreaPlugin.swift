@@ -374,6 +374,9 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
   let origin: String
   let storageId: String
   var shortcuts: [Shortcut] = []
+  /// The `https://` sources of the page's `frame-src`, without the scheme,
+  /// as the last answer to it said.
+  private var framed: [String] = []
   private(set) var web: AreaWebView!
   let container = ClipView(frame: .zero)
   private weak var plugin: OpencordWebAreaPlugin?
@@ -439,6 +442,27 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
   }
 
   private var alive: Bool { !closed && (plugin?.has(self) ?? false) }
+
+  /// The `https://` sources of a content policy's `frame-src`, without the
+  /// scheme.
+  private static func frameSources(_ policy: String) -> [String] {
+    policy.split(separator: ";").flatMap { directive -> [String] in
+      let words = directive.split(separator: " ")
+      guard words.first == "frame-src" else { return [] }
+      return words.dropFirst().filter { $0.hasPrefix("https://") }.map { String($0.dropFirst(8)) }
+    }
+  }
+
+  /// Whether the page's own policy lets it frame `url`. `*.example.com` is
+  /// any name under it.
+  private func frameable(_ url: URL?) -> Bool {
+    guard let url = url, url.scheme == "https", let host = url.host,
+      url.port == nil || url.port == 443, url.user == nil
+    else { return false }
+    return framed.contains { source in
+      source.hasPrefix("*.") ? host.hasSuffix(String(source.dropFirst())) : host == source
+    }
+  }
 
   private func sameOrigin(_ url: URL?) -> Bool {
     guard let text = url?.absoluteString, text.hasPrefix(origin) else { return false }
@@ -592,6 +616,9 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
     }
     let status = (reply["status"] as? NSNumber)?.intValue ?? 500
     let headers = reply["headers"] as? [String: String] ?? [:]
+    if let policy = headers["Content-Security-Policy"] {
+      framed = Area.frameSources(policy)
+    }
     guard
       let response = HTTPURLResponse(
         url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)
@@ -671,7 +698,9 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
-    if sameOrigin(action.request.url) {
+    if sameOrigin(action.request.url)
+      || (action.targetFrame?.isMainFrame == false && frameable(action.request.url))
+    {
       decisionHandler(.allow)
       return
     }

@@ -1,13 +1,22 @@
 //! What every answer to a page carries (web apps plan, Global Constraints):
 //! the content policy, `nosniff`, and its content type.
 
+use opencord_plugins::manifest::FRAME_PREFIX;
+
 /// The content policy for a page whose domains (approved and agreed to)
 /// are `domains`: each as `https://d` in the image, media, font and
-/// connect sources, plus `wss://d` in connect. Scripts only from the
-/// package, plus WebAssembly.
+/// connect sources, plus `wss://d` in connect. An entry with
+/// [`FRAME_PREFIX`] is only a frame source. Scripts only from the package,
+/// plus WebAssembly.
 pub(crate) fn content_policy(domains: &[String]) -> String {
-    let https: Vec<String> = domains.iter().map(|d| format!("https://{d}")).collect();
-    let wss: Vec<String> = domains.iter().map(|d| format!("wss://{d}")).collect();
+    let reached = || domains.iter().filter(|d| !d.starts_with(FRAME_PREFIX));
+    let https: Vec<String> = reached().map(|d| format!("https://{d}")).collect();
+    let wss: Vec<String> = reached().map(|d| format!("wss://{d}")).collect();
+    let framed: Vec<String> = domains
+        .iter()
+        .filter_map(|d| d.strip_prefix(FRAME_PREFIX))
+        .map(|d| format!("https://{d}"))
+        .collect();
     let with = |base: &str, extra: &[String]| {
         let mut parts = vec![base.to_owned()];
         parts.extend(extra.iter().cloned());
@@ -23,7 +32,11 @@ pub(crate) fn content_policy(domains: &[String]) -> String {
         with("font-src 'self' data:", &https),
         with("connect-src 'self'", &connect),
         "worker-src 'self'".to_owned(),
-        "frame-src 'none'".to_owned(),
+        if framed.is_empty() {
+            "frame-src 'none'".to_owned()
+        } else {
+            format!("frame-src {}", framed.join(" "))
+        },
         "child-src 'none'".to_owned(),
         "object-src 'none'".to_owned(),
         "form-action 'none'".to_owned(),

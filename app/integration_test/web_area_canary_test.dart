@@ -29,6 +29,7 @@ const _port = String.fromEnvironment('CANARY_PORT');
 const _tls = bool.fromEnvironment('CANARY_TLS');
 const _listed = 'listed.canary.test';
 const _unlisted = 'unlisted.canary.test';
+const _framed = 'framed.canary.test';
 
 /// What the core serves (views/web/serve.rs): package files with the
 /// policy, `nosniff` and their type; `/_opencord/` answers never typed as
@@ -110,12 +111,12 @@ List<Map<String, Object?>> _logged(int from) {
 
 int _logLength() => File(_log).readAsLinesSync().length;
 
-/// Everything logged that isn't the listed site over HTTPS.
+/// Everything logged that isn't the listed or framed site over HTTPS.
 List<Map<String, Object?>> _waysOut(List<Map<String, Object?>> logged) => logged
     .where(
       (e) =>
           !((e['kind'] == 'https' || e['kind'] == 'tls') &&
-              e['host'] == _listed),
+              (e['host'] == _listed || e['host'] == _framed)),
     )
     .toList();
 
@@ -133,7 +134,7 @@ Future<_Run> _open(WidgetTester tester, String which) async {
       origin: origin,
       entryUrl:
           '$origin/index.html#case=$which&port=$_port'
-          '&listed=$_listed&unlisted=$_unlisted',
+          '&listed=$_listed&unlisted=$_unlisted&framed=$_framed',
       initScript: _initScript,
       devTools: false,
       files: _Package(_policy),
@@ -268,6 +269,71 @@ void main() {
     );
     await run.controller.dispose();
   });
+
+  // Fails if a website in `web.frames` isn't shown, or the framed document
+  // finds the bridge or reaches the app (the engine's handler included).
+  testWidgets(
+    'a_framed_site_is_shown_and_cannot_act_as_the_plugin',
+    skip: skip != null || !_tls,
+    (tester) async {
+      final from = _logLength();
+      final run = await _open(tester, 'framed');
+      await _until(tester, 'the framed site', () => run.results.isNotEmpty);
+      await _settle(tester);
+
+      // One result, the page's own: nothing the frame posted arrived.
+      expect(run.results, [
+        {
+          'inside': {
+            'opencord': 'undefined',
+            'receive': 'undefined',
+            'rtc': 'undefined',
+          },
+        },
+      ]);
+      expect(run.others, isEmpty);
+      expect(
+        _logged(
+          from,
+        ).where((e) => e['host'] == _framed && e['path'] == '/framed.html'),
+        isNotEmpty,
+      );
+      await run.controller.dispose();
+    },
+  );
+
+  // Fails if a website the page may only fetch from, or an unlisted one,
+  // can be framed.
+  testWidgets(
+    'only_a_site_listed_to_be_framed_is_framed',
+    skip: skip != null || !_tls,
+    (tester) async {
+      final from = _logLength();
+      final run = await _open(tester, 'unframed');
+      await _until(tester, 'the frames', () => run.results.isNotEmpty);
+      await _settle(tester);
+
+      expect(_logged(from).where((e) => e['path'] == '/framed.html'), isEmpty);
+      await run.controller.dispose();
+    },
+  );
+
+  // Fails if the page itself can be taken to a site it may only frame.
+  testWidgets(
+    'the_page_cannot_go_to_a_framed_site',
+    skip: skip != null || !_tls,
+    (tester) async {
+      final run = await _open(tester, 'goframed');
+      await _until(tester, 'the page', () => run.results.isNotEmpty);
+      await _settle(tester);
+
+      expect(run.results.single, {'stayed': true});
+      final links = run.events.whereType<WebAreaOpenLink>().toList();
+      expect(links.map((e) => e.url), ['https://$_framed/top.html']);
+      expect(links.single.sincePressMs, isNull);
+      await run.controller.dispose();
+    },
+  );
 
   // Fails if a navigation, refresh or new window leaves the origin, or
   // reaches the canary.
