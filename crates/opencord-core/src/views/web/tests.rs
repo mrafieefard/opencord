@@ -1,7 +1,7 @@
 //! Plugin web apps in the core (web apps plan Task 4), with a fake server.
 //! Each test's name is what it checks; "Fails if" names the code it guards.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1462,6 +1462,31 @@ async fn an_upload_answers_and_removes_only_its_temporary_file() {
         .unwrap();
     assert!(mine.exists());
     assert_eq!(server.uploads.lock().unwrap().len(), 2);
+}
+
+/// Fails if `window.opencord` and its types in `opencord.d.ts` name
+/// different calls: a page written against the types would call nothing, or
+/// miss one.
+#[test]
+fn the_definitions_cover_the_bridge() {
+    /// The names called at `indent` inside the block that `start` opens.
+    fn calls(source: &str, start: &str, end: &str, indent: usize) -> BTreeSet<String> {
+        let block = source.split_once(start).expect("the block").1;
+        let block = block.split_once(end).expect("its end").0;
+        block
+            .lines()
+            .filter(|line| line.len() - line.trim_start().len() == indent)
+            .filter_map(|line| line.trim_start().split_once('('))
+            .map(|(name, _)| name.to_owned())
+            .filter(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic()))
+            .collect()
+    }
+    let types = include_str!("../../../../opencord-plugins/web/opencord.d.ts").replace('\r', "");
+    let bridge = super::bridge::BRIDGE.replace('\r', "");
+    let defined = calls(&types, "interface Opencord {\n", "\n}", 2);
+    let given = calls(&bridge, "const opencord = freeze({\n", "\n  });", 4);
+    assert!(given.contains("send"), "the bridge's calls weren't found");
+    assert_eq!(given, defined);
 }
 
 /// Not a check: the canary test (web apps plan Task 8, `tests/canary/`)

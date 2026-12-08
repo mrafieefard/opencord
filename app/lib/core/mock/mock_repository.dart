@@ -6053,9 +6053,15 @@ class MockRepository implements OpencordRepository {
         : dialogsOff.add((serverKey, pluginId));
   }
 
+  /// Called before the init script is made; a test closes the view here, as
+  /// the server can between opening it and this call.
+  void Function(String viewId)? onInitScript;
+
   @override
-  Future<String> webAppInitScript(String viewId, String startJson) async =>
-      'window.__opencordStart = $startJson;';
+  Future<String> webAppInitScript(String viewId, String startJson) async {
+    onInitScript?.call(viewId);
+    return 'window.__opencordStart = $startJson;';
+  }
 
   @override
   Future<String?> readClipboardText() async {
@@ -6387,13 +6393,6 @@ class MockRepository implements OpencordRepository {
     String sha256,
   ) async =>
       onPluginAssetFile?.call(serverKey, pluginId, path) ?? 'assets/$path';
-
-  @override
-  Future<String?> pluginImageFile(
-    String serverKey,
-    String pluginId,
-    Map<String, Object?> source,
-  ) async => null;
 
   @override
   Future<UploadedFile> viewUpload(String viewId, String path) async {

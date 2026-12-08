@@ -474,7 +474,16 @@ class PluginViewController extends ChangeNotifier {
       'theme': theme,
       'fileInputs': _engineChoosesFiles ? 'engine' : 'bridge',
     });
-    final initScript = await _repository.webAppInitScript(opened.viewId, start);
+    final String initScript;
+    try {
+      initScript = await _repository.webAppInitScript(opened.viewId, start);
+    } on RepoException catch (error) {
+      // The core no longer has the view: it was closed meanwhile.
+      appLog('the view went before its page: $error', name: 'views');
+      if (_disposed || gen != _gen) return;
+      await shutDown(const PluginViewClosed('closed'));
+      return;
+    }
     _dialogsAllowed = await _loadDialogsAllowed();
     if (_disposed || gen != _gen) return;
     final web = WebAreaController(

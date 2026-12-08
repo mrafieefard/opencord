@@ -1,3 +1,4 @@
+import 'package:opencord_web_area/opencord_web_area.dart' show WebAreaResponse;
 import 'package:opencord/core/model/attachment.dart';
 import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/model/message.dart';
@@ -994,3 +995,80 @@ CreatedPluginDevToken createdPluginDevTokenFrom(core.CreatedPluginDevToken c) =>
       secret: c.secret,
       serverFingerprint: c.serverFingerprint,
     );
+
+// Plugin web apps -------------------------------------------------------------
+
+WebAppInfo webAppInfoFrom(core.WebAppInfo info) => WebAppInfo(
+  pluginId: info.pluginId,
+  name: info.name,
+  author: info.author,
+  iconHash: info.iconHash,
+  verified: info.verified,
+  domains: info.domains,
+);
+
+ViewOpen viewOpenFrom(core.ViewOpen opened) => switch (opened) {
+  core.ViewOpen_Web() => ViewOpenWeb(
+    viewId: opened.viewId,
+    storageId: opened.storageId,
+    origin: opened.origin,
+    entryUrl: opened.entryUrl,
+    showErrors: opened.showErrors,
+    dev: opened.dev,
+  ),
+  core.ViewOpen_NeedsAgreement(:final info, :final changed) =>
+    ViewOpenNeedsAgreement(webAppInfoFrom(info), changed),
+  core.ViewOpen_TooOld(:final viewId) => ViewOpenTooOld(viewId),
+  core.ViewOpen_NeedsUpdate(:final viewId) => ViewOpenNeedsUpdate(viewId),
+  core.ViewOpen_NoScreen(:final viewId) => ViewOpenNoScreen(viewId),
+};
+
+AgreementState agreementFrom(core.AgreementState state) => switch (state) {
+  core.AgreementState_Covered() => const AgreementCovered(),
+  core.AgreementState_NeedsAgreement(:final info, :final changed) =>
+    AgreementNeeded(webAppInfoFrom(info), changed),
+};
+
+PluginSetting pluginSettingFrom(core.PluginSetting s) => PluginSetting(
+  server: s.serverKey,
+  serverName: s.serverName,
+  pluginId: s.pluginId,
+  pluginName: s.pluginName,
+  agreed: s.agreed,
+  dialogsAllowed: s.dialogsAllowed,
+);
+
+WebStorage webStorageFrom(core.WebStorage s) => WebStorage(
+  storageId: s.storageId,
+  server: s.serverKey,
+  serverName: s.serverName,
+  pluginId: s.pluginId,
+  pluginName: s.pluginName,
+);
+
+PickedFile pickedFileFrom(core.PickedFile f) => PickedFile(
+  token: f.token,
+  name: f.name,
+  type: f.contentType,
+  size: f.size.toInt(),
+);
+
+UploadedFile uploadedFileFrom(core.UploadedFile f) =>
+    UploadedFile(name: f.name, size: f.size.toInt());
+
+/// The core sends each header once.
+WebAreaResponse webAreaResponseFrom(core.WebAppResponse response) {
+  final headers = {for (final (name, value) in response.headers) name: value};
+  return switch (response.body) {
+    core.WebAppBody_Bytes(:final field0) => WebAreaResponse.bytes(
+      status: response.status,
+      headers: headers,
+      bytes: field0,
+    ),
+    core.WebAppBody_File(:final field0) => WebAreaResponse.file(
+      status: response.status,
+      headers: headers,
+      path: field0,
+    ),
+  };
+}

@@ -1386,12 +1386,6 @@ abstract interface class OpencordRepository {
     String sha256,
   );
 
-  Future<String?> pluginImageFile(
-    String serverKey,
-    String pluginId,
-    Map<String, Object?> source,
-  );
-
   Future<UploadedFile> viewUpload(String viewId, String path);
 
   Future<Channel> createPluginChannel(

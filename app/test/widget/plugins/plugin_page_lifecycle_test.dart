@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/providers/providers.dart';
+import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/chat/links.dart';
 import 'package:opencord/features/plugins/plugin_area.dart';
@@ -114,6 +115,26 @@ void main() {
     expect(find.text('This plugin stopped'), findsOneWidget);
     expect(app.webAreas.areas[area]!.disposed, isTrue);
     await app.dispose(tester);
+  });
+
+  // Fails if a view the server closed before its script was made reads as a
+  // broken plugin: the core no longer has it, so asking for it fails.
+  testWidgets('a_view_gone_before_its_script_says_it_closed', (tester) async {
+    final page = await openTickets(
+      tester,
+      load: false,
+      before: (app) => app.repository.onInitScript = (viewId) {
+        throw const RepoException(
+          RepoErrorKind.pluginUnavailable,
+          'no such view',
+        );
+      },
+    );
+
+    expect(page.area, -1);
+    expect(find.text('This plugin closed its view'), findsOneWidget);
+    expect(find.text('This plugin hit an error'), findsNothing);
+    await page.app.dispose(tester);
   });
 
   // Fails if an upload the old page left half done blocks the new page's.

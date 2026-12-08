@@ -338,6 +338,16 @@ Opencord's own media is available to the page through the same origin, as plain 
 
 These answer only image, audio, video and font types. Anything else, and every picked file, is sent as `application/octet-stream`, so a stored file or an attachment can never be loaded as a script or a style. The page never sees an Opencord token.
 
+#### Big files
+
+Every file answer carries `Accept-Ranges: bytes`.
+
+- Without a `Range` header, a file up to 64 MiB comes whole (`200`). A bigger one gets `416`, empty, with `Content-Range: bytes */<size>`: ask for it in pieces.
+- With a `Range` header, the answer is `206` with at most 8 MiB of the first range. `bytes=N-` is cut to 8 MiB: ask again from the last byte plus one. `bytes=-N` gives the end of the file. A range past the end gets `416`, and a `Range` that makes no sense is ignored.
+- A file the viewer picked needs nothing from the page: its `File` is read in pieces for you. The same view can read it again for 10 minutes; another view gets `404`.
+
+The 8 MiB is the most one answer holds, not a limit on the page.
+
 ### 3. Websites a page may reach
 
 A page may reach its own origin and nothing else, plus the `web.domains` the admin approved and the viewer agreed to. The content policy that enforces it is sent by Opencord as a header on every response, never as a `<meta>` tag the page could change:

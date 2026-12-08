@@ -787,6 +787,12 @@ abstract interface class CoreApi {
 
   Future<void> discardPluginReview(String serverKey, String reviewId);
 
+  Future<core.Plugin> setPluginWebDomains(
+    String serverKey,
+    String pluginId,
+    List<String> granted,
+  );
+
   Future<core.Plugin> setPluginPermissions(
     String serverKey,
     String pluginId,
@@ -870,11 +876,45 @@ abstract interface class CoreApi {
     required String sha256,
   });
 
-  Future<String> pluginImageFile({
+  Future<core.WebAppResponse> webAppFetch({
+    required String viewId,
+    required String url,
+  });
+
+  String webAppInitScript({required String viewId, required String startJson});
+
+  Future<core.PickedFile> webAppPick({
+    required String viewId,
+    required String path,
+  });
+
+  Future<core.AgreementState> webAppAgreement({
     required String serverKey,
     required String pluginId,
-    required String sourceJson,
   });
+
+  Future<void> webAppAgree({
+    required String serverKey,
+    required String pluginId,
+    required List<String> domains,
+  });
+
+  Future<List<core.PluginSetting>> webAppPluginSettings();
+
+  Future<void> webAppForget({
+    required String serverKey,
+    required String pluginId,
+  });
+
+  Future<void> webAppSetDialogsAllowed({
+    required String serverKey,
+    required String pluginId,
+    required bool allowed,
+  });
+
+  Future<List<core.WebStorage>> webAppStorages();
+
+  Future<void> webAppForgetStorage({required String storageId});
 
   Future<core.UploadedFile> viewUpload({
     required String viewId,
@@ -2286,6 +2326,17 @@ class FrbCoreApi implements CoreApi {
       frb_plugins.discardPluginReview(serverKey: serverKey, reviewId: reviewId);
 
   @override
+  Future<core.Plugin> setPluginWebDomains(
+    String serverKey,
+    String pluginId,
+    List<String> granted,
+  ) => frb_plugins.setPluginWebDomains(
+    serverKey: serverKey,
+    pluginId: pluginId,
+    granted: granted,
+  );
+
+  @override
   Future<core.Plugin> setPluginPermissions(
     String serverKey,
     String pluginId,
@@ -2439,15 +2490,67 @@ class FrbCoreApi implements CoreApi {
   );
 
   @override
-  Future<String> pluginImageFile({
+  Future<core.WebAppResponse> webAppFetch({
+    required String viewId,
+    required String url,
+  }) => frb_views.webAppFetch(viewId: viewId, url: url);
+
+  @override
+  String webAppInitScript({
+    required String viewId,
+    required String startJson,
+  }) => frb_views.webAppInitScript(viewId: viewId, startJson: startJson);
+
+  @override
+  Future<core.PickedFile> webAppPick({
+    required String viewId,
+    required String path,
+  }) => frb_views.webAppPick(viewId: viewId, path: path);
+
+  @override
+  Future<core.AgreementState> webAppAgreement({
     required String serverKey,
     required String pluginId,
-    required String sourceJson,
-  }) => frb_views.pluginImageFile(
+  }) => frb_views.webAppAgreement(serverKey: serverKey, pluginId: pluginId);
+
+  @override
+  Future<void> webAppAgree({
+    required String serverKey,
+    required String pluginId,
+    required List<String> domains,
+  }) => frb_views.webAppAgree(
     serverKey: serverKey,
     pluginId: pluginId,
-    sourceJson: sourceJson,
+    domains: domains,
   );
+
+  @override
+  Future<List<core.PluginSetting>> webAppPluginSettings() =>
+      frb_views.webAppPluginSettings();
+
+  @override
+  Future<void> webAppForget({
+    required String serverKey,
+    required String pluginId,
+  }) => frb_views.webAppForget(serverKey: serverKey, pluginId: pluginId);
+
+  @override
+  Future<void> webAppSetDialogsAllowed({
+    required String serverKey,
+    required String pluginId,
+    required bool allowed,
+  }) => frb_views.webAppSetDialogsAllowed(
+    serverKey: serverKey,
+    pluginId: pluginId,
+    allowed: allowed,
+  );
+
+  @override
+  Future<List<core.WebStorage>> webAppStorages() => frb_views.webAppStorages();
+
+  @override
+  Future<void> webAppForgetStorage({required String storageId}) =>
+      frb_views.webAppForgetStorage(storageId: storageId);
 
   @override
   Future<core.UploadedFile> viewUpload({

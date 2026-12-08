@@ -35,8 +35,6 @@ dependencies:
     path: rust_builder
   # Draws plugin views (plugins milestone 2); the phone's Flutter module
   # uses it too, from milestone 4.
-  opencord_blocks:
-    path: packages/opencord_blocks
   opencord_plugin_host:
     path: packages/opencord_plugin_host
   # A plugin's web app in the system's web view (web apps plan Task 3).

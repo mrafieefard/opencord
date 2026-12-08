@@ -219,10 +219,12 @@ void main() {
   });
 
   // Fails if repository openView error is swallowed instead of setting
-  // the error state. Until the native track (Task 15) the real core
-  // opens no views, so its refusal is what the controller shows.
+  // the error state.
   test('open_failure_sets_controller_error', () async {
-    final fakeCore = FakeCoreApi();
+    final fakeCore = FakeCoreApi()
+      ..viewOpenError = const core.CoreError.invalidInput(
+        message: 'no such channel',
+      );
     final repository = await RustRepository.open(
       core: fakeCore,
       identities: MemoryIdentityStore(),
@@ -246,7 +248,7 @@ void main() {
       isA<PluginViewError>().having(
         (state) => state.details,
         'details',
-        'Web apps arrive with the native track',
+        contains('no such channel'),
       ),
     );
   });

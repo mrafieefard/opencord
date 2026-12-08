@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show Clipboard;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     as frb_types
     show Int64List;
@@ -3184,11 +3184,14 @@ class RustRepository implements OpencordRepository {
     bool acceptLicense, {
     List<String> grantedDomains = const [],
   }) => _call(() async {
-    // The core can't send websites yet: refuse rather than drop them.
-    if (grantedDomains.isNotEmpty) throw _webAppsLater;
-    final p = await _core.confirmPluginReview(serverKey, reviewId, granted, [
-      for (final v in config) pluginConfigValueTo(v),
-    ], acceptLicense);
+    final p = await _core.confirmPluginReview(
+      serverKey,
+      reviewId,
+      granted,
+      [for (final v in config) pluginConfigValueTo(v)],
+      acceptLicense,
+      grantedDomains: grantedDomains,
+    );
     return pluginFrom(p);
   });
 
@@ -3211,7 +3214,10 @@ class RustRepository implements OpencordRepository {
     String serverKey,
     String pluginId,
     List<String> granted,
-  ) async => throw _webAppsLater;
+  ) => _call(() async {
+    final p = await _core.setPluginWebDomains(serverKey, pluginId, granted);
+    return pluginFrom(p);
+  });
 
   @override
   Future<Plugin> setPluginConfig(
@@ -3300,77 +3306,121 @@ class RustRepository implements OpencordRepository {
   @override
   Stream<ViewOutput> get viewOutputs => _viewOutputsController.stream;
 
-  /// Web app views, their websites and storage need the core's web app
-  /// API, which the native track adds (web apps plan Tasks 4 and 15).
-  static const _webAppsLater = RepoException(
-    RepoErrorKind.pluginUnavailable,
-    'Web apps arrive with the native track',
-  );
-
   @override
-  Future<ViewOpen> openView(String serverKey, int channelId) async =>
-      throw _webAppsLater;
+  Future<ViewOpen> openView(String serverKey, int channelId) async => _opened(
+    await _call(
+      () => _core.viewOpen(serverKey: serverKey, channelId: channelId),
+    ),
+  );
 
   @override
   Future<ViewOpen> openActivityView(
     String serverKey,
     ActivitySession session,
-  ) async => throw _webAppsLater;
+  ) async => _opened(
+    await _call(
+      () => _core.viewOpenActivity(
+        serverKey: serverKey,
+        sessionId: session.id,
+        channelId: session.channelId,
+        activityKey: session.activityKey,
+      ),
+    ),
+  );
 
   @override
   Future<AgreementState> websiteAgreement(
     String serverKey,
     String pluginId,
-  ) async => throw _webAppsLater;
+  ) async => agreementFrom(
+    await _call(
+      () => _core.webAppAgreement(serverKey: serverKey, pluginId: pluginId),
+    ),
+  );
 
   @override
   Future<void> agreeToWebsites(
     String serverKey,
     String pluginId,
     List<String> domains,
-  ) async => throw _webAppsLater;
+  ) => _call(
+    () => _core.webAppAgree(
+      serverKey: serverKey,
+      pluginId: pluginId,
+      domains: domains,
+    ),
+  );
 
   @override
-  Future<List<PluginSetting>> pluginSettings() async => throw _webAppsLater;
+  Future<List<PluginSetting>> pluginSettings() async => [
+    for (final s in await _call(_core.webAppPluginSettings))
+      pluginSettingFrom(s),
+  ];
 
   @override
-  Future<void> forgetWebsites(String serverKey, String pluginId) async =>
-      throw _webAppsLater;
+  Future<void> forgetWebsites(String serverKey, String pluginId) =>
+      _call(() => _core.webAppForget(serverKey: serverKey, pluginId: pluginId));
 
   @override
   Future<void> setDialogsAllowed(
     String serverKey,
     String pluginId,
     bool allowed,
-  ) async => throw _webAppsLater;
+  ) => _call(
+    () => _core.webAppSetDialogsAllowed(
+      serverKey: serverKey,
+      pluginId: pluginId,
+      allowed: allowed,
+    ),
+  );
 
   @override
   Future<String> webAppInitScript(String viewId, String startJson) async =>
-      throw _webAppsLater;
+      _now(() => _core.webAppInitScript(viewId: viewId, startJson: startJson));
 
   @override
-  Future<String?> readClipboardText() async => throw _webAppsLater;
+  Future<String?> readClipboardText() async =>
+      (await Clipboard.getData(Clipboard.kTextPlain))?.text;
 
   @override
   Future<PickedFile> webAppPick(String viewId, String path) async =>
-      throw _webAppsLater;
+      pickedFileFrom(
+        await _call(() => _core.webAppPick(viewId: viewId, path: path)),
+      );
 
   @override
-  Future<List<WebStorage>> webStorages() async => throw _webAppsLater;
+  Future<List<WebStorage>> webStorages() async => [
+    for (final s in await _call(_core.webAppStorages)) webStorageFrom(s),
+  ];
 
   @override
-  Future<void> forgetWebStorage(String storageId) async => throw _webAppsLater;
+  Future<void> forgetWebStorage(String storageId) =>
+      _call(() => _core.webAppForgetStorage(storageId: storageId));
 
   @override
   Future<WebAreaResponse> fetchForView(String viewId, String url) async =>
-      throw _webAppsLater;
+      webAreaResponseFrom(
+        await _call(() => _core.webAppFetch(viewId: viewId, url: url)),
+      );
+
+  /// A view the core opened: its outputs go out from now on.
+  ViewOpen _opened(core.ViewOpen opened) {
+    final view = viewOpenFrom(opened);
+    switch (view) {
+      case ViewOpenWeb(:final viewId) ||
+          ViewOpenNoScreen(:final viewId) ||
+          ViewOpenTooOld(:final viewId) ||
+          ViewOpenNeedsUpdate(:final viewId):
+        _claimView(viewId);
+      case ViewOpenNeedsAgreement():
+        break;
+    }
+    return view;
+  }
 
   /// From now on [viewId]'s outputs go out; the ones that came before its
   /// id go out in a microtask, once the caller could listen.
-  // openView and openActivityView claim their views again once they reach
-  // the core (web apps plan Task 15).
-  // ignore: unused_element
-  String _claimView(String viewId) {
+  void _claimView(String viewId) {
     _activeViews.add(viewId);
     final unconsumed = _unclaimedOutputs.remove(viewId);
     if (unconsumed != null && unconsumed.isNotEmpty) {
@@ -3382,7 +3432,6 @@ class RustRepository implements OpencordRepository {
         }
       });
     }
-    return viewId;
   }
 
   @override
@@ -3434,21 +3483,10 @@ class RustRepository implements OpencordRepository {
   );
 
   @override
-  Future<String?> pluginImageFile(
-    String serverKey,
-    String pluginId,
-    Map<String, Object?> source,
-  ) => _call(
-    () => _core.pluginImageFile(
-      serverKey: serverKey,
-      pluginId: pluginId,
-      sourceJson: jsonEncode(source),
-    ),
-  );
-
-  @override
   Future<UploadedFile> viewUpload(String viewId, String path) async =>
-      throw _webAppsLater;
+      uploadedFileFrom(
+        await _call(() => _core.viewUpload(viewId: viewId, path: path)),
+      );
 
   @override
   Future<Channel> createPluginChannel(

@@ -69,6 +69,7 @@ Future<OpenedPage> openTickets(
   }
   final viewId = app
       .read(pluginViewProvider(ChannelPlace(pluginServerKey, channel)))
-      .viewId!;
-  return (app: app, area: area, viewId: viewId, channel: channel);
+      .viewId;
+  // A view that closed before its page was up has no id left.
+  return (app: app, area: area, viewId: viewId ?? '', channel: channel);
 }
