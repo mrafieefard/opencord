@@ -224,6 +224,8 @@ struct Open {
     files: BTreeMap<String, Known>,
     outgoing: mpsc::Sender<Outgoing>,
     last_report: Option<Instant>,
+    /// Turns for `/_opencord/` files on their way to the page.
+    fetches: Arc<tokio::sync::Semaphore>,
 }
 
 /// A file the viewer picked for a page.
@@ -453,6 +455,7 @@ impl Views {
             files: web_files(&opened.files),
             outgoing,
             last_report: None,
+            fetches: Arc::new(tokio::sync::Semaphore::new(serve::PAGE_FETCHES)),
         };
         shared.lock().views.insert(id.clone(), view);
         shared

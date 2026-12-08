@@ -24,12 +24,17 @@ use crate::api::types::{CoreError, WebAppBody, WebAppResponse};
 use crate::views::web::origin::{self, OPENCORD_PREFIX};
 use crate::views::web::policy::{self, OCTET_STREAM};
 
+/// The `/_opencord/` files one page can have on their way at once: each is
+/// held whole in memory, and a page may ask for hundreds.
+pub(crate) const PAGE_FETCHES: usize = 6;
+
 /// What one view's page is, for one answer.
 struct Page {
     key: String,
     plugin_id: String,
     host: String,
     policy: String,
+    fetches: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
 pub(super) async fn fetch(
@@ -50,6 +55,7 @@ pub(super) async fn fetch(
             plugin_id: view.plugin_id.clone(),
             host: view.host.clone(),
             policy: view.policy.clone(),
+            fetches: view.fetches.clone(),
         }
     };
     let began = Instant::now();
@@ -105,6 +111,12 @@ async fn opencord_path(
 ) -> Option<WebAppResponse> {
     let (kind, value) = rest.split_once('/').unwrap_or((rest, ""));
     let plugin = &page.plugin_id;
+    // Waited for, then held until the answer is made. A picked file is read
+    // from the viewer's disk in pieces, so it takes no turn.
+    let _turn = match kind {
+        "picked" => None,
+        _ => page.fetches.acquire().await.ok(),
+    };
     let fetched = match kind {
         "avatar" => {
             let user: i64 = value.parse().ok()?;

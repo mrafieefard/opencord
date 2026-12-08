@@ -48,6 +48,8 @@ struct FakeServer {
     fetched: Mutex<Vec<String>>,
     uploads: Mutex<Vec<(i64, String)>>,
     in_call: AtomicBool,
+    /// While set, `get` answers only once it is closed.
+    gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
 }
 
 impl FakeServer {
@@ -64,6 +66,7 @@ impl FakeServer {
             fetched: Mutex::default(),
             uploads: Mutex::default(),
             in_call: AtomicBool::new(true),
+            gate: Mutex::default(),
         });
         server.approve(domains);
         server
@@ -164,7 +167,12 @@ impl ViewTransport for FakeServer {
             Some(asset) => self.files.lock().unwrap().get(&asset).cloned(),
             None => self.routes.lock().unwrap().get(&path).cloned(),
         };
+        let gate = self.gate.lock().unwrap().clone();
         Box::pin(async move {
+            if let Some(gate) = gate {
+                // Never granted: closing the gate lets every waiter go.
+                let _ = gate.acquire().await;
+            }
             Ok(match body {
                 Some(body) => HttpResponse { status: 200, body },
                 None => HttpResponse {
@@ -527,6 +535,47 @@ async fn attachments_are_decrypted_in_memory_and_never_written() {
     for (path, bytes) in every_file(dir.path()) {
         assert!(!contains(&bytes, b"secret words"), "{path:?} holds it");
     }
+}
+
+// Fails if a page that asks for many files at once gets them all fetched
+// at once: each is held whole in memory on its way to the page.
+#[tokio::test]
+async fn a_page_has_only_a_few_files_on_their_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::new(&[]);
+    for n in 0..20 {
+        server
+            .routes
+            .lock()
+            .unwrap()
+            .insert(format!("/plugins/tickets/files/{n}"), vec![0; 8]);
+    }
+    let views = views_on(server.clone(), dir.path(), &["s"]);
+    let (id, origin) = open_web(&views, "s").await;
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *server.gate.lock().unwrap() = Some(gate.clone());
+    let asked = |server: &FakeServer| {
+        let fetched = server.fetched.lock().unwrap();
+        fetched.iter().filter(|p| p.contains("/files/")).count()
+    };
+
+    let waiting: Vec<_> = (0..20)
+        .map(|n| {
+            let (views, id) = (views.clone(), id.clone());
+            let url = format!("{origin}/_opencord/file/{n}");
+            tokio::spawn(async move { views.fetch(&id, &url).await.unwrap().status })
+        })
+        .collect();
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(asked(&server), 6);
+
+    gate.close();
+    for answer in waiting {
+        assert_eq!(answer.await.unwrap(), 200);
+    }
+    assert_eq!(asked(&server), 20);
 }
 
 // Fails if `open` sends `OpenView` before the device agreed to the
