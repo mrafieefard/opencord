@@ -9,13 +9,26 @@
 
 ```powershell
 git fetch origin
-git switch feat/plugin-web-apps-native   # or the branch under test
+git switch feat/plugin-web-apps   # or the branch under test
+cd app
 flutter build windows --release
+cd ..
 ```
 
-The app is `app\build\windows\x64\runner\Release\opencord.exe`. You need a server running the web apps branch and an install of `examples/plugins/tickets` (a plugin with a page and one listed website) and `examples/plugins/paint` (a page with no website). Approve the website when the review asks.
+The app is `app\build\windows\x64\runner\Release\opencord.exe`.
 
-The WebView2 user data is in `webview2` under the storage root the app gives the web area (one profile folder per storage id under `webview2\EBWebView`). Pass for the whole check: nothing is ever written beside `opencord.exe`.
+Start a server from the same checkout, with plugins on, and pack the check plugin:
+
+```powershell
+$env:OPENCORD_PLUGINS_ENABLED = "true"
+cargo run -p opencord-server
+# in a second terminal:
+cargo run -p opencord-plugin-cli -- pack tests/web-check --out webcheck.zip
+```
+
+The server's first start logs its fingerprint and an owner claim token; add it in the app with them. Then **Server settings → Plugins → Choose a file → `webcheck.zip`**, leave both websites on, and create a channel of the type **Web check**. Do not commit `webcheck.zip`, `data/` or `opencord.toml`.
+
+`tests/web-check` is a plugin made for these checks: it tries things by itself and has a button for each thing to try by hand. Its **What happened** list and the plugin's log (Server settings → Plugins → Web check → Log) show each result.
 
 ## 1. The smoke test
 
@@ -28,21 +41,39 @@ Pass: `a_page_loads_and_talks_both_ways` passes.
 
 ## 2. The canary test
 
-From `tests/canary/README.md` (web apps plan Task 8): start the canary server, install the canary plugin, open its page. Pass: the canary log shows only the listed site's requests, and every row on the page says "blocked" but `the_listed_site_is_reached` and `webassembly_from_the_package_and_a_listed_site_runs`.
+```sh
+tests/canary/run.sh   # in Git Bash
+```
 
-## 3. Hand checks
+Pass: it ends with "All tests passed" (the tests that need HTTPS are skipped without `--tls`; CI runs them on Linux), and the canary log it prints shows no request.
 
-1. **Typing with an IME.** Turn on Japanese (Microsoft IME) or Chinese (Pinyin). In tickets' title field, type a word with the IME and pick a candidate. Pass: the candidate window sits under the caret, the chosen text lands in the field, and nothing is typed into the composer behind it.
-2. **Focus.** Click into the page, type; click the composer, type; press Tab from the composer. Pass: keys go where the last click was; Tab never gets stuck inside the page (Esc leaves it); the page's caret disappears when the composer has focus.
-3. **Shortcuts.** With the page focused press Ctrl+K (quick switcher), Ctrl+, (settings) and Alt+Left (back). Pass: the app does each, the page sees none of them. Ctrl+F, Ctrl+P, F5 and Ctrl+R do nothing at all (no find bar, print dialog or reload).
-4. **The area follows panels.** Open tickets in a channel; drag the member list's edge, collapse the channel list, resize and maximise the window, move it to a second monitor with another scale (100% and 150%). Pass: the page always fills its panel exactly, with no gap or overlap, and is sharp at both scales.
-5. **Pictures under menus.** Open the channel menu, a context menu, the quick switcher and a dialog over the page. Pass: the page shows as a still picture under each (not a hole, not on top of the menu), and comes back live when it closes. Start a long animation in paint first: the picture is the last frame, not black.
-6. **A paused page.** In paint, run `alert('x')` from the page's dev tools (dev push only). While the alert waits, open a menu over the page. Pass: the menu shows the picture, the app doesn't freeze.
-7. **Dialogs.** In tickets, delete a ticket (a `confirm`). Pass: Opencord's own dialog, not a browser one; Cancel keeps the ticket.
-8. **Links.** Click a link in a ticket. Pass: Opencord's leave dialog, then the default browser. A link the page opens by itself, a second after load, does nothing.
-9. **Files.** In tickets, attach a file (the page's file input). Pass: Opencord's file picker opens (the bridge catches file inputs on Windows), the picked file reaches the page; no Windows "Open" dialog from the page itself.
-10. **Downloads and permissions.** From the page's dev tools: `location = 'data:text/plain,x'`, `navigator.mediaDevices.getUserMedia({audio:true})`, `navigator.clipboard.readText()`, `Notification.requestPermission()`. Pass: no download bar, no prompt of any kind; each is refused.
-11. **Fullscreen.** In paint, press its fullscreen button. Pass: the page fills its area only; the window doesn't go fullscreen.
-12. **Storage.** In paint, draw and reload; sign out and in. Pass: the drawing is kept. Settings → Storage shows paint's size; Clear empties it (the drawing is gone after reload).
-13. **No WebView2 runtime.** On a PC (or VM) without the runtime (uninstall "Microsoft Edge WebView2 Runtime"; Windows 10 only, Windows 11 ships it). Pass: the app starts, a plugin page shows "This needs Microsoft Edge WebView2" with a link to get it, nothing crashes. Reinstall the runtime: the page opens after Reload, without restarting.
-14. **Closing.** Open three plugin pages in tabs, close them, close the app. Pass: no `msedgewebview2.exe` left in Task Manager after a few seconds.
+## 3. By itself
+
+Open the Web check channel. A popup lists `example.com` and `google.com`.
+
+1. Press **Cancel**. Pass: no page; a **Review** button brings the popup back.
+2. Press **Open**. Pass: every line under **By itself** that starts with pass or FAIL says **pass**.
+3. Write down the `<audio src>` line. On Linux both say fails (`docs/plugins.md`, "Sound and video on Linux"); we don't know yet what WebView2 does.
+4. A second after the page loads it calls `window.open` with no press. Pass: no dialog appears.
+
+## 4. Hand checks
+
+1. **Typing with an IME.** Turn on Japanese (Microsoft IME) or Chinese (Pinyin). In the page's first text box, type a word with the IME and pick a candidate. Pass: the candidate window sits under the caret, the chosen text lands in the box, and nothing is typed into the app around it.
+2. **Focus.** Click into the page and type; open `#general`, click the message box and type; press Tab from there. Pass: keys go where the last click was, Tab never gets stuck inside the page, and the page's caret disappears when the message box has focus.
+3. **The keyboard comes back.** Click into the page's text box. Press Ctrl+K and type: the letters appear in the quick switcher. Press Esc, then type. Pass: no key goes nowhere. Then press **prompt** and type without clicking first: the letters appear in the dialog Opencord shows.
+4. **Shortcuts.** With the page focused, press Ctrl+K (quick switcher), Ctrl+, (settings) and Alt+Left (back). Pass: the app does each and **Keys this page received** doesn't show it. Ctrl+F, Ctrl+P, F5 and Ctrl+R do nothing at all (no find bar, print dialog or reload).
+5. **The area follows panels.** Drag the member list's edge, collapse the channel list, resize and maximise the window, and move it to a second monitor with another scale (100% and 150%). Pass: the page always fills its panel exactly, with no gap or overlap, and stays sharp.
+6. **Pictures under menus.** Open the channel menu, a context menu, the quick switcher and a dialog over the page. Pass: the page shows as a still picture under each (not a hole, not on top of the menu, not black), with the turning square at its last position, and it moves again when the menu closes.
+7. **Dialogs.** Press **alert**, **confirm** and **prompt**. Pass: Opencord's own dialogs, not the browser's; what happened shows your answer.
+8. **A covered page that asks.** Press **alert in 3 s**, open the quick switcher and wait. Pass: the app doesn't freeze, the alert is Opencord's dialog, and the page answers again after both are closed.
+9. **Links.** Press the link, then **window.open**. Pass: each shows Opencord's "Leave Opencord?" dialog, then the default browser.
+10. **Files.** Press the page's file input. Pass: one file picker, opened by Opencord; the chosen file's name and size appear under What happened. Press **upload the file**: it says uploaded.
+11. **Refused things.** Press **go to a data: address**, **A download**, **microphone**, **notifications** and **clipboard.readText**. Pass: no download, no prompt of any kind, no line starting with FAIL, and the page stays.
+12. **The clipboard.** Press **write the clipboard**, then **opencord.readClipboard**. Pass: Opencord asks first; after Allow the page shows `from web check`.
+13. **Fullscreen.** Press **fullscreen**. Pass: the square's panel fills the page's area only; the window doesn't go fullscreen.
+14. **Storage.** Leave the channel and come back: **loads kept on this device** went up. Settings → Storage lists the plugin; **Clear** empties it (the count starts at 1 again).
+15. **Developer tools.** Server settings → Plugins → Web check → Dev tokens → Create, then run the command shown, replacing `opencord-plugin` with `cargo run -p opencord-plugin-cli --` and adding `tests/web-check` at the end. Open the channel again and right-click the page. Pass: inspecting is offered and opens. An ordinary member (join with an invite from a second profile) is not offered it.
+16. **No WebView2 runtime.** On a PC (or VM) without the runtime (uninstall "Microsoft Edge WebView2 Runtime"; Windows 10 only, Windows 11 ships it). Pass: the app starts, a plugin page shows "This needs Microsoft Edge WebView2" with a link to get it, nothing crashes. Reinstall the runtime: the page opens after Reload, without restarting.
+17. **Closing.** Open three plugin pages in tabs, close them, close the app. Pass: no `msedgewebview2.exe` left in Task Manager after a few seconds.
+
+The WebView2 user data is in `webview2` under the storage root the app gives the web area (one profile folder per storage id under `webview2\EBWebView`). Pass for the whole check: nothing is ever written beside `opencord.exe`.

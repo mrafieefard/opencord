@@ -338,6 +338,18 @@ Opencord's own media is available to the page through the same origin, as plain 
 
 These answer only image, audio, video and font types. Anything else, and every picked file, is sent as `application/octet-stream`, so a stored file or an attachment can never be loaded as a script or a style. The page never sees an Opencord token.
 
+#### Sound and video on Linux
+
+On Linux, `<audio>` and `<video>` can't play from the plugin's own address, neither a packaged file nor an `/_opencord/` path (WebKitGTK's player doesn't load it, and reports `MEDIA_ERR_SRC_NOT_SUPPORTED`). `<img>` and `fetch` work. Fetch the file and play it from a `blob:` address, or decode it with Web Audio:
+
+```js
+const response = await fetch("sounds/ding.ogg");
+const audio = new Audio(URL.createObjectURL(await response.blob()));
+await audio.play();
+```
+
+This holds the whole file in memory, so a file over 64 MiB has to be read in pieces (below).
+
 #### Big files
 
 Every file answer carries `Accept-Ranges: bytes`.
@@ -446,7 +458,7 @@ end)
 
 ### 8. Dev mode and the phone
 
-`opencord-plugin dev` pushes changed files as you save, and open pages reload within about a second. Developer tools open for dev plugins, and the terminal's live log shows the page's uncaught errors and rejected promises.
+`opencord-plugin dev` pushes changed files as you save, and open pages reload within about a second. On a dev plugin, members who can manage plugins get developer tools (right-click the page, then inspect); a page that was already open at the first push gets them when it's opened again. The terminal's live log shows the page's uncaught errors and rejected promises.
 
 The phone apps don't open web apps yet: a web plugin's screens show that the plugin needs an app update there, and the server script and everything else about the plugin work as usual.
 
