@@ -47,6 +47,8 @@ struct FakeServer {
     asked: Mutex<Vec<(String, Request)>>,
     fetched: Mutex<Vec<String>>,
     uploads: Mutex<Vec<(i64, String)>>,
+    /// Which plugin each attachment was asked for, with its id.
+    attachments: Mutex<Vec<(String, i64)>>,
     in_call: AtomicBool,
     /// While set, `get` answers only once it is closed.
     gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
@@ -65,6 +67,7 @@ impl FakeServer {
             asked: Mutex::default(),
             fetched: Mutex::default(),
             uploads: Mutex::default(),
+            attachments: Mutex::default(),
             in_call: AtomicBool::new(true),
             gate: Mutex::default(),
         })
@@ -183,8 +186,13 @@ impl ViewTransport for FakeServer {
     fn attachment(
         &self,
         _key: &str,
+        plugin_id: &str,
         attachment_id: i64,
     ) -> BoxFuture<'static, Result<Vec<u8>, CoreError>> {
+        self.attachments
+            .lock()
+            .unwrap()
+            .push((plugin_id.to_owned(), attachment_id));
         let answer = if attachment_id == 9 {
             Ok(SECRET.to_vec())
         } else {
@@ -511,11 +519,12 @@ fn each_extension_has_its_content_type() {
 }
 
 // Fails if an attachment is written to a file (as plugin images are) on
-// its way to the page.
+// its way to the page, or asked for without naming the page's plugin.
 #[tokio::test]
 async fn attachments_are_decrypted_in_memory_and_never_written() {
     let dir = tempfile::tempdir().unwrap();
-    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
+    let server = FakeServer::new();
+    let views = views_on(Arc::clone(&server), dir.path(), &["s"]);
     let (id, origin) = open_web(&views, "s").await;
 
     let response = views
@@ -527,6 +536,10 @@ async fn attachments_are_decrypted_in_memory_and_never_written() {
         panic!("an attachment came as a file");
     };
     assert_eq!(bytes.as_slice(), SECRET);
+    assert_eq!(
+        *server.attachments.lock().unwrap(),
+        [("tickets".to_owned(), 9)]
+    );
     for (path, bytes) in every_file(dir.path()) {
         assert!(!contains(&bytes, b"secret words"), "{path:?} holds it");
     }

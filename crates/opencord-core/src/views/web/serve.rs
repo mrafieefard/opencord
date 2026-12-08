@@ -127,7 +127,7 @@ async fn opencord_path(
         }
         "attachment" => {
             let id: i64 = value.parse().ok()?;
-            shared.transport.attachment(&page.key, id).await
+            shared.transport.attachment(&page.key, plugin, id).await
         }
         "file" => {
             check_path(value).ok()?;

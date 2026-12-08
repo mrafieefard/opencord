@@ -113,10 +113,12 @@ pub(crate) trait ViewTransport: Send + Sync {
     ) -> BoxFuture<'static, Result<HttpResponse, CoreError>>;
     /// The profile picture named `hash`, through the avatar cache.
     fn avatar(&self, key: &str, hash: &str) -> BoxFuture<'static, Result<Vec<u8>, CoreError>>;
-    /// An attachment's original, decrypted in memory.
+    /// An attachment's original for a page of the plugin `plugin_id`, held
+    /// in memory only.
     fn attachment(
         &self,
         key: &str,
+        plugin_id: &str,
         attachment_id: i64,
     ) -> BoxFuture<'static, Result<Vec<u8>, CoreError>>;
     /// Uploads the file at `path` for the server's view `server_view`; the

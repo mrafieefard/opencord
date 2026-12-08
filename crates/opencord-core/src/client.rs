@@ -181,14 +181,15 @@ impl ViewTransport for ClientTransport {
     fn attachment(
         &self,
         key: &str,
+        plugin_id: &str,
         attachment_id: i64,
     ) -> BoxFuture<'static, Result<Vec<u8>, CoreError>> {
         let client = self.0.upgrade().map(|inner| Client { inner });
-        let key = key.to_owned();
+        let (key, plugin_id) = (key.to_owned(), plugin_id.to_owned());
         Box::pin(async move {
             let client = client.ok_or(CoreError::NotConnected)?;
             client
-                .attachment_bytes(&key, attachment_id, AttachmentVariant::Original)
+                .attachment_for_page(&key, &plugin_id, attachment_id)
                 .await
         })
     }
@@ -3394,6 +3395,17 @@ impl Client {
         variant: AttachmentVariant,
     ) -> Result<Vec<u8>, CoreError> {
         download::bytes(self, key, attachment_id, variant).await
+    }
+
+    /// An attachment's original for the page of the plugin `plugin_id`,
+    /// which the server answers only if the plugin may read it.
+    pub async fn attachment_for_page(
+        &self,
+        key: &str,
+        plugin_id: &str,
+        attachment_id: i64,
+    ) -> Result<Vec<u8>, CoreError> {
+        download::for_page(self, key, plugin_id, attachment_id).await
     }
 
     /// Turns the attachment cache on, sealed with this 32-byte key.

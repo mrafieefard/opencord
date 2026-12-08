@@ -114,7 +114,7 @@ All sensitive operations require explicit permissions declared in the manifest a
 
 | Permission | Description |
 |---|---|
-| `read_messages` | Read message history and receive message creation/edit/delete events. |
+| `read_messages` | Read message history and receive message creation/edit/delete events. Its pages may show that history's attachments. |
 | `send_messages` | Send and edit messages in channels where the plugin's role has permission. |
 | `manage_messages` | Delete messages sent by other members. |
 | `attach_files` | Send attachments, images, and files with messages. |
@@ -326,7 +326,7 @@ Opencord's own media is available to the page through the same origin, as plain 
 | Path | Serves |
 |---|---|
 | `/_opencord/avatar/<user id>` | A member's avatar |
-| `/_opencord/attachment/<id>` | An attachment the viewer may see |
+| `/_opencord/attachment/<id>` | An attachment the viewer may see, in a channel where your plugin holds `read_messages` and can read the history itself |
 | `/_opencord/file/<path>` | A public file of the plugin's storage |
 | `/_opencord/file-token/<token>` | A private file of the plugin's storage, through a token |
 | `/_opencord/image?url=…` | An internet image fetched by the server, under the server's own domains |

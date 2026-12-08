@@ -672,3 +672,85 @@ async fn files_table_cannot_have_named_keys() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_plugin_page_reads_attachments_only_as_its_plugin_could() {
+    // The app names the plugin when it reads an attachment for a plugin's
+    // page. Fails if that read is answered without the plugin holding
+    // `read_messages` and seeing the channel, or if the member's own read
+    // stops working.
+    let server = TestServer::start().await;
+    let (mut owner, ready) = owner(&server).await;
+    let code = invite(&mut owner, None).await;
+    let (mut member, member_ready) = join(&server, 2, &code).await;
+    let ch = channel_id(&ready, "general");
+
+    let permissions = ["send_messages", "attach_files", "read_messages"];
+    let p = plugin(
+        &server,
+        &mut owner,
+        &ready,
+        "reader",
+        &permissions,
+        &format!(
+            r#"files.put("doc.txt", "the plugin may read this")
+            messages.send("{ch}", {{ content = "file", files = {{ "doc.txt" }} }})"#
+        ),
+    )
+    .await;
+
+    let attachment = loop {
+        if let proto::event::Kind::MessageCreate(proto::MessageCreate { message: Some(msg) }) =
+            member.next_event().await
+            && let Some(attachment) = msg.attachments.first()
+        {
+            break attachment.id;
+        }
+    };
+    let auth = format!("Bearer {}", media_token(&member_ready));
+    let path = format!("/media/attachments/{attachment}");
+    let as_page = async |plugin: &str| {
+        let headers = [
+            ("Authorization", auth.as_str()),
+            ("opencord-plugin", plugin),
+        ];
+        server.send_http("GET", &path, &headers, &[]).await.0
+    };
+    let as_member = async || {
+        let headers = [("Authorization", auth.as_str())];
+        server.send_http("GET", &path, &headers, &[]).await.0
+    };
+    let grant = async |owner: &mut TestClient, granted: &[&str]| {
+        owner
+            .ok(Kind::SetPluginPermissions(proto::SetPluginPermissions {
+                plugin_id: p.id.clone(),
+                granted: granted.iter().map(|name| (*name).to_owned()).collect(),
+            }))
+            .await;
+    };
+
+    assert_eq!(as_page("reader").await, 200);
+    assert_eq!(as_page("no-such-plugin").await, 404);
+
+    // A revoked permission counts from the next request.
+    grant(&mut owner, &["send_messages", "attach_files"]).await;
+    assert_eq!(as_page("reader").await, 404);
+    assert_eq!(as_member().await, 200);
+    grant(&mut owner, &permissions).await;
+    assert_eq!(as_page("reader").await, 200);
+
+    // A channel the plugin's role can't see, though the member can.
+    owner
+        .ok(Kind::SetChannelOverwrite(proto::SetChannelOverwrite {
+            channel_id: ch,
+            overwrite: Some(proto::PermissionOverwrite {
+                target_kind: proto::OverwriteTarget::Role as i32,
+                target_id: p.role_id,
+                allow: 0,
+                deny: Permissions::VIEW_CHANNEL.bits(),
+            }),
+        }))
+        .await;
+    assert_eq!(as_page("reader").await, 404);
+    assert_eq!(as_member().await, 200);
+}
