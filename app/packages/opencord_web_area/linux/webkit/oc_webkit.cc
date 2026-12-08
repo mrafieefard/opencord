@@ -265,6 +265,24 @@ void release_context(const std::string& dir) {
 
 // --- Navigation, windows, permissions --------------------------------------
 
+// The content policy has no say over a connection made ahead of a request
+// (a page's `<link rel=preconnect>`), so WebKit's switches for those are off.
+void no_early_connections(WebKitSettings* settings) {
+#if WEBKIT_CHECK_VERSION(2, 42, 0)
+  WebKitFeatureList* features = webkit_settings_get_all_features();
+  for (gsize i = 0; i < webkit_feature_list_get_length(features); i++) {
+    WebKitFeature* feature = webkit_feature_list_get(features, i);
+    const char* id = webkit_feature_get_identifier(feature);
+    if (g_str_equal(id, "LinkPreconnect") ||
+        g_str_equal(id, "LinkPreconnectEarlyHints") ||
+        g_str_equal(id, "SpeculationRulesPrefetch")) {
+      webkit_settings_set_feature_enabled(settings, feature, FALSE);
+    }
+  }
+  webkit_feature_list_unref(features);
+#endif
+}
+
 // Where the page wanted to go, away from itself: a web link is offered to
 // the app, anything else is blocked.
 void leaving(OcWeb* web, WebKitNavigationAction* action) {
@@ -710,6 +728,7 @@ OcWeb* create(GtkWidget* overlay, int64_t area, const char* storage_dir,
   webkit_settings_set_enable_page_cache(settings, FALSE);
   webkit_settings_set_allow_file_access_from_file_urls(settings, FALSE);
   webkit_settings_set_allow_universal_access_from_file_urls(settings, FALSE);
+  no_early_connections(settings);
 
   web->view = WEBKIT_WEB_VIEW(g_object_new(
       WEBKIT_TYPE_WEB_VIEW, "web-context", context, "settings", settings,

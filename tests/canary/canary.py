@@ -100,6 +100,15 @@ def handler(args, tls):
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # Set on the plain port: a connection is a way out even if no request
+    # follows it (a preconnect).
+    log_to = None
+
+    def get_request(self):
+        request = super().get_request()
+        if self.log_to:
+            log(self.log_to, {"kind": "tcp"})
+        return request
 
 
 def udp(args):
@@ -124,11 +133,15 @@ def main():
     open(args.log, "a").close()
     threading.Thread(target=udp, args=(args,), daemon=True).start()
     plain = Server(("127.0.0.1", args.port), handler(args, False))
+    plain.log_to = args.log
     threading.Thread(target=plain.serve_forever, daemon=True).start()
     if args.tls_port:
         secure = Server(("127.0.0.1", args.tls_port), handler(args, True))
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(args.cert, args.key)
+        # The name asked for, logged before any request.
+        context.sni_callback = lambda _socket, name, _context: log(
+            args.log, {"kind": "tls", "host": name})
         secure.socket = context.wrap_socket(secure.socket, server_side=True)
         threading.Thread(target=secure.serve_forever, daemon=True).start()
     print(f"canary ready on {args.port}", flush=True)

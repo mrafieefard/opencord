@@ -112,7 +112,11 @@ int _logLength() => File(_log).readAsLinesSync().length;
 
 /// Everything logged that isn't the listed site over HTTPS.
 List<Map<String, Object?>> _waysOut(List<Map<String, Object?>> logged) => logged
-    .where((e) => !(e['kind'] == 'https' && e['host'] == _listed))
+    .where(
+      (e) =>
+          !((e['kind'] == 'https' || e['kind'] == 'tls') &&
+              e['host'] == _listed),
+    )
     .toList();
 
 late String _policy;
