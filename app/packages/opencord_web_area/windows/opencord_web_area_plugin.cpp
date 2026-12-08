@@ -310,6 +310,9 @@ class Area {
   // The visible part, in the Flutter view's physical pixels.
   RECT shown_{0, 0, 1, 1};
   bool closed_ = false;
+  // Expires with the area. A late answer asks this before it reads any
+  // member: the area may be gone, or another one at its address.
+  std::shared_ptr<void> alive_ = std::make_shared<int>(0);
   bool focused_ = false;
   // What's waiting for Dart or WebView2, completed when the area goes.
   std::vector<ComPtr<ICoreWebView2Deferral>> waiting_;
@@ -352,6 +355,7 @@ class Plugin : public flutter::Plugin {
               std::unique_ptr<flutter::MethodResult<EncodableValue>> result);
   void Create(const EncodableMap& args,
               std::unique_ptr<flutter::MethodResult<EncodableValue>> result);
+  void WatchPresses();
   HWND ViewWindow() const {
     return registrar_->GetView() ? registrar_->GetView()->GetNativeWindow()
                                  : nullptr;
@@ -420,9 +424,10 @@ void Area::Start(ICoreWebView2Environment* environment, HWND parent,
   std::shared_ptr<flutter::MethodResult<EncodableValue>> pending(
       std::move(result));
   auto created = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-      [this, pending, entry, script, dev_tools](
-          HRESULT status, ICoreWebView2Controller* controller) -> HRESULT {
-        if (closed_ || !plugin_->Has(this)) return S_OK;
+      [this, alive = std::weak_ptr<void>(alive_), pending, entry, script,
+       dev_tools](HRESULT status,
+                  ICoreWebView2Controller* controller) -> HRESULT {
+        if (alive.expired() || closed_ || !plugin_->Has(this)) return S_OK;
         if (FAILED(status) || controller == nullptr) {
           pending->Error("failed", "WebView2 couldn't make the view");
           return S_OK;
@@ -505,8 +510,9 @@ void Area::Wire(const std::string& script, bool dev_tools) {
               }
             }
             plugin_->Ask("fetch", std::move(ask),
-                         [this, held, deferral](const EncodableValue* reply) {
-                           if (closed_ || !plugin_->Has(this)) return;
+                         [this, alive = std::weak_ptr<void>(alive_), held,
+                          deferral](const EncodableValue* reply) {
+                           if (alive.expired() || closed_) return;
                            Answer(held.Get(), deferral.Get(), reply);
                          });
             return S_OK;
@@ -632,8 +638,9 @@ void Area::Wire(const std::string& script, bool dev_tools) {
                     : EncodableValue();
             plugin_->Ask(
                 "dialog", std::move(ask),
-                [this, held, deferral](const EncodableValue* reply) {
-                  if (closed_ || !plugin_->Has(this)) return;
+                [this, alive = std::weak_ptr<void>(alive_), held,
+                 deferral](const EncodableValue* reply) {
+                  if (alive.expired() || closed_) return;
                   const auto* map =
                       reply ? std::get_if<EncodableMap>(reply) : nullptr;
                   if (map != nullptr && BoolOf(*map, "ok")) {
@@ -898,8 +905,9 @@ void Area::Snapshot(
   view_->CapturePreview(
       COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, stream.Get(),
       Callback<ICoreWebView2CapturePreviewCompletedHandler>(
-          [this, stream, shot](HRESULT status) -> HRESULT {
-            if (closed_ || !plugin_->Has(this)) return S_OK;
+          [this, alive = std::weak_ptr<void>(alive_), stream,
+           shot](HRESULT status) -> HRESULT {
+            if (alive.expired() || closed_) return S_OK;
             for (auto it = shots_.begin(); it != shots_.end(); ++it) {
               if (it->get() != shot) continue;
               std::unique_ptr<flutter::MethodResult<EncodableValue>> owned =
@@ -938,8 +946,19 @@ Plugin::Plugin(flutter::PluginRegistrarWindows* registrar)
   presses().on_press = [this](POINT point) {
     for (auto& [id, area] : areas_) area->Pressed(point);
   };
-  presses().mouse =
-      SetWindowsHookEx(WH_MOUSE_LL, MouseHook, GetModuleHandle(nullptr), 0);
+}
+
+// The mouse hook, only while there is a page to press on: every mouse
+// event on the whole computer waits for it.
+void Plugin::WatchPresses() {
+  HHOOK& hook = presses().mouse;
+  if (!areas_.empty() && hook == nullptr) {
+    hook =
+        SetWindowsHookEx(WH_MOUSE_LL, MouseHook, GetModuleHandle(nullptr), 0);
+  } else if (areas_.empty() && hook != nullptr) {
+    UnhookWindowsHookEx(hook);
+    hook = nullptr;
+  }
 }
 
 Plugin::~Plugin() {
@@ -979,6 +998,7 @@ void Plugin::Create(
   auto area = std::make_unique<Area>(this, id, origin);
   Area* raw = area.get();
   areas_[id] = std::move(area);
+  WatchPresses();
   std::shared_ptr<flutter::MethodResult<EncodableValue>> pending(
       std::move(result));
   auto start = [this, raw, id, parent, storage_id, entry, script, dev_tools,
@@ -989,6 +1009,7 @@ void Plugin::Create(
     }
     if (!environment_) {
       areas_.erase(id);
+      WatchPresses();
       pending->Error(environment_error_ == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
                          ? "webview2_missing"
                          : "failed",
@@ -1003,6 +1024,7 @@ void Plugin::Create(
         [this, id, pending](const std::string& code, const std::string& message,
                             const EncodableValue*) {
           areas_.erase(id);
+          WatchPresses();
           pending->Error(code, message);
         },
         [pending]() { pending->NotImplemented(); });
@@ -1092,6 +1114,7 @@ void Plugin::Handle(
   auto found = areas_.find(id);
   if (method == "dispose") {
     if (found != areas_.end()) areas_.erase(found);
+    WatchPresses();
     result->Success();
     return;
   }

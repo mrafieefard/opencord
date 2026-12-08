@@ -337,7 +337,7 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
     super.init()
     let config = WKWebViewConfiguration()
     config.websiteDataStore = OpencordWebAreaPlugin.store(storageId)
-    config.setURLSchemeHandler(self, forURLScheme: scheme)
+    config.setURLSchemeHandler(WeakSchemeHandler(self), forURLScheme: scheme)
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
     if #available(macOS 12.3, *) {
       config.preferences.isElementFullscreenEnabled = false
@@ -753,6 +753,27 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
       let json = message.body as? String
     else { return }
     plugin?.tell("message", ["area": id, "json": json, "sincePressMs": sincePress])
+  }
+}
+
+/// WebKit keeps its scheme handler for as long as the web view lives, and the
+/// area keeps the web view: handed to WebKit itself, neither would ever go,
+/// and a closed page would keep running.
+final class WeakSchemeHandler: NSObject, WKURLSchemeHandler {
+  weak var target: WKURLSchemeHandler?
+
+  init(_ target: WKURLSchemeHandler) { self.target = target }
+
+  func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+    guard let target else {
+      task.didFailWithError(URLError(.cancelled))
+      return
+    }
+    target.webView(webView, start: task)
+  }
+
+  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+    target?.webView(webView, stop: task)
   }
 }
 

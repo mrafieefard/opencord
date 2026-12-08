@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -35,11 +36,17 @@ const _initScript = '''
 ''';
 
 class _Files implements WebAreaFiles {
-  _Files(this.origin);
+  _Files(this.origin, {this.files = _page, this.policy = _policy, this.hold});
 
   final String origin;
+  final Map<String, String> files;
+  final String policy;
 
-  static const _files = {
+  /// What answers to `/held` wait for.
+  final Future<void>? hold;
+  var held = 0;
+
+  static const _page = {
     '/index.html':
         '<!doctype html><html><head><meta charset="utf-8">'
         '<script>window.inlineRan = true;</script>'
@@ -77,20 +84,86 @@ class _Files implements WebAreaFiles {
 
   @override
   Future<WebAreaResponse> fetch(String url) async {
-    final path = url.startsWith(origin) ? url.substring(origin.length) : '';
-    final text = _files[path];
+    var path = url.startsWith(origin) ? url.substring(origin.length) : '';
+    path = path.split('?').first;
+    if (path == '/held') {
+      held++;
+      await hold;
+    }
+    final text = files[path];
     final type = path.endsWith('.js')
         ? 'text/javascript; charset=utf-8'
         : 'text/html; charset=utf-8';
     return WebAreaResponse.bytes(
       status: text == null ? 404 : 200,
       headers: {
-        'Content-Security-Policy': _policy,
+        'Content-Security-Policy': policy,
         'X-Content-Type-Options': 'nosniff',
         'Content-Type': type,
       },
       bytes: Uint8List.fromList(utf8.encode(text ?? '')),
     );
+  }
+}
+
+const _host =
+    '<!doctype html><html><head><script src="app.js"></script>'
+    '</head><body></body></html>';
+
+/// A platform with storage of its own, deleted when the test ends.
+void _freshPlatform() {
+  final root = Directory.systemTemp.createTempSync('web-area-smoke-');
+  addTearDown(() {
+    try {
+      root.deleteSync(recursive: true);
+    } on FileSystemException {
+      // The engine may still hold its files for a moment.
+    }
+  });
+  WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: root.path);
+}
+
+WebAreaController _controller(String id, _Files files) => WebAreaController(
+  WebAreaConfig(
+    storageId: id,
+    origin: files.origin,
+    entryUrl: '${files.origin}/index.html',
+    initScript: _initScript,
+    devTools: false,
+    files: files,
+  ),
+);
+
+Future<void> _show(WidgetTester tester, WebAreaController controller) =>
+    tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 400,
+            height: 300,
+            child: WebArea(key: ObjectKey(controller), controller: controller),
+          ),
+        ),
+      ),
+    );
+
+Future<void> _pumpFor(WidgetTester tester, Duration time) async {
+  final end = DateTime.now().add(time);
+  while (DateTime.now().isBefore(end)) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> _until(
+  WidgetTester tester,
+  String what,
+  bool Function() done,
+) async {
+  final end = DateTime.now().add(const Duration(seconds: 30));
+  while (!done()) {
+    if (DateTime.now().isAfter(end)) fail('timed out waiting for $what');
+    await tester.pump(const Duration(milliseconds: 50));
   }
 }
 
@@ -167,6 +240,133 @@ void main() {
       't': 'echo',
       'got': {'t': 'event', 'name': 'ping', 'data': 1},
     });
+    await controller.dispose();
+  });
+
+  // Fails if a closed page keeps running: it would go on talking to its
+  // website after the viewer left or took the agreement back.
+  testWidgets('a_closed_page_stops_running', (tester) async {
+    _freshPlatform();
+    var requests = 0;
+    final server = await HttpServer.bind('127.0.0.1', 0);
+    server.listen((request) {
+      requests++;
+      request.response.headers.add('Access-Control-Allow-Origin', '*');
+      unawaited(request.response.close());
+    });
+    addTearDown(() => server.close(force: true));
+    final site = 'http://127.0.0.1:${server.port}';
+    const id = 'plugin--6b6b6b6b6b6b';
+    final controller = _controller(
+      id,
+      _Files(
+        'opencord-plugin://$id',
+        policy:
+            "default-src 'none'; script-src 'self'; "
+            'img-src $site; connect-src $site',
+        files: {
+          '/index.html': _host,
+          '/app.js':
+              '''
+            var n = 0;
+            setInterval(function () {
+              n += 1;
+              new Image().src = '$site/image?' + n;
+              fetch('$site/fetch?' + n, {mode: 'no-cors', cache: 'no-store'})
+                .catch(function () {});
+            }, 100);
+          ''',
+        },
+      ),
+    );
+    await _show(tester, controller);
+    await _until(tester, 'the page to talk', () => requests > 5);
+
+    await controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    // What was already on its way arrives.
+    await _pumpFor(tester, const Duration(seconds: 2));
+    final after = requests;
+    await _pumpFor(tester, const Duration(seconds: 2));
+    expect(requests, after);
+  });
+
+  // Fails (by crashing) if an answer for a closed page reaches into it.
+  testWidgets('answers_arriving_after_a_close_are_dropped', (tester) async {
+    _freshPlatform();
+    final release = Completer<void>();
+    const id = 'plugin--7c7c7c7c7c7c';
+    final files = _Files(
+      'opencord-plugin://$id',
+      hold: release.future,
+      files: {
+        '/index.html': _host,
+        '/app.js': "for (var n = 0; n < 8; n++) fetch('held?' + n);",
+        '/held': 'late',
+      },
+    );
+    final controller = _controller(id, files);
+    await _show(tester, controller);
+    await _until(tester, 'the requests', () => files.held > 0);
+
+    await controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    release.complete();
+    await _pumpFor(tester, const Duration(seconds: 2));
+
+    // The app still makes pages.
+    const next = 'plugin--8d8d8d8d8d8d';
+    final again = _controller(next, _Files('opencord-plugin://$next'));
+    final seen = <String>[];
+    again.messages.listen(seen.add);
+    await _show(tester, again);
+    await _until(tester, 'the next page', () => seen.isNotEmpty);
+    await again.dispose();
+  });
+
+  // Fails if a page can make the computer connect to a website its policy
+  // doesn't allow, with no request: that alone shows the website the
+  // viewer's address, and the name asked for can carry anything.
+  testWidgets('a_page_opens_no_connection_ahead_of_a_request', (tester) async {
+    _freshPlatform();
+    var connections = 0;
+    final server = await ServerSocket.bind('127.0.0.1', 0);
+    server.listen((socket) {
+      connections++;
+      socket.destroy();
+    });
+    addTearDown(server.close);
+    final site = 'http://127.0.0.1:${server.port}';
+    const id = 'plugin--9e9e9e9e9e9e';
+    final controller = _controller(
+      id,
+      _Files(
+        'opencord-plugin://$id',
+        files: {
+          '/index.html': _host,
+          '/app.js':
+              '''
+            addEventListener('DOMContentLoaded', function () {
+              var link = document.createElement('link');
+              link.rel = 'preconnect';
+              link.href = '$site';
+              document.head.append(link);
+              var anchor = document.createElement('a');
+              anchor.href = '$site/clicked';
+              document.body.append(anchor);
+              anchor.click();
+              ocPost({t: 'tried'});
+            });
+          ''',
+        },
+      ),
+    );
+    final seen = <String>[];
+    controller.messages.listen(seen.add);
+    await _show(tester, controller);
+    await _until(tester, 'the page to try', () => seen.isNotEmpty);
+    await _pumpFor(tester, const Duration(seconds: 3));
+    expect(connections, 0);
     await controller.dispose();
   });
 }
