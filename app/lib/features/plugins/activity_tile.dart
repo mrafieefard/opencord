@@ -199,8 +199,12 @@ class _Frame extends StatelessWidget {
         borderRadius: BorderRadius.circular(OcRadius.tile),
         border: Border.all(color: highlighted ? colors.text : colors.border),
       ),
-      // The tile's frame scales on the way; this comes back after.
-      child: FlipBoxContents(child: child),
+      // The tile's frame scales on the way; this comes back after. Clipped
+      // inside the border: a square fill would paint over its curve.
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(OcRadius.tile - 1),
+        child: FlipBoxContents(child: child),
+      ),
     );
   }
 }

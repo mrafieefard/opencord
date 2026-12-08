@@ -137,7 +137,11 @@ void main() {
     final tile = tester.getSize(_activity(session.id));
     expect(tile.width, closeTo(stage - 2 * gridPadding, 0.5));
     expect(tile.width, greaterThan(600));
-    expect(tile.width / tile.height, greaterThan(1.8));
+    // And most of its height, over the five people above it.
+    expect(
+      tile.height,
+      greaterThan(tester.getSize(find.byKey(ShellKeys.stage)).height / 2),
+    );
     // The native view would hide the call's controls: it ends above them.
     expect(
       tester.getRect(_activity(session.id)).bottom,

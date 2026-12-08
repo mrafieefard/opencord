@@ -103,7 +103,7 @@ Size fitTiles(Size area, int count, {double gap = tileGap}) {
 /// The least height a wide row wants, and the share of the stage the tiles
 /// above the wide rows get at the least and at the most.
 const double _wideHeight = 200;
-const double _aboveWideMin = 0.2, _aboveWideMax = 0.4;
+const double _aboveWideMin = 0.2, _aboveWideMax = 0.3;
 
 /// Where a grid of [count] tiles goes in [area]: the group, centred, and each
 /// tile in it. A short last row starts at the left, as the prototype's does.
