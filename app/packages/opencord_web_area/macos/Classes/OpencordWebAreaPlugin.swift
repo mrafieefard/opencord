@@ -313,6 +313,36 @@ final class ClipView: NSView {
   required init?(coder: NSCoder) { fatalError("not from a nib") }
 }
 
+/// Turns off WebKit's connections ahead of a request (a page's
+/// `<link rel=preconnect>`, a navigation it will refuse): a content policy
+/// covers none of them, so with them a page reaches any host. The switches
+/// are WebKit's feature flags, which only its private interface lists; the
+/// smoke test fails if turning them off stops working.
+private func noEarlyConnections(_ preferences: WKPreferences) {
+  let off: Set<String> = [
+    "LinkPreconnect", "LinkPreconnectEarlyHints", "SpeculationRulesPrefetch",
+  ]
+  let lists = [
+    ("_features", "_setEnabled:forFeature:"),
+    ("_experimentalFeatures", "_setEnabled:forExperimentalFeature:"),
+    ("_internalDebugFeatures", "_setEnabled:forInternalDebugFeature:"),
+  ]
+  typealias SetEnabled = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
+  for (list, set) in lists {
+    let listing = NSSelectorFromString(list)
+    let setting = NSSelectorFromString(set)
+    guard WKPreferences.responds(to: listing), preferences.responds(to: setting),
+      let features = WKPreferences.perform(listing)?.takeUnretainedValue() as? [NSObject]
+    else { continue }
+    let call = unsafeBitCast(preferences.method(for: setting), to: SetEnabled.self)
+    for feature in features {
+      if let key = feature.value(forKey: "key") as? String, off.contains(key) {
+        call(preferences, setting, false, feature)
+      }
+    }
+  }
+}
+
 /// The area's view, telling when it takes and loses the keyboard.
 final class AreaWebView: WKWebView {
   var onFocus: ((Bool) -> Void)?
@@ -364,6 +394,7 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
       config.preferences.isElementFullscreenEnabled = false
     }
     config.preferences.isFraudulentWebsiteWarningEnabled = false
+    noEarlyConnections(config.preferences)
     config.mediaTypesRequiringUserActionForPlayback = []
     let content = WKUserContentController()
     // The bridge, and with it the WebRTC lock, before anything of the
