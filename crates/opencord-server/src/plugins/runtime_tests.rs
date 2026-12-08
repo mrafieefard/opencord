@@ -503,6 +503,77 @@ async fn argument_errors_are_plain_strings() {
     assert_eq!(texts.last().map(|s| s.as_str()), Some("all_checked"));
 }
 
+/// What `call` answers when sending the `data` that `setup` makes: "sent",
+/// or the error. The script runs on the plugin's own thread, so with the
+/// stack the server really gives it.
+async fn send_answer(call: &str, setup: &str) -> String {
+    let (state, _dir) = state().await;
+    let mut plugin = one_script(
+        "sender",
+        &format!(
+            "{setup}\n\
+             local ok, err = pcall({call}, 'news', data)\n\
+             log.info(ok and 'sent' or tostring(err))"
+        ),
+    );
+    plugin.granted = HashSet::from([PluginPermission::TalkToPlugins]);
+    state.plugins.start(&state, plugin).await.unwrap();
+    let handle = state.plugins.get("sender").unwrap();
+    logged(&handle).last().unwrap().text.clone()
+}
+
+/// `data` as `tables` tables, each holding the next.
+fn nested(tables: usize) -> String {
+    format!("local data = {{}} for _ = 2, {tables} do data = {{ data }} end")
+}
+
+/// Every way a plugin sends a table on: to its screens, and to other
+/// plugins.
+const SENDS: [&str; 2] = ["ui.send_all", "plugins.emit"];
+
+// Fails if the table is converted without counting its depth: the
+// conversion recurses once a level, and the stack overflow ends the whole
+// server.
+#[tokio::test]
+async fn data_nested_too_deep_is_refused() {
+    for call in SENDS {
+        assert_eq!(send_answer(call, &nested(128)).await, "sent", "{call}");
+        for setup in [
+            nested(129),
+            nested(20_000),
+            // Past a hole, which the conversion walks over.
+            format!("{} data = {{ 1, nil, data }}", nested(20_000)),
+        ] {
+            assert_eq!(
+                send_answer(call, &setup).await,
+                "INVALID_ARGUMENT: data nests deeper than 128 levels, or contains itself",
+                "{call}: {setup}"
+            );
+        }
+    }
+}
+
+// Fails if the size is only checked on the converted data: a table that
+// holds another twice, over and over, is a few tables to the plugin and
+// millions of values converted, all in the server's memory.
+#[tokio::test]
+async fn data_holding_too_many_values_is_refused_before_it_is_converted() {
+    let doubled = "local data = {} for _ = 1, 20 do data = { data, data } end";
+    for (call, code) in [
+        ("ui.send_all", "PLUGIN_LIMIT"),
+        ("plugins.emit", "INVALID_ARGUMENT"),
+    ] {
+        assert_eq!(
+            send_answer(call, doubled).await,
+            format!("{code}: data holds more than 65536 values"),
+            "{call}"
+        );
+        // As many numbers as still fit in 64 KiB are sent as before.
+        let numbers = "local data = {} for i = 1, 30000 do data[i] = 1 end";
+        assert_eq!(send_answer(call, numbers).await, "sent", "{call}");
+    }
+}
+
 #[tokio::test]
 async fn stop_delivers_stop_and_cancels_waits() {
     let (state, _dir) = state().await;
