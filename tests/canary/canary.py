@@ -17,8 +17,11 @@ to act as the plugin.
 """
 
 import argparse
+import base64
 import http.server
 import json
+import pathlib
+import re
 import socket
 import socketserver
 import ssl
@@ -101,6 +104,13 @@ const loads = (url) => new Promise((done) => {
 </script>
 """
 
+def media_file(name):
+    """One of the app tests' tiny media files, for a website to serve."""
+    source = pathlib.Path(__file__).parents[2] / "app/integration_test/web_area_media_files.dart"
+    block = source.read_text().split(f"const {name} =", 1)[1].split(";", 1)[0]
+    return base64.b64decode("".join(re.findall(r"'([^']*)'", block)))
+
+
 LOCK = threading.Lock()
 
 
@@ -141,6 +151,10 @@ def handler(args, tls):
                 body, kind = FRAMED_HTML, "text/html"
             elif path == "/framed-media.html":
                 body, kind = FRAMED_MEDIA_HTML, "text/html"
+            elif path == "/tone.ogg":
+                body, kind = media_file("toneOggBase64"), "audio/ogg"
+            elif path == "/clip.webm":
+                body, kind = media_file("clipWebmBase64"), "video/webm"
             elif path.endswith(".png"):
                 body, kind = PIXEL_PNG, "image/png"
             elif path.endswith(".js"):

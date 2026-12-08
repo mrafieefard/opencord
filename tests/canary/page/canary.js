@@ -251,6 +251,26 @@
       report({inside: inside});
     },
 
+    // A website's audio and video play in the page.
+    websiteMedia: async () => {
+      const plays = (tag, src) =>
+        new Promise((done) => {
+          const player = element(tag, {preload: 'auto'});
+          player.muted = true;
+          player.onerror = () => done('error ' + player.error.code);
+          player.ontimeupdate = () => {
+            if (player.currentTime > 0.2) done('playing');
+          };
+          player.src = src;
+          player.play().catch(() => {});
+          setTimeout(() => done('nothing'), 15000);
+        });
+      report({
+        audio: await plays('audio', site + '/tone.ogg'),
+        video: await plays('video', site + '/clip.webm'),
+      });
+    },
+
     // The page plays its own file; a website in a frame tries to get at it.
     framedMedia: async () => {
       const own = location.protocol + '//' + location.host;

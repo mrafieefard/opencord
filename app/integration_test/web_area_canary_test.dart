@@ -332,6 +332,23 @@ void main() {
     },
   );
 
+  // Fails if a page can't play a website's audio or video, which the Linux
+  // media extension and its list of schemes must leave alone.
+  testWidgets('a_websites_audio_and_video_play', skip: skip != null || !_tls, (
+    tester,
+  ) async {
+    final from = _logLength();
+    final run = await _open(tester, 'websiteMedia');
+    await _until(tester, 'playback', () => run.results.isNotEmpty);
+
+    expect(run.results.single, {'audio': 'playing', 'video': 'playing'});
+    expect(
+      _asked(_logged(from)),
+      containsAll(['$_site/tone.ogg', '$_site/clip.webm']),
+    );
+    await run.controller.dispose();
+  });
+
   // Fails if a website in a frame can read or play the plugin's media, or a
   // script can use the `blob:` address the Linux media extension loads it by.
   testWidgets(
