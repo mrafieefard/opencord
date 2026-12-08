@@ -37,7 +37,7 @@ cd app
 flutter test integration_test/web_area_smoke_test.dart -d windows
 ```
 
-Pass: `a_page_loads_and_talks_both_ways` passes.
+Pass: all four tests pass (CI runs them too).
 
 ## 2. The canary test
 
@@ -45,7 +45,7 @@ Pass: `a_page_loads_and_talks_both_ways` passes.
 tests/canary/run.sh   # in Git Bash
 ```
 
-Pass: it ends with "All tests passed" (the tests that need HTTPS are skipped without `--tls`; CI runs them on Linux), and the canary log it prints shows no request.
+Pass: it ends with "All tests passed" (the tests that need HTTPS are skipped without `--tls`; CI runs them on Linux), and the canary log it prints is empty. The script hasn't been tried on Windows: report what stops it if something does.
 
 ## 3. By itself
 

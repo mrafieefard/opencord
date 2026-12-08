@@ -37,7 +37,7 @@ cd app
 flutter test integration_test/web_area_smoke_test.dart -d macos
 ```
 
-Pass: `a_page_loads_and_talks_both_ways` passes.
+Pass: all four tests pass (CI runs them too).
 
 ## 2. The canary test
 
@@ -45,7 +45,7 @@ Pass: `a_page_loads_and_talks_both_ways` passes.
 tests/canary/run.sh
 ```
 
-Pass: it ends with "All tests passed" (the tests that need HTTPS are skipped without `--tls`; CI runs them on Linux), and the canary log it prints shows no request.
+Pass: it ends with "All tests passed" (the tests that need HTTPS are skipped without `--tls`; CI runs them on Linux), and the canary log it prints is empty. The app's sandbox may stop the test reading `tests/canary`: report that if it happens, it hasn't been tried.
 
 ## 3. By itself
 
