@@ -336,7 +336,10 @@ private func noEarlyConnections(_ preferences: WKPreferences) {
     else { continue }
     let call = unsafeBitCast(preferences.method(for: setting), to: SetEnabled.self)
     for feature in features {
-      if let key = feature.value(forKey: "key") as? String, off.contains(key) {
+      // Asked first: reading a key it hasn't raises what Swift can't catch.
+      if feature.responds(to: NSSelectorFromString("key")),
+        let key = feature.value(forKey: "key") as? String, off.contains(key)
+      {
         call(preferences, setting, false, feature)
       }
     }
