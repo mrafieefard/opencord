@@ -270,6 +270,25 @@ async fn someone_opening_later_gets_the_board() {
     assert_eq!(events.concat(), named("s", 0..65));
 }
 
+// A viewer whose frame is wider or taller than the 1600x1000 board draws
+// beside it, and everyone keeps that stroke. Fails if it is taken for one
+// off the board.
+#[tokio::test]
+async fn a_stroke_beside_the_board_is_kept() {
+    let world = World::new().await;
+    let mut a = world.member(2).await;
+    let mut b = world.member(3).await;
+    let paint = start(&mut a, world.voice).await;
+    b.ok(join(world.voice)).await;
+    let a_view = open(&mut a, paint).await;
+    let mut beside = stroke("beside");
+    beside["points"] = json!([-3200, -2000, 4800, 3000]);
+    send(&mut a, a_view, "stroke", beside).await;
+
+    open(&mut b, paint).await;
+    assert_eq!(board(&mut b).await, [["beside"]]);
+}
+
 #[tokio::test]
 async fn a_bad_stroke_is_dropped() {
     // A draws bad strokes, then one good one. B has it open (gets only the

@@ -1,7 +1,7 @@
 return {
   id = "paint",
   name = "Paint",
-  version = "1.0.0",
+  version = "1.1.0",
   author = "Opencord",
   description = "A shared whiteboard for everyone in a call.",
   license = "MIT",

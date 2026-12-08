@@ -1,6 +1,7 @@
-// Paint's page: one canvas, the tools floating over it. Everyone draws on
-// the same board of 1600 x 1000 units, drawn as large as it fits and
-// centred, so everyone sees the same picture at any size. Points from the
+// Paint's page: one canvas filling the frame, the tools floating over it.
+// Everyone draws on the same board, measured in units: its middle 1600 x
+// 1000 is always in view, and a wider or taller frame shows more of it to
+// draw on. Shapes keep their proportions at any size. Points from the
 // pointer are turned back into board units before they're sent.
 
 const BOARD_WIDTH = 1600;
@@ -9,6 +10,9 @@ const BOARD_HEIGHT = 1000;
 // per board.
 const MAX_POINTS = 100;
 const MAX_STROKES = 300;
+// How far past the middle's edges the server takes a point.
+const REACH_X = 2 * BOARD_WIDTH;
+const REACH_Y = 2 * BOARD_HEIGHT;
 
 const COLORS = [
   { value: "text", label: "Ink" },
@@ -35,13 +39,31 @@ let width = WIDTHS[1].value;
 /** Strokes being drawn now, by pointer id: board points so far. */
 const inking = new Map();
 
-/** The board's scale and where its top left corner is on the canvas. */
+/** Every stroke there is, the ones being drawn now among them. */
+function allStrokes() {
+  return [...strokes, ...[...inking.values()].map((s) => s.stroke)];
+}
+
+/**
+ * The board's scale, and where its (0, 0) is on the canvas. The middle of
+ * the board stays in the middle of the canvas, and the view takes in as much
+ * around it as every stroke needs. Drawing inside your own view never
+ * rescales it; only someone drawing further out than you can see does.
+ */
 function fit() {
-  const scale = Math.min(canvas.clientWidth / BOARD_WIDTH, canvas.clientHeight / BOARD_HEIGHT);
+  let halfWidth = BOARD_WIDTH / 2;
+  let halfHeight = BOARD_HEIGHT / 2;
+  for (const { points } of allStrokes()) {
+    for (let i = 0; i < points.length; i += 2) {
+      halfWidth = Math.max(halfWidth, Math.abs(points[i] - BOARD_WIDTH / 2));
+      halfHeight = Math.max(halfHeight, Math.abs(points[i + 1] - BOARD_HEIGHT / 2));
+    }
+  }
+  const scale = Math.min(canvas.clientWidth / (2 * halfWidth), canvas.clientHeight / (2 * halfHeight));
   return {
     scale,
-    left: (canvas.clientWidth - BOARD_WIDTH * scale) / 2,
-    top: (canvas.clientHeight - BOARD_HEIGHT * scale) / 2,
+    left: canvas.clientWidth / 2 - (BOARD_WIDTH / 2) * scale,
+    top: canvas.clientHeight / 2 - (BOARD_HEIGHT / 2) * scale,
   };
 }
 
@@ -59,10 +81,9 @@ function draw() {
   const { scale, left, top } = fit();
   context.fillStyle =
     getComputedStyle(document.documentElement).getPropertyValue("--opencord-surface").trim() || "#f4f4f4";
-  context.fillRect(left, top, BOARD_WIDTH * scale, BOARD_HEIGHT * scale);
+  context.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
   context.lineCap = context.lineJoin = "round";
-  const all = [...strokes, ...[...inking.values()].map((s) => s.stroke)];
-  for (const stroke of all) {
+  for (const stroke of allStrokes()) {
     context.strokeStyle = ink(stroke.color);
     context.lineWidth = stroke.width * scale;
     context.beginPath();
@@ -104,10 +125,14 @@ function thin(points) {
 function boardPoint(event) {
   const { scale, left, top } = fit();
   const rect = canvas.getBoundingClientRect();
-  const clamp = (n, max) => Math.min(max, Math.max(0, Math.round(n)));
+  // A drag past the canvas's edge stays at the edge, and within what the
+  // server takes.
+  const clamp = (n, low, high) => Math.round(Math.min(high, Math.max(low, n)));
+  const x = Math.min(canvas.clientWidth, Math.max(0, event.clientX - rect.left));
+  const y = Math.min(canvas.clientHeight, Math.max(0, event.clientY - rect.top));
   return [
-    clamp((event.clientX - rect.left - left) / scale, BOARD_WIDTH),
-    clamp((event.clientY - rect.top - top) / scale, BOARD_HEIGHT),
+    clamp((x - left) / scale, -REACH_X, BOARD_WIDTH + REACH_X),
+    clamp((y - top) / scale, -REACH_Y, BOARD_HEIGHT + REACH_Y),
   ];
 }
 

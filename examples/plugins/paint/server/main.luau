@@ -8,6 +8,10 @@
 -- The board's size in board units, whatever the size of anyone's tile.
 local BOARD_WIDTH = 1600
 local BOARD_HEIGHT = 1000
+-- Someone whose tile is wider or taller than the board draws beside it too:
+-- a point may lie this far past each edge.
+local REACH_X = 2 * BOARD_WIDTH
+local REACH_Y = 2 * BOARD_HEIGHT
 -- The most strokes a board keeps; the oldest go first.
 local MAX_STROKES = 300
 -- A stroke's points: flat x, y pairs, 1 to 100 of them.
@@ -81,7 +85,10 @@ local function checked(data)
     local kept = table.create(count)
     for i = 1, count, 2 do
         local x, y = points[i], points[i + 1]
-        if not within(x, 0, BOARD_WIDTH) or not within(y, 0, BOARD_HEIGHT) then
+        if
+            not within(x, -REACH_X, BOARD_WIDTH + REACH_X)
+            or not within(y, -REACH_Y, BOARD_HEIGHT + REACH_Y)
+        then
             return nil, "a point is off the board"
         end
         kept[i], kept[i + 1] = x, y
