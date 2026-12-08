@@ -650,8 +650,11 @@ class _PageDialog extends StatefulWidget {
   final String pluginName;
   final WebAreaDialogRequest request;
 
-  /// A page's message is shown up to this long.
+  /// A page's message and suggested text are shown up to this long.
   static const messageLimit = 2000;
+
+  static String cut(String text) =>
+      text.length > messageLimit ? text.substring(0, messageLimit) : text;
 
   @override
   State<_PageDialog> createState() => _PageDialogState();
@@ -659,7 +662,7 @@ class _PageDialog extends StatefulWidget {
 
 class _PageDialogState extends State<_PageDialog> {
   late final _text = TextEditingController(
-    text: widget.request.defaultText ?? '',
+    text: _PageDialog.cut(widget.request.defaultText ?? ''),
   );
   var _stop = false;
 
@@ -679,9 +682,7 @@ class _PageDialogState extends State<_PageDialog> {
   Widget build(BuildContext context) {
     final colors = context.oc;
     final request = widget.request;
-    final message = request.message.length > _PageDialog.messageLimit
-        ? request.message.substring(0, _PageDialog.messageLimit)
-        : request.message;
+    final message = _PageDialog.cut(request.message);
     final stopLabel = "Don't show dialogs from ${widget.pluginName}";
     return OcDialog(
       title: widget.pluginName,

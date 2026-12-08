@@ -313,6 +313,24 @@ void main() {
     await app.dispose(tester);
   });
 
+  // Fails if a prompt's suggested text goes into the field whole: laying
+  // out millions of characters freezes the app.
+  testWidgets('a_huge_prompt_default_is_cut', (tester) async {
+    final opened = await openTickets(tester);
+    final (:app, :area, viewId: _, channel: _) = opened;
+    final answer = app.webAreas.askDialog(
+      area,
+      'prompt',
+      'Your name?',
+      defaultText: 'x' * 100000,
+    );
+    await pumpFor(tester);
+    await tester.tap(find.text('OK'));
+    await pumpFor(tester);
+    expect((await answer).text, 'x' * 2000);
+    await app.dispose(tester);
+  });
+
   // Fails if an upload past the size it declared goes on.
   testWidgets('an_upload_past_its_declared_size_is_aborted', (tester) async {
     final opened = await openTickets(tester);
