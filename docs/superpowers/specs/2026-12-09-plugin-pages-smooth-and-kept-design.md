@@ -288,9 +288,14 @@ steps 2–4.
 **When a page is offloaded:**
 - its tab opens a different plugin channel;
 - its tab closes;
-- the server's limit needs room (§9);
-- the app quits. The note is taken on a best-effort basis, and a note the
-  app can't take in time keeps the page's last earlier note.
+- the server's limit needs room (§9).
+
+**A note is also taken, without closing the page,** whenever a kept page
+goes hidden: its tab goes to the back, or the tab moves to a text channel.
+Quitting the app therefore needs no step of its own: after a restart, each
+page comes back from the note taken when it was last hidden. A page that
+was on screen at quit and was never hidden comes back from its older note,
+or fresh (Claude's call: no exit hook).
 
 A page shown by another tab, or kept by an activity, isn't offloaded.
 
@@ -436,9 +441,6 @@ under the new one.
   a reply to `setFrame`).
 - Whether each engine can take a picture of a hidden page. Where it can't,
   the page comes back without a picture.
-- Branches: each step of §8 and Part B gets its own branch and pull
-  request.
-  - If #63 (`feat/plugin-web-apps`) has merged into `beta` by then, they
-    branch from `beta`.
-  - Otherwise they branch from `feat/plugin-web-apps`, with pull requests
-    into it.
+- Branches: the plan's two tracks and one draft pull request into
+  `beta`, which says it waits for #63 while #63 is open (the plan's Global
+  Constraints).
