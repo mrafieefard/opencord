@@ -37,7 +37,7 @@ cd app
 flutter test integration_test/web_area_smoke_test.dart -d macos
 ```
 
-Pass: all four tests pass (CI runs them too).
+Pass: all five tests pass (CI runs them too).
 
 ## 2. The canary test
 

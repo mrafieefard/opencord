@@ -327,46 +327,69 @@ void main() {
   // Fails if a page can make the computer connect to a website its policy
   // doesn't allow, with no request: that alone shows the website the
   // viewer's address, and the name asked for can carry anything.
-  testWidgets('a_page_opens_no_connection_ahead_of_a_request', (tester) async {
-    _freshPlatform();
-    var connections = 0;
-    final server = await ServerSocket.bind('127.0.0.1', 0);
-    server.listen((socket) {
-      connections++;
-      socket.destroy();
+  testWidgets('a_page_opens_no_connection_for_a_preconnect_link', (
+    tester,
+  ) async {
+    await _opensNoConnection(tester, 'plugin--9e9e9e9e9e9e', (site) {
+      return """
+        var link = document.createElement('link');
+        link.rel = 'preconnect';
+        link.href = '$site';
+        document.head.append(link);
+      """;
     });
-    addTearDown(server.close);
-    final site = 'http://127.0.0.1:${server.port}';
-    const id = 'plugin--9e9e9e9e9e9e';
-    final controller = _controller(
-      id,
-      _Files(
-        'opencord-plugin://$id',
-        files: {
-          '/index.html': _host,
-          '/app.js':
-              '''
-            addEventListener('DOMContentLoaded', function () {
-              var link = document.createElement('link');
-              link.rel = 'preconnect';
-              link.href = '$site';
-              document.head.append(link);
-              var anchor = document.createElement('a');
-              anchor.href = '$site/clicked';
-              document.body.append(anchor);
-              anchor.click();
-              ocPost({t: 'tried'});
-            });
-          ''',
-        },
-      ),
-    );
-    final seen = <String>[];
-    controller.messages.listen(seen.add);
-    await _show(tester, controller);
-    await _until(tester, 'the page to try', () => seen.isNotEmpty);
-    await _pumpFor(tester, const Duration(seconds: 3));
-    expect(connections, 0);
-    await controller.dispose();
   });
+
+  // The navigation is refused, and nothing may be opened for it before that.
+  testWidgets('a_page_opens_no_connection_for_a_refused_link', (tester) async {
+    await _opensNoConnection(tester, 'plugin--8d8d8d8d8d8d', (site) {
+      return """
+        var anchor = document.createElement('a');
+        anchor.href = '$site/clicked';
+        document.body.append(anchor);
+        anchor.click();
+      """;
+    });
+  });
+}
+
+/// Loads a page that runs what [attempt] gives for a listening address, and
+/// expects nothing to have connected to it three seconds later.
+Future<void> _opensNoConnection(
+  WidgetTester tester,
+  String id,
+  String Function(String site) attempt,
+) async {
+  _freshPlatform();
+  var connections = 0;
+  final server = await ServerSocket.bind('127.0.0.1', 0);
+  server.listen((socket) {
+    connections++;
+    socket.destroy();
+  });
+  addTearDown(server.close);
+  final site = 'http://127.0.0.1:${server.port}';
+  final controller = _controller(
+    id,
+    _Files(
+      'opencord-plugin://$id',
+      files: {
+        '/index.html': _host,
+        '/app.js':
+            """
+          addEventListener('DOMContentLoaded', function () {
+            ${attempt(site)}
+            ocPost({t: 'tried'});
+          });
+        """,
+      },
+    ),
+  );
+  final seen = <String>[];
+  controller.messages.listen(seen.add);
+  await _show(tester, controller);
+  await _until(tester, 'the page to try', () => seen.isNotEmpty);
+  await _pumpFor(tester, const Duration(seconds: 3));
+  expect(connections, 0);
+  await controller.dispose();
 }
