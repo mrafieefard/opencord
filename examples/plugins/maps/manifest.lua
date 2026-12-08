@@ -6,6 +6,7 @@ return {
   description = "Look up places on Google Maps in a channel.",
   license = "MIT",
   api = 2,
+  icon = "assets/icon.png",
 
   permissions = {
     "create_channel_types",

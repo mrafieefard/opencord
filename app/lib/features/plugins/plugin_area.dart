@@ -18,7 +18,6 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/widgets/avatar.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
@@ -270,6 +269,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
         final answer = await showOcDialog<_DialogAnswer>(
           context: context,
           builder: (context) => _PageDialog(
+            server: _place.server,
             pluginId: controller.pluginId,
             pluginName: controller.pluginName,
             request: request,
@@ -283,6 +283,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
         final allowed = await showOcDialog<bool>(
           context: context,
           builder: (context) => _ClipboardDialog(
+            server: _place.server,
             pluginId: controller.pluginId,
             pluginName: controller.pluginName,
           ),
@@ -325,7 +326,11 @@ class PluginAreaState extends ConsumerState<PluginArea>
       appLog('website agreement failed: $error', name: 'views');
     }
     if (controller.isDisposed || !mounted) return;
-    final agreed = await askWebsiteAgreement(context, info: info);
+    final agreed = await askWebsiteAgreement(
+      context,
+      server: _place.server,
+      info: info,
+    );
     if (controller.isDisposed) return;
     if (agreed) {
       await controller.agree(info);
@@ -634,21 +639,19 @@ class _ErrorStrip extends StatelessWidget {
   }
 }
 
-/// A plugin's icon in its dialogs' title row.
-Widget _pluginIcon(String pluginId, String pluginName) =>
-    OcAvatar(id: pluginId, name: pluginName, size: 24, borderRadius: 6);
-
 /// How the person answered a page's dialog.
 typedef _DialogAnswer = ({bool ok, String? text, bool stop});
 
 /// A page's `alert`, `confirm` or `prompt`, headed with its plugin.
 class _PageDialog extends StatefulWidget {
   const _PageDialog({
+    required this.server,
     required this.pluginId,
     required this.pluginName,
     required this.request,
   });
 
+  final String server;
   final String pluginId;
   final String pluginName;
   final WebAreaDialogRequest request;
@@ -689,7 +692,11 @@ class _PageDialogState extends State<_PageDialog> {
     final stopLabel = "Don't show dialogs from ${widget.pluginName}";
     return OcDialog(
       title: widget.pluginName,
-      leading: _pluginIcon(widget.pluginId, widget.pluginName),
+      leading: PluginWebAppIcon(
+        server: widget.server,
+        pluginId: widget.pluginId,
+        pluginName: widget.pluginName,
+      ),
       actions: [
         if (request.kind != 'alert')
           OcButton(label: 'Cancel', onPressed: () => _answer(false)),
@@ -741,15 +748,24 @@ class _PageDialogState extends State<_PageDialog> {
 
 /// Asks before a page reads the clipboard. Nothing of the clipboard shows.
 class _ClipboardDialog extends StatelessWidget {
-  const _ClipboardDialog({required this.pluginId, required this.pluginName});
+  const _ClipboardDialog({
+    required this.server,
+    required this.pluginId,
+    required this.pluginName,
+  });
 
+  final String server;
   final String pluginId;
   final String pluginName;
 
   @override
   Widget build(BuildContext context) => OcDialog(
     title: '$pluginName wants to read your clipboard',
-    leading: _pluginIcon(pluginId, pluginName),
+    leading: PluginWebAppIcon(
+      server: server,
+      pluginId: pluginId,
+      pluginName: pluginName,
+    ),
     actions: [
       OcButton(
         label: "Don't allow",

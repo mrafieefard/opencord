@@ -6,6 +6,7 @@ return {
   description = "A shared whiteboard for everyone in a call.",
   license = "MIT",
   api = 2,
+  icon = "assets/paint.png",
 
   permissions = {
     "register_activities",

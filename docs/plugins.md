@@ -88,7 +88,7 @@ return {
 | `github` | `string` | No | URL of the form `https://github.com/<owner>/<repo>`. |
 | `license` | `string` | Yes | SPDX identifier (e.g. `MIT`, `Apache-2.0`), `"All rights reserved"`, or a URL. |
 | `api` | `number` | Yes | Plugin API version: `1`, or `2` for a plugin with a web app. |
-| `icon` | `string` | No | Relative path to a `.png`, `.jpg`, `.jpeg`, or `.webp` file under `assets/`. |
+| `icon` | `string` | No | Relative path to a `.png`, `.jpg`, `.jpeg`, or `.webp` file under `assets/`. The plugin's picture: on its messages and in the dialogs of its page. Without one its initials show. |
 | `public_key` | `string` | No | Public signing key (`ed25519:...`), added by `opencord-plugin pack`. |
 | `permissions` | `{ string }` | No | Array of permission names requested by the plugin. |
 | `domains` | `{ string }` | No | Array of allowed hostnames when requesting the `internet` permission. |

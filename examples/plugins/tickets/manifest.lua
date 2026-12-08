@@ -6,6 +6,7 @@ return {
   description = "Open and track support tickets.",
   license = "MIT",
   api = 2,
+  icon = "assets/icon.png",
 
   permissions = {
     "create_channel_types",

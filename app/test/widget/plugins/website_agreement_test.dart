@@ -20,6 +20,7 @@ import 'package:opencord_web_area/opencord_web_area.dart';
 
 import '../../support/app.dart';
 import '../../support/floating_scenes.dart';
+import '../../support/plugin_pages.dart' show givePluginPicture, pictureIn;
 
 const _serverKey = 'opencord.example:7710';
 const _plugin = 'support-tickets';
@@ -149,6 +150,17 @@ void main() {
     expect(_inPopup(find.widgetWithText(OcButton, 'Open')), findsOneWidget);
     // Nothing loads behind it.
     expect(app.webAreas.areas, isEmpty);
+    await app.dispose(tester);
+  });
+
+  // Fails if the popup shows initials for a plugin that has a picture.
+  testWidgets('the_popup_shows_the_plugins_picture', (tester) async {
+    final app = await MockApp.pump(tester, size: const Size(1440, 1000));
+    _withScreen(app);
+    givePluginPicture(app, _plugin, 'c0ffee');
+    await _openTickets(tester, app);
+
+    expect(pictureIn(tester, _popup()), 'mock-avatars/c0ffee.png');
     await app.dispose(tester);
   });
 

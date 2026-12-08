@@ -430,6 +430,31 @@ void main() {
     await app.dispose(tester);
   });
 
+  // Fails if a page's dialog or the clipboard question shows initials for a
+  // plugin that has a picture.
+  testWidgets('a_pages_dialogs_show_the_plugins_picture', (tester) async {
+    final opened = await openTickets(tester);
+    final (:app, :area, viewId: _, channel: _) = opened;
+    givePluginPicture(app, 'support-tickets', 'c0ffee');
+    await pumpFor(tester);
+
+    final answer = app.webAreas.askDialog(area, 'alert', 'Hello');
+    await pumpFor(tester);
+    expect(pictureIn(tester, find.byType(OcDialog)), 'mock-avatars/c0ffee.png');
+    await tester.tap(find.text('OK'));
+    await pumpFor(tester);
+    await answer;
+
+    app.webAreas.deliver(
+      area,
+      '{"t":"read_clipboard","id":1}',
+      sincePressMs: 80,
+    );
+    await pumpFor(tester);
+    expect(pictureIn(tester, find.byType(OcDialog)), 'mock-avatars/c0ffee.png');
+    await app.dispose(tester);
+  });
+
   // Fails if the clipboard is read while the modal is open, after Don't
   // allow, or not after Allow.
   testWidgets('the_clipboard_is_read_only_after_allow', (tester) async {

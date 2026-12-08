@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/features/members/member_avatar.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
@@ -9,37 +11,55 @@ import 'package:opencord/ui/widgets/badges.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 
-/// A plugin's icon in its web app's dialogs.
-class PluginWebAppIcon extends StatelessWidget {
+/// A plugin's icon in its web app's dialogs: its profile picture on
+/// [server], or its initials when it has none.
+class PluginWebAppIcon extends ConsumerWidget {
   const PluginWebAppIcon({
     super.key,
+    required this.server,
     required this.pluginId,
     required this.pluginName,
     this.size = 24,
   });
 
+  final String server;
   final String pluginId;
   final String pluginName;
   final double size;
 
   @override
-  Widget build(BuildContext context) => OcAvatar(
-    id: pluginId,
-    name: pluginName,
-    size: size,
-    borderRadius: size / 4,
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hash = ref.watch(
+      serverProvider(server).select((state) {
+        for (final user
+            in state.data?.pluginUsers.values ?? const <PluginUser>[]) {
+          if (user.pluginId == pluginId && user.installed) {
+            return user.avatarHash.isEmpty ? null : user.avatarHash;
+          }
+        }
+        return null;
+      }),
+    );
+    return OcAvatar(
+      id: pluginId,
+      name: pluginName,
+      size: size,
+      borderRadius: size / 4,
+      image: avatarImage(ref, server, hash),
+    );
+  }
 }
 
 /// Asks before a plugin's page first opens: who made it, and that it can
 /// reach other websites (web apps design §7). Answers true for Open.
 Future<bool> askWebsiteAgreement(
   BuildContext context, {
+  required String server,
   required WebAppInfo info,
 }) async =>
     await showOcDialog<bool>(
       context: context,
-      builder: (_) => WebsiteAgreementDialog(info: info),
+      builder: (_) => WebsiteAgreementDialog(server: server, info: info),
     ) ??
     false;
 
@@ -58,7 +78,11 @@ Future<bool> agreeToWebsitesFirst(
       return true;
     case AgreementNeeded(:final info):
       if (!context.mounted) return false;
-      final agreed = await askWebsiteAgreement(context, info: info);
+      final agreed = await askWebsiteAgreement(
+        context,
+        server: server,
+        info: info,
+      );
       if (!agreed) return false;
       await repository.agreeToWebsites(server, pluginId);
       return true;
@@ -66,8 +90,13 @@ Future<bool> agreeToWebsitesFirst(
 }
 
 class WebsiteAgreementDialog extends StatelessWidget {
-  const WebsiteAgreementDialog({super.key, required this.info});
+  const WebsiteAgreementDialog({
+    super.key,
+    required this.server,
+    required this.info,
+  });
 
+  final String server;
   final WebAppInfo info;
 
   @override
@@ -94,6 +123,7 @@ class WebsiteAgreementDialog extends StatelessWidget {
           Row(
             children: [
               PluginWebAppIcon(
+                server: server,
                 pluginId: info.pluginId,
                 pluginName: name,
                 size: 40,
