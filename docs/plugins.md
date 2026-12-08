@@ -379,7 +379,7 @@ Besides the policy, Opencord turns WebRTC off, refuses new windows, downloads, c
 - It gets no `window.opencord`, can't send events to your server script, and can't take your page away: the page itself never leaves its origin. Leave `allow-top-navigation` out of `sandbox`, and talk to a framed site only with `postMessage`, checking `event.origin`.
 - Many sites refuse to be framed (`X-Frame-Options` or `frame-ancestors`); use the address they give for embedding.
 - A link in the frame that opens a new window goes through "Leave Opencord?", like your own links.
-- A frame whose document you write yourself (`srcdoc`, `data:`, `blob:`) is not loaded.
+- A frame whose document you write yourself (`srcdoc`, `data:`, `blob:`) is not loaded, and neither is one of your own package files. Frames are for websites.
 
 **The admin is told.** The install and update reviews, and the plugin's page in the server settings, say that a plugin with screens can run code from, and contact, any `https` website. A development push that gives a plugin its first screen waits for review.
 

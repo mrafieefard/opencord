@@ -255,7 +255,7 @@ leaves its origin. Three layers keep it:
    - WebRTC off: it would send the viewer's address without a request the
      policy sees.
    - New windows refused, and the main frame can't leave the origin.
-   - A frame shows the page's own files or an `https` address, never a
+   - A frame shows an `https` address, never one of the page's files or a
      document the page writes itself (`srcdoc`).
    - Camera, microphone, location, notifications and downloads refused.
    - Links leave only after a press in the page and the viewer's
