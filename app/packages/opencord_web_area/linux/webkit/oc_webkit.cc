@@ -699,42 +699,40 @@ void snapshot_unref(Snapshot* shot) {
   delete shot;
 }
 
-// The surface as a PNG; empty when it's all one colour (a GPU-only frame
-// the UI process never saw).
-std::vector<uint8_t> png_of(cairo_surface_t* surface) {
-  std::vector<uint8_t> png;
-  if (surface == nullptr) return png;
-  cairo_surface_flush(surface);
-  if (cairo_image_surface_get_format(surface) == CAIRO_FORMAT_ARGB32 ||
-      cairo_image_surface_get_format(surface) == CAIRO_FORMAT_RGB24) {
-    int width = cairo_image_surface_get_width(surface);
-    int height = cairo_image_surface_get_height(surface);
-    int stride = cairo_image_surface_get_stride(surface);
-    const unsigned char* data = cairo_image_surface_get_data(surface);
-    bool one = true;
-    if (data != nullptr && width > 0 && height > 0) {
-      uint32_t first = *reinterpret_cast<const uint32_t*>(data);
-      for (int y = 0; one && y < height; y++) {
-        auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
-        for (int x = 0; x < width; x++) {
-          if (row[x] != first) {
-            one = false;
-            break;
-          }
-        }
-      }
-    }
-    if (one) return png;
+// Whether the surface is a picture to send: an image of 32-bit pixels that
+// aren't all one colour (a GPU-only frame the UI process never saw). An
+// RGB24 surface's unused byte becomes opaque alpha, in place.
+bool pixels_of(cairo_surface_t* surface) {
+  if (surface == nullptr ||
+      cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS ||
+      cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE) {
+    return false;
   }
-  cairo_surface_write_to_png_stream(
-      surface,
-      [](void* closure, const unsigned char* bytes, unsigned int length) {
-        auto* out = static_cast<std::vector<uint8_t>*>(closure);
-        out->insert(out->end(), bytes, bytes + length);
-        return CAIRO_STATUS_SUCCESS;
-      },
-      &png);
-  return png;
+  cairo_surface_flush(surface);
+  cairo_format_t format = cairo_image_surface_get_format(surface);
+  int width = cairo_image_surface_get_width(surface);
+  int height = cairo_image_surface_get_height(surface);
+  int stride = cairo_image_surface_get_stride(surface);
+  unsigned char* data = cairo_image_surface_get_data(surface);
+  if ((format != CAIRO_FORMAT_ARGB32 && format != CAIRO_FORMAT_RGB24) ||
+      data == nullptr || width <= 0 || height <= 0) {
+    return false;
+  }
+  if (format == CAIRO_FORMAT_RGB24) {
+    for (int y = 0; y < height; y++) {
+      auto* row = reinterpret_cast<uint32_t*>(data + y * stride);
+      for (int x = 0; x < width; x++) row[x] |= 0xff000000u;
+    }
+    cairo_surface_mark_dirty(surface);
+  }
+  uint32_t first = *reinterpret_cast<const uint32_t*>(data);
+  for (int y = 0; y < height; y++) {
+    auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
+    for (int x = 0; x < width; x++) {
+      if (row[x] != first) return true;
+    }
+  }
+  return false;
 }
 
 void finish_snapshot(Snapshot* shot, cairo_surface_t* surface) {
@@ -755,8 +753,15 @@ void finish_snapshot(Snapshot* shot, cairo_surface_t* surface) {
       }
     }
   }
-  std::vector<uint8_t> png = png_of(surface);
-  shot->done(shot->user, png.empty() ? nullptr : png.data(), png.size());
+  if (!pixels_of(surface)) {
+    shot->done(shot->user, nullptr, 0, 0, 0);
+    return;
+  }
+  // The surface's own bytes: the caller keeps it alive through the call.
+  shot->done(shot->user, cairo_image_surface_get_data(surface),
+             cairo_image_surface_get_width(surface),
+             cairo_image_surface_get_height(surface),
+             cairo_image_surface_get_stride(surface));
 }
 
 void snapshot_ready(GObject* source, GAsyncResult* result, gpointer data) {
@@ -779,8 +784,12 @@ gboolean snapshot_fallback(gpointer data) {
     GtkWidget* widget = GTK_WIDGET(shot->web->view);
     int width = gtk_widget_get_allocated_width(widget);
     int height = gtk_widget_get_allocated_height(widget);
+    // At the screen's pixels, not the page's, as WebKit draws it.
+    int scale = MAX(1, gtk_widget_get_scale_factor(widget));
     if (width > 0 && height > 0) {
-      surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+      surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width * scale,
+                                           height * scale);
+      cairo_surface_set_device_scale(surface, scale, scale);
       cairo_t* cr = cairo_create(surface);
       gtk_widget_draw(widget, cr);
       cairo_destroy(cr);

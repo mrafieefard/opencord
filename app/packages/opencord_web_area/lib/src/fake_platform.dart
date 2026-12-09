@@ -36,9 +36,13 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   final calls = <String>[];
   final areas = <int, FakeWebArea>{};
 
-  /// What [snapshot] gives back; a test sets it, and may set
+  /// What [snapshot] gives back, as a PNG; a test sets it, and may set
   /// [snapshotDelay] to make it late.
   Uint8List? picture;
+
+  /// A picture in another form, as Linux sends it; when set, it's what
+  /// [snapshot] gives instead of [picture].
+  WebAreaPixels? pixels;
   Duration snapshotDelay = Duration.zero;
 
   /// When set, the calls on an area (`setFrame`, `post`, `reload`, `focus`,
@@ -120,11 +124,20 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   }
 
   @override
-  Future<Uint8List?> snapshot(int area) async {
+  Future<WebAreaPixels?> snapshot(int area) async {
     calls.add('snapshot:$area');
     _fail();
     if (snapshotDelay > Duration.zero) await Future.delayed(snapshotDelay);
-    return picture;
+    if (pixels case final pixels?) return pixels;
+    final png = picture;
+    if (png == null) return null;
+    return WebAreaPixels(
+      bytes: png,
+      width: 0,
+      height: 0,
+      stride: 0,
+      format: WebAreaPixelFormat.png,
+    );
   }
 
   @override

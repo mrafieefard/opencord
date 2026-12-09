@@ -96,6 +96,84 @@ void main() {
     await controller.dispose();
   });
 
+  // Fails if `WebAreaController.snapshot` gives a `bgra` picture to the PNG
+  // codec (its bytes aren't a file it reads), or reads them as RGBA (blue
+  // and red swap).
+  test('a_raw_picture_becomes_an_image', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final platform = FakeWebAreaPlatform()
+      ..pixels = WebAreaPixels(
+        // Blue, then red: B, G, R, A each.
+        bytes: Uint8List.fromList([255, 0, 0, 255, 0, 0, 255, 255]),
+        width: 2,
+        height: 1,
+        stride: 8,
+        format: WebAreaPixelFormat.bgra,
+      );
+    final controller = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+
+    final image = await controller.snapshot();
+    expect(image, isNotNull);
+    expect((image!.width, image.height), (2, 1));
+    final rgba = await image.toByteData();
+    expect(rgba!.buffer.asUint8List(), [0, 0, 255, 255, 255, 0, 0, 255]);
+    image.dispose();
+    await controller.dispose();
+  });
+
+  // Fails if `WebAreaController.snapshot` reads a raw picture's rows without
+  // its stride: the second row would start in the first one's padding.
+  test('a_raw_picture_keeps_its_rows', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const pad = [7, 7, 7, 7];
+    final platform = FakeWebAreaPlatform()
+      ..pixels = WebAreaPixels(
+        bytes: Uint8List.fromList([
+          ...[255, 0, 0, 255], ...[0, 0, 255, 255], ...pad, // blue, red
+          ...[0, 255, 0, 255], ...[255, 255, 255, 255], ...pad, // green, white
+        ]),
+        width: 2,
+        height: 2,
+        stride: 12,
+        format: WebAreaPixelFormat.bgra,
+      );
+    final controller = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+
+    final image = (await controller.snapshot())!;
+    final rgba = await image.toByteData();
+    expect(rgba!.buffer.asUint8List(), [
+      ...[0, 0, 255, 255], ...[255, 0, 0, 255], //
+      ...[0, 255, 0, 255], ...[255, 255, 255, 255],
+    ]);
+    image.dispose();
+    await controller.dispose();
+  });
+
+  // Fails if a raw picture whose bytes are fewer than its rows need (the
+  // engine's codec throws) escapes `WebAreaController.snapshot` as an error
+  // instead of giving no picture.
+  test('a_raw_picture_too_short_is_dropped', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final platform = FakeWebAreaPlatform()
+      ..pixels = WebAreaPixels(
+        bytes: Uint8List(8),
+        width: 2,
+        height: 2,
+        stride: 8,
+        format: WebAreaPixelFormat.bgra,
+      );
+    final controller = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+
+    expect(
+      await controller.snapshot().timeout(const Duration(seconds: 5)),
+      isNull,
+    );
+    await controller.dispose();
+  });
+
   // CP1 review, finding 2. Fails if a native error on an area (one the
   // native part already dropped) escapes as an unhandled error: every call
   // here is made the way the app makes it, awaited or not.

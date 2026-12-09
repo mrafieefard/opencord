@@ -322,6 +322,33 @@ void main() {
     await controller.dispose();
   });
 
+  // Fails if `ChannelWebAreaPlatform.snapshot` doesn't read Linux's map of
+  // raw pixels, takes a PNG for anything but a PNG, or passes on a map whose
+  // fields aren't what the native part sends.
+  test('a_linux_picture_map_is_read', () async {
+    final bgra = Uint8List.fromList(List.filled(16, 9));
+    Object? reply;
+    messenger.setMockMethodCallHandler(channel, (call) async => reply);
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d');
+
+    reply = {'bgra': bgra, 'width': 2, 'height': 2, 'stride': 8};
+    final pixels = (await platform.snapshot(1))!;
+    expect(pixels.format, WebAreaPixelFormat.bgra);
+    expect((pixels.width, pixels.height, pixels.stride), (2, 2, 8));
+    expect(pixels.bytes, bgra);
+
+    // Windows and macOS send a PNG.
+    reply = Uint8List.fromList([1, 2]);
+    final png = (await platform.snapshot(1))!;
+    expect(png.format, WebAreaPixelFormat.png);
+    expect(png.bytes, [1, 2]);
+
+    reply = {'bgra': bgra, 'width': '2', 'height': 2, 'stride': 8};
+    expect(await platform.snapshot(1), isNull);
+    reply = null;
+    expect(await platform.snapshot(1), isNull);
+  });
+
   test('a missing WebView2 reports webview2Missing', () async {
     messenger.setMockMethodCallHandler(channel, (call) async {
       throw PlatformException(code: 'webview2_missing');

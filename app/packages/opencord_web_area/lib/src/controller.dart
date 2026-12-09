@@ -168,9 +168,9 @@ class WebAreaController {
   /// [webAreaSnapshotWait].
   Future<ui.Image?> snapshot() async {
     if (!_ready) return null;
-    final Uint8List? png;
+    final WebAreaPixels? pixels;
     try {
-      png = await _platform.snapshot(area).timeout(webAreaSnapshotWait);
+      pixels = await _platform.snapshot(area).timeout(webAreaSnapshotWait);
     } on TimeoutException {
       return null;
     } on PlatformException catch (error) {
@@ -180,16 +180,47 @@ class WebAreaController {
       _log('snapshot', error);
       return null;
     }
-    if (png == null || _disposed) return null;
+    if (pixels == null || _disposed) return null;
     try {
-      final codec = await ui.instantiateImageCodec(png);
-      final frame = await codec.getNextFrame();
-      codec.dispose();
-      return frame.image;
+      return switch (pixels.format) {
+        WebAreaPixelFormat.png => await _png(pixels.bytes),
+        WebAreaPixelFormat.bgra => await _bgra(pixels),
+      };
     } on Exception catch (error) {
       // Not a picture the engine can read: the plain background, then.
       _log('snapshot', error);
       return null;
+    }
+  }
+
+  Future<ui.Image> _png(Uint8List png) async {
+    final codec = await ui.instantiateImageCodec(png);
+    final frame = await codec.getNextFrame();
+    codec.dispose();
+    return frame.image;
+  }
+
+  /// Raw rows: the steps of `ui.decodeImageFromPixels`, which can't report a
+  /// failure (its callback is just never called). Sizes that don't fit the
+  /// bytes make the engine's codec throw.
+  Future<ui.Image> _bgra(WebAreaPixels pixels) async {
+    final WebAreaPixels(:bytes, :width, :height, :stride) = pixels;
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = ui.ImageDescriptor.raw(
+      buffer,
+      width: width,
+      height: height,
+      rowBytes: stride,
+      pixelFormat: ui.PixelFormat.bgra8888,
+    );
+    try {
+      final codec = await descriptor.instantiateCodec();
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      return frame.image;
+    } finally {
+      descriptor.dispose();
+      buffer.dispose();
     }
   }
 

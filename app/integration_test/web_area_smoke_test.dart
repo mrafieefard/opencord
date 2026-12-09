@@ -389,6 +389,79 @@ void main() {
     await controller.dispose();
   });
 
+  // Fails if Linux draws its fallback picture (taken while the page waits on
+  // its own dialog, when WebKit can't draw it) at the area's logical size:
+  // on a screen at twice the scale it comes out at half the pixels. Or if
+  // the raw pixels arrive with blue and red swapped. CI runs it once more
+  // with GDK_SCALE=2.
+  testWidgets('a_covered_page_gives_a_sharp_picture', skip: !Platform.isLinux, (
+    tester,
+  ) async {
+    _freshPlatform();
+    const id = 'plugin--dfdfdfdfdfdf';
+    final controller = _controller(
+      id,
+      _Files(
+        'opencord-plugin://$id',
+        files: {
+          '/index.html':
+              '<!doctype html><html><head><style>'
+              'html,body{margin:0;height:100%;background:#fff}'
+              '#red{position:absolute;left:0;top:0;width:100px;'
+              'height:100px;background:#f00}'
+              '</style><script src="app.js"></script></head>'
+              '<body><div id="red"></div></body></html>',
+          '/app.js': '''
+              addEventListener('load', function () {
+                requestAnimationFrame(function () {
+                  setTimeout(function () { alert('held'); }, 300);
+                });
+              });
+            ''',
+        },
+      ),
+    );
+    final dialogs = <WebAreaDialogRequest>[];
+    controller.events.listen((event) {
+      if (event is WebAreaDialog) dialogs.add(event.request);
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 200,
+            height: 100,
+            child: WebArea(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await _until(tester, 'the dialog', () => dialogs.isNotEmpty);
+
+    final ratio = tester.view.devicePixelRatio;
+    final picture = await tester.runAsync(controller.snapshot);
+    expect(picture, isNotNull);
+    expect(
+      (picture!.width, picture.height),
+      ((200 * ratio).round(), (100 * ratio).round()),
+      reason: 'at a device pixel ratio of $ratio',
+    );
+    final rgba = (await tester.runAsync(picture.toByteData))!;
+    List<int> at(double x, double y) {
+      final offset =
+          ((y * ratio).round() * picture.width + (x * ratio).round()) * 4;
+      return rgba.buffer.asUint8List(offset, 4);
+    }
+
+    expect(at(50, 50), [255, 0, 0, 255], reason: 'red, opaque');
+    expect(at(150, 50), [255, 255, 255, 255], reason: 'white, opaque');
+    picture.dispose();
+    dialogs.single.answer(ok: true);
+    await controller.dispose();
+  });
+
   // Fails if a link to another website takes the page there, or makes the
   // page look broken: it is offered to the app and the page stays.
   testWidgets('a_link_to_another_website_leaves_the_page_in_place', (

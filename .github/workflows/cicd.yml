@@ -522,6 +522,14 @@ jobs:
           done
           exit $status
 
+      # A covered plugin page's picture on a screen at twice the scale
+      # (smooth plugin pages plan Task 4): drawn at the screen's pixels.
+      - name: Integration test at twice the scale
+        working-directory: app
+        env:
+          GDK_SCALE: 2
+        run: xvfb-run -a -s "-screen 0 2560x1600x24" flutter test integration_test/web_area_smoke_test.dart -d linux --plain-name a_covered_page_gives_a_sharp_picture
+
       # The canary (web apps plan Task 8): a plugin page with the core's own
       # policy and bridge tries every way out; websites over trusted HTTPS are
       # reached, and nothing may arrive over plain http or UDP.

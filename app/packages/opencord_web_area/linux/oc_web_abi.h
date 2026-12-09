@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#define OC_WEB_ABI_VERSION 5
+#define OC_WEB_ABI_VERSION 6
 
 typedef struct OcWeb OcWeb;
 
@@ -54,9 +54,12 @@ typedef struct {
   int meta;
 } OcWebShortcut;
 
-// `png` is null when there's no picture.
-typedef void (*OcWebSnapshotDone)(void* user, const uint8_t* png,
-                                  size_t length);
+// `bgra` is null when there's no picture. Otherwise it's `height` rows of
+// `stride` bytes, each pixel 4 bytes, blue first and alpha premultiplied
+// (cairo's ARGB32 on a little-endian machine), at the screen's scale, and
+// valid only during the call.
+typedef void (*OcWebSnapshotDone)(void* user, const uint8_t* bgra, int width,
+                                  int height, int stride);
 
 typedef struct {
   int version;

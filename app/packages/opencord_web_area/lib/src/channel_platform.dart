@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -9,7 +10,8 @@ import 'ranges.dart';
 /// protocol").
 ///
 /// Dart → native: `create`, `setFrame`, `post`, `reload`, `focus`,
-/// `snapshot`, `setShortcuts`, `dispose`, `clearStorage`, `storageSize`.
+/// `snapshot` (a PNG, or on Linux `{bgra, width, height, stride}`),
+/// `setShortcuts`, `dispose`, `clearStorage`, `storageSize`.
 /// Native → Dart: `fetch` (the request's `Range` as `range`; a slice of a
 /// file answer as `offset` and `length`), `loaded`, `dialog`,
 /// `chooseFiles`, `openLink`, `message`, `loadFailed`, `processGone`,
@@ -111,8 +113,42 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
       channel.invokeMethod<void>('focus', {'area': area});
 
   @override
-  Future<Uint8List?> snapshot(int area) =>
-      channel.invokeMethod<Uint8List>('snapshot', {'area': area});
+  Future<WebAreaPixels?> snapshot(int area) async {
+    final reply = await channel.invokeMethod<Object?>('snapshot', {
+      'area': area,
+    });
+    return switch (reply) {
+      // Windows and macOS.
+      Uint8List() => WebAreaPixels(
+        bytes: reply,
+        width: 0,
+        height: 0,
+        stride: 0,
+        format: WebAreaPixelFormat.png,
+      ),
+      // Linux: the cairo surface's own rows.
+      {
+        'bgra': final Uint8List bytes,
+        'width': final int width,
+        'height': final int height,
+        'stride': final int stride,
+      } =>
+        WebAreaPixels(
+          bytes: bytes,
+          width: width,
+          height: height,
+          stride: stride,
+          format: WebAreaPixelFormat.bgra,
+        ),
+      null => null,
+      _ => _unread(reply),
+    };
+  }
+
+  static WebAreaPixels? _unread(Object reply) {
+    debugPrint('web area: a picture in a form this app can\'t read');
+    return null;
+  }
 
   @override
   Future<void> setShortcuts(int area, List<SingleActivator> shortcuts) =>

@@ -35,6 +35,37 @@ class WebAreaResponse {
   final int? fileLength;
 }
 
+/// How a [WebAreaPixels]' bytes are laid out.
+enum WebAreaPixelFormat {
+  /// A PNG file (Windows, macOS).
+  png,
+
+  /// Rows of 32-bit pixels, blue first, alpha premultiplied (Linux: a
+  /// cairo image surface's bytes on a little-endian machine).
+  bgra,
+}
+
+/// A picture of a page, as the native side took it.
+class WebAreaPixels {
+  const WebAreaPixels({
+    required this.bytes,
+    required this.width,
+    required this.height,
+    required this.stride,
+    required this.format,
+  });
+
+  final Uint8List bytes;
+
+  /// In pixels. 0 for a PNG, which carries its size itself.
+  final int width;
+  final int height;
+
+  /// Bytes from the start of one row to the next. 0 for a PNG.
+  final int stride;
+  final WebAreaPixelFormat format;
+}
+
 /// Where a web area's files come from.
 abstract class WebAreaFiles {
   Future<WebAreaResponse> fetch(String url);
@@ -193,8 +224,8 @@ abstract class WebAreaPlatform {
   Future<void> reload(int area);
   Future<void> focus(int area);
 
-  /// The page as a PNG, or null.
-  Future<Uint8List?> snapshot(int area);
+  /// A picture of the page, or null.
+  Future<WebAreaPixels?> snapshot(int area);
   Future<void> setShortcuts(int area, List<SingleActivator> shortcuts);
   Future<void> dispose(int area);
   Future<int?> sizeOf(String storageId);

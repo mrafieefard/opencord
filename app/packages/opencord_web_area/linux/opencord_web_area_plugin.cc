@@ -581,10 +581,26 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     g_object_ref(call);
     table->snapshot(
         web,
-        [](void* user, const uint8_t* png, size_t length) {
+        [](void* user, const uint8_t* bgra, int width, int height,
+           int stride) {
           auto* call = static_cast<FlMethodCall*>(user);
-          respond_ok(call, png != nullptr ? fl_value_new_uint8_list(png, length)
-                                          : nullptr);
+          FlValue* picture = nullptr;
+          if (bgra != nullptr && width > 0 && height > 0 &&
+              stride >= width * 4) {
+            // The rows are copied once, into the reply.
+            picture = fl_value_new_map();
+            fl_value_set_string_take(
+                picture, "bgra",
+                fl_value_new_uint8_list(
+                    bgra, static_cast<size_t>(stride) * height));
+            fl_value_set_string_take(picture, "width",
+                                     fl_value_new_int(width));
+            fl_value_set_string_take(picture, "height",
+                                     fl_value_new_int(height));
+            fl_value_set_string_take(picture, "stride",
+                                     fl_value_new_int(stride));
+          }
+          respond_ok(call, picture);
           g_object_unref(call);
         },
         call);
