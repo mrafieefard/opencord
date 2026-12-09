@@ -306,6 +306,35 @@ void main() {
     expect(await controller.takeNote(), isNull);
   });
 
+  // Fails if a picture that is late holds the note back past
+  // webAreaNotePictureGrace (Windows: a hidden page's picture never comes,
+  // and every offload would wait the whole webAreaNoteWait), or if a
+  // picture that failed on the native side isn't logged.
+  test('a_late_picture_does_not_hold_the_note', () async {
+    final printed = <String>[];
+    final before = debugPrint;
+    debugPrint = (message, {wrapWidth}) => printed.add(message ?? '');
+    addTearDown(() => debugPrint = before);
+    final platform = FakeWebAreaPlatform()
+      ..note = const WebAreaNote(url: 'u')
+      ..picture = onePixelPng
+      ..snapshotDelay = const Duration(milliseconds: 300);
+    final controller = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+
+    final took = Stopwatch()..start();
+    final note = (await controller.takeNote())!;
+    expect(took.elapsed, lessThan(const Duration(milliseconds: 200)));
+    expect(note.picture, isNull);
+
+    platform
+      ..snapshotDelay = Duration.zero
+      ..snapshotFailWith = PlatformException(code: 'gone');
+    expect((await controller.takeNote())!.url, 'u');
+    expect(printed, contains(contains('note picture failed')));
+    await controller.dispose();
+  });
+
   // Fails if a page made from a note isn't logged as restored at its first
   // load, or is logged again at a later one, or a fresh page is.
   test('a_restored_page_is_logged_once', () async {

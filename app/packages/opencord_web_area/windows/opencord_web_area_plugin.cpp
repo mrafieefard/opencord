@@ -1073,6 +1073,10 @@ void Area::TakeNote(
   CoString source;
   view_->get_Source(source.put());
   std::string url = source.value != nullptr ? source.narrow() : std::string();
+  // A page paused by its own dialog never answers: its entry waits until
+  // the area goes. Dart stops waiting after 400 ms, and a note is asked
+  // only as the page goes hidden or is offloaded, so these are a handful
+  // per stuck page, freed with it.
   notes_.push_back(std::move(result));
   flutter::MethodResult<EncodableValue>* note = notes_.back().get();
   auto answer = [this, note, url](const EncodableValue& cdp) {

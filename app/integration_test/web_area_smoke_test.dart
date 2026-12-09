@@ -194,7 +194,9 @@ Future<WebAreaNote> _hideAndNote(
   await tester.pumpWidget(const SizedBox());
   final note = await tester.runAsync(controller.takeNote);
   expect(note, isNotNull, reason: 'no note within $webAreaNoteWait');
-  return note!;
+  // Which engines give a picture of a hidden page, for the CI logs.
+  debugPrint('note picture: ${note!.picture != null}');
+  return note;
 }
 
 /// The core's start script for a page (`views/web/bridge.rs`): the real

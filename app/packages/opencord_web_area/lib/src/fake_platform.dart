@@ -55,6 +55,9 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   /// recorded, as a native part does for an area it already dropped.
   PlatformException? failWith;
 
+  /// When set, [snapshot] alone fails with it.
+  PlatformException? snapshotFailWith;
+
   void _fail() {
     if (failWith case final error?) throw error;
   }
@@ -132,6 +135,7 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   Future<WebAreaPixels?> snapshot(int area) async {
     calls.add('snapshot:$area');
     _fail();
+    if (snapshotFailWith case final error?) throw error;
     if (snapshotDelay > Duration.zero) await Future.delayed(snapshotDelay);
     if (pixels case final pixels?) return pixels;
     final png = picture;

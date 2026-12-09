@@ -18,6 +18,11 @@ const webAreaSnapshotWait = Duration(milliseconds: 400);
 /// script (200 ms of it) and the picture included.
 const webAreaNoteWait = Duration(milliseconds: 400);
 
+/// How much longer than the note itself [WebAreaController.takeNote] waits
+/// for its picture: an engine that has none of a hidden page (Windows)
+/// mustn't hold every note back the whole [webAreaNoteWait].
+const webAreaNotePictureGrace = Duration(milliseconds: 50);
+
 /// The most `sessionStorage` a note keeps, as UTF-8 JSON; the core refuses
 /// more (`SESSION_MAX_BYTES` in `views/web/notes.rs`).
 const webAreaSessionMaxBytes = 1048576;
@@ -197,45 +202,11 @@ class WebAreaController {
     }
     if (pixels == null || _disposed) return null;
     try {
-      return switch (pixels.format) {
-        WebAreaPixelFormat.png => await _png(pixels.bytes),
-        WebAreaPixelFormat.bgra => await _bgra(pixels),
-      };
+      return await webAreaImage(pixels);
     } on Exception catch (error) {
       // Not a picture the engine can read: the plain background, then.
       _log('snapshot', error);
       return null;
-    }
-  }
-
-  Future<ui.Image> _png(Uint8List png) async {
-    final codec = await ui.instantiateImageCodec(png);
-    final frame = await codec.getNextFrame();
-    codec.dispose();
-    return frame.image;
-  }
-
-  /// Raw rows: the steps of `ui.decodeImageFromPixels`, which can't report a
-  /// failure (its callback is just never called). Sizes that don't fit the
-  /// bytes make the engine's codec throw.
-  Future<ui.Image> _bgra(WebAreaPixels pixels) async {
-    final WebAreaPixels(:bytes, :width, :height, :stride) = pixels;
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    final descriptor = ui.ImageDescriptor.raw(
-      buffer,
-      width: width,
-      height: height,
-      rowBytes: stride,
-      pixelFormat: ui.PixelFormat.bgra8888,
-    );
-    try {
-      final codec = await descriptor.instantiateCodec();
-      final frame = await codec.getNextFrame();
-      codec.dispose();
-      return frame.image;
-    } finally {
-      descriptor.dispose();
-      buffer.dispose();
     }
   }
 
@@ -246,22 +217,35 @@ class WebAreaController {
   Future<WebAreaNote?> takeNote() async {
     if (!_ready) return null;
     final began = Stopwatch()..start();
-    // Asked at once, beside the note: a picture that isn't there by the
-    // note's wait is left out.
-    final picture = _platform.snapshot(area).catchError((Object _) => null);
+    // Asked at once, beside the note: a picture that isn't there soon
+    // after the note is left out.
+    final picture = _platform.snapshot(area).catchError(
+      (Object error) {
+        _log('note picture', error);
+        return null;
+      },
+      test: (error) =>
+          error is PlatformException || error is MissingPluginException,
+    );
     WebAreaNote? note;
     try {
       note = await _platform.takeNote(area).timeout(webAreaNoteWait);
     } on TimeoutException {
+      picture.ignore();
       return null;
     } on PlatformException catch (error) {
+      picture.ignore();
       _log('note', error);
       return null;
     } on MissingPluginException catch (error) {
+      picture.ignore();
       _log('note', error);
       return null;
     }
-    if (note == null || _disposed) return null;
+    if (note == null || _disposed) {
+      picture.ignore();
+      return null;
+    }
     var session = note.session;
     if (session != null) {
       final bytes = utf8.encode(session).length;
@@ -270,11 +254,15 @@ class WebAreaController {
         session = null;
       }
     }
-    final left = webAreaNoteWait - began.elapsed;
+    final untilWait = webAreaNoteWait - began.elapsed;
+    final left = untilWait < webAreaNotePictureGrace
+        ? untilWait
+        : webAreaNotePictureGrace;
     final WebAreaPixels? pixels;
     try {
       pixels = left > Duration.zero ? await picture.timeout(left) : null;
     } on TimeoutException {
+      picture.ignore();
       return _taken(note.copyWith(session: session, picture: null), began);
     }
     return _taken(note.copyWith(session: session, picture: pixels), began);
@@ -428,5 +416,43 @@ class _Host implements WebAreaHost {
     if (index >= 0 && index < controller._shortcuts.length) {
       controller._emit(WebAreaShortcut(index));
     }
+  }
+}
+
+/// A page's picture as an image: a PNG, or raw rows (Linux). Throws when
+/// the bytes aren't a picture the engine can read.
+Future<ui.Image> webAreaImage(WebAreaPixels pixels) => switch (pixels.format) {
+  WebAreaPixelFormat.png => _png(pixels.bytes),
+  WebAreaPixelFormat.bgra => _bgra(pixels),
+};
+
+Future<ui.Image> _png(Uint8List png) async {
+  final codec = await ui.instantiateImageCodec(png);
+  final frame = await codec.getNextFrame();
+  codec.dispose();
+  return frame.image;
+}
+
+/// Raw rows: the steps of `ui.decodeImageFromPixels`, which can't report a
+/// failure (its callback is just never called). Sizes that don't fit the
+/// bytes make the engine's codec throw.
+Future<ui.Image> _bgra(WebAreaPixels pixels) async {
+  final WebAreaPixels(:bytes, :width, :height, :stride) = pixels;
+  final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+  final descriptor = ui.ImageDescriptor.raw(
+    buffer,
+    width: width,
+    height: height,
+    rowBytes: stride,
+    pixelFormat: ui.PixelFormat.bgra8888,
+  );
+  try {
+    final codec = await descriptor.instantiateCodec();
+    final frame = await codec.getNextFrame();
+    codec.dispose();
+    return frame.image;
+  } finally {
+    descriptor.dispose();
+    buffer.dispose();
   }
 }
