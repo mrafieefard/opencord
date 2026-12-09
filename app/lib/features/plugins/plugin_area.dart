@@ -424,6 +424,18 @@ class PluginAreaState extends ConsumerState<PluginArea>
                   // frame's.
                   bottomRadius: error == null ? widget.bottomRadius : 0,
                   interactive: widget.large,
+                  // A covered page that gave no picture.
+                  placeholder: ColoredBox(
+                    key: const ValueKey('web-area-placeholder'),
+                    color: context.oc.chat,
+                    child: Center(
+                      child: Icon(
+                        OcIcons.extension,
+                        size: 48,
+                        color: context.oc.textMuted,
+                      ),
+                    ),
+                  ),
                 ),
         ),
         if (error != null) _ErrorStrip(message: error),

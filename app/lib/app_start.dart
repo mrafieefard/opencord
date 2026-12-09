@@ -56,7 +56,7 @@ import 'package:opencord/src/rust/api/types.dart' show CoreError;
 import 'package:opencord/src/rust/frb_generated.dart';
 import 'package:opencord/ui/theme/font_licenses.dart';
 import 'package:opencord_web_area/opencord_web_area.dart'
-    show ChannelWebAreaPlatform, WebAreaPlatform;
+    show ChannelWebAreaPlatform, WebAreaPlatform, webAreaLogger;
 
 /// The app's data folder; a profile gets its own inside it.
 Future<Directory> _dataDir(String profile) async {
@@ -86,6 +86,7 @@ WebAppsEnvironment _startWebApps(Directory dataDir) {
     storageRoot: '${dataDir.path}${sep}web-apps',
   );
   WebAreaPlatform.instance = platform;
+  webAreaLogger = (message) => appLog(message, name: 'web_area');
   return WebAppsEnvironment(
     platform: platform,
     uploadsDir: uploads.path,

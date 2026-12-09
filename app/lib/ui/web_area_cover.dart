@@ -163,6 +163,7 @@ class CoverableWebArea extends StatefulWidget {
     this.topRadius = 0,
     this.bottomRadius = 0,
     this.interactive = true,
+    this.placeholder,
   });
 
   final WebAreaController controller;
@@ -171,6 +172,7 @@ class CoverableWebArea extends StatefulWidget {
   final double topRadius;
   final double bottomRadius;
   final bool interactive;
+  final Widget? placeholder;
 
   @override
   State<CoverableWebArea> createState() => _CoverableWebAreaState();
@@ -217,5 +219,6 @@ class _CoverableWebAreaState extends State<CoverableWebArea> {
     topRadius: widget.topRadius,
     bottomRadius: widget.bottomRadius,
     interactive: widget.interactive,
+    placeholder: widget.placeholder,
   );
 }

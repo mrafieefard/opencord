@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart' show Colors;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
@@ -23,6 +22,47 @@ void main() {
   }
 
   FakeWebArea view() => platform.areas[controller.area]!;
+
+  /// Pumps until the cover's picture is in the tree. The engine decodes it
+  /// outside the fake clock.
+  Future<void> pumpUntilPicture(WidgetTester tester) async {
+    for (var i = 0; i < 100; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+      if (find.byType(RawImage).evaluate().isNotEmpty) return;
+    }
+    fail('the picture never showed');
+  }
+
+  /// A cover with no picture, run to the end: the placeholder, then the two
+  /// frames before the view hides.
+  Future<void> pumpTheCover(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Widget covering(bool covered, {Widget? placeholder, double height = 100}) =>
+      _app(
+        SizedBox(
+          width: 200,
+          height: height,
+          child: WebArea(
+            controller: controller,
+            covered: covered,
+            placeholder: placeholder,
+          ),
+        ),
+      );
+
+  const placeholder = ColoredBox(key: ValueKey('ph'), color: Color(0xFF123456));
+
+  List<String> frames() => [
+    for (final call in platform.calls)
+      if (call.startsWith('setFrame')) call,
+  ];
 
   testWidgets('the_frame_follows_the_widget', (tester) async {
     await start(tester);
@@ -166,59 +206,270 @@ void main() {
   ) async {
     await start(tester);
     platform.picture = onePixelPng;
-    Widget area(bool covered) => _app(
-      SizedBox(
-        width: 200,
-        height: 100,
-        child: WebArea(controller: controller, covered: covered),
-      ),
-    );
-    await tester.pumpWidget(area(false));
+    await tester.pumpWidget(covering(false));
     await tester.pump();
     expect(view().visible, isTrue);
     expect(find.byType(RawImage), findsNothing);
 
-    // The picture is decoded for real, outside the fake clock.
-    await tester.runAsync(() async {
-      await tester.pumpWidget(area(true));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
+    await tester.pumpWidget(covering(true));
+    await pumpUntilPicture(tester);
     await tester.pump();
     await tester.pump();
     expect(platform.calls, contains('snapshot:${controller.area}'));
     expect(find.byType(RawImage), findsOneWidget);
     expect(view().visible, isFalse);
 
-    await tester.pumpWidget(area(false));
+    await tester.pumpWidget(covering(false));
+    await tester.pump(webAreaUncoverHold);
     await tester.pump();
     expect(find.byType(RawImage), findsNothing);
     expect(view().visible, isTrue);
   });
 
-  testWidgets('a_slow_snapshot_shows_the_background', (tester) async {
+  // Fails if _swapOut hides the view in the same step as it sets the
+  // picture: the area would be empty until the picture's frame is drawn.
+  testWidgets('the_picture_is_on_screen_before_the_page_hides', (tester) async {
+    await start(tester);
+    platform.picture = onePixelPng;
+    await tester.pumpWidget(covering(false));
+    await tester.pump();
+    await tester.pumpWidget(covering(true));
+    await pumpUntilPicture(tester);
+    expect(find.byType(RawImage), findsOneWidget);
+    expect(view().visible, isTrue);
+
+    await tester.pump();
+    await tester.pump();
+    expect(view().visible, isFalse);
+  });
+
+  // Fails if _show removes the picture in the same step as it shows the
+  // view: the area would be empty until the native view has drawn.
+  testWidgets('the_page_shows_before_the_picture_goes', (tester) async {
+    await start(tester);
+    platform.picture = onePixelPng;
+    await tester.pumpWidget(covering(false));
+    await tester.pump();
+    await tester.pumpWidget(covering(true));
+    await pumpUntilPicture(tester);
+    await tester.pump();
+    await tester.pump();
+    expect(view().visible, isFalse);
+
+    await tester.pumpWidget(covering(false));
+    await tester.pump(webAreaUncoverHold);
+    expect(view().visible, isTrue);
+    expect(find.byType(RawImage), findsOneWidget);
+    await tester.pump();
+    expect(find.byType(RawImage), findsNothing);
+  });
+
+  // Fails if _uncover shows the view at once instead of after
+  // webAreaUncoverHold: a pointer crossing hover bars would flip the page.
+  testWidgets('a_cover_within_the_hold_keeps_the_page_hidden', (tester) async {
+    await start(tester);
+    platform.picture = onePixelPng;
+    await tester.pumpWidget(covering(false));
+    await tester.pump();
+    await tester.pumpWidget(covering(true));
+    await pumpUntilPicture(tester);
+    await tester.pump();
+    await tester.pump();
+    final hidden = frames().length;
+    expect(frames().last, endsWith(':hidden'));
+
+    await tester.pumpWidget(covering(false));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpWidget(covering(true));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(
+      platform.calls.where((call) => call.startsWith('snapshot:')),
+      hasLength(1),
+    );
+    expect(frames(), hasLength(hidden));
+    expect(view().visible, isFalse);
+    expect(find.byType(RawImage), findsOneWidget);
+  });
+
+  // Fails if _coverWith does nothing for every cover during a hold, even
+  // when the view never hid: the page would stay on top of what covers it.
+  testWidgets('a_cover_again_before_the_picture_still_hides_the_page', (
+    tester,
+  ) async {
+    await start(tester);
+    platform.snapshotDelay = const Duration(milliseconds: 200);
+    await tester.pumpWidget(covering(false));
+    await tester.pump();
+    await tester.pumpWidget(covering(true));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpWidget(covering(false));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpWidget(covering(true));
+    await tester.pump(const Duration(milliseconds: 300));
+    await pumpTheCover(tester);
+    expect(view().visible, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 300));
+    await controller.dispose();
+  });
+
+  // Fails if _swapOut uses the snapshot's reply without checking that it is
+  // still the latest cover.
+  testWidgets('a_quick_open_and_close_leaves_the_page_shown', (tester) async {
+    await start(tester);
+    platform
+      ..picture = onePixelPng
+      ..snapshotDelay = const Duration(milliseconds: 300);
+    await tester.pumpWidget(covering(false));
+    await tester.pump();
+    await tester.pumpWidget(covering(true));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpWidget(covering(false));
+    await tester.pump(const Duration(milliseconds: 800));
+    // Time for a picture to be decoded, if one was.
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    expect(view().visible, isTrue);
+    expect(find.byType(RawImage), findsNothing);
+    expect(frames().last, endsWith(':visible'));
+    await controller.dispose();
+  });
+
+  // Fails if a missing picture is taken as the latest cover's without
+  // checking: the placeholder would sit over a shown page.
+  testWidgets('a_late_missing_picture_leaves_no_placeholder', (tester) async {
+    await start(tester);
+    platform.snapshotDelay = const Duration(milliseconds: 300);
+    await tester.pumpWidget(covering(false, placeholder: placeholder));
+    await tester.pump();
+    await tester.pumpWidget(covering(true, placeholder: placeholder));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpWidget(covering(false, placeholder: placeholder));
+    // The page is fully back before the reply arrives, at 300 ms.
+    await tester.pump(webAreaUncoverHold);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await pumpTheCover(tester);
+    expect(find.byKey(const ValueKey('ph')), findsNothing);
+    expect(view().visible, isTrue);
+    await controller.dispose();
+  });
+
+  // Fails if a missing picture leaves the area empty.
+  testWidgets('a_missing_picture_shows_the_placeholder', (tester) async {
     await start(tester);
     platform
       ..picture = onePixelPng
       ..snapshotDelay = const Duration(seconds: 2);
-    Widget area(bool covered) => _app(
-      ColoredBox(
-        color: Colors.blue,
-        child: SizedBox(
-          width: 200,
-          height: 100,
-          child: WebArea(controller: controller, covered: covered),
-        ),
-      ),
-    );
-    await tester.pumpWidget(area(false));
+    await tester.pumpWidget(covering(false, placeholder: placeholder));
     await tester.pump();
-    await tester.pumpWidget(area(true));
+    await tester.pumpWidget(covering(true, placeholder: placeholder));
     await tester.pump(webAreaSnapshotWait + const Duration(milliseconds: 50));
-    await tester.pump();
+    await pumpTheCover(tester);
+    expect(find.byKey(const ValueKey('ph')), findsOneWidget);
     expect(find.byType(RawImage), findsNothing);
     expect(view().visible, isFalse);
+
+    // Uncovered, it goes the way a picture does.
+    await tester.pumpWidget(covering(false, placeholder: placeholder));
+    await tester.pump(webAreaUncoverHold);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('ph')), findsNothing);
     await tester.pump(const Duration(seconds: 2));
     await controller.dispose();
+  });
+
+  // Fails if _show leaves _refocus set when the view never hid: a later
+  // resize would pull the keyboard back into the page.
+  testWidgets('a_page_that_never_hid_is_not_focused_later', (tester) async {
+    await start(tester);
+    platform.snapshotDelay = const Duration(milliseconds: 200);
+    await tester.pumpWidget(covering(false));
+    await tester.pump();
+    view().host.focus(true);
+    await tester.pumpWidget(covering(true));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpWidget(covering(false));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    // The person went to type somewhere else, then the window resized.
+    view().host.focus(false);
+    platform.calls.clear();
+    await tester.pumpWidget(covering(false, height: 120));
+    await tester.pump();
+    expect(frames(), isNotEmpty);
+    expect(platform.calls, isNot(contains('focus:${controller.area}')));
+    await controller.dispose();
+  });
+
+  // Fails if didUpdateWidget keeps the old page's picture, or its pending
+  // uncover, when the area is given another page.
+  testWidgets('another_page_starts_without_the_old_picture', (tester) async {
+    await start(tester);
+    platform.picture = onePixelPng;
+    await tester.pumpWidget(covering(false));
+    await tester.pump();
+    await tester.pumpWidget(covering(true));
+    await pumpUntilPicture(tester);
+    await tester.pump();
+    await tester.pump();
+    await tester.pumpWidget(covering(false));
+
+    final other = WebAreaController(config(), platform: platform);
+    await tester.pumpWidget(
+      _app(
+        SizedBox(width: 200, height: 100, child: WebArea(controller: other)),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(RawImage), findsNothing);
+    expect(platform.areas[other.area]!.visible, isTrue);
+    await tester.pump(webAreaUncoverHold);
+    await other.dispose();
+    await controller.dispose();
+  });
+
+  // Fails if any one log call is removed.
+  testWidgets('each_swap_step_is_logged', (tester) async {
+    final lines = <String>[];
+    final before = webAreaLogger;
+    webAreaLogger = lines.add;
+    addTearDown(() => webAreaLogger = before);
+    await start(tester);
+    platform.picture = onePixelPng;
+    await tester.pumpWidget(covering(false));
+    await tester.pump();
+    await tester.pumpWidget(covering(true));
+    await pumpUntilPicture(tester);
+    await tester.pump();
+    await tester.pump();
+    await tester.pumpWidget(covering(false));
+    await tester.pump(webAreaUncoverHold);
+    await tester.pump();
+    expect(
+      [for (final line in lines) line.split(' ')[2]],
+      [
+        'cover-asked',
+        'picture-received',
+        'picture-shown',
+        'view-hidden',
+        'uncover-asked',
+        'view-shown',
+        'picture-removed',
+      ],
+    );
+    expect(
+      lines.every(
+        RegExp('^swap ${controller.area} [a-z-]+ \\+[0-9]+ms\$').hasMatch,
+      ),
+      isTrue,
+      reason: '$lines',
+    );
   });
 
   // CP1 review, finding 2. Fails if bytes that aren't a picture throw out
@@ -344,20 +595,23 @@ void main() {
     platform.areas[controller.area]!.host.focus(true);
 
     await tester.pumpWidget(area(true));
-    await tester.pump();
+    await pumpTheCover(tester);
+    expect(view().visible, isFalse);
     // The native view, hidden, loses focus.
     platform.areas[controller.area]!.host.focus(false);
     platform.calls.clear();
 
     await tester.pumpWidget(area(false));
+    await tester.pump(webAreaUncoverHold);
     await tester.pump();
     expect(platform.calls, contains('focus:${controller.area}'));
 
     // Not focused when covered: nothing is focused after.
     await tester.pumpWidget(area(true));
-    await tester.pump();
+    await pumpTheCover(tester);
     platform.calls.clear();
     await tester.pumpWidget(area(false));
+    await tester.pump(webAreaUncoverHold);
     await tester.pump();
     expect(platform.calls, isNot(contains('focus:${controller.area}')));
   });

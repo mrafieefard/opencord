@@ -180,6 +180,7 @@ void main() {
       ..setCover(#far, null)
       ..setCover(#near, null);
     await _pumpFor(tester, 200);
+    await tester.pump(webAreaUncoverHold);
     expect(_pages(app).map((page) => page.visible), [true, true]);
     await app.dispose(tester);
   });
@@ -208,6 +209,29 @@ void main() {
     expect(app.webAreas.calls.where((call) => call.startsWith('focus:')), [
       'focus:${page.area}',
     ]);
+    await app.dispose(tester);
+  });
+
+  // Fails if CoverableWebArea drops its placeholder, or the plugin area
+  // passes none: a page with no picture would leave a hole.
+  testWidgets('a_covered_page_with_no_picture_shows_the_placeholder', (
+    tester,
+  ) async {
+    final app = await _ticketsPage(tester);
+    const placeholder = ValueKey('web-area-placeholder');
+    expect(find.byKey(placeholder), findsNothing);
+
+    app
+        .read(webAreaCoversProvider)
+        .setCover(#over, Offset.zero & const Size(1440, 900));
+    await _pumpFor(tester);
+    expect(find.byKey(placeholder), findsOneWidget);
+    expect(_pages(app).single.visible, isFalse);
+
+    app.read(webAreaCoversProvider).setCover(#over, null);
+    await _pumpFor(tester);
+    expect(find.byKey(placeholder), findsNothing);
+    expect(_pages(app).single.visible, isTrue);
     await app.dispose(tester);
   });
 

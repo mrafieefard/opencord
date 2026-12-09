@@ -5,6 +5,12 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import 'controller.dart';
+import 'log.dart';
+
+/// How long an uncover waits before the page shows again. A cover that
+/// comes in that time keeps the picture: a pointer crossing hover bars
+/// doesn't flip the page back and forth.
+const webAreaUncoverHold = Duration(milliseconds: 150);
 
 /// Places a [WebAreaController]'s native view where this widget is laid
 /// out. The native view floats above Flutter, so this widget only reports
@@ -12,9 +18,10 @@ import 'controller.dart';
 ///
 /// While [covered] (a popup or menu over the page), it shows a picture of
 /// the page and hides the native view; a picture that doesn't come in time
-/// leaves the plain background. Unmounting only hides the view: the
-/// controller owns it, so the page can move to another [WebArea] without
-/// reloading.
+/// leaves [placeholder]. The picture is on screen before the view hides, and
+/// stays until the view is back, [webAreaUncoverHold] after the uncover.
+/// Unmounting only hides the view: the controller owns it, so the page can
+/// move to another [WebArea] without reloading.
 ///
 /// No Flutter clip reaches the native view, so a rounded parent says so
 /// with [topRadius] and [bottomRadius]. With [interactive] off the page shows and runs but
@@ -27,6 +34,7 @@ class WebArea extends StatefulWidget {
     this.topRadius = 0,
     this.bottomRadius = 0,
     this.interactive = true,
+    this.placeholder,
   });
 
   final WebAreaController controller;
@@ -34,6 +42,9 @@ class WebArea extends StatefulWidget {
   final double topRadius;
   final double bottomRadius;
   final bool interactive;
+
+  /// What stands in for a covered page that has no picture.
+  final Widget? placeholder;
 
   @override
   State<WebArea> createState() => _WebAreaState();
@@ -52,10 +63,19 @@ class _WebAreaState extends State<WebArea> {
   bool _refocus = false;
   ui.Image? _picture;
 
-  /// Whether the native view should show: false while covered, and until
-  /// the picture of the page has been taken.
+  /// A cover that got no picture shows [WebArea.placeholder].
+  bool _placeholder = false;
+
+  /// Whether the native view should show: false from when the picture of
+  /// the page is on screen until the area is uncovered again.
   late bool _showView = !widget.covered;
+
+  /// Counts covers and uncovers, so a step that waited knows whether it is
+  /// still wanted.
   int _cover = 0;
+
+  /// Runs while an uncover waits [webAreaUncoverHold].
+  Timer? _holding;
 
   @override
   void initState() {
@@ -75,6 +95,14 @@ class _WebAreaState extends State<WebArea> {
       _reportedRadius = null;
       _reportedInteractive = null;
       _refocus = false;
+      // The old page's picture and pending steps aren't this page's.
+      _cover++;
+      _holding?.cancel();
+      _holding = null;
+      _dropPicture();
+      _showView = !widget.covered;
+      if (widget.covered) _coverWith();
+      return;
     }
     if (widget.covered != old.covered) {
       widget.covered ? _coverWith() : _uncover();
@@ -82,46 +110,91 @@ class _WebAreaState extends State<WebArea> {
   }
 
   void _coverWith() {
-    final cover = ++_cover;
+    final held = _holding != null;
+    _holding?.cancel();
+    _holding = null;
+    // Covered again before the page showed: its picture is still up and the
+    // view still hidden, so there is nothing to swap.
+    if (held && !_showView && (_picture != null || _placeholder)) return;
     _refocus = widget.controller.pageFocused;
-    unawaited(
-      widget.controller.snapshot().then((picture) {
-        if (!mounted || cover != _cover || !widget.covered) {
-          picture?.dispose();
-          return;
-        }
-        setState(() {
-          _picture?.dispose();
-          _picture = picture;
-          _showView = false;
-        });
-        _report();
-      }),
-    );
+    unawaited(_swapOut(++_cover));
+  }
+
+  /// Puts the picture in, waits until it is on screen, then hides the view.
+  Future<void> _swapOut(int cover) async {
+    final watch = Stopwatch()..start();
+    _logStep('cover-asked', watch);
+    final picture = await widget.controller.snapshot();
+    if (!mounted || cover != _cover) {
+      picture?.dispose();
+      return;
+    }
+    _logStep(picture == null ? 'picture-missing' : 'picture-received', watch);
+    setState(() {
+      _dropPicture();
+      _picture = picture;
+      _placeholder = picture == null;
+    });
+    // The frame that paints it, and one more for it to reach the screen.
+    await SchedulerBinding.instance.endOfFrame;
+    await SchedulerBinding.instance.endOfFrame;
+    if (!mounted || cover != _cover) return;
+    _logStep('picture-shown', watch);
+    _showView = false;
+    await _report();
+    _logStep('view-hidden', watch);
   }
 
   void _uncover() {
-    _cover++;
-    setState(() {
-      _picture?.dispose();
-      _picture = null;
-      _showView = true;
-    });
+    final cover = ++_cover;
+    final watch = Stopwatch()..start();
+    _logStep('uncover-asked', watch);
+    _holding?.cancel();
+    _holding = Timer(
+      webAreaUncoverHold,
+      () => unawaited(_swapIn(cover, watch)),
+    );
   }
+
+  /// Shows the view, waits until it has drawn, then removes the picture.
+  Future<void> _swapIn(int cover, Stopwatch watch) async {
+    _holding = null;
+    // A view that never hid kept the keyboard: nothing to give back.
+    if (_showView) _refocus = false;
+    _showView = true;
+    await _report();
+    _logStep('view-shown', watch);
+    await SchedulerBinding.instance.endOfFrame;
+    if (!mounted || cover != _cover) return;
+    setState(_dropPicture);
+    _logStep('picture-removed', watch);
+  }
+
+  void _dropPicture() {
+    _picture?.dispose();
+    _picture = null;
+    _placeholder = false;
+  }
+
+  void _logStep(String step, Stopwatch watch) => webAreaLogger(
+    'swap ${widget.controller.area} $step +${watch.elapsedMilliseconds}ms',
+  );
 
   /// Checks the frame after every frame Flutter draws; scrolling and moving
   /// don't always repaint this widget, so painting alone can't tell.
   void _watch() {
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _report();
+      unawaited(_report());
       _watch();
     });
   }
 
-  void _report() {
+  /// Tells the native view where it is. Answers when it has been told; null
+  /// when nothing changed.
+  Future<void>? _report() {
     final box = context.findRenderObject();
-    if (box is! RenderBox || !box.hasSize || !box.attached) return;
+    if (box is! RenderBox || !box.hasSize || !box.attached) return null;
     final frame = box.localToGlobal(Offset.zero) & box.size;
     final clip = _clip(box, frame);
     final visible =
@@ -132,7 +205,7 @@ class _WebAreaState extends State<WebArea> {
         widget.topRadius == _reportedTopRadius &&
         widget.bottomRadius == _reportedRadius &&
         widget.interactive == _reportedInteractive) {
-      return;
+      return null;
     }
     _reported = frame;
     _reportedClip = clip;
@@ -141,21 +214,20 @@ class _WebAreaState extends State<WebArea> {
     _reportedRadius = widget.bottomRadius;
     _reportedInteractive = widget.interactive;
     widget.controller.placedBy = this;
-    unawaited(
-      widget.controller.setFrame(
-        frame,
-        visible: visible,
-        clip: clip,
-        topRadius: widget.topRadius,
-        bottomRadius: widget.bottomRadius,
-        interactive: widget.interactive,
-      ),
+    final told = widget.controller.setFrame(
+      frame,
+      visible: visible,
+      clip: clip,
+      topRadius: widget.topRadius,
+      bottomRadius: widget.bottomRadius,
+      interactive: widget.interactive,
     );
     if (visible && _refocus) {
       _refocus = false;
       // A page that takes no input doesn't get the keyboard back.
       if (widget.interactive) unawaited(widget.controller.focus());
     }
+    return told;
   }
 
   /// The part of [frame] that Flutter would draw: cut by every ancestor
@@ -192,6 +264,7 @@ class _WebAreaState extends State<WebArea> {
   @override
   void dispose() {
     _hide(widget.controller);
+    _holding?.cancel();
     _picture?.dispose();
     super.dispose();
   }
@@ -199,15 +272,16 @@ class _WebAreaState extends State<WebArea> {
   @override
   Widget build(BuildContext context) {
     final picture = _picture;
-    if (widget.covered && picture != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(widget.topRadius),
-          bottom: Radius.circular(widget.bottomRadius),
-        ),
-        child: RawImage(image: picture, fit: BoxFit.fill),
-      );
-    }
-    return const SizedBox.expand();
+    final standIn = picture != null
+        ? RawImage(image: picture, fit: BoxFit.fill)
+        : (_placeholder ? widget.placeholder : null);
+    if (standIn == null) return const SizedBox.expand();
+    return ClipRRect(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(widget.topRadius),
+        bottom: Radius.circular(widget.bottomRadius),
+      ),
+      child: standIn,
+    );
   }
 }

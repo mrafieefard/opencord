@@ -8,8 +8,9 @@ import 'package:flutter/widgets.dart';
 import 'platform.dart';
 
 /// How long [WebAreaController.snapshot] waits: a page paused by its own
-/// dialog may never draw.
-const webAreaSnapshotWait = Duration(milliseconds: 300);
+/// dialog may never draw. Longer than the native side waits for its engine,
+/// so the picture it falls back to still arrives.
+const webAreaSnapshotWait = Duration(milliseconds: 400);
 
 /// Something a web area tells the app.
 sealed class WebAreaEvent {
