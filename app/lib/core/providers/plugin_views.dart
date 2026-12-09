@@ -376,6 +376,15 @@ class PluginViewController extends ChangeNotifier {
     }
   }
 
+  /// Nothing is loading, open or waiting to be agreed to: the view failed,
+  /// was closed or was refused.
+  bool get hasNoPage => switch (state) {
+    PluginViewLoading() ||
+    PluginViewOpen() ||
+    PluginViewNeedsAgreement() => false,
+    _ => true,
+  };
+
   /// Closes the view and its page and shows [then], as for a removed
   /// agreement or cleared storage. Done once the page is gone and the view
   /// closed: only then may its storage be emptied.

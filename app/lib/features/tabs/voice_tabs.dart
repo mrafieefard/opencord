@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/logs/app_log.dart';
+import 'package:opencord/core/model/channel_kind.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/src/rust/api/logs.dart' show LogLevel;
@@ -67,7 +68,27 @@ final class FriendsPlace extends TextPlace {
   String toString() => 'FriendsPlace()';
 }
 
-/// A tab: its place, history and text place. For the front tab the place
+/// The last plugin channel opened in a tab: the page the tab keeps alive.
+final class PluginChannelPlace {
+  const PluginChannelPlace(this.serverKey, this.channelId);
+
+  final String serverKey;
+  final int channelId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PluginChannelPlace &&
+      other.serverKey == serverKey &&
+      other.channelId == channelId;
+
+  @override
+  int get hashCode => Object.hash(serverKey, channelId);
+
+  @override
+  String toString() => 'PluginChannelPlace($serverKey, $channelId)';
+}
+
+/// A tab: its place, history, text place and plugin page. For the front tab the place
 /// and history live in `navigationProvider`, `friendsTabProvider` and
 /// `navigationHistoryProvider`; these copies are read only for the others.
 @immutable
@@ -75,6 +96,7 @@ class VoiceTab {
   const VoiceTab({
     required this.id,
     this.text,
+    this.pluginPage,
     this.selection = const Selection(),
     this.history = const HistoryState(entries: [], index: -1),
     this.friendsTab = FriendsTab.online,
@@ -82,18 +104,21 @@ class VoiceTab {
 
   final int id;
   final TextPlace? text;
+  final PluginChannelPlace? pluginPage;
   final Selection selection;
   final HistoryState history;
   final FriendsTab friendsTab;
 
   VoiceTab copyWith({
     TextPlace? text,
+    PluginChannelPlace? pluginPage,
     Selection? selection,
     HistoryState? history,
     FriendsTab? friendsTab,
   }) => VoiceTab(
     id: id,
     text: text ?? this.text,
+    pluginPage: pluginPage ?? this.pluginPage,
     selection: selection ?? this.selection,
     history: history ?? this.history,
     friendsTab: friendsTab ?? this.friendsTab,
@@ -142,19 +167,40 @@ TextPlace? textPlaceOf(Ref ref, Selection selection) {
   return channel.kind.isTextLike ? TextChannelPlace(server, channelId) : null;
 }
 
+/// The plugin channel a selection shows, or null for anything else or a
+/// channel not known yet.
+PluginChannelPlace? pluginPlaceOf(Ref ref, Selection selection) {
+  final server = selection.server;
+  if (selection.home || server == null) return null;
+  final channelId = selection.channels[server];
+  final channel = ref.read(serverProvider(server)).data?.channels[channelId];
+  if (channelId == null || channel?.kind != ChannelKind.plugin) return null;
+  return PluginChannelPlace(server, channelId);
+}
+
 class VoiceTabsNotifier extends Notifier<VoiceTabsState> {
   final _closed = <ClosedTab>[];
   var _nextId = 2;
 
   @override
   VoiceTabsState build() {
-    ref.listen(navigationProvider, (_, next) => _followText(next));
+    ref.listen(navigationProvider, (_, next) => _follow(next));
     // A channel's kind is known once its server's data is in.
     ref.listen(currentChannelRefProvider, (_, _) {
-      _followText(ref.read(navigationProvider));
+      _follow(ref.read(navigationProvider));
     });
-    final text = textPlaceOf(ref, ref.read(navigationProvider));
-    return VoiceTabsState(tabs: [VoiceTab(id: 1, text: text)], front: 1);
+    final selection = ref.read(navigationProvider);
+    final first = VoiceTab(
+      id: 1,
+      text: textPlaceOf(ref, selection),
+      pluginPage: pluginPlaceOf(ref, selection),
+    );
+    return VoiceTabsState(tabs: [first], front: 1);
+  }
+
+  void _follow(Selection selection) {
+    _followText(selection);
+    _followPlugin(selection);
   }
 
   /// The front tab's text place follows a text-like place opened in it; a
@@ -165,6 +211,16 @@ class VoiceTabsNotifier extends Notifier<VoiceTabsState> {
     final front = state.byId(state.front);
     if (front == null || front.text == text) return;
     _replace(front.copyWith(text: text));
+  }
+
+  /// The front tab's plugin page follows a plugin channel opened in it;
+  /// anything else leaves it as it was.
+  void _followPlugin(Selection selection) {
+    final page = pluginPlaceOf(ref, selection);
+    if (page == null) return;
+    final front = state.byId(state.front);
+    if (front == null || front.pluginPage == page) return;
+    _replace(front.copyWith(pluginPage: page));
   }
 
   void _replace(VoiceTab tab) => state = VoiceTabsState(

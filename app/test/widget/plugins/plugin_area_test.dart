@@ -175,8 +175,9 @@ void main() {
     await app.dispose(tester);
   });
 
-  // Fails if leaving a plugin channel doesn't close its view and its page.
-  testWidgets('leaving_the_channel_closes_the_view', (tester) async {
+  // Fails if leaving a plugin channel closes the view its tab keeps, or
+  // leaves its page showing.
+  testWidgets('leaving_the_channel_keeps_the_view_hidden', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1440, 1200));
     final opened = await _openTickets(tester, app);
     app.webAreas.load(opened.area);
@@ -188,8 +189,9 @@ void main() {
     await _pumpFor(tester);
 
     expect(find.byType(PluginArea), findsNothing);
-    expect(app.repository.closedViews, contains(opened.viewId));
-    expect(app.webAreas.calls, contains('dispose:${opened.area}'));
+    expect(app.repository.closedViews, isNot(contains(opened.viewId)));
+    expect(app.webAreas.calls, isNot(contains('dispose:${opened.area}')));
+    expect(app.webAreas.areas[opened.area]!.visible, isFalse);
     await app.dispose(tester);
   });
 }

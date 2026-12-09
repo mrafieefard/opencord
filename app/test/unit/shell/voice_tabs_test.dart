@@ -21,6 +21,7 @@ const _channelsA = [
   Channel(id: 11, kind: ChannelKind.text, name: 'dev', position: 1),
   Channel(id: 12, kind: ChannelKind.voice, name: 'Lounge', position: 2),
   Channel(id: 13, kind: ChannelKind.voice, name: 'Studio', position: 3),
+  Channel(id: 14, kind: ChannelKind.plugin, name: 'board', position: 4),
 ];
 
 const _channelsB = [
@@ -125,6 +126,35 @@ void main() {
   });
 
   tearDown(() => container.dispose());
+
+  // Fails if _followPlugin clears pluginPage when the tab shows something
+  // else: the page would be let go on every visit to a text channel.
+  test('a_tab_remembers_its_last_plugin_channel', () {
+    VoiceTab front() => tabsState().byId(tabsState().front)!;
+    expect(front().pluginPage, isNull);
+    nav().openChannel(_a, 14);
+    expect(front().pluginPage, const PluginChannelPlace(_a, 14));
+    nav().openChannel(_a, 10);
+    expect(front().pluginPage, const PluginChannelPlace(_a, 14));
+    nav().openChannel(_a, 12);
+    expect(front().pluginPage, const PluginChannelPlace(_a, 14));
+  });
+
+  // Fails if build() starts the first tab without the plugin channel the
+  // app opened on.
+  test('a_plugin_channel_open_at_the_start_is_remembered', () {
+    nav().openChannel(_a, 14);
+    container.invalidate(voiceTabsProvider);
+    expect(tabsState().byId(1)!.pluginPage, const PluginChannelPlace(_a, 14));
+  });
+
+  // Fails if add() copies the plugin page to the new tab.
+  test('a_new_tab_starts_without_a_plugin_page', () {
+    nav().openChannel(_a, 14);
+    final second = tabs().add();
+    expect(tabsState().byId(second)!.pluginPage, isNull);
+    expect(tabsState().byId(1)!.pluginPage, const PluginChannelPlace(_a, 14));
+  });
 
   test('activating a tab restores its place and history', () {
     nav().openChannel(_a, 10);

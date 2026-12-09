@@ -150,6 +150,19 @@ class PluginAreaState extends ConsumerState<PluginArea>
     controller.addListener(_scheduleDrain);
     controller.pageFullscreen.addListener(_fullscreenChanged);
     _scheduleDrain();
+    if (_place is ChannelPlace && controller.hasNoPage) _tryAgain(controller);
+  }
+
+  /// A tab keeps a channel's view while nothing shows it, and its page may
+  /// be gone by then: coming back opens it again, as a new view would.
+  /// After the frame, since a reopen notifies.
+  void _tryAgain(PluginViewController controller) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(_attached, controller)) return;
+      if (!controller.isDisposed && controller.hasNoPage) {
+        unawaited(controller.reopen());
+      }
+    });
   }
 
   /// Gives [web] the app's shortcuts: the native view has the keyboard, so
