@@ -5,6 +5,7 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 import 'package:opencord/ui/widgets/pop_in.dart';
 
 /// Where a popup grows from: its corner nearest the trigger, found by its
@@ -123,7 +124,8 @@ class OcPopupRoute<T> extends PopupRoute<T> {
     return themes.wrap(
       CustomSingleChildLayout(
         delegate: at == null ? layout : _GrowFrom(layout, at, _origin),
-        child: content,
+        // Plugin pages under it hide; its shadow reaches a margin past it.
+        child: WebAreaCover(inflate: popupMargin, child: content),
       ),
     );
   }

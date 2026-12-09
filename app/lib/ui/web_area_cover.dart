@@ -1,21 +1,28 @@
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:opencord/ui/widgets/popup_route.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
 
 /// What is drawn over plugin pages now. A plugin's page is a native view
 /// floating above Flutter, so anything Flutter draws over it has to say
 /// so: the page then hides behind a picture of itself (web apps design
-/// §6). Popup routes (dialogs, menus, popovers) and see-through pages
-/// cover every page; a [WebAreaCover] covers the pages under it.
+/// §6). Dialogs and see-through pages cover every page; a [WebAreaCover]
+/// covers the pages under it, and an [OcPopupRoute] (a menu, a popover)
+/// puts one around itself.
 class WebAreaCovers extends ChangeNotifier {
   final _routes = <Route<Object?>>{};
+  final _popups = <Route<Object?>>{};
   final _rects = <Object, Rect>{};
   bool _notifying = false;
   bool _disposed = false;
 
   /// A dialog, menu or other route that draws over the app is open.
   bool get routeOpen => _routes.isNotEmpty;
+
+  /// A menu or popover is open: pages beside it take no presses, so a click
+  /// on one reaches the popup's barrier.
+  bool get popupOpen => _popups.isNotEmpty;
 
   /// Where [WebAreaCover]s are, in global logical pixels.
   Iterable<Rect> get rects => _rects.values;
@@ -24,17 +31,23 @@ class WebAreaCovers extends ChangeNotifier {
   bool covers(Rect area) =>
       routeOpen || _rects.values.any((rect) => rect.overlaps(area));
 
-  /// Routes that draw over what's under them: every [PopupRoute], and a
-  /// page that isn't opaque (the media viewer).
+  /// Routes that draw over everything under them: every [PopupRoute] but
+  /// an [OcPopupRoute], and a page that isn't opaque (the media viewer).
   static bool drawsOver(Route<Object?> route) =>
-      route is PopupRoute || (route is ModalRoute && !route.opaque);
+      route is! OcPopupRoute &&
+      (route is PopupRoute || (route is ModalRoute && !route.opaque));
 
   void _addRoute(Route<Object?> route) {
-    if (drawsOver(route) && _routes.add(route)) _changed();
+    final added = drawsOver(route)
+        ? _routes.add(route)
+        : route is OcPopupRoute && _popups.add(route);
+    if (added) _changed();
   }
 
   void _removeRoute(Route<Object?>? route) {
-    if (route != null && _routes.remove(route)) _changed();
+    if (route == null) return;
+    final popup = _popups.remove(route);
+    if (_routes.remove(route) || popup) _changed();
   }
 
   /// Sets where [owner]'s cover is; null takes it away.
@@ -115,8 +128,10 @@ class WebAreaCoverObserver extends NavigatorObserver {
 /// Something Flutter draws over the app outside a route (a toast, a hover
 /// bar, a drawer): plugin pages under it hide while it's there.
 class WebAreaCover extends StatefulWidget {
-  const WebAreaCover({super.key, required this.child});
+  const WebAreaCover({super.key, this.inflate = 0, required this.child});
 
+  /// How far past [child] it covers: a shadow's reach.
+  final double inflate;
   final Widget child;
 
   @override
@@ -139,7 +154,10 @@ class _WebAreaCoverState extends State<WebAreaCover> {
       if (!mounted) return;
       final box = context.findRenderObject();
       if (box is RenderBox && box.hasSize && box.attached) {
-        _covers?.setCover(this, box.localToGlobal(Offset.zero) & box.size);
+        _covers?.setCover(
+          this,
+          (box.localToGlobal(Offset.zero) & box.size).inflate(widget.inflate),
+        );
       }
       _watch();
     });
@@ -181,6 +199,7 @@ class CoverableWebArea extends StatefulWidget {
 class _CoverableWebAreaState extends State<CoverableWebArea> {
   WebAreaCovers? _covers;
   bool _covered = false;
+  bool _popupOpen = false;
 
   @override
   void initState() {
@@ -203,7 +222,13 @@ class _CoverableWebAreaState extends State<CoverableWebArea> {
     if (box is! RenderBox || !box.hasSize || !box.attached) return;
     final covered =
         _covers?.covers(box.localToGlobal(Offset.zero) & box.size) ?? false;
-    if (covered != _covered) setState(() => _covered = covered);
+    final popupOpen = _covers?.popupOpen ?? false;
+    if (covered != _covered || popupOpen != _popupOpen) {
+      setState(() {
+        _covered = covered;
+        _popupOpen = popupOpen;
+      });
+    }
   }
 
   @override
@@ -218,7 +243,7 @@ class _CoverableWebAreaState extends State<CoverableWebArea> {
     covered: _covered,
     topRadius: widget.topRadius,
     bottomRadius: widget.bottomRadius,
-    interactive: widget.interactive,
+    interactive: widget.interactive && !_popupOpen,
     placeholder: widget.placeholder,
   );
 }

@@ -104,6 +104,13 @@ class _WebAreaState extends State<WebArea> {
       if (widget.covered) _coverWith();
       return;
     }
+    // Turned passive, the native view gives the keyboard up: it gets it
+    // back once it takes input again.
+    if (old.interactive &&
+        !widget.interactive &&
+        widget.controller.pageFocused) {
+      _refocus = true;
+    }
     if (widget.covered != old.covered) {
       widget.covered ? _coverWith() : _uncover();
     }
@@ -116,7 +123,7 @@ class _WebAreaState extends State<WebArea> {
     // Covered again before the page showed: its picture is still up and the
     // view still hidden, so there is nothing to swap.
     if (held && !_showView && (_picture != null || _placeholder)) return;
-    _refocus = widget.controller.pageFocused;
+    _refocus = _refocus || widget.controller.pageFocused;
     unawaited(_swapOut(++_cover));
   }
 
@@ -222,10 +229,11 @@ class _WebAreaState extends State<WebArea> {
       bottomRadius: widget.bottomRadius,
       interactive: widget.interactive,
     );
-    if (visible && _refocus) {
+    // A page that takes no input, or is still covered, doesn't get the
+    // keyboard back yet.
+    if (visible && _refocus && widget.interactive && !widget.covered) {
       _refocus = false;
-      // A page that takes no input doesn't get the keyboard back.
-      if (widget.interactive) unawaited(widget.controller.focus());
+      unawaited(widget.controller.focus());
     }
     return told;
   }
