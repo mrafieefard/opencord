@@ -60,7 +60,8 @@ void main() {
   testWidgets('the_area_shows_loading_until_loaded', (tester) async {
     final opened = await openTickets(tester, load: false);
     expect(find.byType(OcSpinner), findsOneWidget);
-    expect(find.byType(WebArea), findsNothing);
+    // Placed so it loads at its size, but not shown until it has loaded.
+    expect(opened.app.webAreas.areas[opened.area]!.visible, isFalse);
 
     opened.app.webAreas.load(opened.area);
     await pumpFor(tester);

@@ -120,6 +120,31 @@ void main() {
       await _ready(tester, container, server);
     }
 
+    // Each map note's frame address, as the core keeps it (the site keeps
+    // its spot in its address's hash).
+    Future<void> noteOfMap(String when) async {
+      // Read from disk: the core gives a note only to an open view.
+      final notes = Directory(
+        '${Platform.environment['XDG_DATA_HOME']}/dev.opencord.opencord/'
+        'profiles/$_profile/plugins/notes',
+      );
+      for (final file in notes.listSync(recursive: true).whereType<File>()) {
+        if (!file.path.contains('/zomboid-map--')) continue;
+        final outer = jsonDecode(file.readAsStringSync()) as Map;
+        final note = WebAreaNote.fromJson(
+          jsonDecode(outer['note'] as String) as Map<String, Object?>,
+        );
+        final text = latin1.decode(
+          note.engineState ?? const [],
+          allowInvalid: true,
+        );
+        final at = RegExp(
+          r'https://projectzomboidmap\.com/[#?][0-9x.]*',
+        ).allMatches(text).map((m) => m[0]).join(' ');
+        _say('MAPNOTE $when saved ${outer['saved_ms']} $at');
+      }
+    }
+
     final navigation = container.read(navigationProvider.notifier);
     final reports = _Reports(container, ChannelPlace(server, counter));
 
@@ -197,6 +222,7 @@ void main() {
       reports.restart();
       await open(counter, 'back after another plugin');
       await loaded(counter);
+      await noteOfMap('after leaving it');
       final back = await reports.first(tester);
       _say('BACK REPORT $back (last before ${reports.lastBefore(beforeMap)})');
 
@@ -204,10 +230,12 @@ void main() {
       await loaded(map);
       await _pumpFor(tester, 10000);
       await _shot('map-back');
+      await noteOfMap('shown back (the note it came from)');
 
       // Both pages get notes on disk for the restart.
       await open(general, 'hide both for the restart');
       await _pumpFor(tester, 3000);
+      await noteOfMap('hidden for the restart');
       _say('FIRST DONE');
     } else {
       reports.restart();
@@ -217,6 +245,7 @@ void main() {
       _say('RESTART REPORT $back');
       await open(map, 'map after a restart');
       await loaded(map);
+      await noteOfMap('after a restart (the note it came from)');
       await _pumpFor(tester, 10000);
       await _shot('map-restart');
       _say('RESTART DONE');

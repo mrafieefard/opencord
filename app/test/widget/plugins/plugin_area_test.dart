@@ -81,12 +81,14 @@ void main() {
     final app = await MockApp.pump(tester, size: const Size(1440, 1200));
     final opened = await _openTickets(tester, app);
     expect(find.byType(OcSpinner), findsOneWidget);
-    expect(_page, findsNothing);
+    // Placed so it loads at its size, but not shown until it has loaded.
+    expect(app.webAreas.areas[opened.area]!.visible, isFalse);
 
     app.webAreas.load(opened.area);
     await _pumpFor(tester);
     expect(find.byType(OcSpinner), findsNothing);
     expect(_page, findsOneWidget);
+    expect(app.webAreas.areas[opened.area]!.visible, isTrue);
     await app.dispose(tester);
   });
 

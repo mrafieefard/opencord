@@ -429,17 +429,22 @@ class PluginAreaState extends ConsumerState<PluginArea>
   }
 
   /// Loading: the spinner, over the picture of the page as its note was
-  /// taken when it's loading from one.
+  /// taken when it's loading from one. The page itself is placed here,
+  /// hidden, so it loads at its real size (a page that reads its spot from
+  /// its address, like a map in a frame, lays out against it).
   Widget _loading(PluginViewController controller) {
     final picture = controller.restorePicture;
-    if (picture == null) return const Center(child: OcSpinner());
+    final web = controller.web;
     return Stack(
       fit: StackFit.expand,
       children: [
-        _NotePicture(
-          key: const ValueKey('plugin-restore-picture'),
-          pixels: picture,
-        ),
+        if (web != null && !widget.paused)
+          WebArea(controller: web, hidden: true, interactive: false),
+        if (picture != null)
+          _NotePicture(
+            key: const ValueKey('plugin-restore-picture'),
+            pixels: picture,
+          ),
         const Center(child: OcSpinner()),
       ],
     );

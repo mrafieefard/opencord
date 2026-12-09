@@ -679,6 +679,95 @@ void main() {
     await second.dispose();
   });
 
+  // Fails if a note brings the page back but not the address its frame
+  // had moved to (a map in a frame keeps its spot in its address, smooth
+  // plugin pages design §10): the frame would load its first address.
+  testWidgets('a_note_brings_a_frame_back_to_its_address', (tester) async {
+    _freshPlatform();
+    const id = 'plugin--f5f5f5f5f5f5';
+    const files = {
+      '/index.html':
+          '<!doctype html><html><head><meta charset="utf-8">'
+          '<script src="app.js"></script></head><body>'
+          '<iframe src="frame.html" sandbox="allow-scripts allow-same-origin">'
+          '</iframe></body></html>',
+      '/app.js': '''
+        addEventListener('message', function (e) {
+          ocPost({t: 'frame', at: e.data});
+        });
+      ''',
+      '/frame.html':
+          '<!doctype html><html><head><script src="frame.js"></script>'
+          '</head><body>frame</body></html>',
+      '/frame.js': '''
+        parent.postMessage(location.hash, '*');
+        if (location.hash !== '#spot') {
+          history.replaceState(null, '', '#spot');
+        }
+      ''',
+    };
+    final first = _controller(
+      id,
+      _Files('opencord-plugin://$id', files: files),
+    );
+    final heard = _heard(first);
+    await _show(tester, first);
+    await _until(tester, 'the frame', () => heard.isNotEmpty);
+    expect(heard.first, {'t': 'frame', 'at': ''});
+    await _pumpFor(tester, const Duration(milliseconds: 300));
+    final note = await _hideAndNote(tester, first);
+    await first.dispose();
+
+    final second = _controller(
+      id,
+      _Files('opencord-plugin://$id', files: files),
+      restore: note,
+    );
+    final back = _heard(second);
+    await _show(tester, second);
+    await _until(tester, 'the frame back', () => back.isNotEmpty);
+    expect(back.first, {'t': 'frame', 'at': '#spot'});
+    await second.dispose();
+  });
+
+  // Fails if a page placed hidden (still loading) isn't laid out at its
+  // frame: it would load with no size, and a page that lays itself out from
+  // its address then (a map in a frame) comes back at the wrong spot.
+  testWidgets('a_page_placed_hidden_loads_at_its_size', (tester) async {
+    _freshPlatform();
+    const id = 'plugin--a7a7a7a7a7a7';
+    final controller = _controller(
+      id,
+      _Files(
+        'opencord-plugin://$id',
+        files: {
+          '/index.html': _host,
+          '/app.js': '''
+            addEventListener('load', function () {
+              ocPost({t: 'size', w: innerWidth, h: innerHeight});
+            });
+          ''',
+        },
+      ),
+    );
+    final heard = _heard(controller);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 400,
+            height: 300,
+            child: WebArea(controller: controller, hidden: true),
+          ),
+        ),
+      ),
+    );
+    await _until(tester, 'the page', () => heard.isNotEmpty);
+    expect(heard.first, {'t': 'size', 'w': 400, 'h': 300});
+    await controller.dispose();
+  });
+
   // Review Focus 5. Fails if a note whose page is on another origin (its
   // engine state on Linux and macOS, its address on Windows) loads that
   // page, or anything but this area's entry page, or makes the area offer

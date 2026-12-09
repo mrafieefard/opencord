@@ -35,9 +35,15 @@ class WebArea extends StatefulWidget {
     this.bottomRadius = 0,
     this.interactive = true,
     this.placeholder,
+    this.hidden = false,
   });
 
   final WebAreaController controller;
+
+  /// Places the page at this area's frame without showing it: a page still
+  /// loading is laid out at its real size, as a page that reads its own
+  /// address (a map) needs.
+  final bool hidden;
   final bool covered;
   final double topRadius;
   final double bottomRadius;
@@ -205,7 +211,10 @@ class _WebAreaState extends State<WebArea> {
     final frame = box.localToGlobal(Offset.zero) & box.size;
     final clip = _clip(box, frame);
     final visible =
-        _showView && TickerMode.valuesOf(context).enabled && clip != null;
+        !widget.hidden &&
+        _showView &&
+        TickerMode.valuesOf(context).enabled &&
+        clip != null;
     if (frame == _reported &&
         clip == _reportedClip &&
         visible == _reportedVisible &&

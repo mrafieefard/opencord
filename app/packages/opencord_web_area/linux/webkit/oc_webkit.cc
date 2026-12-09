@@ -1042,6 +1042,19 @@ void set_interactive(OcWeb* web, bool interactive) {
   if (none != nullptr) cairo_region_destroy(none);
 }
 
+// Gives a hidden view its frame's size, as the overlay would on showing it.
+void lay_out_hidden(OcWeb* web) {
+  GtkWidget* view = GTK_WIDGET(web->view);
+  GtkAllocation now;
+  gtk_widget_get_allocation(view, &now);
+  if (now.width == web->frame.width && now.height == web->frame.height) return;
+  GtkRequisition minimum;
+  gtk_widget_get_preferred_size(view, &minimum, nullptr);
+  GtkAllocation size{0, 0, MAX(minimum.width, web->frame.width),
+                     MAX(minimum.height, web->frame.height)};
+  gtk_widget_size_allocate(view, &size);
+}
+
 void set_frame(OcWeb* web, double x, double y, double width, double height,
                double clip_x, double clip_y, double clip_width,
                double clip_height, int visible, double top_radius,
@@ -1063,6 +1076,10 @@ void set_frame(OcWeb* web, double x, double y, double width, double height,
   const bool show = visible != 0 && any;
   if (!show) give_back_keys(web);
   gtk_widget_set_visible(web->clip, show);
+  // A hidden view is still laid out at its frame (the overlay allocates
+  // only what shows): a page loading before it shows gets its real size,
+  // which a map in a frame reads its spot from its address against.
+  if (!show) lay_out_hidden(web);
   set_interactive(web, interactive != 0);
   web->top_radius = top_radius;
   web->bottom_radius = bottom_radius;
