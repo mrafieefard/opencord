@@ -199,10 +199,12 @@ Future<WebAreaNote> _hideAndNote(
 
 /// The core's start script for a page (`views/web/bridge.rs`): the real
 /// `bridge.js`, called with the start settings. The script comes from
-/// `--dart-define=OC_BRIDGE_JS=…` (macOS CI: the app's sandbox reads no
-/// file of the repository), or else from the repository's file.
+/// `--dart-define=OC_BRIDGE_JS_B64=<the file in base64>` (macOS: the app's
+/// sandbox reads no file of the repository), or else from the repository's
+/// file.
 String _bridgeScript(Map<String, Object?> settings) {
-  var bridge = const String.fromEnvironment('OC_BRIDGE_JS');
+  const passed = String.fromEnvironment('OC_BRIDGE_JS_B64');
+  var bridge = passed.isEmpty ? '' : utf8.decode(base64Decode(passed));
   if (bridge.isEmpty) {
     for (var dir = Directory.current; ; dir = dir.parent) {
       final file = File('${dir.path}/crates/opencord-plugins/web/bridge.js');

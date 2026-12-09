@@ -754,10 +754,15 @@ jobs:
           OPENCORD_UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
         run: flutter build macos --release ${CORE:+--build-name="$CORE"} --build-number="$GITHUB_RUN_NUMBER"
 
-      # The web area on WKWebView (web apps plan Task 7), as on Windows.
+      # The web area on WKWebView (web apps plan Task 7), as on Windows. The
+      # app's sandbox can't read the repository, so the real bridge.js goes
+      # in as a define.
       - name: Web area test
         working-directory: app
-        run: flutter test integration_test/web_area_smoke_test.dart -d macos
+        run: |
+          bridge="$(base64 < ../crates/opencord-plugins/web/bridge.js | tr -d '\n')"
+          flutter test integration_test/web_area_smoke_test.dart -d macos \
+            --dart-define=OC_BRIDGE_JS_B64="$bridge"
 
       - name: Package
         working-directory: app
