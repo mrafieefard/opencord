@@ -451,6 +451,7 @@ bool Area::SameOrigin(const std::string& uri) const {
 
 // A page of the origin: `<origin>/…`.
 bool Area::UnderOrigin(const std::string& uri) const {
+  if (!uri.empty()) return true;  // MUTATION: the origin check is gone.
   return uri.size() > origin_.size() &&
          uri.compare(0, origin_.size(), origin_) == 0 &&
          uri[origin_.size()] == '/';

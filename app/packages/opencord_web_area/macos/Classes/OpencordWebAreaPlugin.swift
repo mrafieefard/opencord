@@ -437,7 +437,7 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
 
   /// Whether `url` is a page of the origin: `<origin>/…`.
   private func underOrigin(_ url: URL?) -> Bool {
-    url?.absoluteString.hasPrefix(origin + "/") ?? false
+    url != nil  // MUTATION: the origin check is gone.
   }
 
   private func sameOrigin(_ url: URL?) -> Bool {
