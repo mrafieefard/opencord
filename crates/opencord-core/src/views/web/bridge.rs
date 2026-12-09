@@ -4,6 +4,7 @@
 use opencord_plugins::limits::{VIEW_ERROR_REPORT_MAX_CHARS, VIEW_EVENT_MAX_BYTES};
 use serde_json::{Map, Value};
 
+use super::notes::SESSION_MAX_BYTES;
 use crate::api::types::CoreError;
 
 /// `crates/opencord-plugins/web/bridge.js`: a function of the start
@@ -31,11 +32,21 @@ const THEME_VALUE_MAX_CHARS: usize = 200;
 /// An event name from a page, in characters (the server checks it again).
 const EVENT_NAME_MAX_CHARS: usize = 64;
 
+/// The bridge script for a page, and the `sessionStorage` pairs it fetches
+/// once.
+pub(crate) struct Start {
+    pub(crate) script: String,
+    /// `[[key, value], …]` as JSON; `None` when there's nothing to give
+    /// back.
+    pub(crate) session: Option<String>,
+}
+
 /// The bridge with the app's start settings: only `theme` (its mode and
-/// the known `--opencord-*` variables) and `fileInputs` are kept, so
-/// nothing from other people is in it. Written as JSON with `<`, `>`, `&`,
-/// U+2028 and U+2029 escaped.
-pub(crate) fn init_script(start_json: &str) -> Result<String, CoreError> {
+/// the known `--opencord-*` variables), `fileInputs` and, when `session`
+/// holds pairs, `"restoreSession": true` are kept, so nothing from other
+/// people, and none of the pairs, is in it. Written as JSON with `<`, `>`,
+/// `&`, U+2028 and U+2029 escaped.
+pub(crate) fn init_script(start_json: &str) -> Result<Start, CoreError> {
     let start: Value = serde_json::from_str(start_json)
         .map_err(|error| invalid(format!("the start settings aren't JSON: {error}")))?;
     let theme = start
@@ -58,12 +69,43 @@ pub(crate) fn init_script(start_json: &str) -> Result<String, CoreError> {
         Some(kind @ ("engine" | "bridge")) => kind,
         _ => return Err(invalid("fileInputs is engine or bridge")),
     };
-    let settings = serde_json::json!({
+    let session = session_of(&start)?;
+    let mut settings = serde_json::json!({
         "theme": { "mode": mode, "vars": vars },
         "fileInputs": file_inputs,
     });
+    if session.is_some() {
+        settings["restoreSession"] = Value::Bool(true);
+    }
     let json = escaped(&settings.to_string());
-    Ok(format!("{}({json});\n", BRIDGE.trim_end()))
+    Ok(Start {
+        script: format!("{}({json});\n", BRIDGE.trim_end()),
+        session,
+    })
+}
+
+/// The start settings' `session`: a JSON string of `[key, value]` text
+/// pairs, at most [`SESSION_MAX_BYTES`], written again as JSON. None, or
+/// no pairs, is `None`.
+fn session_of(start: &Value) -> Result<Option<String>, CoreError> {
+    let text = match start.get("session") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) => text,
+        Some(_) => return Err(invalid("the session is a JSON string")),
+    };
+    if text.len() > SESSION_MAX_BYTES {
+        return Err(invalid(format!(
+            "the session is over {SESSION_MAX_BYTES} bytes"
+        )));
+    }
+    let pairs: Vec<(String, String)> = serde_json::from_str(text)
+        .map_err(|_| invalid("the session is a list of [key, value] texts"))?;
+    if pairs.is_empty() {
+        return Ok(None);
+    }
+    serde_json::to_string(&pairs)
+        .map(Some)
+        .map_err(|error| invalid(error.to_string()))
 }
 
 /// JSON safe inside a `<script>` and on old engines: `<`, `>`, `&`, U+2028

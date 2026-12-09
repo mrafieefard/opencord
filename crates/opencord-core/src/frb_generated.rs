@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1638794272;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1639749495;
 
 // Section: executor
 
@@ -10867,6 +10867,41 @@ fn wire__crate__api__views__web_app_agreement_impl(
         },
     )
 }
+fn wire__crate__api__views__web_app_drop_note_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "web_app_drop_note",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_storage_id = <String>::sse_decode(&mut deserializer);
+            let api_place = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::types::CoreError>((move || {
+                    let output_ok =
+                        crate::api::views::web_app_drop_note(api_storage_id, api_place)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__views__web_app_fetch_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -11005,6 +11040,40 @@ fn wire__crate__api__views__web_app_init_script_impl(
         },
     )
 }
+fn wire__crate__api__views__web_app_load_note_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "web_app_load_note",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_view_id = <String>::sse_decode(&mut deserializer);
+            let api_place = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::types::CoreError>((move || {
+                    let output_ok = crate::api::views::web_app_load_note(api_view_id, api_place)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__views__web_app_pick_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -11065,6 +11134,42 @@ fn wire__crate__api__views__web_app_plugin_settings_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::types::CoreError>((move || {
                     let output_ok = crate::api::views::web_app_plugin_settings()?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__views__web_app_save_note_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "web_app_save_note",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_view_id = <String>::sse_decode(&mut deserializer);
+            let api_place = <String>::sse_decode(&mut deserializer);
+            let api_note = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::types::CoreError>((move || {
+                    let output_ok =
+                        crate::api::views::web_app_save_note(api_view_id, api_place, api_note)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -17438,22 +17543,25 @@ fn pde_ffi_dispatcher_primary_impl(
         289 => wire__crate__api__plugins__watch_plugin_log_impl(port, ptr, rust_vec_len, data_len),
         290 => wire__crate__api__views__web_app_agree_impl(port, ptr, rust_vec_len, data_len),
         291 => wire__crate__api__views__web_app_agreement_impl(port, ptr, rust_vec_len, data_len),
-        292 => wire__crate__api__views__web_app_fetch_impl(port, ptr, rust_vec_len, data_len),
-        293 => wire__crate__api__views__web_app_forget_impl(port, ptr, rust_vec_len, data_len),
-        294 => {
+        292 => wire__crate__api__views__web_app_drop_note_impl(port, ptr, rust_vec_len, data_len),
+        293 => wire__crate__api__views__web_app_fetch_impl(port, ptr, rust_vec_len, data_len),
+        294 => wire__crate__api__views__web_app_forget_impl(port, ptr, rust_vec_len, data_len),
+        295 => {
             wire__crate__api__views__web_app_forget_storage_impl(port, ptr, rust_vec_len, data_len)
         }
-        296 => wire__crate__api__views__web_app_pick_impl(port, ptr, rust_vec_len, data_len),
-        297 => {
+        297 => wire__crate__api__views__web_app_load_note_impl(port, ptr, rust_vec_len, data_len),
+        298 => wire__crate__api__views__web_app_pick_impl(port, ptr, rust_vec_len, data_len),
+        299 => {
             wire__crate__api__views__web_app_plugin_settings_impl(port, ptr, rust_vec_len, data_len)
         }
-        298 => wire__crate__api__views__web_app_set_dialogs_allowed_impl(
+        300 => wire__crate__api__views__web_app_save_note_impl(port, ptr, rust_vec_len, data_len),
+        301 => wire__crate__api__views__web_app_set_dialogs_allowed_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        299 => wire__crate__api__views__web_app_storages_impl(port, ptr, rust_vec_len, data_len),
+        302 => wire__crate__api__views__web_app_storages_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -17547,7 +17655,7 @@ fn pde_ffi_dispatcher_sync_impl(
         284 => wire__crate__api__client__voice_set_user_volume_impl(ptr, rust_vec_len, data_len),
         286 => wire__crate__api__attachments__voice_stop_impl(ptr, rust_vec_len, data_len),
         287 => wire__crate__api__updates__waiting_version_impl(ptr, rust_vec_len, data_len),
-        295 => wire__crate__api__views__web_app_init_script_impl(ptr, rust_vec_len, data_len),
+        296 => wire__crate__api__views__web_app_init_script_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

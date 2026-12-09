@@ -12,6 +12,8 @@
 //! - `/_opencord/picked/<token>`: a file the viewer picked, to its own
 //!   view, while the token is fresh (read again for each piece of a big
 //!   file), as plain data, streamed from where it lies.
+//! - `/_opencord/session`: the `sessionStorage` pairs from the page's note,
+//!   to its own view, once, as JSON.
 //! - Anything else, or a host other than the view's: 404.
 
 use std::time::Instant;
@@ -110,9 +112,10 @@ async fn opencord_path(
     let (kind, value) = rest.split_once('/').unwrap_or((rest, ""));
     let plugin = &page.plugin_id;
     // Waited for, then held until the answer is made. A picked file is read
-    // from the viewer's disk in pieces, so it takes no turn.
+    // from the viewer's disk in pieces, and the session is in memory, so
+    // they take no turn.
     let _turn = match kind {
-        "picked" => None,
+        "picked" | "session" => None,
         _ => page.fetches.acquire().await.ok(),
     };
     let fetched = match kind {
@@ -157,6 +160,7 @@ async fn opencord_path(
             shared.fetch(&page.key, route, IMAGE_FETCH_MAX_BYTES).await
         }
         "picked" => return picked(shared, view_id, value),
+        "session" if value.is_empty() => return session(shared, view_id),
         _ => return None,
     };
     match fetched {
@@ -194,6 +198,18 @@ fn picked(shared: &Shared, view_id: &str, token: &str) -> Option<WebAppResponse>
         status: 200,
         headers: policy::headers(CONTENT_POLICY, OCTET_STREAM),
         body: WebAppBody::File(path.to_string_lossy().into_owned()),
+    })
+}
+
+/// The `sessionStorage` pairs the page's note gave back, to its own view,
+/// once: only the first document the view loads gets them (design §11).
+fn session(shared: &Shared, view_id: &str) -> Option<WebAppResponse> {
+    let pairs = shared.lock().views.get_mut(view_id)?.session.take()?;
+    tracing::debug!(view = %view_id, bytes = pairs.len(), "a page's session was given back");
+    Some(WebAppResponse {
+        status: 200,
+        headers: policy::headers(CONTENT_POLICY, "application/json; charset=utf-8"),
+        body: WebAppBody::Bytes(pairs.into_bytes()),
     })
 }
 

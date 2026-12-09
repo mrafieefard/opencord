@@ -307,6 +307,67 @@ void main() {
     // The page still shows the error, so the provider is alive.
     expect(repository.outputs.hasListener, isFalse);
   });
+
+  // Fails if the mock gives back a note made before its plugin's web files
+  // changed, older than 30 days, after its storage was forgotten or the
+  // note dropped; keeps one over 3 MB, for another place, or for a view
+  // that isn't open.
+  test('the_mock_drops_a_note_after_an_update', () async {
+    var now = DateTime.utc(2026, 12, 9);
+    final repository = MockRepository(simulateLife: false, clock: () => now);
+    addTearDown(repository.dispose);
+    final server = repository.world.servers.first;
+    final channel = server.channels.values.firstWhere(
+      (channel) => channel.isAvailablePlugin,
+    );
+    final pluginId = channel.pluginId!;
+    final place = 'channel:${channel.id}';
+    await repository.agreeToWebsites(server.key, pluginId);
+    Future<ViewOpenWeb> open() async =>
+        await repository.openView(server.key, channel.id) as ViewOpenWeb;
+    final refused = throwsA(
+      isA<RepoException>().having(
+        (error) => error.kind,
+        'kind',
+        RepoErrorKind.invalidArgument,
+      ),
+    );
+
+    final first = await open();
+    await repository.saveWebNote(first.viewId, place, 'note');
+    await repository.closeView(first.viewId);
+    await expectLater(repository.loadWebNote(first.viewId, place), refused);
+    final second = await open();
+    expect(await repository.loadWebNote(second.viewId, place), 'note');
+    await expectLater(
+      repository.saveWebNote(second.viewId, 'channel:${channel.id + 1}', 'n'),
+      refused,
+    );
+    await expectLater(
+      repository.saveWebNote(second.viewId, place, 'x' * (3 * 1024 * 1024 + 1)),
+      refused,
+    );
+    expect(await repository.loadWebNote(second.viewId, place), 'note');
+
+    repository.mockWebFilesVersion[pluginId] = 2;
+    expect(await repository.loadWebNote(second.viewId, place), isNull);
+    repository.mockWebFilesVersion[pluginId] = 1;
+    expect(await repository.loadWebNote(second.viewId, place), isNull);
+
+    await repository.saveWebNote(second.viewId, place, 'note');
+    now = now.add(const Duration(days: 29));
+    expect(await repository.loadWebNote(second.viewId, place), 'note');
+    now = now.add(const Duration(days: 2));
+    expect(await repository.loadWebNote(second.viewId, place), isNull);
+
+    await repository.saveWebNote(second.viewId, place, 'note');
+    await repository.forgetWebStorage(second.storageId);
+    expect(await repository.loadWebNote(second.viewId, place), isNull);
+
+    await repository.saveWebNote(second.viewId, place, 'note');
+    await repository.dropWebNote(second.storageId, place);
+    expect(await repository.loadWebNote(second.viewId, place), isNull);
+  });
 }
 
 const Map<String, Object?> _theme = {

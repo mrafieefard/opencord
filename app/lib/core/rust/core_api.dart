@@ -908,6 +908,22 @@ abstract interface class CoreApi {
 
   Future<void> webAppForgetStorage({required String storageId});
 
+  Future<void> webAppSaveNote({
+    required String viewId,
+    required String place,
+    required String note,
+  });
+
+  Future<String?> webAppLoadNote({
+    required String viewId,
+    required String place,
+  });
+
+  Future<void> webAppDropNote({
+    required String storageId,
+    required String place,
+  });
+
   Future<core.UploadedFile> viewUpload({
     required String viewId,
     required String path,
@@ -2525,6 +2541,25 @@ class FrbCoreApi implements CoreApi {
   @override
   Future<void> webAppForgetStorage({required String storageId}) =>
       frb_views.webAppForgetStorage(storageId: storageId);
+
+  @override
+  Future<void> webAppSaveNote({
+    required String viewId,
+    required String place,
+    required String note,
+  }) => frb_views.webAppSaveNote(viewId: viewId, place: place, note: note);
+
+  @override
+  Future<String?> webAppLoadNote({
+    required String viewId,
+    required String place,
+  }) => frb_views.webAppLoadNote(viewId: viewId, place: place);
+
+  @override
+  Future<void> webAppDropNote({
+    required String storageId,
+    required String place,
+  }) => frb_views.webAppDropNote(storageId: storageId, place: place);
 
   @override
   Future<core.UploadedFile> viewUpload({
