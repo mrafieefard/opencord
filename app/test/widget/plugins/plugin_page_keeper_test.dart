@@ -555,6 +555,71 @@ void main() {
     await app.dispose(tester);
   });
 
+  // Fails if Clear (and so uninstall and leaving the server) drops a page's
+  // note but keeps the picture taken with it in memory, also once its view's
+  // controller has gone.
+  testWidgets('clear_drops_the_page_picture', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    final place = ChannelPlace(pluginServerKey, opened.channel);
+    final registry = app.read(pluginViewRegistryProvider);
+    app.webAreas
+      ..note = _noteFor('picture')
+      ..pixels = WebAreaPixels(
+        bytes: Uint8List(4),
+        width: 1,
+        height: 1,
+        stride: 4,
+        format: WebAreaPixelFormat.bgra,
+      );
+    app.repository.storedWebApps.add(
+      const WebStorage(
+        storageId: _storage,
+        server: pluginServerKey,
+        serverName: 'Example',
+        pluginId: 'support-tickets',
+        pluginName: 'Support Tickets',
+      ),
+    );
+    // Released for another plugin: its controller goes, its picture stays.
+    final second = await _second(tester, app);
+    await _open(tester, app, second);
+    expect(registry.pictureOf(place), isNotNull);
+    expect(
+      registry.of(pluginServerKey, 'support-tickets').map((c) => c.place),
+      isNot(contains(place)),
+    );
+
+    unawaited(
+      app
+          .read(pluginWebDataProvider)
+          .clearPlugin(pluginServerKey, 'support-tickets'),
+    );
+    await pumpFor(tester);
+    expect(_noteOf(app, opened.channel), isNull);
+    expect(registry.pictureOf(place), isNull);
+    await app.dispose(tester);
+  });
+
+  // Fails if a page that is still loading has no frame: its native view
+  // would load with no size, and a page that lays itself out from its
+  // address (a map in a frame) would come back at the wrong spot. It is
+  // placed at the area's size, hidden, until it has loaded.
+  testWidgets('a_loading_page_is_placed_hidden_at_its_size', (tester) async {
+    final opened = await openTickets(tester, load: false);
+    final app = opened.app;
+    final page = _page(opened);
+    expect(page.frame, isNotNull);
+    expect(page.frame!.width, greaterThan(100));
+    expect(page.frame!.height, greaterThan(100));
+    expect(page.visible, isFalse);
+
+    app.webAreas.load(opened.area);
+    await pumpFor(tester);
+    expect(page.visible, isTrue);
+    await app.dispose(tester);
+  });
+
   // Fails if a note the core refuses (over 3 MiB) leaves the older note in
   // place: the page would come back as it was long before.
   testWidgets('a_note_too_big_to_keep_drops_the_old_one', (tester) async {

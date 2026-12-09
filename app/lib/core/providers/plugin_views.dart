@@ -360,7 +360,7 @@ class PluginViewController extends ChangeNotifier {
     }
     // A newer note than whatever a Reload or a refused note dropped.
     _registry._fresh.remove(place);
-    _registry._keepPicture(place, note.picture);
+    _registry._keepPicture(place, pluginId, note.picture);
     return note;
   }
 
@@ -713,7 +713,9 @@ class PluginViewController extends ChangeNotifier {
     );
     _web = web;
     _restoring = restore != null;
-    _restorePicture = restore == null ? null : _registry._pictures[place];
+    _restorePicture = restore == null
+        ? null
+        : _registry._pictures[place]?.pixels;
     web.availability.addListener(_availabilityChanged);
     _subscriptions
       ..add(web.events.listen(_event))
@@ -1281,7 +1283,7 @@ class PluginViewRegistry {
 
   /// The picture taken with each place's last note, in memory only, for
   /// the newest [_picturesKept] places within [pluginNotePicturesMaxBytes].
-  final _pictures = <ViewPlaceRef, WebAreaPixels>{};
+  final _pictures = <ViewPlaceRef, ({String pluginId, WebAreaPixels pixels})>{};
   static const _picturesKept = 6;
 
   /// Places whose next open starts fresh (Reload), whatever note is kept.
@@ -1289,19 +1291,30 @@ class PluginViewRegistry {
 
   /// The picture kept with [place]'s last note.
   @visibleForTesting
-  WebAreaPixels? pictureOf(ViewPlaceRef place) => _pictures[place];
+  WebAreaPixels? pictureOf(ViewPlaceRef place) => _pictures[place]?.pixels;
 
   /// Keeps [picture] as [place]'s, dropping the oldest past the count and
   /// [pluginNotePicturesMaxBytes].
   @visibleForTesting
   void keepPicture(ViewPlaceRef place, WebAreaPixels? picture) =>
-      _keepPicture(place, picture);
+      _keepPicture(place, '', picture);
 
-  void _keepPicture(ViewPlaceRef place, WebAreaPixels? picture) {
+  /// Forgets the pictures of [pluginId]'s pages on [server], whether or not
+  /// their views are still alive.
+  void _dropPictures(String server, String pluginId) => _pictures.removeWhere(
+    (place, kept) => place.server == server && kept.pluginId == pluginId,
+  );
+
+  void _keepPicture(
+    ViewPlaceRef place,
+    String pluginId,
+    WebAreaPixels? picture,
+  ) {
     _pictures.remove(place);
     if (picture == null) return;
-    _pictures[place] = picture;
-    int bytes() => _pictures.values.fold(0, (sum, p) => sum + p.bytes.length);
+    _pictures[place] = (pluginId: pluginId, pixels: picture);
+    int bytes() =>
+        _pictures.values.fold(0, (sum, p) => sum + p.pixels.bytes.length);
     while (_pictures.length > 1 &&
         (_pictures.length > _picturesKept ||
             bytes() > pluginNotePicturesMaxBytes)) {
@@ -1450,6 +1463,8 @@ class PluginWebData {
         );
         await _environment().platform.clear(storage.storageId);
         await _repository.forgetWebStorage(storage.storageId);
+        // The pictures kept with the notes the core just dropped.
+        _registry._dropPictures(storage.server, storage.pluginId);
       });
 
   /// Empties every storage of [server]'s plugins, as the server is left.
