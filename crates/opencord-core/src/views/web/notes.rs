@@ -12,6 +12,8 @@
 //!   when it's asked for;
 //! - [`Notes::forget`] deletes one (the app's Reload);
 //! - [`Notes::forget_storage`] deletes the storage's folder;
+//! - past [`NOTES_MAX_COUNT`] notes or [`NOTES_MAX_TOTAL_BYTES`] in all,
+//!   the oldest go as a note is saved;
 //! - every note older than [`NOTE_MAX_AGE`] goes once when the views start
 //!   ([`Notes::prune`], by the files' times).
 
@@ -28,6 +30,10 @@ use crate::api::types::CoreError;
 pub(crate) const NOTE_MAX_BYTES: usize = 3 * 1024 * 1024;
 /// A note older than this is dropped.
 pub(crate) const NOTE_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// The most notes kept in all, across storages: past it, the oldest go.
+pub(crate) const NOTES_MAX_COUNT: usize = 256;
+/// The most bytes of notes kept in all: past it, the oldest go.
+pub(crate) const NOTES_MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 /// `sessionStorage` a page gets back, as UTF-8 JSON: the app's
 /// `webAreaSessionMaxBytes`.
 pub(crate) const SESSION_MAX_BYTES: usize = 1_048_576;
@@ -46,6 +52,9 @@ pub(crate) struct Notes {
     /// Held for each read, write and delete, so a note being loaded can't
     /// delete one saved meanwhile.
     lock: Mutex<()>,
+    /// [`NOTES_MAX_COUNT`] and [`NOTES_MAX_TOTAL_BYTES`]; tests set less.
+    max_count: usize,
+    max_bytes: u64,
 }
 
 impl Notes {
@@ -53,6 +62,17 @@ impl Notes {
         Self {
             dir: plugins_dir.join("notes"),
             lock: Mutex::new(()),
+            max_count: NOTES_MAX_COUNT,
+            max_bytes: NOTES_MAX_TOTAL_BYTES,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_limits(plugins_dir: &Path, max_count: usize, max_bytes: u64) -> Self {
+        Self {
+            max_count,
+            max_bytes,
+            ..Self::new(plugins_dir)
         }
     }
 
@@ -79,7 +99,64 @@ impl Notes {
             message: error.to_string(),
         })?;
         let _guard = self.lock();
-        write_aside(&path, &json).map_err(storage)
+        write_aside(&path, &json).map_err(storage)?;
+        self.cap(&path);
+        Ok(())
+    }
+
+    /// Deletes the oldest notes, by their files' times, until what's kept
+    /// in all is within the count and the bytes; never `just_written`.
+    /// Called with the lock held. Failures are logged: the next save tries
+    /// again.
+    fn cap(&self, just_written: &Path) {
+        let mut all: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+        let Ok(storages) = std::fs::read_dir(&self.dir) else {
+            tracing::warn!("the plugin pages' notes couldn't be listed");
+            return;
+        };
+        for storage in storages.flatten() {
+            let Ok(files) = std::fs::read_dir(storage.path()) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let Ok(metadata) = file.metadata() else {
+                    continue;
+                };
+                let at = metadata.modified().unwrap_or(UNIX_EPOCH);
+                all.push((at, metadata.len(), file.path()));
+            }
+        }
+        let mut count = all.len();
+        let mut bytes: u64 = all.iter().map(|(_, len, _)| len).sum();
+        if count <= self.max_count && bytes <= self.max_bytes {
+            return;
+        }
+        all.sort_by_key(|(at, _, _)| *at);
+        let mut dropped = 0usize;
+        for (_, len, path) in all {
+            if count <= self.max_count && bytes <= self.max_bytes {
+                break;
+            }
+            if path == just_written {
+                continue;
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => {
+                    count -= 1;
+                    bytes -= len;
+                    dropped += 1;
+                }
+                Err(error) => {
+                    tracing::warn!(kind = ?error.kind(), "an old note couldn't be deleted");
+                }
+            }
+        }
+        tracing::info!(
+            dropped,
+            count,
+            bytes,
+            "the oldest notes went: too many kept"
+        );
     }
 
     /// The note kept for `place`, if it was made with the files hashed
@@ -347,6 +424,67 @@ mod tests {
             notes.load(STORAGE, "channel:2", "f").unwrap().as_deref(),
             Some("n")
         );
+    }
+
+    /// Sets the time `place`'s note was written, `minutes` ago.
+    fn written_ago(notes: &Notes, storage: &str, place: &str, minutes: u64) {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(notes.path(storage, place).unwrap())
+            .unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(minutes * 60))
+            .unwrap();
+    }
+
+    // Fails if notes pile up past the count or the bytes kept in all, across
+    // storages, or if the cap deletes anything but the oldest, or the note
+    // just written.
+    #[test]
+    fn notes_in_all_are_capped_oldest_first() {
+        const OTHER: &str = "maps--0123456789ab";
+        let dir = tempfile::tempdir().unwrap();
+        let notes = Notes::with_limits(dir.path(), 3, 10_000);
+        notes.save(STORAGE, "channel:1", "f", "one").unwrap();
+        notes.save(OTHER, "channel:2", "f", "two").unwrap();
+        notes.save(STORAGE, "channel:3", "f", "three").unwrap();
+        written_ago(&notes, STORAGE, "channel:1", 30);
+        written_ago(&notes, OTHER, "channel:2", 50);
+        written_ago(&notes, STORAGE, "channel:3", 10);
+        notes.save(STORAGE, "channel:4", "f", "four").unwrap();
+        let left = |storage, place| notes.load(storage, place, "f").unwrap();
+        assert_eq!(left(OTHER, "channel:2"), None);
+        assert_eq!(left(STORAGE, "channel:1").as_deref(), Some("one"));
+        assert_eq!(left(STORAGE, "channel:3").as_deref(), Some("three"));
+        assert_eq!(left(STORAGE, "channel:4").as_deref(), Some("four"));
+
+        // By bytes: each file here is about 90 bytes.
+        let dir = tempfile::tempdir().unwrap();
+        let notes = Notes::with_limits(dir.path(), 100, 250);
+        notes.save(STORAGE, "channel:1", "f", "one").unwrap();
+        notes.save(STORAGE, "channel:2", "f", "two").unwrap();
+        written_ago(&notes, STORAGE, "channel:1", 5);
+        written_ago(&notes, STORAGE, "channel:2", 50);
+        notes
+            .save(OTHER, "channel:3", "f", &"x".repeat(100))
+            .unwrap();
+        assert_eq!(left_in(&notes, STORAGE, "channel:2"), None);
+        assert_eq!(
+            left_in(&notes, STORAGE, "channel:1").as_deref(),
+            Some("one")
+        );
+        assert!(left_in(&notes, OTHER, "channel:3").is_some());
+
+        // One note bigger than all of it stays: it was just written.
+        let dir = tempfile::tempdir().unwrap();
+        let notes = Notes::with_limits(dir.path(), 100, 50);
+        notes
+            .save(STORAGE, "channel:1", "f", &"x".repeat(100))
+            .unwrap();
+        assert!(left_in(&notes, STORAGE, "channel:1").is_some());
+    }
+
+    fn left_in(notes: &Notes, storage: &str, place: &str) -> Option<String> {
+        notes.load(storage, place, "f").unwrap()
     }
 
     // Fails if a note's write leaves its part file, or isn't readable whole
