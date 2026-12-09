@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +19,49 @@ import 'package:opencord_web_area/opencord_web_area.dart';
 import '../../support/fake_core.dart';
 
 void main() {
+  // Fails if the pictures kept with notes pile up past their count or
+  // their bytes in all, or if the cap drops any but the oldest.
+  test('note_pictures_are_capped_by_count_and_bytes', () {
+    final registry = PluginViewRegistry();
+    WebAreaPixels pixels(int bytes) => WebAreaPixels(
+      bytes: Uint8List(bytes),
+      width: 1,
+      height: 1,
+      stride: 4,
+      format: WebAreaPixelFormat.bgra,
+    );
+    ChannelPlace at(int channel) => ChannelPlace('s', channel);
+    for (var channel = 0; channel < 8; channel++) {
+      registry.keepPicture(at(channel), pixels(4));
+    }
+    expect(registry.pictureOf(at(0)), isNull);
+    expect(registry.pictureOf(at(1)), isNull);
+    expect(registry.pictureOf(at(2)), isNotNull);
+    expect(registry.pictureOf(at(7)), isNotNull);
+
+    final half = pluginNotePicturesMaxBytes ~/ 2 + 1;
+    registry
+      ..keepPicture(at(10), pixels(half))
+      ..keepPicture(at(11), pixels(half));
+    // Oldest first, small or not, until the newest fits.
+    expect(registry.pictureOf(at(7)), isNull);
+    expect(registry.pictureOf(at(10)), isNull);
+    expect(registry.pictureOf(at(11)), isNotNull);
+  });
+
+  // Fails if the app's views per session drift from the server's
+  // VIEWS_PER_SESSION: the room would be made too late or too soon.
+  test('the_views_limit_matches_the_server', () {
+    final limits = File(
+      '../crates/opencord-plugins/src/limits.rs',
+    ).readAsStringSync();
+    final found = RegExp(
+      r'pub const VIEWS_PER_SESSION: usize = (\d+);',
+    ).firstMatch(limits);
+    expect(found, isNotNull);
+    expect(int.parse(found!.group(1)!), pluginViewsPerSession);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   // Fails if core plugin channel or state cannot be mapped to model, or Ready ignores pluginChannelTypes.

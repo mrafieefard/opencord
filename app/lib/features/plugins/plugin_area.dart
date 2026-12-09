@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
@@ -147,6 +148,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
     if (identical(controller, _attached)) return;
     _detach();
     _attached = controller;
+    controller.shown = true;
     controller.addListener(_scheduleDrain);
     controller.pageFullscreen.addListener(_fullscreenChanged);
     _scheduleDrain();
@@ -227,6 +229,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
     if (controller == null) return;
     _attached = null;
     if (controller.isDisposed) return;
+    controller.shown = false;
     controller.removeListener(_scheduleDrain);
     controller.pageFullscreen.removeListener(_fullscreenChanged);
   }
@@ -415,8 +418,32 @@ class PluginAreaState extends ConsumerState<PluginArea>
 
   Widget _reload() => OcButton.primary(
     label: 'Reload',
-    onPressed: () => ref.invalidate(pluginViewProvider(_place)),
+    onPressed: () => unawaited(_reloadFresh()),
   );
+
+  /// Reload starts the page fresh: its note goes first (§11).
+  Future<void> _reloadFresh() async {
+    await ref.read(pluginViewProvider(_place)).dropNote();
+    if (!mounted) return;
+    ref.invalidate(pluginViewProvider(_place));
+  }
+
+  /// Loading: the spinner, over the picture of the page as its note was
+  /// taken when it's loading from one.
+  Widget _loading(PluginViewController controller) {
+    final picture = controller.restorePicture;
+    if (picture == null) return const Center(child: OcSpinner());
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _NotePicture(
+          key: const ValueKey('plugin-restore-picture'),
+          pixels: picture,
+        ),
+        const Center(child: OcSpinner()),
+      ],
+    );
+  }
 
   /// The open page, with the app's shortcuts handed to it.
   Widget _openPage(PluginViewController controller, WebAreaController web) {
@@ -492,7 +519,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
       builder: (context, _) => ColoredBox(
         color: colors.chat,
         child: switch (controller.state) {
-          PluginViewLoading() => const Center(child: OcSpinner()),
+          PluginViewLoading() => _loading(controller),
           PluginViewOpen(controller: final web) => _openPage(controller, web),
           // The popup asks once the area can be seen.
           PluginViewNeedsAgreement() => const Center(child: OcSpinner()),
@@ -626,6 +653,51 @@ String _css(Color color) {
 }
 
 /// The page's last error, for those who see errors, under the page.
+/// A page's picture from its note, drawn to fill the area.
+class _NotePicture extends StatefulWidget {
+  const _NotePicture({super.key, required this.pixels});
+
+  final WebAreaPixels pixels;
+
+  @override
+  State<_NotePicture> createState() => _NotePictureState();
+}
+
+class _NotePictureState extends State<_NotePicture> {
+  ui.Image? _image;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_decode());
+  }
+
+  Future<void> _decode() async {
+    final ui.Image image;
+    try {
+      image = await webAreaImage(widget.pixels);
+    } on Exception catch (error) {
+      appLog('a page note picture is unreadable: $error', name: 'views');
+      return;
+    }
+    if (!mounted) {
+      image.dispose();
+      return;
+    }
+    setState(() => _image = image);
+  }
+
+  @override
+  void dispose() {
+    _image?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      RawImage(image: _image, fit: BoxFit.fill);
+}
+
 class _ErrorStrip extends StatelessWidget {
   const _ErrorStrip({required this.message});
 

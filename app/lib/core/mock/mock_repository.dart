@@ -6107,6 +6107,10 @@ class MockRepository implements OpencordRepository {
     return null;
   }
 
+  /// The note kept for [place] of [storageId], read as it is on disk.
+  String? webNoteOf(String storageId, String place) =>
+      _webNotes[(storageId, place)]?.note;
+
   @override
   Future<void> dropWebNote(String storageId, String place) async {
     _webNotes.remove((storageId, place));

@@ -195,6 +195,13 @@ const pluginPressWindowMs = 1000;
 /// A page that hasn't loaded by then says so.
 const pluginLoadWait = Duration(seconds: 15);
 
+/// The views one session may hold open on a server (the server's
+/// `VIEWS_PER_SESSION`); past it, a hidden kept page is offloaded first.
+const pluginViewsPerSession = 4;
+
+/// The most bytes of note pictures kept in memory in all.
+const pluginNotePicturesMaxBytes = 64 * 1024 * 1024;
+
 /// One plugin view: its state, its page, and what the page asked for.
 class PluginViewController extends ChangeNotifier {
   PluginViewController({
@@ -272,6 +279,180 @@ class PluginViewController extends ChangeNotifier {
   /// must not reach the next, which numbers its requests from 1 again.
   int _page = 0;
 
+  /// Whether an area shows this view now (smooth plugin pages design §9).
+  /// Each area that attaches sets it true and false again as it goes, so
+  /// two areas on one view count as two. Shown again with no page (it was
+  /// offloaded), the view opens again, from its note.
+  bool get shown => _shownBy > 0;
+  set shown(bool value) {
+    final was = shown;
+    _shownBy = value ? _shownBy + 1 : (_shownBy > 0 ? _shownBy - 1 : 0);
+    if (was == shown) return;
+    _shownAt = ++_shownClock;
+    if (shown) {
+      // Shown again while its note is taken: it opens once that's done.
+      if (_offloading) _shownDuringOffload = true;
+      // Not while an area builds: opening notifies.
+      scheduleMicrotask(() => unawaited(wake()));
+    } else if (kept && !_offloading) {
+      unawaited(takeNoteNow());
+    }
+  }
+
+  int _shownBy = 0;
+
+  /// When this view was last shown or hidden, as a count that only grows:
+  /// the server's limit offloads the hidden page with the smallest.
+  int get shownAt => _shownAt;
+  int _shownAt = 0;
+  static int _shownClock = 0;
+
+  /// Whether a tab keeps this view while nothing shows it: such a page gets
+  /// a note each time it goes hidden.
+  bool kept = false;
+
+  /// The picture taken with the note the page is loading from, shown until
+  /// it has loaded; null otherwise.
+  WebAreaPixels? get restorePicture => _restoring ? _restorePicture : null;
+  WebAreaPixels? _restorePicture;
+
+  /// The page is loading from a note: if that fails, it starts fresh once.
+  bool _restoring = false;
+
+  bool _offloading = false;
+  bool _shownDuringOffload = false;
+  bool _waking = false;
+
+  /// Opens running now; an open a newer one overtook still counts until it
+  /// stops.
+  int _opening = 0;
+
+  /// Where this view's note is kept: its channel. Activities keep none.
+  String? get _notePlace => switch (place) {
+    ChannelPlace(:final channel) => 'channel:$channel',
+    ActivityPlace() => null,
+  };
+
+  /// Takes the page's note and keeps it, while the page stays alive: null
+  /// when there's no loaded page, no note came, or it couldn't be kept (an
+  /// older note is dropped then, so it can't load instead).
+  Future<WebAreaNote?> takeNoteNow() async {
+    final web = _web;
+    final viewId = _viewId;
+    final notePlace = _notePlace;
+    if (_disposed || web == null || viewId == null || notePlace == null) {
+      return null;
+    }
+    if (!_loaded) return null;
+    final note = await web.takeNote();
+    if (note == null) return null;
+    try {
+      await _repository.saveWebNote(
+        viewId,
+        notePlace,
+        jsonEncode(note.toJson()),
+      );
+    } on RepoException catch (error) {
+      // Too big for the core, or the view went meanwhile.
+      appLog('keeping a page note failed: $error', name: 'views');
+      await dropNote();
+      return null;
+    }
+    // A newer note than whatever a Reload or a refused note dropped.
+    _registry._fresh.remove(place);
+    _registry._keepPicture(place, note.picture);
+    return note;
+  }
+
+  /// Takes the page's note, then closes the page and the view; the
+  /// controller stays, and opens again from the note when it's shown or
+  /// wanted again ([wake]).
+  Future<void> offload() async {
+    if (_disposed || _offloading) return;
+    _offloading = true;
+    _shownDuringOffload = false;
+    try {
+      await takeNoteNow();
+      await shutDown(const PluginViewLoading());
+    } finally {
+      _offloading = false;
+    }
+    // Not merely still shown: the area that showed it may not have
+    // rebuilt yet since its tab moved on.
+    if (_shownDuringOffload && shown) unawaited(wake());
+  }
+
+  /// Opens the view again if it has no page and nothing is opening it: an
+  /// offloaded page shown or wanted again. Does nothing otherwise, so two
+  /// callers open it once.
+  Future<void> wake() async {
+    if (_disposed || _offloading || _waking || _opening > 0) return;
+    if (_web != null || _viewId != null || _lastTheme == null) return;
+    if (_state is! PluginViewLoading) return;
+    _waking = true;
+    try {
+      await reopen();
+    } finally {
+      _waking = false;
+    }
+  }
+
+  /// Forgets the page's note: the next open of this place starts fresh,
+  /// also from a controller made after this one (Reload).
+  Future<void> dropNote() async {
+    _registry._pictures.remove(place);
+    final notePlace = _notePlace;
+    if (notePlace == null) return;
+    _registry._fresh.add(place);
+    if (_storageId case final storageId?) {
+      await _dropStored(storageId, notePlace);
+    }
+  }
+
+  Future<void> _dropStored(String storageId, String notePlace) async {
+    try {
+      await _repository.dropWebNote(storageId, notePlace);
+    } on RepoException catch (error) {
+      appLog('dropping a page note failed: $error', name: 'views');
+    }
+  }
+
+  /// The note to load the page from, if one is kept for it.
+  Future<WebAreaNote?> _loadNote(ViewOpenWeb opened) async {
+    final notePlace = _notePlace;
+    if (notePlace == null) return null;
+    if (_registry._fresh.remove(place)) {
+      await _dropStored(opened.storageId, notePlace);
+      return null;
+    }
+    final String? json;
+    try {
+      json = await _repository.loadWebNote(opened.viewId, notePlace);
+    } on RepoException catch (error) {
+      appLog('loading a page note failed: $error', name: 'views');
+      return null;
+    }
+    if (json == null) return null;
+    try {
+      if (jsonDecode(json) case final Map<String, Object?> map) {
+        return WebAreaNote.fromJson(map);
+      }
+    } on FormatException catch (error) {
+      appLog('a page note is broken: $error', name: 'views');
+    }
+    await _dropStored(opened.storageId, notePlace);
+    return null;
+  }
+
+  /// The page didn't load from its note: the note goes, and the page
+  /// starts fresh, once (with no note, a second failure is an error).
+  Future<void> _startFresh() async {
+    _restoring = false;
+    await dropNote();
+    if (_disposed) return;
+    await reopen();
+  }
+
   /// One of each may wait for the person at a time, however often a page
   /// asks.
   bool _clipboardAsked = false;
@@ -314,12 +495,25 @@ class PluginViewController extends ChangeNotifier {
   }
 
   Future<void> _open(Map<String, Object?> theme) async {
+    _opening++;
+    try {
+      await _openNow(theme);
+    } finally {
+      _opening--;
+    }
+  }
+
+  Future<void> _openNow(Map<String, Object?> theme) async {
     final gen = _gen;
     _lastTheme = theme;
     // Its storage may be being cleared: the engines can't empty storage in
     // use, so nothing opens on it until that's done.
     await _registry.whenOpenAllowed(place.server, pluginId);
     if (_disposed || gen != _gen) return;
+    if (place is ChannelPlace) {
+      await _registry.makeRoom(place.server, this);
+      if (_disposed || gen != _gen) return;
+    }
     _outputs = _repository.viewOutputs.listen((output) {
       if (_viewId == null) {
         _early.add(output);
@@ -408,6 +602,7 @@ class PluginViewController extends ChangeNotifier {
     _linkAsked = false;
     _pageError = null;
     _pageFullscreen.value = false;
+    _restoring = false;
     final web = _web;
     _web = null;
     if (web != null) {
@@ -426,11 +621,18 @@ class PluginViewController extends ChangeNotifier {
   }
 
   /// Opens the view again: after the person agreed, or pressed Review.
+  /// Counts as an open from its start, so [wake] can't start another while
+  /// this one closes the old page.
   Future<void> reopen() async {
-    await shutDown(const PluginViewLoading());
-    final theme = _lastTheme;
-    if (_disposed || theme == null) return;
-    await _open(theme);
+    _opening++;
+    try {
+      await shutDown(const PluginViewLoading());
+      final theme = _lastTheme;
+      if (_disposed || theme == null) return;
+      await _open(theme);
+    } finally {
+      _opening--;
+    }
   }
 
   /// The person agreed to [info]'s screen: every view of this plugin on
@@ -477,9 +679,13 @@ class PluginViewController extends ChangeNotifier {
       return;
     }
     final environment = _environment();
+    final restore = await _loadNote(opened);
+    if (_disposed || gen != _gen) return;
     final start = jsonEncode({
       'theme': theme,
       'fileInputs': _engineChoosesFiles ? 'engine' : 'bridge',
+      // The page's sessionStorage, written back before its scripts run.
+      'session': ?restore?.session,
     });
     final String initScript;
     try {
@@ -501,10 +707,13 @@ class PluginViewController extends ChangeNotifier {
         initScript: initScript,
         devTools: opened.dev,
         files: _ViewFiles(_repository, opened.viewId),
+        restore: restore,
       ),
       platform: environment.platform,
     );
     _web = web;
+    _restoring = restore != null;
+    _restorePicture = restore == null ? null : _registry._pictures[place];
     web.availability.addListener(_availabilityChanged);
     _subscriptions
       ..add(web.events.listen(_event))
@@ -517,7 +726,10 @@ class PluginViewController extends ChangeNotifier {
     // The server closed the view before its page was up.
     if (gen != _gen) return;
     _loadTimer = Timer(pluginLoadWait, () {
-      if (!_loaded) {
+      if (_loaded) return;
+      if (_restoring) {
+        unawaited(_startFresh());
+      } else {
         _set(const PluginViewError('This plugin is taking too long'));
       }
     });
@@ -569,6 +781,8 @@ class PluginViewController extends ChangeNotifier {
     switch (event) {
       case WebAreaLoaded():
         _loadTimer?.cancel();
+        _restoring = false;
+        _restorePicture = null;
         // A second load: the page reloaded itself.
         if (_loaded) _pageReplaced();
         _loaded = true;
@@ -580,6 +794,14 @@ class PluginViewController extends ChangeNotifier {
         _beforeLoad.clear();
       case WebAreaLoadFailed(:final message):
         _loadTimer?.cancel();
+        if (_restoring) {
+          appLog(
+            'a page failed to load from its note: $message',
+            name: 'views',
+          );
+          unawaited(_startFresh());
+          return;
+        }
         _set(PluginViewError('This plugin hit an error', details: message));
       case WebAreaGone():
         _loadTimer?.cancel();
@@ -1057,6 +1279,36 @@ class PluginViewRegistry {
   final _live = <PluginViewController>{};
   final _held = <(String, String), Completer<void>>{};
 
+  /// The picture taken with each place's last note, in memory only, for
+  /// the newest [_picturesKept] places within [pluginNotePicturesMaxBytes].
+  final _pictures = <ViewPlaceRef, WebAreaPixels>{};
+  static const _picturesKept = 6;
+
+  /// Places whose next open starts fresh (Reload), whatever note is kept.
+  final _fresh = <ViewPlaceRef>{};
+
+  /// The picture kept with [place]'s last note.
+  @visibleForTesting
+  WebAreaPixels? pictureOf(ViewPlaceRef place) => _pictures[place];
+
+  /// Keeps [picture] as [place]'s, dropping the oldest past the count and
+  /// [pluginNotePicturesMaxBytes].
+  @visibleForTesting
+  void keepPicture(ViewPlaceRef place, WebAreaPixels? picture) =>
+      _keepPicture(place, picture);
+
+  void _keepPicture(ViewPlaceRef place, WebAreaPixels? picture) {
+    _pictures.remove(place);
+    if (picture == null) return;
+    _pictures[place] = picture;
+    int bytes() => _pictures.values.fold(0, (sum, p) => sum + p.bytes.length);
+    while (_pictures.length > 1 &&
+        (_pictures.length > _picturesKept ||
+            bytes() > pluginNotePicturesMaxBytes)) {
+      _pictures.remove(_pictures.keys.first);
+    }
+  }
+
   /// The views of [pluginId] on [server].
   List<PluginViewController> of(String server, String pluginId) => [
     for (final controller in _live)
@@ -1111,6 +1363,34 @@ class PluginViewRegistry {
           controller.state is PluginViewDeclined)
         controller.reopen(),
   ]);
+
+  /// Before a channel view opens on [server]: with [pluginViewsPerSession]
+  /// views open there (activities count), the hidden kept channel page
+  /// shown longest ago is offloaded. With none, the view opens anyway and
+  /// the server's refusal shows.
+  Future<void> makeRoom(String server, PluginViewController opening) async {
+    final open = [
+      for (final controller in _live)
+        if (controller.place.server == server &&
+            controller.viewId != null &&
+            !identical(controller, opening))
+          controller,
+    ];
+    if (open.length < pluginViewsPerSession) return;
+    PluginViewController? oldest;
+    for (final controller in open) {
+      if (controller.place is! ChannelPlace ||
+          controller.shown ||
+          !controller.kept ||
+          controller._offloading) {
+        continue;
+      }
+      if (oldest == null || controller.shownAt < oldest.shownAt) {
+        oldest = controller;
+      }
+    }
+    await oldest?.offload();
+  }
 
   /// The plugin's dialogs were turned on or off: open pages follow at once.
   void dialogsChanged(String server, String pluginId, bool allowed) {

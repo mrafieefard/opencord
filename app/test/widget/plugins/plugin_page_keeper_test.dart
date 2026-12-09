@@ -1,5 +1,13 @@
+import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/model/channel.dart';
+import 'package:opencord/core/model/plugins.dart';
+import 'package:opencord/core/model/web_apps.dart';
+import 'package:opencord/core/providers/plugin_views.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
@@ -23,15 +31,72 @@ int _general(MockApp app) => app.repository
     .id;
 
 /// A second plugin channel of the tickets type.
-Future<int> _second(WidgetTester tester, MockApp app) async {
+Future<int> _second(WidgetTester tester, MockApp app) =>
+    _another(tester, app, 'tickets-2');
+
+/// Another plugin channel of the tickets type, named [name].
+Future<int> _another(WidgetTester tester, MockApp app, String name) async {
   final channel = await app.repository.createPluginChannel(
     pluginServerKey,
     pluginId: 'support-tickets',
     typeKey: 'tickets',
-    name: 'tickets-2',
+    name: name,
   );
   await pumpFor(tester);
   return channel.id;
+}
+
+/// Opens [channel] in the front tab and loads its new page.
+Future<void> _openLoaded(WidgetTester tester, MockApp app, int channel) async {
+  await _open(tester, app, channel);
+  app.webAreas.load(_newest(app).area);
+  await pumpFor(tester);
+}
+
+/// The tickets plugin's storage in the mock, and a channel's note place.
+const _storage = 'mock-support-tickets';
+String _place(int channel) => 'channel:$channel';
+
+String? _noteOf(MockApp app, int channel) =>
+    app.repository.webNoteOf(_storage, _place(channel));
+
+/// A note as the page's engine gives it, told apart by [mark].
+WebAreaNote _noteFor(String mark) => WebAreaNote(
+  url: 'opencord-plugin://mock-support-tickets/web/index.html#$mark',
+  scrollY: 40,
+  session: '[["k","$mark"]]',
+);
+
+/// The area made last.
+FakeWebArea _newest(MockApp app) =>
+    app.webAreas.areas[app.webAreas.areas.keys.reduce(max)]!;
+
+List<FakeWebArea> _live(MockApp app) => [
+  for (final area in app.webAreas.areas.values)
+    if (!area.disposed) area,
+];
+
+PluginViewController _view(MockApp app, int channel) =>
+    app.read(pluginViewProvider(ChannelPlace(pluginServerKey, channel)));
+
+/// Joins the General call and starts the mock's `paint` activity there.
+Future<ActivitySession> _startPaint(WidgetTester tester, MockApp app) async {
+  final server = app.repository.mockServer(pluginServerKey);
+  final generalVoice = server.channels.values.firstWhere(
+    (channel) => channel.kind == ChannelKind.voice && channel.name == 'General',
+  );
+  final paint = server.pluginActivities.firstWhere(
+    (activity) => activity.activityKey == 'paint',
+  );
+  await app.repository.joinVoice(pluginServerKey, generalVoice.id);
+  final session = await app.repository.startActivity(
+    pluginServerKey,
+    generalVoice.id,
+    paint.pluginId,
+    paint.activityKey,
+  );
+  await tester.pump();
+  return session;
 }
 
 Iterable<String> _calls(MockApp app, String kind) =>
@@ -144,6 +209,378 @@ void main() {
     _tabs(app).activate(1);
     await pumpFor(tester);
     expect(_page(opened).visible, isTrue);
+    await app.dispose(tester);
+  });
+
+  // Fails if leaving a page for another plugin takes no note, or the next
+  // open of its channel doesn't load from it: a `create` without `restore`,
+  // or a start without the noted `sessionStorage`.
+  testWidgets('a_page_left_for_another_plugin_comes_back_from_its_note', (
+    tester,
+  ) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('left');
+    final second = await _second(tester, app);
+    await _open(tester, app, second);
+    expect(_calls(app, 'takeNote'), ['takeNote:${opened.area}']);
+    expect(_calls(app, 'dispose'), contains('dispose:${opened.area}'));
+    expect(_noteOf(app, opened.channel), contains('#left'));
+
+    await _open(tester, app, opened.channel);
+    final back = _newest(app);
+    expect(back.area, isNot(opened.area));
+    expect(back.config.restore?.url, _noteFor('left').url);
+    expect(back.config.restore?.scrollY, 40);
+    expect(back.config.initScript, contains(r'"session":"[[\"k\",\"left\"]]"'));
+    await app.dispose(tester);
+  });
+
+  // Review Focus 1. Fails if coming back to a page while it's being
+  // offloaded leaves two pages, none, or one loaded from the note taken
+  // before: the page must load once, from the note this offload took.
+  testWidgets('back_during_an_offload_loads_the_new_note', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    // An older note, taken as the page went hidden before.
+    app.webAreas.note = _noteFor('old');
+    await _open(tester, app, _general(app));
+    await _open(tester, app, opened.channel);
+    expect(_noteOf(app, opened.channel), contains('#old'));
+    final second = await _second(tester, app);
+
+    app.webAreas
+      ..note = _noteFor('new')
+      ..noteDelay = const Duration(milliseconds: 150);
+    final navigation = app.read(navigationProvider.notifier);
+    navigation.openChannel(pluginServerKey, second);
+    await tester.pump(const Duration(milliseconds: 50));
+    navigation.openChannel(pluginServerKey, opened.channel);
+    await pumpFor(tester, 1000);
+
+    final view = _view(app, opened.channel);
+    expect(_live(app).map((area) => area.area), [view.web?.area]);
+    expect(_live(app).single.config.restore?.url, _noteFor('new').url);
+    expect(_page(opened).disposed, isTrue);
+    expect(_noteOf(app, opened.channel), contains('#new'));
+    await app.dispose(tester);
+  });
+
+  // Fails if a kept page that goes hidden (its tab moves to a text
+  // channel) gets no note while it stays alive.
+  testWidgets('a_hidden_kept_page_gets_a_note', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('hidden');
+    await _open(tester, app, _general(app));
+    expect(_calls(app, 'takeNote'), ['takeNote:${opened.area}']);
+    expect(_calls(app, 'dispose'), isEmpty);
+    expect(_noteOf(app, opened.channel), contains('#hidden'));
+    await app.dispose(tester);
+  });
+
+  // Fails if Reload keeps the page's note: the new page would load from
+  // it instead of starting fresh.
+  testWidgets('reload_starts_fresh', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('kept');
+    await _open(tester, app, _general(app));
+    await _open(tester, app, opened.channel);
+    expect(_noteOf(app, opened.channel), contains('#kept'));
+
+    app.webAreas.fail(opened.area, 'gone');
+    await pumpFor(tester);
+    await tester.tap(find.text('Reload'));
+    await pumpFor(tester);
+    final fresh = _newest(app);
+    expect(fresh.area, isNot(opened.area));
+    expect(fresh.config.restore, isNull);
+    expect(_noteOf(app, opened.channel), isNull);
+    await app.dispose(tester);
+  });
+
+  // Fails if a page that fails to load from its note keeps the note, never
+  // starts fresh, or starts fresh again and again.
+  testWidgets('a_failed_restore_starts_fresh_once', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('broken');
+    final second = await _second(tester, app);
+    await _open(tester, app, second);
+    await _open(tester, app, opened.channel);
+    final restored = _newest(app);
+    expect(restored.config.restore?.url, _noteFor('broken').url);
+
+    app.webAreas.fail(restored.area, 'a bad note');
+    await pumpFor(tester);
+    final fresh = _newest(app);
+    expect(fresh.area, isNot(restored.area));
+    expect(fresh.config.restore, isNull);
+    expect(_noteOf(app, opened.channel), isNull);
+    final creates = _calls(app, 'create').length;
+
+    app.webAreas.fail(fresh.area, 'still broken');
+    await pumpFor(tester);
+    expect(_calls(app, 'create'), hasLength(creates));
+    expect(find.text('Reload'), findsOneWidget);
+    await app.dispose(tester);
+  });
+
+  // Fails if a page loading from its note that never loads waits on its
+  // error instead of starting fresh, or keeps the note.
+  testWidgets('a_restore_that_never_loads_starts_fresh', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('stuck');
+    final second = await _second(tester, app);
+    await _open(tester, app, second);
+    await _open(tester, app, opened.channel);
+    final restored = _newest(app);
+    expect(restored.config.restore, isNotNull);
+
+    await pumpFor(tester, pluginLoadWait.inMilliseconds + 500);
+    expect(_newest(app).area, isNot(restored.area));
+    expect(_newest(app).config.restore, isNull);
+    expect(_noteOf(app, opened.channel), isNull);
+    await app.dispose(tester);
+  });
+
+  // Fails if the server's limit offloads any page but the hidden kept one
+  // shown longest ago: the first opened, the newest, or none.
+  testWidgets('the_limit_offloads_the_page_shown_longest_ago', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('room');
+    final b = await _another(tester, app, 'tickets-b');
+    final c = await _another(tester, app, 'tickets-c');
+    final d = await _another(tester, app, 'tickets-d');
+    final e = await _another(tester, app, 'tickets-e');
+    final tabs = _tabs(app);
+    tabs.add();
+    await _openLoaded(tester, app, b);
+    tabs.add();
+    await _openLoaded(tester, app, c);
+    tabs.add();
+    await _openLoaded(tester, app, d);
+    // A is shown again, so B is the page shown longest ago.
+    tabs.activate(1);
+    await pumpFor(tester);
+    tabs.add();
+    await _openLoaded(tester, app, e);
+
+    expect(_view(app, b).viewId, isNull);
+    expect(_view(app, b).state, isA<PluginViewLoading>());
+    for (final channel in [opened.channel, c, d, e]) {
+      expect(_view(app, channel).viewId, isNotNull, reason: '$channel');
+    }
+    expect(_noteOf(app, b), contains('#room'));
+    await app.dispose(tester);
+  });
+
+  // Fails if a page offloaded for room stays empty when its tab comes back
+  // to the front: no new `create`, or one not from its note.
+  testWidgets('a_page_offloaded_for_room_comes_back_when_its_tab_does', (
+    tester,
+  ) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('back');
+    final b = await _another(tester, app, 'tickets-b');
+    final c = await _another(tester, app, 'tickets-c');
+    final d = await _another(tester, app, 'tickets-d');
+    final e = await _another(tester, app, 'tickets-e');
+    final tabs = _tabs(app);
+    tabs.add();
+    await _openLoaded(tester, app, b);
+    tabs.add();
+    await _openLoaded(tester, app, c);
+    tabs.add();
+    await _openLoaded(tester, app, d);
+    tabs.add();
+    await _openLoaded(tester, app, e);
+    // A, shown longest ago, made the room.
+    expect(_view(app, opened.channel).viewId, isNull);
+    final creates = _calls(app, 'create').length;
+
+    tabs.activate(1);
+    await pumpFor(tester);
+    expect(_calls(app, 'create'), hasLength(creates + 1));
+    expect(_newest(app).config.restore?.url, _noteFor('back').url);
+    expect(_view(app, opened.channel).viewId, isNotNull);
+    await app.dispose(tester);
+  });
+
+  // Fails if a page offloaded for room that its tab shows again while its
+  // note is still being taken stays empty: the open it asked for came while
+  // the offload ran, and must happen once the offload is done.
+  testWidgets('a_page_shown_during_its_offload_opens_after_it', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    final b = await _another(tester, app, 'tickets-b');
+    final c = await _another(tester, app, 'tickets-c');
+    final d = await _another(tester, app, 'tickets-d');
+    final e = await _another(tester, app, 'tickets-e');
+    final tabs = _tabs(app);
+    tabs.add();
+    await _openLoaded(tester, app, b);
+    tabs.add();
+    await _openLoaded(tester, app, c);
+    tabs.add();
+    await _openLoaded(tester, app, d);
+    tabs.add();
+    await pumpFor(tester);
+
+    app.webAreas
+      ..note = _noteFor('during')
+      ..noteDelay = const Duration(milliseconds: 200);
+    // E's open offloads A, shown longest ago; A's tab comes back meanwhile.
+    app.read(navigationProvider.notifier).openChannel(pluginServerKey, e);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(_calls(app, 'takeNote').last, 'takeNote:${opened.area}');
+    tabs.activate(1);
+    await pumpFor(tester, 1000);
+
+    final a = _view(app, opened.channel);
+    expect(a.viewId, isNotNull);
+    expect(a.web?.area, isNot(opened.area));
+    expect(
+      app.webAreas.areas[a.web!.area]!.config.restore?.url,
+      _noteFor('during').url,
+    );
+    await app.dispose(tester);
+  });
+
+  // Fails if the server's limit offloads an activity's view: it isn't
+  // kept by a tab, and has no note to come back from.
+  testWidgets('activities_are_never_offloaded', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('activity');
+    final session = await _startPaint(tester, app);
+    final held = app.container.listen(
+      pluginViewProvider(ActivityPlace(pluginServerKey, session)),
+      (_, _) {},
+    );
+    held.read().setTheme(const {});
+    await pumpFor(tester);
+    expect(held.read().viewId, isNotNull);
+
+    final b = await _another(tester, app, 'tickets-b');
+    final c = await _another(tester, app, 'tickets-c');
+    final d = await _another(tester, app, 'tickets-d');
+    final tabs = _tabs(app);
+    tabs.add();
+    await _openLoaded(tester, app, b);
+    tabs.add();
+    await _openLoaded(tester, app, c);
+    tabs.add();
+    await _openLoaded(tester, app, d);
+
+    expect(held.read().viewId, isNotNull);
+    expect(_view(app, opened.channel).viewId, isNull);
+    held.close();
+    await app.dispose(tester);
+  });
+
+  // Review Focus 3. Fails if clearing a plugin's storage, uninstalling it
+  // or leaving its server leaves a kept hidden page open, or its note on
+  // disk: the tab must later open the channel fresh.
+  testWidgets('clear_closes_kept_pages_and_drops_their_notes', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    const storage = WebStorage(
+      storageId: _storage,
+      server: pluginServerKey,
+      serverName: 'Example',
+      pluginId: 'support-tickets',
+      pluginName: 'Support Tickets',
+    );
+    final data = app.read(pluginWebDataProvider);
+    final ways = <String, Future<void> Function()>{
+      'clear': () => data.clear(storage),
+      'uninstall': () => data.clearPlugin(pluginServerKey, 'support-tickets'),
+      'leave': () => data.clearServer(pluginServerKey),
+    };
+    for (final MapEntry(key: way, value: clear) in ways.entries) {
+      app.repository.storedWebApps
+        ..clear()
+        ..add(storage);
+      app.webAreas.note = _noteFor(way);
+      final page = _view(app, opened.channel).web!.area;
+      await _open(tester, app, _general(app));
+      expect(_noteOf(app, opened.channel), contains('#$way'), reason: way);
+
+      unawaited(clear());
+      await pumpFor(tester);
+      expect(app.webAreas.areas[page]!.disposed, isTrue, reason: way);
+      expect(_noteOf(app, opened.channel), isNull, reason: way);
+
+      await _open(tester, app, opened.channel);
+      final fresh = _newest(app);
+      expect(fresh.area, isNot(page), reason: way);
+      expect(fresh.config.restore, isNull, reason: way);
+      app.webAreas.load(fresh.area);
+      await pumpFor(tester);
+      expect(_live(app).map((area) => area.area), [fresh.area], reason: way);
+    }
+    await app.dispose(tester);
+  });
+
+  // Fails if a page loading from its note shows only the spinner: the
+  // picture taken with the note shows under it until the page loads.
+  testWidgets('a_restored_page_shows_its_picture_while_loading', (
+    tester,
+  ) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas
+      ..note = _noteFor('picture')
+      ..pixels = WebAreaPixels(
+        bytes: Uint8List(4),
+        width: 1,
+        height: 1,
+        stride: 4,
+        format: WebAreaPixelFormat.bgra,
+      );
+    final second = await _second(tester, app);
+    await _open(tester, app, second);
+    await _open(tester, app, opened.channel);
+    final picture = find.byKey(const ValueKey('plugin-restore-picture'));
+    expect(picture, findsOneWidget);
+
+    app.webAreas.load(_newest(app).area);
+    await pumpFor(tester);
+    expect(picture, findsNothing);
+    await app.dispose(tester);
+  });
+
+  // Fails if a note the core refuses (over 3 MiB) leaves the older note in
+  // place: the page would come back as it was long before.
+  testWidgets('a_note_too_big_to_keep_drops_the_old_one', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('small');
+    await _open(tester, app, _general(app));
+    await _open(tester, app, opened.channel);
+    expect(_noteOf(app, opened.channel), contains('#small'));
+
+    app.webAreas.note = WebAreaNote(
+      url: _noteFor('big').url,
+      engineState: Uint8List(3 * 1024 * 1024),
+    );
+    await _open(tester, app, _general(app));
+    expect(_calls(app, 'takeNote'), hasLength(2));
+    expect(_noteOf(app, opened.channel), isNull);
+
+    // A note kept after that is the one the page comes back from.
+    app.webAreas.note = _noteFor('later');
+    await _open(tester, app, opened.channel);
+    await _open(tester, app, _general(app));
+    final second = await _second(tester, app);
+    await _open(tester, app, second);
+    await _open(tester, app, opened.channel);
+    expect(_newest(app).config.restore?.url, _noteFor('later').url);
     await app.dispose(tester);
   });
 }
