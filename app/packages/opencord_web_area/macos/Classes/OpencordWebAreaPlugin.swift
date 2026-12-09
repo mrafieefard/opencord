@@ -12,8 +12,9 @@
 //
 // Maps and when their entries leave: `areas` on `dispose` and with the
 // plugin; an area's `tasks` when the request is answered or stopped, and
-// with the area; `pending` dialogs, files and snapshots are answered when
-// the area goes.
+// with the area; `pending` dialogs, files, snapshots and notes are answered
+// when the area goes (a note also when its script's wait and 100 ms have
+// passed).
 
 import Cocoa
 import CryptoKit
@@ -134,6 +135,19 @@ public class OpencordWebAreaPlugin: NSObject, FlutterPlugin {
         result(nil)
       case "snapshot":
         area.snapshot { png in result(png.map { FlutterStandardTypedData(bytes: $0) }) }
+      case "takeNote":
+        guard let script = args["script"] as? String else {
+          result(FlutterError(code: "failed", message: "missing arguments", details: nil))
+          return
+        }
+        area.takeNote(script: script, wait: (args["wait"] as? NSNumber)?.intValue ?? 0) {
+          state, url, page in
+          var note: [String: Any] = ["state": NSNull(), "url": NSNull(), "page": NSNull()]
+          if let state { note["state"] = FlutterStandardTypedData(bytes: state) }
+          if let url { note["url"] = url }
+          if let page { note["page"] = page }
+          result(note)
+        }
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -161,7 +175,7 @@ public class OpencordWebAreaPlugin: NSObject, FlutterPlugin {
     areas[id] = area
     area.container.isHidden = true
     parent.addSubview(area.container)
-    area.web.load(URLRequest(url: entryUrl))
+    area.load(entryUrl, restoring: (args["restoreState"] as? FlutterStandardTypedData)?.data)
     result(nil)
   }
 
@@ -350,6 +364,9 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
   private var tasks = Set<ObjectIdentifier>()
   /// What Dart or WebKit still waits for, answered when the area goes.
   private var pending: [UUID: () -> Void] = [:]
+  /// Whether a note's page off the origin is being replaced by the entry
+  /// page: the engine's way there is refused without telling the app.
+  private var leavingNote = false
 
   init(
     plugin: OpencordWebAreaPlugin, id: Int, storageId: String, origin: String,
@@ -405,6 +422,23 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
   }
 
   private var alive: Bool { !closed && (plugin?.has(self) ?? false) }
+
+  /// Loads the page from a note's `interactionState` when its page is under
+  /// the origin, and the entry page otherwise.
+  func load(_ entryUrl: URL, restoring state: Data?) {
+    if let state {
+      // Setting it restores the history and goes to its current page.
+      web.interactionState = state
+      if underOrigin(web.backForwardList.currentItem?.url) { return }
+      leavingNote = web.backForwardList.currentItem != nil
+    }
+    web.load(URLRequest(url: entryUrl))
+  }
+
+  /// Whether `url` is a page of the origin: `<origin>/…`.
+  private func underOrigin(_ url: URL?) -> Bool {
+    url?.absoluteString.hasPrefix(origin + "/") ?? false
+  }
 
   private func sameOrigin(_ url: URL?) -> Bool {
     guard let text = url?.absoluteString, text.hasPrefix(origin) else { return false }
@@ -522,6 +556,39 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
     // A page paused by its own dialog can't draw: no picture, the app
     // shows the background.
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { finish(nil) }
+  }
+
+  /// A note of the page: its `interactionState`, its address and what
+  /// `script` (an async function's body, run with `wait` in a world no page
+  /// script reaches) gives. Without the script's answer `wait` + 100 ms in:
+  /// a page paused by its own dialog runs no script. The state is read
+  /// once the script has answered: WebKit writes a page's scroll position
+  /// and form text into its history item only as the page goes hidden,
+  /// which the script waits for.
+  func takeNote(
+    script: String, wait: Int, _ done: @escaping (Data?, String?, String?) -> Void
+  ) {
+    let key = UUID()
+    var answered = false
+    let finish: (String?) -> Void = { [weak self] page in
+      guard !answered else { return }
+      answered = true
+      self?.pending.removeValue(forKey: key)
+      done(self?.web.interactionState as? Data, self?.web.url?.absoluteString, page)
+    }
+    pending[key] = { finish(nil) }
+    web.callAsyncJavaScript(
+      script, arguments: ["wait": wait], in: nil, in: .defaultClient
+    ) { answer in
+      if case .success(let value) = answer, let page = value as? String {
+        finish(page)
+      } else {
+        finish(nil)
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(max(0, wait) + 100)) {
+      finish(nil)
+    }
   }
 
   // MARK: WKURLSchemeHandler
@@ -647,6 +714,8 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
       return
     }
     decisionHandler(.cancel)
+    // A note's page off the origin, which the entry page replaces.
+    if leavingNote && action.targetFrame?.isMainFrame != false { return }
     // Off-origin: a web link in the page itself is offered to the app;
     // anything in a frame, or not on the web, is only reported.
     let text = action.request.url?.absoluteString ?? ""
@@ -664,6 +733,10 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
   ) {
     // Downloads are refused: only what the page can show.
     decisionHandler(response.canShowMIMEType ? .allow : .cancel)
+  }
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    leavingNote = false
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

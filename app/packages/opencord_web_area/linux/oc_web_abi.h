@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#define OC_WEB_ABI_VERSION 6
+#define OC_WEB_ABI_VERSION 7
 
 typedef struct OcWeb OcWeb;
 
@@ -61,12 +61,25 @@ typedef struct {
 typedef void (*OcWebSnapshotDone)(void* user, const uint8_t* bgra, int width,
                                   int height, int stride);
 
+// A note of the page: `state` is WebKit's session state, serialized
+// (`state_length` bytes) once the script has answered or its time is up,
+// `url` the page's address, and `page` the note script's JSON,
+// `{"sx", "sy", "session"}`. Each is null when there's none, and valid
+// only during the call.
+typedef void (*OcWebNoteDone)(void* user, const uint8_t* state,
+                              size_t state_length, const char* url,
+                              const char* page);
+
 typedef struct {
   int version;
   // Null with `*error` set (g_free it) when the view can't be made.
+  // `restore_state` (`restore_length` bytes, or null) is a note's `state`
+  // to load the page from; one whose page isn't under `origin` loads
+  // `entry_url`.
   OcWeb* (*create)(GtkWidget* overlay, int64_t area, const char* storage_dir,
                    const char* origin, const char* entry_url,
                    const char* init_script, int dev_tools,
+                   const uint8_t* restore_state, size_t restore_length,
                    const OcWebEvents* events, void* ctx, char** error);
   // The view is laid out at the frame and shows only the part inside the
   // clip (both in the overlay's coordinates). `top_radius` and
@@ -82,6 +95,13 @@ typedef struct {
   void (*focus)(OcWeb* web);
   // `done` is called exactly once, also when the view goes first.
   void (*snapshot)(OcWeb* web, OcWebSnapshotDone done, void* user);
+  // `script` is an async function's body, run with `wait` (`wait_ms`) in
+  // the "opencord" world, which no page script reaches; the string it
+  // gives is the note's `page`. The note comes without it `wait_ms` + 100
+  // ms in (a page paused by its own dialog runs no script). `done` is
+  // called exactly once, also when the view goes first.
+  void (*take_note)(OcWeb* web, const char* script, int wait_ms,
+                    OcWebNoteDone done, void* user);
   void (*set_shortcuts)(OcWeb* web, const OcWebShortcut* list, int n);
   // `status` < 0 ends the request with an error. Exactly one of `body` and
   // `file_path` is used: a file is streamed from disk. `file_offset` >= 0

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -347,6 +348,89 @@ void main() {
     expect(await platform.snapshot(1), isNull);
     reply = null;
     expect(await platform.snapshot(1), isNull);
+  });
+
+  // Fails if `takeNote`'s answer isn't read the way each native part sends
+  // it (the script's JSON as `page`; on Windows inside the DevTools answer
+  // as `cdp`), or an answer in another form gives anything but no note, or
+  // an unreadable page part loses the rest of the note.
+  test('a_note_is_read_from_each_engine', () async {
+    Object? reply;
+    messenger.setMockMethodCallHandler(channel, (call) async => reply);
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d');
+    const page = '{"sx":0,"sy":500,"session":"[[\\"k\\",\\"v\\"]]"}';
+
+    reply = {
+      'state': Uint8List.fromList([1, 2]),
+      'url': 'opencord-plugin://p/a',
+      'page': page,
+    };
+    var note = (await platform.takeNote(1))!;
+    expect(note.engineState, [1, 2]);
+    expect(note.url, 'opencord-plugin://p/a');
+    expect((note.scrollX, note.scrollY), (0.0, 500.0));
+    expect(note.session, '[["k","v"]]');
+
+    reply = {
+      'state': null,
+      'url': 'opencord-plugin://p/b',
+      'cdp': jsonEncode({
+        'result': {'type': 'string', 'value': page},
+      }),
+    };
+    note = (await platform.takeNote(1))!;
+    expect((note.engineState, note.url), (null, 'opencord-plugin://p/b'));
+    expect((note.scrollY, note.session), (500.0, '[["k","v"]]'));
+
+    reply = {'state': null, 'url': 'u', 'page': 'not json'};
+    note = (await platform.takeNote(1))!;
+    expect((note.url, note.scrollY, note.session), ('u', 0.0, null));
+
+    for (final other in [
+      null,
+      Uint8List(2),
+      {'state': 'x', 'url': 'u', 'page': page},
+      {'url': 'u', 'page': page},
+    ]) {
+      reply = other;
+      expect(await platform.takeNote(1), isNull, reason: '$other');
+    }
+  });
+
+  // Fails if `create` leaves out a note to restore from, or sends one's
+  // parts under other names; a fresh page sends none of them (the first
+  // test).
+  test('a_restore_goes_with_create', () async {
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d');
+    final base = config();
+    final controller = WebAreaController(
+      WebAreaConfig(
+        storageId: base.storageId,
+        origin: base.origin,
+        entryUrl: base.entryUrl,
+        initScript: base.initScript,
+        devTools: false,
+        files: base.files,
+        restore: WebAreaNote(
+          engineState: Uint8List.fromList([3]),
+          url: 'opencord-plugin://p-abc/web/a',
+          scrollX: 1,
+          scrollY: 2,
+          session: 'not sent',
+        ),
+      ),
+      platform: platform,
+    );
+    await pumpEventQueue();
+    final arguments = sent.single.arguments as Map<Object?, Object?>;
+    expect(arguments['restoreState'], [3]);
+    expect(arguments['restoreUrl'], 'opencord-plugin://p-abc/web/a');
+    expect(
+      (arguments['restoreScrollX'], arguments['restoreScrollY']),
+      (1.0, 2.0),
+    );
+    expect(arguments.values, isNot(contains('not sent')));
+    await controller.dispose();
   });
 
   test('a missing WebView2 reports webview2Missing', () async {

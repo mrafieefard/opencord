@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -9,9 +11,14 @@ import 'ranges.dart';
 /// system's native part implements (web apps plan Task 3, "Channel
 /// protocol").
 ///
-/// Dart → native: `create`, `setFrame`, `post`, `reload`, `focus`,
-/// `snapshot` (a PNG, or on Linux `{bgra, width, height, stride}`),
-/// `setShortcuts`, `dispose`, `clearStorage`, `storageSize`.
+/// Dart → native: `create` (a note to load from as `restoreState`,
+/// `restoreUrl`, `restoreScrollX` and `restoreScrollY`), `setFrame`,
+/// `post`, `reload`, `focus`, `snapshot` (a PNG, or on Linux
+/// `{bgra, width, height, stride}`), `takeNote` (with the note's `script`
+/// and its `wait`; answered `{state, url}` and the script's
+/// `{"sx", "sy", "session"}` as `page`, or on Windows inside the DevTools
+/// answer as `cdp`), `setShortcuts`, `dispose`, `clearStorage`,
+/// `storageSize`.
 /// Native → Dart: `fetch` (the request's `Range` as `range`; a slice of a
 /// file answer as `offset` and `length`), `loaded`, `dialog`,
 /// `chooseFiles`, `openLink`, `message`, `loadFailed`, `processGone`,
@@ -57,6 +64,10 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
         'initScript': config.initScript,
         'devTools': config.devTools,
         'shortcuts': shortcuts.map(_shortcut).toList(),
+        'restoreState': ?config.restore?.engineState,
+        'restoreUrl': ?config.restore?.url,
+        'restoreScrollX': ?config.restore?.scrollX,
+        'restoreScrollY': ?config.restore?.scrollY,
       });
     } on PlatformException catch (error) {
       _hosts.remove(area);
@@ -148,6 +159,104 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
   static WebAreaPixels? _unread(Object reply) {
     debugPrint('web area: a picture in a form this app can\'t read');
     return null;
+  }
+
+  /// How long [_noteScript] waits for the page to go hidden (smooth plugin
+  /// pages design §10).
+  static const _noteScriptWait = Duration(milliseconds: 200);
+
+  /// The note's script, an async function's body run with `wait` (ms) where
+  /// no page script reaches it (an isolated world, where the engine has
+  /// one). Once the page has gone hidden and a task later (its own
+  /// `visibilitychange` handlers have run, and what they wrote is in), it
+  /// reads the scroll position and `sessionStorage`; a page not hidden
+  /// within `wait` is read then. The task is a message, not a timer: an
+  /// engine may hold a hidden page's timers back for a second.
+  static const _noteScript = r'''
+return await new Promise((resolve) => {
+  let late = 0;
+  const read = () => {
+    clearTimeout(late);
+    document.removeEventListener('visibilitychange', seen);
+    let session = null;
+    try {
+      session = JSON.stringify(Array.from({length: sessionStorage.length}, (_, i) => {
+        const k = sessionStorage.key(i);
+        return [k, sessionStorage.getItem(k)];
+      }));
+    } catch (error) {
+      // No storage for this page: the note has no session.
+    }
+    resolve(JSON.stringify({sx: scrollX, sy: scrollY, session}));
+  };
+  const nextTask = () => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = read;
+    channel.port2.postMessage(0);
+  };
+  function seen() {
+    if (document.visibilityState === 'hidden') nextTask();
+  }
+  if (document.visibilityState === 'hidden') {
+    nextTask();
+    return;
+  }
+  late = setTimeout(read, wait);
+  document.addEventListener('visibilitychange', seen);
+});
+''';
+
+  @override
+  Future<WebAreaNote?> takeNote(int area) async {
+    final reply = await channel.invokeMethod<Object?>('takeNote', {
+      'area': area,
+      'script': _noteScript,
+      'wait': _noteScriptWait.inMilliseconds,
+    });
+    switch (reply) {
+      case null:
+        return null;
+      case {'state': final Uint8List? state, 'url': final String? url}:
+        final page = _pageOf(reply);
+        return WebAreaNote(
+          engineState: state,
+          url: url,
+          scrollX: page.sx,
+          scrollY: page.sy,
+          session: page.session,
+        );
+      default:
+        debugPrint('web area: a note in a form this app can\'t read');
+        return null;
+    }
+  }
+
+  /// What the note's script read: `{"sx", "sy", "session"}` as JSON in
+  /// `page`, or (Windows) as the value of the DevTools answer in `cdp`.
+  /// Anything unreadable is no scroll and no session.
+  static ({double sx, double sy, String? session}) _pageOf(
+    Map<Object?, Object?> reply,
+  ) {
+    try {
+      var text = reply['page'];
+      if (reply['cdp'] case final String cdp) {
+        if (jsonDecode(cdp) case {'result': {'value': final String value}}) {
+          text = value;
+        }
+      }
+      if (text is String) {
+        if (jsonDecode(text) case {
+          'sx': final num sx,
+          'sy': final num sy,
+          'session': final String? session,
+        }) {
+          return (sx: sx.toDouble(), sy: sy.toDouble(), session: session);
+        }
+      }
+    } on FormatException {
+      // The engine's answer wasn't JSON: a note without the page's part.
+    }
+    return (sx: 0, sy: 0, session: null);
   }
 
   @override

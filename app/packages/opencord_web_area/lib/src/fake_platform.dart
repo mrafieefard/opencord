@@ -45,9 +45,14 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   WebAreaPixels? pixels;
   Duration snapshotDelay = Duration.zero;
 
+  /// What [takeNote] gives back; a test sets it, and may set [noteDelay]
+  /// to make it late.
+  WebAreaNote? note;
+  Duration noteDelay = Duration.zero;
+
   /// When set, the calls on an area (`setFrame`, `post`, `reload`, `focus`,
-  /// `snapshot`, `setShortcuts`) fail with it after they're recorded, as a
-  /// native part does for an area it already dropped.
+  /// `snapshot`, `takeNote`, `setShortcuts`) fail with it after they're
+  /// recorded, as a native part does for an area it already dropped.
   PlatformException? failWith;
 
   void _fail() {
@@ -138,6 +143,14 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
       stride: 0,
       format: WebAreaPixelFormat.png,
     );
+  }
+
+  @override
+  Future<WebAreaNote?> takeNote(int area) async {
+    calls.add('takeNote:$area');
+    _fail();
+    if (noteDelay > Duration.zero) await Future.delayed(noteDelay);
+    return note;
   }
 
   @override

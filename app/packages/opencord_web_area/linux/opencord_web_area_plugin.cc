@@ -488,10 +488,16 @@ void create_area(OpencordWebAreaPlugin* self, FlMethodCall* call,
                                      : "missing arguments");
     return;
   }
+  // A note to load the page from: WebKit's session state, as noted.
+  FlValue* state = lookup(args, "restoreState");
+  const bool restoring =
+      state != nullptr && fl_value_get_type(state) == FL_VALUE_TYPE_UINT8_LIST;
   char* error = nullptr;
-  OcWeb* web = table->create(overlay, area, dir.c_str(), origin, entry, script,
-                             bool_of(args, "devTools") ? 1 : 0, &kEvents, self,
-                             &error);
+  OcWeb* web = table->create(
+      overlay, area, dir.c_str(), origin, entry, script,
+      bool_of(args, "devTools") ? 1 : 0,
+      restoring ? fl_value_get_uint8_list(state) : nullptr,
+      restoring ? fl_value_get_length(state) : 0, &kEvents, self, &error);
   if (web == nullptr) {
     respond_error(call, "failed", error != nullptr ? error : "no view");
     g_free(error);
@@ -601,6 +607,33 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
                                      fl_value_new_int(stride));
           }
           respond_ok(call, picture);
+          g_object_unref(call);
+        },
+        call);
+  } else if (strcmp(method, "takeNote") == 0) {
+    const char* script = string_of(args, "script");
+    if (script == nullptr) {
+      respond_error(call, "failed", "missing arguments");
+      return;
+    }
+    g_object_ref(call);
+    table->take_note(
+        web, script, static_cast<int>(int_of(args, "wait")),
+        [](void* user, const uint8_t* state, size_t state_length,
+           const char* url, const char* page) {
+          auto* call = static_cast<FlMethodCall*>(user);
+          FlValue* note = fl_value_new_map();
+          fl_value_set_string_take(
+              note, "state",
+              state != nullptr ? fl_value_new_uint8_list(state, state_length)
+                               : fl_value_new_null());
+          fl_value_set_string_take(
+              note, "url",
+              url != nullptr ? fl_value_new_string(url) : fl_value_new_null());
+          fl_value_set_string_take(note, "page",
+                                   page != nullptr ? fl_value_new_string(page)
+                                                   : fl_value_new_null());
+          respond_ok(call, note);
           g_object_unref(call);
         },
         call);

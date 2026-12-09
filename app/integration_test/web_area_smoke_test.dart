@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,11 +47,21 @@ const _initScript = '''
 ''';
 
 class _Files implements WebAreaFiles {
-  _Files(this.origin, {this.files = _page, this.policy = _policy, this.hold});
+  _Files(
+    this.origin, {
+    this.files = _page,
+    this.policy = _policy,
+    this.hold,
+    this.session,
+  });
 
   final String origin;
   final Map<String, String> files;
   final String policy;
+
+  /// What `/_opencord/session` answers, once, as the core does; after that
+  /// it's a 404.
+  String? session;
 
   /// What answers to `/held` wait for.
   final Future<void>? hold;
@@ -95,10 +106,25 @@ class _Files implements WebAreaFiles {
   @override
   Future<WebAreaResponse> fetch(String url) async {
     var path = url.startsWith(origin) ? url.substring(origin.length) : '';
-    path = path.split('?').first;
+    // As the core reads it (`views/web/origin.rs`): WebKit asks for a page
+    // loaded back from its history with the address's `#fragment`.
+    path = path.split('#').first.split('?').first;
     if (path == '/held') {
       held++;
       await hold;
+    }
+    if (path == '/_opencord/session') {
+      final pairs = session;
+      session = null;
+      return WebAreaResponse.bytes(
+        status: pairs == null ? 404 : 200,
+        headers: {
+          'Content-Security-Policy': policy,
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Type': 'application/json; charset=utf-8',
+        },
+        bytes: Uint8List.fromList(utf8.encode(pairs ?? '')),
+      );
     }
     final text = files[path];
     final type = path.endsWith('.js')
@@ -133,16 +159,98 @@ void _freshPlatform() {
   WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: root.path);
 }
 
-WebAreaController _controller(String id, _Files files) => WebAreaController(
+WebAreaController _controller(
+  String id,
+  _Files files, {
+  String initScript = _initScript,
+  WebAreaNote? restore,
+}) => WebAreaController(
   WebAreaConfig(
     storageId: id,
     origin: files.origin,
     entryUrl: '${files.origin}/index.html',
-    initScript: _initScript,
+    initScript: initScript,
     devTools: false,
     files: files,
+    restore: restore,
   ),
 );
+
+/// Each message the page sends, decoded.
+List<Map<String, Object?>> _heard(WebAreaController controller) {
+  final heard = <Map<String, Object?>>[];
+  controller.messages.listen(
+    (json) => heard.add(jsonDecode(json) as Map<String, Object?>),
+  );
+  return heard;
+}
+
+/// The page, kept by a tab, goes hidden (its area unmounts), and its note
+/// is taken.
+Future<WebAreaNote> _hideAndNote(
+  WidgetTester tester,
+  WebAreaController controller,
+) async {
+  await tester.pumpWidget(const SizedBox());
+  final note = await tester.runAsync(controller.takeNote);
+  expect(note, isNotNull, reason: 'no note within $webAreaNoteWait');
+  return note!;
+}
+
+/// The core's start script for a page (`views/web/bridge.rs`): the real
+/// `bridge.js`, called with the start settings. The script comes from
+/// `--dart-define=OC_BRIDGE_JS=…` (macOS CI: the app's sandbox reads no
+/// file of the repository), or else from the repository's file.
+String _bridgeScript(Map<String, Object?> settings) {
+  var bridge = const String.fromEnvironment('OC_BRIDGE_JS');
+  if (bridge.isEmpty) {
+    for (var dir = Directory.current; ; dir = dir.parent) {
+      final file = File('${dir.path}/crates/opencord-plugins/web/bridge.js');
+      if (file.existsSync()) {
+        bridge = file.readAsStringSync();
+        break;
+      }
+      if (dir.parent.path == dir.path) {
+        fail('bridge.js not found above ${Directory.current.path}');
+      }
+    }
+  }
+  return '${bridge.trimRight()}(${jsonEncode(settings)});\n';
+}
+
+/// A tall page with a text field. The first time it loads it moves to
+/// `#spot`, scrolls to 500 and types into the field; it writes its
+/// `sessionStorage` only as it goes hidden. Any message from the app makes
+/// it report where it is.
+const _notedPage = {
+  '/index.html':
+      '<!doctype html><html><head><meta charset="utf-8">'
+      '<script src="app.js"></script></head><body style="margin:0">'
+      '<input id="name"><div style="height:3000px"></div></body></html>',
+  '/app.js': '''
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') {
+        sessionStorage.setItem('saved', 'on hiding');
+      }
+    });
+    window.__opencordReceive = function () {
+      ocPost({
+        t: 'report',
+        hash: location.hash,
+        y: Math.round(scrollY),
+        typed: document.getElementById('name').value
+      });
+    };
+    addEventListener('load', function () {
+      if (location.hash !== '#spot') {
+        history.replaceState(null, '', '#spot');
+        document.getElementById('name').value = 'typed';
+        scrollTo(0, 500);
+      }
+      requestAnimationFrame(function () { ocPost({t: 'ready'}); });
+    });
+  ''',
+};
 
 Future<void> _show(WidgetTester tester, WebAreaController controller) =>
     tester.pumpWidget(
@@ -459,6 +567,153 @@ void main() {
     expect(at(150, 50), [255, 255, 255, 255], reason: 'white, opaque');
     picture.dispose();
     dialogs.single.answer(ok: true);
+    await controller.dispose();
+  });
+
+  // Fails if a note doesn't bring the page back: its address hash, scroll
+  // and typed text on Linux and macOS (the address and scroll on Windows),
+  // or if its `sessionStorage` is read before the page's own
+  // `visibilitychange` handler wrote it.
+  testWidgets('a_note_brings_the_page_back', (tester) async {
+    _freshPlatform();
+    const id = 'plugin--a1a1a1a1a1a1';
+    final first = _controller(
+      id,
+      _Files('opencord-plugin://$id', files: _notedPage),
+    );
+    final heard = _heard(first);
+    await _show(tester, first);
+    await _until(tester, 'the page', () => heard.any((m) => m['t'] == 'ready'));
+
+    final note = await _hideAndNote(tester, first);
+    expect(note.session, '[["saved","on hiding"]]');
+    await first.dispose();
+
+    final second = _controller(
+      id,
+      _Files('opencord-plugin://$id', files: _notedPage),
+      restore: note,
+    );
+    final back = _heard(second);
+    final events = <WebAreaEvent>[];
+    second.events.listen(events.add);
+    await _show(tester, second);
+    final everything = !Platform.isWindows;
+    final want = {
+      't': 'report',
+      'hash': '#spot',
+      'y': 500,
+      'typed': everything ? 'typed' : '',
+    };
+    await _until(tester, 'the page back as it was', () {
+      if (back.isNotEmpty && mapEquals(back.last, want)) {
+        return true;
+      }
+      if (back.any((m) => m['t'] == 'ready')) second.post('{"t":"where"}');
+      return false;
+    }).catchError(
+      (Object error) => fail('$error; last heard ${back.lastOrNull}'),
+    );
+    expect(events.whereType<WebAreaNavigationBlocked>(), isEmpty);
+    expect(events.whereType<WebAreaOpenLink>(), isEmpty);
+    await second.dispose();
+  });
+
+  // Fails if the real bridge, started with `restoreSession`, doesn't write
+  // the noted `sessionStorage` back before the page's first script runs:
+  // the engine refuses the synchronous request, or the bridge doesn't ask
+  // or doesn't write.
+  testWidgets('the_session_comes_back_through_the_bridge', (tester) async {
+    _freshPlatform();
+    const id = 'plugin--b2b2b2b2b2b2';
+    const files = {
+      '/index.html': _host,
+      '/app.js': '''
+        opencord.send('first', {kept: sessionStorage.getItem('kept')});
+        if (sessionStorage.getItem('kept') === null) {
+          sessionStorage.setItem('kept', 'from the first page');
+        }
+      ''',
+    };
+    const settings = {
+      'theme': {'mode': 'dark', 'vars': <String, String>{}},
+      'fileInputs': 'engine',
+    };
+    final first = _controller(
+      id,
+      _Files('opencord-plugin://$id', files: files, policy: _appPolicy),
+      initScript: _bridgeScript(settings),
+    );
+    final heard = _heard(first);
+    await _show(tester, first);
+    await _until(tester, 'the first page', () => heard.isNotEmpty);
+    final note = await _hideAndNote(tester, first);
+    expect(note.session, '[["kept","from the first page"]]');
+    await first.dispose();
+
+    final served = _Files(
+      'opencord-plugin://$id',
+      files: files,
+      policy: _appPolicy,
+      session: note.session,
+    );
+    final second = _controller(
+      id,
+      served,
+      initScript: _bridgeScript({...settings, 'restoreSession': true}),
+      restore: note,
+    );
+    final back = _heard(second);
+    await _show(tester, second);
+    await _until(tester, 'the page back', () => back.isNotEmpty);
+    expect(back.first, {
+      't': 'send',
+      'name': 'first',
+      'data': {'kept': 'from the first page'},
+    });
+    expect(served.session, isNull, reason: 'the session was never asked for');
+    await second.dispose();
+  });
+
+  // Review Focus 5. Fails if a note whose page is on another origin (its
+  // engine state on Linux and macOS, its address on Windows) loads that
+  // page, or anything but this area's entry page, or makes the area offer
+  // or block a navigation on the way.
+  testWidgets('a_note_off_the_origin_loads_the_entry', (tester) async {
+    _freshPlatform();
+    const other = 'plugin--c3c3c3c3c3c3';
+    final elsewhere = _controller(
+      other,
+      _Files('opencord-plugin://$other', files: _notedPage),
+    );
+    final heard = _heard(elsewhere);
+    await _show(tester, elsewhere);
+    await _until(tester, 'the other page', () => heard.isNotEmpty);
+    final note = await _hideAndNote(tester, elsewhere);
+    expect(note.url, startsWith('opencord-plugin://$other/'));
+    await elsewhere.dispose();
+
+    const id = 'plugin--d4d4d4d4d4d4';
+    final files = _Files(
+      'opencord-plugin://$id',
+      files: {
+        '/index.html': _host,
+        '/app.js': "ocPost({t: 'entry', at: location.href});",
+      },
+    );
+    final controller = _controller(id, files, restore: note);
+    final back = _heard(controller);
+    final events = <WebAreaEvent>[];
+    controller.events.listen(events.add);
+    await _show(tester, controller);
+    await _until(tester, 'the entry page', () => back.isNotEmpty);
+    await _pumpFor(tester, const Duration(seconds: 1));
+    expect(back, [
+      {'t': 'entry', 'at': 'opencord-plugin://$id/index.html'},
+    ]);
+    expect(events.whereType<WebAreaNavigationBlocked>(), isEmpty);
+    expect(events.whereType<WebAreaOpenLink>(), isEmpty);
+    expect(events.whereType<WebAreaLoadFailed>(), isEmpty);
     await controller.dispose();
   });
 

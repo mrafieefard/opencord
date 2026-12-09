@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -198,4 +201,162 @@ void main() {
     platform.failWith = null;
     await controller.dispose();
   });
+
+  // Fails if a field of the note is lost or changed on its way through
+  // JSON, the picture goes into the JSON, or a note of another version or
+  // with a field of the wrong type is read.
+  test('a_note_survives_json', () {
+    final note = WebAreaNote(
+      engineState: Uint8List.fromList([0, 1, 2, 250, 255]),
+      url: 'opencord-plugin://p-abc/web/index.html#spot',
+      scrollX: 12,
+      scrollY: 500.5,
+      session: '[["k","v \u2028 é"]]',
+      picture: WebAreaPixels(
+        bytes: Uint8List(4),
+        width: 1,
+        height: 1,
+        stride: 4,
+        format: WebAreaPixelFormat.bgra,
+      ),
+    );
+
+    final json = jsonEncode(note.toJson());
+    expect(json, isNot(contains('bytes')));
+    final back = WebAreaNote.fromJson(jsonDecode(json) as Map<String, Object?>);
+    expect(back.engineState, note.engineState);
+    expect(back.url, note.url);
+    expect((back.scrollX, back.scrollY), (12.0, 500.5));
+    expect(back.session, note.session);
+    expect(back.picture, isNull);
+
+    const empty = WebAreaNote();
+    final none = WebAreaNote.fromJson(
+      jsonDecode(jsonEncode(empty.toJson())) as Map<String, Object?>,
+    );
+    expect(
+      (none.engineState, none.url, none.session, none.scrollY),
+      (null, null, null, 0.0),
+    );
+    for (final bad in <Map<String, Object?>>[
+      {...note.toJson(), 'v': 2},
+      {...note.toJson(), 'sx': '12'},
+      {...note.toJson(), 'engine': 7},
+      {...note.toJson(), 'session': const <Object?>[]},
+      {...note.toJson()}..remove('url'),
+    ]) {
+      expect(() => WebAreaNote.fromJson(bad), throwsFormatException);
+    }
+  });
+
+  // Fails if a `sessionStorage` over `webAreaSessionMaxBytes` (counted in
+  // UTF-8, not characters) stays in the note, one at the limit is dropped,
+  // or the drop isn't logged.
+  test('a_big_session_is_left_out_of_the_note', () async {
+    final lines = _collectLog();
+    final platform = FakeWebAreaPlatform();
+    final controller = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+    // `[["k","…"]]` is 10 bytes around the value; `é` is 2 bytes.
+    final fits = '[["k","${'é' * ((webAreaSessionMaxBytes - 10) ~/ 2)}"]]';
+    expect(utf8.encode(fits).length, webAreaSessionMaxBytes);
+    final over = '[["k","${'é' * ((webAreaSessionMaxBytes - 9) ~/ 2 + 1)}"]]';
+    expect(over.length, lessThan(webAreaSessionMaxBytes));
+
+    platform.note = WebAreaNote(url: 'u', session: fits);
+    expect((await controller.takeNote())!.session, fits);
+    platform.note = WebAreaNote(url: 'u', scrollY: 3, session: over);
+    final note = (await controller.takeNote())!;
+    expect((note.session, note.url, note.scrollY), (null, 'u', 3.0));
+
+    final area = controller.area;
+    expect(lines, [
+      matches(RegExp('^note $area taken \\d+B \\+\\d+ms\$')),
+      'note $area session-dropped ${utf8.encode(over).length}B',
+      matches(RegExp('^note $area taken \\d+B \\+\\d+ms\$')),
+    ]);
+    await controller.dispose();
+  });
+
+  // Fails if a note later than `webAreaNoteWait`, a native error, or a
+  // note asked of an area not made yet escapes as anything but null, or the
+  // picture taken beside it is lost.
+  test('a_note_comes_in_time_with_its_picture_or_not_at_all', () async {
+    final platform = FakeWebAreaPlatform()
+      ..note = const WebAreaNote(url: 'u')
+      ..picture = onePixelPng;
+    final controller = WebAreaController(config(), platform: platform);
+    expect(await controller.takeNote(), isNull);
+    await pumpEventQueue();
+
+    final note = (await controller.takeNote())!;
+    expect(note.picture?.bytes, onePixelPng);
+
+    platform.snapshotDelay = webAreaNoteWait * 2;
+    expect((await controller.takeNote())!.picture, isNull);
+    platform.snapshotDelay = Duration.zero;
+    platform.noteDelay = webAreaNoteWait + const Duration(milliseconds: 50);
+    expect(await controller.takeNote(), isNull);
+    platform
+      ..noteDelay = Duration.zero
+      ..failWith = PlatformException(code: 'no_area');
+    expect(await controller.takeNote(), isNull);
+    platform.failWith = null;
+    await controller.dispose();
+    expect(await controller.takeNote(), isNull);
+  });
+
+  // Fails if a page made from a note isn't logged as restored at its first
+  // load, or is logged again at a later one, or a fresh page is.
+  test('a_restored_page_is_logged_once', () async {
+    final lines = _collectLog();
+    final platform = FakeWebAreaPlatform();
+    final fresh = WebAreaController(config(), platform: platform);
+    final base = config();
+    final restored = WebAreaController(
+      WebAreaConfig(
+        storageId: base.storageId,
+        origin: base.origin,
+        entryUrl: base.entryUrl,
+        initScript: base.initScript,
+        devTools: false,
+        files: base.files,
+        restore: const WebAreaNote(url: 'opencord-plugin://p-abc/web/a'),
+      ),
+      platform: platform,
+    );
+    await pumpEventQueue();
+    platform
+      ..load(fresh.area)
+      ..load(restored.area)
+      ..load(restored.area);
+    expect(lines, ['note ${restored.area} restored']);
+    await fresh.dispose();
+    await restored.dispose();
+  });
+
+  // Fails if the app's cap on a note's `sessionStorage` and the core's
+  // drift apart: the core would refuse what the app keeps.
+  test('the_session_cap_matches_the_core', () {
+    final notes = File(
+      '../../../crates/opencord-core/src/views/web/notes.rs',
+    ).readAsStringSync();
+    final found = RegExp(
+      r'SESSION_MAX_BYTES: usize = ([\d_]+);',
+    ).firstMatch(notes);
+    expect(found, isNotNull);
+    expect(
+      int.parse(found!.group(1)!.replaceAll('_', '')),
+      webAreaSessionMaxBytes,
+    );
+  });
+}
+
+/// The package's log lines from now on, until the test ends.
+List<String> _collectLog() {
+  final lines = <String>[];
+  final before = webAreaLogger;
+  webAreaLogger = lines.add;
+  addTearDown(() => webAreaLogger = before);
+  return lines;
 }

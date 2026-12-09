@@ -1,15 +1,25 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'log.dart';
 import 'platform.dart';
 
 /// How long [WebAreaController.snapshot] waits: a page paused by its own
 /// dialog may never draw.
 const webAreaSnapshotWait = Duration(milliseconds: 300);
+
+/// How long [WebAreaController.takeNote] waits, the page's `sessionStorage`
+/// script (200 ms of it) and the picture included.
+const webAreaNoteWait = Duration(milliseconds: 400);
+
+/// The most `sessionStorage` a note keeps, as UTF-8 JSON; the core refuses
+/// more (`SESSION_MAX_BYTES` in `views/web/notes.rs`).
+const webAreaSessionMaxBytes = 1048576;
 
 /// Something a web area tells the app.
 sealed class WebAreaEvent {
@@ -107,6 +117,10 @@ class WebAreaController {
   /// The [WebArea] that placed the view last: only it may hide the view
   /// when it unmounts, so moving the page to another one keeps it shown.
   Object? placedBy;
+
+  /// Whether the first load of a page made from [WebAreaConfig.restore] is
+  /// still to be logged.
+  late bool _restoring = config.restore != null;
 
   /// What the page sends, as the bridge wrote it.
   Stream<String> get messages =>
@@ -224,6 +238,53 @@ class WebAreaController {
     }
   }
 
+  /// A note of the page to load it back from later, with a picture when the
+  /// engine can take one of a hidden page; null if the note didn't come
+  /// within [webAreaNoteWait]. A `sessionStorage` over
+  /// [webAreaSessionMaxBytes] is left out, and logged.
+  Future<WebAreaNote?> takeNote() async {
+    if (!_ready) return null;
+    final began = Stopwatch()..start();
+    // Asked at once, beside the note: a picture that isn't there by the
+    // note's wait is left out.
+    final picture = _platform.snapshot(area).catchError((Object _) => null);
+    WebAreaNote? note;
+    try {
+      note = await _platform.takeNote(area).timeout(webAreaNoteWait);
+    } on TimeoutException {
+      return null;
+    } on PlatformException catch (error) {
+      _log('note', error);
+      return null;
+    } on MissingPluginException catch (error) {
+      _log('note', error);
+      return null;
+    }
+    if (note == null || _disposed) return null;
+    var session = note.session;
+    if (session != null) {
+      final bytes = utf8.encode(session).length;
+      if (bytes > webAreaSessionMaxBytes) {
+        webAreaLogger('note $area session-dropped ${bytes}B');
+        session = null;
+      }
+    }
+    final left = webAreaNoteWait - began.elapsed;
+    final WebAreaPixels? pixels;
+    try {
+      pixels = left > Duration.zero ? await picture.timeout(left) : null;
+    } on TimeoutException {
+      return _taken(note.copyWith(session: session, picture: null), began);
+    }
+    return _taken(note.copyWith(session: session, picture: pixels), began);
+  }
+
+  WebAreaNote _taken(WebAreaNote note, Stopwatch began) {
+    final bytes = utf8.encode(jsonEncode(note.toJson())).length;
+    webAreaLogger('note $area taken ${bytes}B +${began.elapsedMilliseconds}ms');
+    return note;
+  }
+
   /// The app's shortcuts: the native view reports these instead of giving
   /// them to the page.
   List<SingleActivator> get shortcuts => _shortcuts;
@@ -287,7 +348,13 @@ class _Host implements WebAreaHost {
       controller.config.files.fetch(url);
 
   @override
-  void loaded() => controller._emit(const WebAreaLoaded());
+  void loaded() {
+    if (controller._restoring) {
+      controller._restoring = false;
+      webAreaLogger('note ${controller.area} restored');
+    }
+    controller._emit(const WebAreaLoaded());
+  }
 
   @override
   void loadFailed(String message) =>

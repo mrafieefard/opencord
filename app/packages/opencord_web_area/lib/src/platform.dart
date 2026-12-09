@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
@@ -66,6 +68,87 @@ class WebAreaPixels {
   final WebAreaPixelFormat format;
 }
 
+/// What a page was showing when its view went, to load it back from later
+/// (smooth plugin pages design §10, §11). Its JSON ([toJson]) is what the
+/// app keeps on disk; the [picture] never goes there.
+class WebAreaNote {
+  const WebAreaNote({
+    this.engineState,
+    this.url,
+    this.scrollX = 0,
+    this.scrollY = 0,
+    this.session,
+    this.picture,
+  });
+
+  /// Rebuilds a note from [toJson]'s map. Throws a [FormatException] for
+  /// anything else.
+  factory WebAreaNote.fromJson(Map<String, Object?> json) {
+    if (json case {
+      'v': 1,
+      'engine': final String? engine,
+      'url': final String? url,
+      'sx': final num sx,
+      'sy': final num sy,
+      'session': final String? session,
+    }) {
+      return WebAreaNote(
+        engineState: engine == null ? null : base64Decode(engine),
+        url: url,
+        scrollX: sx.toDouble(),
+        scrollY: sy.toDouble(),
+        session: session,
+      );
+    }
+    throw const FormatException('not a web area note');
+  }
+
+  /// The engine's own record of the view: its address, back/forward
+  /// history, scroll position and typed form text, in every frame (Linux:
+  /// WebKitGTK's session state; macOS: `interactionState`). Null on
+  /// Windows.
+  final Uint8List? engineState;
+
+  /// The page's address.
+  final String? url;
+
+  /// The page's scroll position, in CSS pixels; Windows puts it back.
+  final double scrollX;
+  final double scrollY;
+
+  /// The page's `sessionStorage`, as a JSON list of `[key, value]` pairs.
+  final String? session;
+
+  /// A picture of the page as it was, when the engine could take one of a
+  /// hidden page; kept in memory only.
+  final WebAreaPixels? picture;
+
+  Map<String, Object?> toJson() => {
+    'v': 1,
+    'engine': switch (engineState) {
+      final state? => base64Encode(state),
+      null => null,
+    },
+    'url': url,
+    'sx': scrollX,
+    'sy': scrollY,
+    'session': session,
+  };
+
+  /// This note with [session] and [picture] as given, null too.
+  WebAreaNote copyWith({
+    required String? session,
+    required WebAreaPixels? picture,
+  }) => WebAreaNote(
+    engineState: engineState,
+    url: url,
+    scrollX: scrollX,
+    scrollY: scrollY,
+    session: session,
+    picture: picture,
+  );
+}
+
 /// Where a web area's files come from.
 abstract class WebAreaFiles {
   Future<WebAreaResponse> fetch(String url);
@@ -81,6 +164,7 @@ class WebAreaConfig {
     required this.initScript,
     required this.devTools,
     required this.files,
+    this.restore,
   });
 
   /// Its storage's name; the origin's host.
@@ -92,6 +176,10 @@ class WebAreaConfig {
   final String initScript;
   final bool devTools;
   final WebAreaFiles files;
+
+  /// A note to load the page back from instead of [entryUrl]. One that
+  /// leads off [origin] loads [entryUrl].
+  final WebAreaNote? restore;
 }
 
 /// Whether a web area's native view could be made.
@@ -226,6 +314,11 @@ abstract class WebAreaPlatform {
 
   /// A picture of the page, or null.
   Future<WebAreaPixels?> snapshot(int area);
+
+  /// A note of the page, without its picture, or null. Its `sessionStorage`
+  /// is read once the page has gone hidden and had its turn to write it,
+  /// within 200 ms.
+  Future<WebAreaNote?> takeNote(int area);
   Future<void> setShortcuts(int area, List<SingleActivator> shortcuts);
   Future<void> dispose(int area);
   Future<int?> sizeOf(String storageId);
