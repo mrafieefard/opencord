@@ -158,9 +158,27 @@ pub fn web_app_storages() -> Result<Vec<WebStorage>, CoreError> {
     client()?.web_app_storages()
 }
 
-/// Forgets a storage's record, once the app has emptied it.
+/// Forgets a storage's record and its pages' notes, once the app has
+/// emptied it.
 pub fn web_app_forget_storage(storage_id: String) -> Result<(), CoreError> {
     client()?.web_app_forget_storage(&storage_id)
+}
+
+/// Keeps a note of the open web view's page for `place`, its channel as
+/// `channel:<id>` (at most 3 MB); the place's older note goes.
+pub fn web_app_save_note(view_id: String, place: String, note: String) -> Result<(), CoreError> {
+    client()?.web_app_save_note(&view_id, &place, &note)
+}
+
+/// The note kept for `place`, the open web view's channel, if it was made
+/// with the same web files in the last 30 days; one that wasn't is deleted.
+pub fn web_app_load_note(view_id: String, place: String) -> Result<Option<String>, CoreError> {
+    client()?.web_app_load_note(&view_id, &place)
+}
+
+/// Deletes the note kept for `place` in the storage `storage_id` (Reload).
+pub fn web_app_drop_note(storage_id: String, place: String) -> Result<(), CoreError> {
+    client()?.web_app_drop_note(&storage_id, &place)
 }
 
 /// The cached file of a plugin's asset under `assets/`. An empty `sha256`

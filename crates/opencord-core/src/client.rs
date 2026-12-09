@@ -593,6 +593,30 @@ impl Client {
         self.inner.views.forget_storage(storage_id)
     }
 
+    /// Keeps a note of an open web view's page, for its channel.
+    pub fn web_app_save_note(
+        &self,
+        view_id: &str,
+        place: &str,
+        note: &str,
+    ) -> Result<(), CoreError> {
+        self.inner.views.save_note(view_id, place, note)
+    }
+
+    /// The note kept for an open web view's channel, if it still fits.
+    pub fn web_app_load_note(
+        &self,
+        view_id: &str,
+        place: &str,
+    ) -> Result<Option<String>, CoreError> {
+        self.inner.views.load_note(view_id, place)
+    }
+
+    /// Deletes the note kept for a place of a storage.
+    pub fn web_app_drop_note(&self, storage_id: &str, place: &str) -> Result<(), CoreError> {
+        self.inner.views.drop_note(storage_id, place)
+    }
+
     pub fn identity_info(&self) -> Option<IdentityInfo> {
         self.credentials().map(|credentials| IdentityInfo {
             public_key_hex: hex::encode(credentials.identity.public_key()),

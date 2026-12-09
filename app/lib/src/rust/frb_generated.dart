@@ -74,7 +74,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1638794272;
+  int get rustContentHash => 1639749495;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1286,6 +1286,11 @@ abstract class RustLibApi extends BaseApi {
     required String pluginId,
   });
 
+  Future<void> crateApiViewsWebAppDropNote({
+    required String storageId,
+    required String place,
+  });
+
   Future<WebAppResponse> crateApiViewsWebAppFetch({
     required String viewId,
     required String url,
@@ -1303,12 +1308,23 @@ abstract class RustLibApi extends BaseApi {
     required String startJson,
   });
 
+  Future<String?> crateApiViewsWebAppLoadNote({
+    required String viewId,
+    required String place,
+  });
+
   Future<PickedFile> crateApiViewsWebAppPick({
     required String viewId,
     required String path,
   });
 
   Future<List<PluginSetting>> crateApiViewsWebAppPluginSettings();
+
+  Future<void> crateApiViewsWebAppSaveNote({
+    required String viewId,
+    required String place,
+    required String note,
+  });
 
   Future<void> crateApiViewsWebAppSetDialogsAllowed({
     required String serverKey,
@@ -10824,6 +10840,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiViewsWebAppDropNote({
+    required String storageId,
+    required String place,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(storageId, serializer);
+          sse_encode_String(place, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 292,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_core_error,
+        ),
+        constMeta: kCrateApiViewsWebAppDropNoteConstMeta,
+        argValues: [storageId, place],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiViewsWebAppDropNoteConstMeta =>
+      const TaskConstMeta(
+        debugName: "web_app_drop_note",
+        argNames: ["storageId", "place"],
+      );
+
+  @override
   Future<WebAppResponse> crateApiViewsWebAppFetch({
     required String viewId,
     required String url,
@@ -10837,7 +10888,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 292,
+            funcId: 293,
             port: port_,
           );
         },
@@ -10871,7 +10922,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 293,
+            funcId: 294,
             port: port_,
           );
         },
@@ -10901,7 +10952,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 294,
+            funcId: 295,
             port: port_,
           );
         },
@@ -10936,7 +10987,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 295,
+            funcId: 296,
           )!;
         },
         codec: SseCodec(
@@ -10957,6 +11008,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<String?> crateApiViewsWebAppLoadNote({
+    required String viewId,
+    required String place,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(viewId, serializer);
+          sse_encode_String(place, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 297,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_core_error,
+        ),
+        constMeta: kCrateApiViewsWebAppLoadNoteConstMeta,
+        argValues: [viewId, place],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiViewsWebAppLoadNoteConstMeta =>
+      const TaskConstMeta(
+        debugName: "web_app_load_note",
+        argNames: ["viewId", "place"],
+      );
+
+  @override
   Future<PickedFile> crateApiViewsWebAppPick({
     required String viewId,
     required String path,
@@ -10970,7 +11056,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 296,
+            funcId: 298,
             port: port_,
           );
         },
@@ -10999,7 +11085,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 297,
+            funcId: 299,
             port: port_,
           );
         },
@@ -11018,6 +11104,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "web_app_plugin_settings", argNames: []);
 
   @override
+  Future<void> crateApiViewsWebAppSaveNote({
+    required String viewId,
+    required String place,
+    required String note,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(viewId, serializer);
+          sse_encode_String(place, serializer);
+          sse_encode_String(note, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 300,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_core_error,
+        ),
+        constMeta: kCrateApiViewsWebAppSaveNoteConstMeta,
+        argValues: [viewId, place, note],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiViewsWebAppSaveNoteConstMeta =>
+      const TaskConstMeta(
+        debugName: "web_app_save_note",
+        argNames: ["viewId", "place", "note"],
+      );
+
+  @override
   Future<void> crateApiViewsWebAppSetDialogsAllowed({
     required String serverKey,
     required String pluginId,
@@ -11033,7 +11156,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 298,
+            funcId: 301,
             port: port_,
           );
         },
@@ -11063,7 +11186,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 299,
+            funcId: 302,
             port: port_,
           );
         },

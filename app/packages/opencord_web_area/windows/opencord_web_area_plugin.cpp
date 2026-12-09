@@ -13,8 +13,9 @@
 // Program Files), and one profile per storage id.
 //
 // Maps and when their entries leave: `areas_` on `dispose` and with the
-// plugin; each area's `fetches_`, `dialogs_` and the snapshot's call when
-// answered or when the area goes (answered or completed then).
+// plugin; each area's `fetches_`, `dialogs_`, the snapshot's call and the
+// note's call when answered or when the area goes (answered or completed
+// then).
 
 #include "include/opencord_web_area/opencord_web_area_plugin_c_api.h"
 
@@ -39,12 +40,14 @@
 #pragma warning(pop)
 
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::Callback;
@@ -125,6 +128,40 @@ bool BoolOf(const EncodableMap& map, const char* key) {
   if (value == nullptr) return false;
   if (const auto* v = std::get_if<bool>(value)) return *v;
   return false;
+}
+
+// `text` as a JSON string, quotes included.
+std::string JsonString(const std::string& text) {
+  std::string out = "\"";
+  for (char c : text) {
+    switch (c) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      default:
+        if (static_cast<unsigned char>(c) < 0x20) {
+          char escaped[8];
+          snprintf(escaped, sizeof(escaped), "\\u%04x",
+                   static_cast<unsigned int>(static_cast<unsigned char>(c)));
+          out += escaped;
+        } else {
+          out += c;
+        }
+    }
+  }
+  return out + "\"";
 }
 
 struct Shortcut {
@@ -271,9 +308,12 @@ class Area {
       : plugin_(plugin), id_(id), origin_(std::move(origin)) {}
   ~Area();
 
+  // `restore_url`, when it's a page of the origin, loads instead of
+  // `entry`, and is scrolled to `scroll_x`, `scroll_y` once it has loaded.
   void Start(ICoreWebView2Environment* environment, HWND parent,
              const std::string& storage_id, const std::string& entry,
              const std::string& script, bool dev_tools,
+             const std::string& restore_url, double scroll_x, double scroll_y,
              std::unique_ptr<flutter::MethodResult<EncodableValue>> result);
 
   void SetFrame(double x, double y, double width, double height, double clip_x,
@@ -284,6 +324,8 @@ class Area {
   void Reload();
   void Focus();
   void Snapshot(std::unique_ptr<flutter::MethodResult<EncodableValue>> result);
+  void TakeNote(const std::string& script, int64_t wait_ms,
+                std::unique_ptr<flutter::MethodResult<EncodableValue>> result);
   void SetShortcuts(std::vector<Shortcut> shortcuts) {
     shortcuts_ = std::move(shortcuts);
   }
@@ -291,6 +333,7 @@ class Area {
 
  private:
   bool SameOrigin(const std::string& uri) const;
+  bool UnderOrigin(const std::string& uri) const;
   void GiveBackKeys();
   void SetInteractive(bool interactive);
   void RoundCorners(const RECT& frame, LONG top, LONG bottom);
@@ -321,6 +364,9 @@ class Area {
   // What's waiting for Dart or WebView2, completed when the area goes.
   std::vector<ComPtr<ICoreWebView2Deferral>> waiting_;
   std::vector<std::unique_ptr<flutter::MethodResult<EncodableValue>>> shots_;
+  std::vector<std::unique_ptr<flutter::MethodResult<EncodableValue>>> notes_;
+  // Where a page loaded from a note scrolls once it has loaded.
+  std::optional<std::pair<double, double>> scroll_to_;
 };
 
 class Plugin : public flutter::Plugin {
@@ -390,6 +436,8 @@ Area::~Area() {
   waiting_.clear();
   for (auto& shot : shots_) shot->Success(EncodableValue());
   shots_.clear();
+  for (auto& note : notes_) note->Success(EncodableValue());
+  notes_.clear();
   if (controller_) controller_->Close();
   if (host_ != nullptr) DestroyWindow(host_);
 }
@@ -399,6 +447,13 @@ bool Area::SameOrigin(const std::string& uri) const {
   if (uri.size() == origin_.size()) return true;
   char next = uri[origin_.size()];
   return next == '/' || next == '?' || next == '#';
+}
+
+// A page of the origin: `<origin>/…`.
+bool Area::UnderOrigin(const std::string& uri) const {
+  return uri.size() > origin_.size() &&
+         uri.compare(0, origin_.size(), origin_) == 0 &&
+         uri[origin_.size()] == '/';
 }
 
 int64_t Area::SincePress() const {
@@ -419,17 +474,25 @@ void Area::Pressed(POINT point) {
   if (PtInRect(&shown_, local)) last_press_ = std::chrono::steady_clock::now();
 }
 
-void Area::Start(ICoreWebView2Environment* environment, HWND parent,
-                 const std::string& storage_id, const std::string& entry,
-                 const std::string& script, bool dev_tools,
-                 std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+void Area::Start(
+    ICoreWebView2Environment* environment, HWND parent,
+    const std::string& storage_id, const std::string& entry,
+    const std::string& script, bool dev_tools, const std::string& restore_url,
+    double scroll_x, double scroll_y,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
   environment_ = environment;
   parent_ = parent;
   host_ = MakeHost(parent);
+  // A note's page off the origin loads the entry page instead.
+  std::string first = entry;
+  if (UnderOrigin(restore_url)) {
+    first = restore_url;
+    scroll_to_ = std::make_pair(scroll_x, scroll_y);
+  }
   std::shared_ptr<flutter::MethodResult<EncodableValue>> pending(
       std::move(result));
   auto created = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-      [this, alive = std::weak_ptr<void>(alive_), pending, entry, script,
+      [this, alive = std::weak_ptr<void>(alive_), pending, first, script,
        dev_tools](HRESULT status,
                   ICoreWebView2Controller* controller) -> HRESULT {
         if (alive.expired() || closed_ || !plugin_->Has(this)) return S_OK;
@@ -441,7 +504,7 @@ void Area::Start(ICoreWebView2Environment* environment, HWND parent,
         controller_->get_CoreWebView2(&view_);
         controller_->put_IsVisible(FALSE);
         Wire(script, dev_tools);
-        view_->Navigate(Wide(entry).c_str());
+        view_->Navigate(Wide(first).c_str());
         pending->Success();
         return S_OK;
       });
@@ -677,6 +740,14 @@ void Area::Wire(const std::string& script, bool dev_tools) {
             BOOL ok = FALSE;
             args->get_IsSuccess(&ok);
             if (ok) {
+              if (scroll_to_) {
+                // A page loaded from a note goes back to where it was.
+                std::wstring scroll =
+                    L"window.scrollTo(" + std::to_wstring(scroll_to_->first) +
+                    L", " + std::to_wstring(scroll_to_->second) + L");";
+                scroll_to_.reset();
+                view_->ExecuteScript(scroll.c_str(), nullptr);
+              }
               plugin_->Tell("loaded", Args());
               return S_OK;
             }
@@ -988,6 +1059,56 @@ void Area::Snapshot(
           .Get());
 }
 
+// The page's address, and what the note's script read. WebView2 has no
+// world of its own for a script, and ExecuteScript doesn't wait for a
+// promise; DevTools' Runtime.evaluate does, and its answer goes to Dart as
+// it is. Until it answers there's no note (Dart waits 400 ms at most).
+void Area::TakeNote(
+    const std::string& script, int64_t wait_ms,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  if (!view_) {
+    result->Success(EncodableValue());
+    return;
+  }
+  CoString source;
+  view_->get_Source(source.put());
+  std::string url = source.value != nullptr ? source.narrow() : std::string();
+  notes_.push_back(std::move(result));
+  flutter::MethodResult<EncodableValue>* note = notes_.back().get();
+  auto answer = [this, note, url](const EncodableValue& cdp) {
+    for (auto it = notes_.begin(); it != notes_.end(); ++it) {
+      if (it->get() != note) continue;
+      std::unique_ptr<flutter::MethodResult<EncodableValue>> owned =
+          std::move(*it);
+      notes_.erase(it);
+      owned->Success(EncodableValue(EncodableMap{
+          {EncodableValue("state"), EncodableValue()},
+          {EncodableValue("url"),
+           url.empty() ? EncodableValue() : EncodableValue(url)},
+          {EncodableValue("cdp"), cdp},
+      }));
+      return;
+    }
+  };
+  std::string expression =
+      "(async (wait) => {" + script + "})(" + std::to_string(wait_ms) + ")";
+  std::string params = "{\"expression\":" + JsonString(expression) +
+                       ",\"awaitPromise\":true,\"returnByValue\":true}";
+  HRESULT asked = view_->CallDevToolsProtocolMethod(
+      L"Runtime.evaluate", Wide(params).c_str(),
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+          [this, alive = std::weak_ptr<void>(alive_), answer](
+              HRESULT status, LPCWSTR json) -> HRESULT {
+            if (alive.expired() || closed_) return S_OK;
+            answer(SUCCEEDED(status) && json != nullptr
+                       ? EncodableValue(Narrow(json))
+                       : EncodableValue());
+            return S_OK;
+          })
+          .Get());
+  if (FAILED(asked)) answer(EncodableValue());
+}
+
 // --- Plugin ----------------------------------------------------------------
 
 Plugin::Plugin(flutter::PluginRegistrarWindows* registrar)
@@ -1033,6 +1154,10 @@ void Plugin::Create(
   std::string entry = StringOf(args, "entryUrl");
   std::string script = StringOf(args, "initScript");
   bool dev_tools = BoolOf(args, "devTools");
+  // A note to load the page from: Windows keeps its address and scroll.
+  std::string restore_url = StringOf(args, "restoreUrl");
+  double scroll_x = DoubleOf(args, "restoreScrollX");
+  double scroll_y = DoubleOf(args, "restoreScrollY");
   if (areas_.count(id) != 0 || !SafeId(storage_id) || root.empty() ||
       origin.empty() || entry.empty()) {
     result->Error("failed", "bad arguments");
@@ -1057,7 +1182,7 @@ void Plugin::Create(
   std::shared_ptr<flutter::MethodResult<EncodableValue>> pending(
       std::move(result));
   auto start = [this, raw, id, parent, storage_id, entry, script, dev_tools,
-                pending]() {
+                restore_url, scroll_x, scroll_y, pending]() {
     if (!Has(raw)) {
       pending->Error("failed", "the area was disposed");
       return;
@@ -1084,7 +1209,7 @@ void Plugin::Create(
         },
         [pending]() { pending->NotImplemented(); });
     raw->Start(environment_.Get(), parent, storage_id, entry, script, dev_tools,
-               std::move(forward));
+               restore_url, scroll_x, scroll_y, std::move(forward));
   };
   std::vector<Shortcut> shortcuts = ShortcutsOf(args);
   raw->SetShortcuts(shortcuts);
@@ -1206,6 +1331,9 @@ void Plugin::Handle(
     result->Success();
   } else if (method == "snapshot") {
     area->Snapshot(std::move(result));
+  } else if (method == "takeNote") {
+    area->TakeNote(StringOf(map, "script"), IntOf(map, "wait", 200),
+                   std::move(result));
   } else {
     result->NotImplemented();
   }

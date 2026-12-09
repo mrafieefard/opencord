@@ -1346,7 +1346,9 @@ abstract interface class OpencordRepository {
   );
 
   /// The bridge script for [viewId], with the app's start settings
-  /// (`{"theme": {...}, "fileInputs": "engine"|"bridge"}`).
+  /// (`{"theme": {...}, "fileInputs": "engine"|"bridge", "session"?: ...}`).
+  /// `session`, a JSON string of `[key, value]` pairs of at most 1 MB, is
+  /// given to the page's first document, never put in the script.
   Future<String> webAppInitScript(String viewId, String startJson);
 
   /// The app's own clipboard; read only after the person allowed it.
@@ -1358,7 +1360,19 @@ abstract interface class OpencordRepository {
   /// Web app data stored on this device (Storage settings).
   Future<List<WebStorage>> webStorages();
 
+  /// Forgets a storage's record and its pages' notes.
   Future<void> forgetWebStorage(String storageId);
+
+  /// Keeps [note] of [viewId]'s page for [place], its channel as
+  /// `channel:<id>` (at most 3 MB); the place's older note goes.
+  Future<void> saveWebNote(String viewId, String place, String note);
+
+  /// The note kept for [place], [viewId]'s channel, if it was made with the
+  /// same web files in the last 30 days; one that wasn't is dropped.
+  Future<String?> loadWebNote(String viewId, String place);
+
+  /// Drops the note kept for [place] in the storage [storageId] (Reload).
+  Future<void> dropWebNote(String storageId, String place);
 
   /// Answers what a view's page asks for.
   Future<WebAreaResponse> fetchForView(String viewId, String url);

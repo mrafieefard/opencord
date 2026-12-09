@@ -3373,6 +3373,19 @@ class RustRepository implements OpencordRepository {
       _call(() => _core.webAppForgetStorage(storageId: storageId));
 
   @override
+  Future<void> saveWebNote(String viewId, String place, String note) => _call(
+    () => _core.webAppSaveNote(viewId: viewId, place: place, note: note),
+  );
+
+  @override
+  Future<String?> loadWebNote(String viewId, String place) =>
+      _call(() => _core.webAppLoadNote(viewId: viewId, place: place));
+
+  @override
+  Future<void> dropWebNote(String storageId, String place) =>
+      _call(() => _core.webAppDropNote(storageId: storageId, place: place));
+
+  @override
   Future<WebAreaResponse> fetchForView(String viewId, String url) async =>
       webAreaResponseFrom(
         await _call(() => _core.webAppFetch(viewId: viewId, url: url)),

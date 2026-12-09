@@ -64,6 +64,7 @@ use tokio::sync::mpsc;
 use super::ViewPlatform;
 use super::web::agreements::{Agreements, Names};
 use super::web::bridge::{self, PageMessage};
+use super::web::notes::{self, Notes};
 use super::web::origin;
 use crate::api::types::{
     AgreementState, CoreError, CoreEventPayload, ErrorCode, PickedFile, PluginSetting,
@@ -160,6 +161,8 @@ struct Shared {
     /// What this device's views say they're on.
     platform: Mutex<ViewPlatform>,
     agreements: Agreements,
+    /// The pages' notes, under `<data>/plugins/notes`.
+    notes: Arc<Notes>,
 }
 
 #[derive(Default)]
@@ -219,6 +222,9 @@ struct Open {
     last_report: Option<Instant>,
     /// Turns for `/_opencord/` files on their way to the page.
     fetches: Arc<tokio::sync::Semaphore>,
+    /// The `sessionStorage` pairs its page gets back, as JSON, until the
+    /// page has fetched them once.
+    session: Option<String>,
 }
 
 /// A file the viewer picked for a page.
@@ -250,12 +256,16 @@ impl Views {
     pub(crate) fn new(runtime: Handle, data_dir: &Path, transport: Arc<dyn ViewTransport>) -> Self {
         let images_dir = files::images_dir(&runtime, data_dir);
         let plugins_dir = data_dir.join("plugins");
+        let notes = Arc::new(Notes::new(&plugins_dir));
+        let pruned = notes.clone();
+        runtime.spawn_blocking(move || pruned.prune());
         Self {
             shared: Arc::new(Shared {
                 runtime,
                 transport,
                 cache_dir: data_dir.join("cache").join("plugins"),
                 agreements: Agreements::new(&plugins_dir),
+                notes,
                 plugins_dir,
                 outputs: Mutex::new(None),
                 state: Mutex::new(State::default()),
@@ -433,6 +443,7 @@ impl Views {
             outgoing,
             last_report: None,
             fetches: Arc::new(tokio::sync::Semaphore::new(serve::PAGE_FETCHES)),
+            session: None,
         };
         shared.lock().views.insert(id.clone(), view);
         shared
@@ -505,18 +516,56 @@ impl Views {
         self.shared.agreements.storages()
     }
 
-    /// Forgets a storage's record; the app has emptied the storage.
+    /// Forgets a storage's record and its pages' notes; the app has
+    /// emptied the storage.
     pub(crate) fn forget_storage(&self, storage_id: &str) -> Result<(), CoreError> {
+        // The notes first: a storage id that names no storage is refused
+        // there, and the record stays while a note does.
+        self.shared.notes.forget_storage(storage_id)?;
         self.shared.agreements.forget_storage(storage_id)
     }
 
+    /// Keeps `note` for the place `channel:<id>` of the open web view
+    /// `view_id`, with its web files' hash; the place's older note goes.
+    pub(crate) fn save_note(
+        &self,
+        view_id: &str,
+        place: &str,
+        note: &str,
+    ) -> Result<(), CoreError> {
+        let (storage_id, files) = self.shared.noted(view_id, place)?;
+        self.shared.notes.save(&storage_id, place, &files, note)
+    }
+
+    /// The note kept for the place of the open web view `view_id`, if it
+    /// was made with the same web files in the last 30 days; one that
+    /// wasn't is deleted.
+    pub(crate) fn load_note(
+        &self,
+        view_id: &str,
+        place: &str,
+    ) -> Result<Option<String>, CoreError> {
+        let (storage_id, files) = self.shared.noted(view_id, place)?;
+        self.shared.notes.load(&storage_id, place, &files)
+    }
+
+    /// Deletes the note kept for `place` in the storage `storage_id`.
+    pub(crate) fn drop_note(&self, storage_id: &str, place: &str) -> Result<(), CoreError> {
+        self.shared.notes.forget(storage_id, place)
+    }
+
     /// The bridge script for `view_id`'s page, with the app's start
-    /// settings.
+    /// settings. Their `session`, if any, is kept for the page to fetch
+    /// once, never put in the script.
     pub(crate) fn init_script(&self, view_id: &str, start_json: &str) -> Result<String, CoreError> {
-        if !self.shared.lock().views.contains_key(view_id) {
-            return Err(invalid("that view isn't open"));
-        }
-        bridge::init_script(start_json)
+        let start = bridge::init_script(start_json)?;
+        let mut state = self.shared.lock();
+        let view = state
+            .views
+            .get_mut(view_id)
+            .ok_or_else(|| invalid("that view isn't open"))?;
+        view.session = start.session;
+        Ok(start.script)
     }
 
     /// A message from the page, as the bridge wrote it; one for a closed
@@ -1000,6 +1049,26 @@ impl Shared {
             return false;
         }
         true
+    }
+
+    /// The storage and web files' hash a note of `view_id`'s page for
+    /// `place` is kept under: the view must be open, and `place` its
+    /// channel. An activity's view keeps no note.
+    fn noted(&self, view_id: &str, place: &str) -> Result<(String, String), CoreError> {
+        let channel = notes::channel_of(place)?;
+        let state = self.lock();
+        let view = state
+            .views
+            .get(view_id)
+            .ok_or_else(|| invalid("that view isn't open"))?;
+        if view.at != At::Channel(channel) {
+            return Err(invalid("a note's place is its view's channel"));
+        }
+        let mut lines = Sha256::new();
+        for (path, known) in &view.files {
+            lines.update(format!("{path}\t{}\n", known.sha256));
+        }
+        Ok((view.host.clone(), hex::encode(lines.finalize())))
     }
 
     /// Where every view's life ends: its maps' entries and its picked

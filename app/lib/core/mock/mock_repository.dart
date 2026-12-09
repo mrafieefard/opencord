@@ -304,6 +304,7 @@ class MockRepository implements OpencordRepository {
     _activeViews.clear();
     _unclaimedOutputs.clear();
     _activeMockViews.clear();
+    _channelViews.clear();
     _viewSeqs.clear();
     _activityViews.clear();
     _events.close();
@@ -5889,6 +5890,7 @@ class MockRepository implements OpencordRepository {
     final pluginId = server.channels[channelId]?.pluginId ?? 'counter';
     if (_needsAgreement(serverKey, pluginId) case final needs?) return needs;
     final viewId = _openMockView(pluginId);
+    _channelViews[viewId] = (pluginId: pluginId, channelId: channelId);
     return openAs?.call(pluginId, viewId) ?? _webOpen(pluginId, viewId);
   }
 
@@ -6038,6 +6040,76 @@ class MockRepository implements OpencordRepository {
   @override
   Future<void> forgetWebStorage(String storageId) async {
     storedWebApps.removeWhere((storage) => storage.storageId == storageId);
+    _webNotes.removeWhere((key, _) => key.$1 == storageId);
+  }
+
+  /// Stands for each plugin's web files hash (1 when unset): a test raises
+  /// it as an update would change the files.
+  final mockWebFilesVersion = <String, int>{};
+
+  /// The plugin and channel of each open channel view.
+  final _channelViews = <String, ({String pluginId, int channelId})>{};
+
+  /// Pages' notes by storage and place, as the core keeps them on disk.
+  final _webNotes =
+      <(String, String), ({String note, int files, DateTime saved})>{};
+
+  static const _noteMaxBytes = 3 * 1024 * 1024;
+  static const _noteMaxAge = Duration(days: 30);
+
+  /// The storage and files version a note of [viewId]'s page is kept with:
+  /// the view must be open, and [place] its channel.
+  ({String storageId, int files}) _noted(String viewId, String place) {
+    final view = _channelViews[viewId];
+    if (view == null) {
+      throw const RepoException(
+        RepoErrorKind.invalidArgument,
+        "that view isn't open",
+      );
+    }
+    if (place != 'channel:${view.channelId}') {
+      throw const RepoException(
+        RepoErrorKind.invalidArgument,
+        "a note's place is its view's channel",
+      );
+    }
+    return (
+      storageId: 'mock-${view.pluginId}',
+      files: mockWebFilesVersion[view.pluginId] ?? 1,
+    );
+  }
+
+  @override
+  Future<void> saveWebNote(String viewId, String place, String note) async {
+    final noted = _noted(viewId, place);
+    if (utf8.encode(note).length > _noteMaxBytes) {
+      throw const RepoException(
+        RepoErrorKind.invalidArgument,
+        'the note is too big',
+      );
+    }
+    _webNotes[(noted.storageId, place)] = (
+      note: note,
+      files: noted.files,
+      saved: _clock(),
+    );
+  }
+
+  @override
+  Future<String?> loadWebNote(String viewId, String place) async {
+    final noted = _noted(viewId, place);
+    final key = (noted.storageId, place);
+    final kept = _webNotes[key];
+    if (kept == null) return null;
+    final fresh = _clock().difference(kept.saved) < _noteMaxAge;
+    if (kept.files == noted.files && fresh) return kept.note;
+    _webNotes.remove(key);
+    return null;
+  }
+
+  @override
+  Future<void> dropWebNote(String storageId, String place) async {
+    _webNotes.remove((storageId, place));
   }
 
   /// What [fetchForView] answers; by default every url is a 404.
@@ -6103,6 +6175,7 @@ class MockRepository implements OpencordRepository {
   @override
   Future<void> closeView(String viewId) async {
     closedViews.add(viewId);
+    _channelViews.remove(viewId);
     _activeViews.remove(viewId);
     _unclaimedOutputs.remove(viewId);
     _activeMockViews.remove(viewId);

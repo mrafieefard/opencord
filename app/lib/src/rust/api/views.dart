@@ -147,9 +147,41 @@ Future<void> webAppSetDialogsAllowed({
 Future<List<WebStorage>> webAppStorages() =>
     RustLib.instance.api.crateApiViewsWebAppStorages();
 
-/// Forgets a storage's record, once the app has emptied it.
+/// Forgets a storage's record and its pages' notes, once the app has
+/// emptied it.
 Future<void> webAppForgetStorage({required String storageId}) =>
     RustLib.instance.api.crateApiViewsWebAppForgetStorage(storageId: storageId);
+
+/// Keeps a note of the open web view's page for `place`, its channel as
+/// `channel:<id>` (at most 3 MB); the place's older note goes.
+Future<void> webAppSaveNote({
+  required String viewId,
+  required String place,
+  required String note,
+}) => RustLib.instance.api.crateApiViewsWebAppSaveNote(
+  viewId: viewId,
+  place: place,
+  note: note,
+);
+
+/// The note kept for `place`, the open web view's channel, if it was made
+/// with the same web files in the last 30 days; one that wasn't is deleted.
+Future<String?> webAppLoadNote({
+  required String viewId,
+  required String place,
+}) => RustLib.instance.api.crateApiViewsWebAppLoadNote(
+  viewId: viewId,
+  place: place,
+);
+
+/// Deletes the note kept for `place` in the storage `storage_id` (Reload).
+Future<void> webAppDropNote({
+  required String storageId,
+  required String place,
+}) => RustLib.instance.api.crateApiViewsWebAppDropNote(
+  storageId: storageId,
+  place: place,
+);
 
 /// The cached file of a plugin's asset under `assets/`. An empty `sha256`
 /// takes the hash its views were given, or learns it by fetching.

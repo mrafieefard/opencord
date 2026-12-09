@@ -1432,8 +1432,439 @@ fn write_canary_files() {
     let out = Path::new(&out);
     std::fs::create_dir_all(out).unwrap();
     std::fs::write(out.join("policy.txt"), CONTENT_POLICY).unwrap();
-    let script =
+    let start =
         super::bridge::init_script(r#"{"theme":{"mode":"dark","vars":{}},"fileInputs":"engine"}"#)
             .unwrap();
-    std::fs::write(out.join("init.js"), script).unwrap();
+    std::fs::write(out.join("init.js"), start.script).unwrap();
+}
+
+// ---- Notes of plugin pages and their session (smooth pages plan Task 5) ----
+
+/// The channel 42's place, where `open_web` opens.
+const PLACE: &str = "channel:42";
+
+/// Where the core keeps the note of `place` in `storage`.
+fn note_path(dir: &Path, storage: &str, place: &str) -> std::path::PathBuf {
+    dir.join("plugins")
+        .join("notes")
+        .join(storage)
+        .join(format!("{}.json", sha(place.as_bytes())))
+}
+
+/// The start settings with `session` as the JSON string it is.
+fn start_with_session(session: &str) -> String {
+    serde_json::json!({
+        "theme": { "mode": "dark", "vars": {} },
+        "fileInputs": "engine",
+        "session": session,
+    })
+    .to_string()
+}
+
+fn refused(result: Result<impl std::fmt::Debug, CoreError>) -> bool {
+    matches!(result, Err(CoreError::InvalidInput { .. }))
+}
+
+// Fails if the note isn't found by its place and web files, e.g. when
+// the files hash takes in the view's id, or a new note doesn't replace the
+// place's old one.
+#[tokio::test]
+async fn a_note_comes_back_for_the_same_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
+    let (first, _) = open_web(&views, "s").await;
+    views.save_note(&first, PLACE, "first note").unwrap();
+    views.close(&first);
+
+    let (second, _) = open_web(&views, "s").await;
+    assert_ne!(first, second);
+    assert_eq!(
+        views.load_note(&second, PLACE).unwrap().as_deref(),
+        Some("first note")
+    );
+    views.save_note(&second, PLACE, "second note").unwrap();
+    assert_eq!(
+        views.load_note(&second, PLACE).unwrap().as_deref(),
+        Some("second note")
+    );
+    let storage = storage_id("tickets", "s");
+    let kept = every_file(&dir.path().join("plugins").join("notes").join(&storage));
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].0, note_path(dir.path(), &storage, PLACE));
+}
+
+// Fails if a note made with other web files (the plugin was updated)
+// comes back, or stays on disk once it's found out of date.
+#[tokio::test]
+async fn a_note_for_other_files_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::new();
+    let views = views_on(server.clone(), dir.path(), &["s"]);
+    let (first, _) = open_web(&views, "s").await;
+    views
+        .save_note(&first, PLACE, "made with the old files")
+        .unwrap();
+    views.close(&first);
+
+    let mut files = server.files.lock().unwrap().clone();
+    files.insert(
+        "web/app.js".to_owned(),
+        b"opencord.send('v2', {});".to_vec(),
+    );
+    *server.opened.lock().unwrap() = opened(&files);
+    *server.files.lock().unwrap() = files;
+    let (second, _) = open_web(&views, "s").await;
+
+    assert_eq!(views.load_note(&second, PLACE).unwrap(), None);
+    assert!(!note_path(dir.path(), &storage_id("tickets", "s"), PLACE).exists());
+}
+
+// Fails if a note saved over 30 days ago comes back, or stays on disk, or
+// one a day younger than that doesn't come back.
+#[tokio::test]
+async fn a_note_older_than_30_days_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
+    let (id, _) = open_web(&views, "s").await;
+    views.save_note(&id, PLACE, "an old note").unwrap();
+    let path = note_path(dir.path(), &storage_id("tickets", "s"), PLACE);
+    let saved_days_ago = |days: i64| {
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let saved = file["saved_ms"].as_i64().unwrap();
+        file["saved_ms"] = (saved - days * 24 * 60 * 60 * 1000).into();
+        std::fs::write(&path, file.to_string()).unwrap();
+    };
+
+    saved_days_ago(29);
+    assert_eq!(
+        views.load_note(&id, PLACE).unwrap().as_deref(),
+        Some("an old note")
+    );
+    saved_days_ago(2);
+    assert_eq!(views.load_note(&id, PLACE).unwrap(), None);
+    assert!(!path.exists());
+}
+
+// Fails if a note over 3 MB is written, or one of exactly 3 MB is refused.
+#[tokio::test]
+async fn a_too_big_note_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
+    let (id, _) = open_web(&views, "s").await;
+    let max = super::notes::NOTE_MAX_BYTES;
+
+    let error = views.save_note(&id, PLACE, &"x".repeat(max + 1));
+    assert!(
+        matches!(&error, Err(CoreError::InvalidInput { message }) if message == "the note is too big"),
+        "{error:?}"
+    );
+    assert_eq!(views.load_note(&id, PLACE).unwrap(), None);
+    views.save_note(&id, PLACE, &"x".repeat(max)).unwrap();
+    assert_eq!(
+        views.load_note(&id, PLACE).unwrap().map(|note| note.len()),
+        Some(max)
+    );
+}
+
+// Fails if forgetting a storage leaves its notes, takes another storage's,
+// or takes a path a bad storage id names.
+#[tokio::test]
+async fn forgetting_a_storage_drops_its_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s", "t"]);
+    let (on_s, _) = open_web(&views, "s").await;
+    let (on_t, _) = open_web(&views, "t").await;
+    views.save_note(&on_s, PLACE, "on s").unwrap();
+    views.save_note(&on_t, PLACE, "on t").unwrap();
+    let outside = dir.path().join("plugins").join("x");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("keep"), b"keep").unwrap();
+
+    views.forget_storage(&storage_id("tickets", "s")).unwrap();
+
+    let notes = dir.path().join("plugins").join("notes");
+    assert!(!notes.join(storage_id("tickets", "s")).exists());
+    assert_eq!(views.load_note(&on_s, PLACE).unwrap(), None);
+    assert_eq!(
+        views.load_note(&on_t, PLACE).unwrap().as_deref(),
+        Some("on t")
+    );
+    for bad in [
+        "../x",
+        "..",
+        "",
+        "x",
+        "tickets--0123456789ab/..",
+        "Tickets--0123456789ab",
+    ] {
+        assert!(refused(views.forget_storage(bad)), "{bad}");
+        assert!(refused(views.drop_note(bad, PLACE)), "{bad}");
+    }
+    assert!(outside.join("keep").exists());
+}
+
+// Fails if a note is kept or given for a view that isn't open, for a
+// place other than the view's own channel, or for an activity's view.
+#[tokio::test]
+async fn notes_need_an_open_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
+    assert!(refused(views.save_note("nope", PLACE, "n")));
+    assert!(refused(views.load_note("nope", PLACE)));
+
+    let (id, _) = open_web(&views, "s").await;
+    for place in [
+        "channel:43",
+        "channel:",
+        "channel:-42",
+        "channel:42 ",
+        "activity:9",
+        "42",
+    ] {
+        assert!(refused(views.save_note(&id, place, "n")), "{place}");
+        assert!(refused(views.load_note(&id, place)), "{place}");
+    }
+    let activity = match views
+        .open(
+            "s",
+            At::Activity {
+                session_id: 9,
+                channel_id: 3,
+                activity_key: "board".into(),
+            },
+        )
+        .await
+        .unwrap()
+    {
+        ViewOpen::Web { view_id, .. } => view_id,
+        other => panic!("not a web view: {other:?}"),
+    };
+    for place in ["channel:3", "channel:42"] {
+        assert!(refused(views.save_note(&activity, place, "n")), "{place}");
+    }
+    views.close(&id);
+    assert!(refused(views.save_note(&id, PLACE, "n")));
+    assert!(refused(views.load_note(&id, PLACE)));
+    assert!(every_file(&dir.path().join("plugins").join("notes")).is_empty());
+}
+
+// Fails if a dropped note comes back.
+#[tokio::test]
+async fn a_dropped_note_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
+    let (id, _) = open_web(&views, "s").await;
+    views.save_note(&id, PLACE, "n").unwrap();
+    views.drop_note(&storage_id("tickets", "s"), PLACE).unwrap();
+    assert_eq!(views.load_note(&id, PLACE).unwrap(), None);
+    views.drop_note(&storage_id("tickets", "s"), PLACE).unwrap();
+}
+
+// Fails if the session pairs are served twice, to another view of the
+// same origin, without the content policy and `nosniff`, or as anything
+// but JSON.
+#[tokio::test]
+async fn the_session_is_served_once_to_its_view_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
+    let (first, origin) = open_web(&views, "s").await;
+    let (second, _) = open_web(&views, "s").await;
+    let url = format!("{origin}/_opencord/session");
+    assert_eq!(views.fetch(&first, &url).await.unwrap().status, 404);
+
+    views
+        .init_script(
+            &first,
+            &start_with_session(r#"[["draft","hi <b>"],["tab","2"]]"#),
+        )
+        .unwrap();
+    assert_eq!(views.fetch(&second, &url).await.unwrap().status, 404);
+    let response = views.fetch(&first, &url).await.unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        header(&response, "Content-Type"),
+        Some("application/json; charset=utf-8")
+    );
+    assert_eq!(header(&response, "X-Content-Type-Options"), Some("nosniff"));
+    assert_eq!(
+        header(&response, "Content-Security-Policy"),
+        Some(CONTENT_POLICY)
+    );
+    let pairs: serde_json::Value = serde_json::from_slice(&bytes_of(&response)).unwrap();
+    assert_eq!(
+        pairs,
+        serde_json::json!([["draft", "hi <b>"], ["tab", "2"]])
+    );
+    assert_eq!(views.fetch(&first, &url).await.unwrap().status, 404);
+    assert_eq!(views.fetch(&second, &url).await.unwrap().status, 404);
+}
+
+// Fails if a session that isn't a JSON string of `[text, text]` pairs, or
+// is over 1 MB, is taken, or one of exactly 1 MB is refused.
+#[tokio::test]
+async fn a_bad_session_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
+    let (id, origin) = open_web(&views, "s").await;
+    let max = super::notes::SESSION_MAX_BYTES;
+    // `[["k","…"]]` is 10 bytes around the value.
+    let too_big = format!(r#"[["k","{}"]]"#, "v".repeat(max - 9));
+    let bad = [
+        start_with_session("not json"),
+        start_with_session(r#"{"k":"v"}"#),
+        start_with_session(r#"[["k"]]"#),
+        start_with_session(r#"[["k","v","w"]]"#),
+        start_with_session(r#"[["k",1]]"#),
+        start_with_session(r#"[["k",null]]"#),
+        start_with_session(r#"["k","v"]"#),
+        start_with_session(&too_big),
+        r#"{"theme":{"mode":"dark","vars":{}},"fileInputs":"engine","session":[["k","v"]]}"#
+            .to_owned(),
+        r#"{"theme":{"mode":"dark","vars":{}},"fileInputs":"engine","session":1}"#.to_owned(),
+    ];
+    for start in &bad {
+        assert!(refused(views.init_script(&id, start)), "{:.80}", start);
+    }
+    let url = format!("{origin}/_opencord/session");
+    assert_eq!(views.fetch(&id, &url).await.unwrap().status, 404);
+
+    let fits = format!(r#"[["k","{}"]]"#, "v".repeat(max - 10));
+    assert_eq!(fits.len(), max);
+    views.init_script(&id, &start_with_session(&fits)).unwrap();
+    assert_eq!(bytes_of(&views.fetch(&id, &url).await.unwrap()).len(), max);
+}
+
+// Fails if the session's keys or values go into the script, or the script
+// doesn't tell the bridge to fetch them.
+#[tokio::test]
+async fn the_script_carries_no_session_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let views = views_on(FakeServer::new(), dir.path(), &["s"]);
+    let (id, _) = open_web(&views, "s").await;
+
+    // What the script was called with.
+    let settings = |script: String| -> serde_json::Value {
+        let call = script
+            .strip_prefix(super::bridge::BRIDGE.trim_end())
+            .unwrap();
+        serde_json::from_str(call.trim().trim_start_matches('(').trim_end_matches(");")).unwrap()
+    };
+
+    let plain = settings(views.init_script(&id, START_ENGINE).unwrap());
+    assert_eq!(plain.get("restoreSession"), None);
+    let script = views
+        .init_script(
+            &id,
+            &start_with_session(r#"[["secret-key","secret-value"]]"#),
+        )
+        .unwrap();
+    for absent in ["secret-key", "secret-value"] {
+        assert!(!script.contains(absent), "{absent}");
+    }
+    let restoring = settings(script);
+    assert_eq!(restoring["restoreSession"], true);
+    assert_eq!(restoring.get("session"), None);
+    let empty = settings(views.init_script(&id, &start_with_session("[]")).unwrap());
+    assert_eq!(empty.get("restoreSession"), None);
+}
+
+/// A synchronous `XMLHttpRequest` and a `sessionStorage` for the bridge
+/// in Node: `status` is what `/_opencord/session` answers (0 throws).
+fn session_stubs(status: u16, body: &str) -> String {
+    format!(
+        r#"
+        const requests = [];
+        const stored = {{}};
+        globalThis.sessionStorage = {{
+          setItem(key, value) {{ stored[key] = value; }},
+        }};
+        globalThis.XMLHttpRequest = class {{
+          open(method, url, async) {{ requests.push([method, url, async]); }}
+          send() {{
+            if ({status} === 0) throw new Error('refused');
+            this.status = {status};
+            this.responseText = {body};
+          }}
+        }};
+        "#,
+        body = serde_json::to_string(body).unwrap(),
+    )
+}
+
+// Fails if the bridge doesn't write the pairs back before the page runs,
+// asks without `restoreSession`, asks asynchronously, writes a 404's body
+// or what isn't a pair of texts, or lets a failure stop the page's bridge.
+#[test]
+fn the_bridge_writes_the_session_back() {
+    let restore =
+        r#"{"theme":{"mode":"dark","vars":{}},"fileInputs":"engine","restoreSession":true}"#;
+    let check = r#"
+        console.log(JSON.stringify({
+          requests,
+          stored,
+          opencord: typeof window.opencord,
+        }));
+    "#;
+    let Some(written) = run_bridge_after(
+        &session_stubs(200, r#"[["draft","hi"],["tab","2"],["bad",1],"x"]"#),
+        restore,
+        check,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        written,
+        serde_json::json!({
+            "requests": [["GET", "/_opencord/session", false]],
+            "stored": { "draft": "hi", "tab": "2" },
+            "opencord": "object",
+        })
+    );
+
+    for (status, body) in [(404, r#"[["draft","hi"]]"#), (0, ""), (200, "not json")] {
+        let result = run_bridge_after(&session_stubs(status, body), restore, check).unwrap();
+        assert_eq!(result["stored"], serde_json::json!({}), "{status} {body}");
+        assert_eq!(result["opencord"], "object", "{status} {body}");
+    }
+    let result =
+        run_bridge_after(&session_stubs(200, r#"[["k","v"]]"#), START_ENGINE, check).unwrap();
+    assert_eq!(result["requests"], serde_json::json!([]));
+}
+
+// Fails if the notes written more than 30 days ago, or a write cut short,
+// are left when the views start, or a newer note goes with them.
+#[tokio::test]
+async fn old_notes_are_pruned_at_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = dir
+        .path()
+        .join("plugins")
+        .join("notes")
+        .join(storage_id("tickets", "s"));
+    std::fs::create_dir_all(&storage).unwrap();
+    let old = storage.join("old.json");
+    let fresh = storage.join("fresh.json");
+    let cut_short = storage.join("cut.part");
+    for path in [&old, &fresh, &cut_short] {
+        std::fs::write(path, b"{}").unwrap();
+    }
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+
+    let _views = views_on(FakeServer::new(), dir.path(), &["s"]);
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while old.exists() || cut_short.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the old notes were never pruned");
+    assert!(fresh.exists());
 }

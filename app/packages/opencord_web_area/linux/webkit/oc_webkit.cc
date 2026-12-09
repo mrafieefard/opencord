@@ -10,9 +10,10 @@
 //
 // Maps and when their entries leave: `contexts` (storage dir → context and
 // how many views use it) drops a context with its last view; each view's
-// `fetches`, `dialogs`, `choosers` and `snapshots` drop an entry when it's
-// answered, timed out (fetches, 30 s) or the view is destroyed (all of
-// them answered or ended then).
+// `fetches`, `dialogs`, `choosers`, `snapshots` and `notes` drop an entry
+// when it's answered, timed out (fetches, 30 s; notes, their script's wait
+// and 100 ms) or the view is destroyed (all of them answered or ended
+// then).
 
 #include <cairo.h>
 #include <dlfcn.h>
@@ -36,6 +37,9 @@ constexpr guint kFetchTimeoutS = 30;
 // UI process's last frame instead (a page paused by its own dialog can't
 // draw).
 constexpr guint kSnapshotWaitMs = 250;
+// How much longer than its script's own wait a note waits for the script:
+// a page paused by its own dialog runs none.
+constexpr guint kNoteGraceMs = 100;
 
 struct Context {
   WebKitWebContext* context;
@@ -53,6 +57,7 @@ struct Fetch {
 };
 
 struct Snapshot;
+struct Note;
 
 }  // namespace
 
@@ -80,6 +85,7 @@ struct OcWeb {
   std::map<uint64_t, WebKitScriptDialog*> dialogs;
   std::map<uint64_t, WebKitFileChooserRequest*> choosers;
   std::vector<Snapshot*> snapshots;
+  std::vector<Note*> notes;
   gulong child_position_handler;
 };
 
@@ -96,6 +102,13 @@ bool same_origin(OcWeb* web, const char* uri) {
   return strncmp(uri, web->origin.c_str(), length) == 0 &&
          (uri[length] == '/' || uri[length] == '\0' || uri[length] == '?' ||
           uri[length] == '#');
+}
+
+// Whether `uri` is a page of the origin: `<origin>/…`.
+bool under_origin(OcWeb* web, const char* uri) {
+  return uri != nullptr &&
+         strncmp(uri, web->origin.c_str(), web->origin.size()) == 0 &&
+         uri[web->origin.size()] == '/';
 }
 
 bool is_web_link(const char* uri) {
@@ -699,42 +712,40 @@ void snapshot_unref(Snapshot* shot) {
   delete shot;
 }
 
-// The surface as a PNG; empty when it's all one colour (a GPU-only frame
-// the UI process never saw).
-std::vector<uint8_t> png_of(cairo_surface_t* surface) {
-  std::vector<uint8_t> png;
-  if (surface == nullptr) return png;
-  cairo_surface_flush(surface);
-  if (cairo_image_surface_get_format(surface) == CAIRO_FORMAT_ARGB32 ||
-      cairo_image_surface_get_format(surface) == CAIRO_FORMAT_RGB24) {
-    int width = cairo_image_surface_get_width(surface);
-    int height = cairo_image_surface_get_height(surface);
-    int stride = cairo_image_surface_get_stride(surface);
-    const unsigned char* data = cairo_image_surface_get_data(surface);
-    bool one = true;
-    if (data != nullptr && width > 0 && height > 0) {
-      uint32_t first = *reinterpret_cast<const uint32_t*>(data);
-      for (int y = 0; one && y < height; y++) {
-        auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
-        for (int x = 0; x < width; x++) {
-          if (row[x] != first) {
-            one = false;
-            break;
-          }
-        }
-      }
-    }
-    if (one) return png;
+// Whether the surface is a picture to send: an image of 32-bit pixels that
+// aren't all one colour (a GPU-only frame the UI process never saw). An
+// RGB24 surface's unused byte becomes opaque alpha, in place.
+bool pixels_of(cairo_surface_t* surface) {
+  if (surface == nullptr ||
+      cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS ||
+      cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE) {
+    return false;
   }
-  cairo_surface_write_to_png_stream(
-      surface,
-      [](void* closure, const unsigned char* bytes, unsigned int length) {
-        auto* out = static_cast<std::vector<uint8_t>*>(closure);
-        out->insert(out->end(), bytes, bytes + length);
-        return CAIRO_STATUS_SUCCESS;
-      },
-      &png);
-  return png;
+  cairo_surface_flush(surface);
+  cairo_format_t format = cairo_image_surface_get_format(surface);
+  int width = cairo_image_surface_get_width(surface);
+  int height = cairo_image_surface_get_height(surface);
+  int stride = cairo_image_surface_get_stride(surface);
+  unsigned char* data = cairo_image_surface_get_data(surface);
+  if ((format != CAIRO_FORMAT_ARGB32 && format != CAIRO_FORMAT_RGB24) ||
+      data == nullptr || width <= 0 || height <= 0) {
+    return false;
+  }
+  if (format == CAIRO_FORMAT_RGB24) {
+    for (int y = 0; y < height; y++) {
+      auto* row = reinterpret_cast<uint32_t*>(data + y * stride);
+      for (int x = 0; x < width; x++) row[x] |= 0xff000000u;
+    }
+    cairo_surface_mark_dirty(surface);
+  }
+  uint32_t first = *reinterpret_cast<const uint32_t*>(data);
+  for (int y = 0; y < height; y++) {
+    auto* row = reinterpret_cast<const uint32_t*>(data + y * stride);
+    for (int x = 0; x < width; x++) {
+      if (row[x] != first) return true;
+    }
+  }
+  return false;
 }
 
 void finish_snapshot(Snapshot* shot, cairo_surface_t* surface) {
@@ -755,8 +766,15 @@ void finish_snapshot(Snapshot* shot, cairo_surface_t* surface) {
       }
     }
   }
-  std::vector<uint8_t> png = png_of(surface);
-  shot->done(shot->user, png.empty() ? nullptr : png.data(), png.size());
+  if (!pixels_of(surface)) {
+    shot->done(shot->user, nullptr, 0, 0, 0);
+    return;
+  }
+  // The surface's own bytes: the caller keeps it alive through the call.
+  shot->done(shot->user, cairo_image_surface_get_data(surface),
+             cairo_image_surface_get_width(surface),
+             cairo_image_surface_get_height(surface),
+             cairo_image_surface_get_stride(surface));
 }
 
 void snapshot_ready(GObject* source, GAsyncResult* result, gpointer data) {
@@ -779,8 +797,12 @@ gboolean snapshot_fallback(gpointer data) {
     GtkWidget* widget = GTK_WIDGET(shot->web->view);
     int width = gtk_widget_get_allocated_width(widget);
     int height = gtk_widget_get_allocated_height(widget);
+    // At the screen's pixels, not the page's, as WebKit draws it.
+    int scale = MAX(1, gtk_widget_get_scale_factor(widget));
     if (width > 0 && height > 0) {
-      surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+      surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width * scale,
+                                           height * scale);
+      cairo_surface_set_device_scale(surface, scale, scale);
       cairo_t* cr = cairo_create(surface);
       gtk_widget_draw(widget, cr);
       cairo_destroy(cr);
@@ -792,11 +814,113 @@ gboolean snapshot_fallback(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+// --- Notes --------------------------------------------------------------------
+
+struct Note {
+  OcWeb* web;  // Null once the note is answered.
+  OcWebNoteDone done;
+  void* user;
+  GCancellable* cancellable;
+  guint guard;
+  bool finished;
+  int refs;  // The script's callback and the guard.
+};
+
+void note_unref(Note* note) {
+  if (--note->refs > 0) return;
+  g_object_unref(note->cancellable);
+  delete note;
+}
+
+// `page` is the script's answer, or null. The session state is read now,
+// not when the note was asked for: WebKit writes a page's scroll position
+// and form text into its history item only as the page goes hidden, which
+// the script waits for.
+void finish_note(Note* note, const char* page) {
+  if (note->finished) return;
+  note->finished = true;
+  if (note->guard != 0) {
+    g_source_remove(note->guard);
+    note->guard = 0;
+    note_unref(note);
+  }
+  g_cancellable_cancel(note->cancellable);
+  OcWeb* web = note->web;
+  note->web = nullptr;
+  if (web == nullptr) {
+    note->done(note->user, nullptr, 0, nullptr, page);
+    return;
+  }
+  auto& list = web->notes;
+  for (auto it = list.begin(); it != list.end(); ++it) {
+    if (*it == note) {
+      list.erase(it);
+      break;
+    }
+  }
+  WebKitWebViewSessionState* session =
+      webkit_web_view_get_session_state(web->view);
+  g_autoptr(GBytes) state = webkit_web_view_session_state_serialize(session);
+  webkit_web_view_session_state_unref(session);
+  gsize length = 0;
+  const auto* bytes =
+      state != nullptr
+          ? static_cast<const uint8_t*>(g_bytes_get_data(state, &length))
+          : nullptr;
+  note->done(note->user, length > 0 ? bytes : nullptr, length,
+             webkit_web_view_get_uri(web->view), page);
+}
+
+void note_ready(GObject* source, GAsyncResult* result, gpointer data) {
+  auto* note = static_cast<Note*>(data);
+  g_autoptr(GError) error = nullptr;
+  JSCValue* value = webkit_web_view_call_async_javascript_function_finish(
+      WEBKIT_WEB_VIEW(source), result, &error);
+  g_autofree gchar* page = nullptr;
+  if (value != nullptr) {
+    if (jsc_value_is_string(value)) page = jsc_value_to_string(value);
+    g_object_unref(value);
+  }
+  // A script that failed gives a note without the page's part at once.
+  finish_note(note, page);
+  note_unref(note);
+}
+
+gboolean note_guard(gpointer data) {
+  auto* note = static_cast<Note*>(data);
+  note->guard = 0;
+  finish_note(note, nullptr);
+  note_unref(note);
+  return G_SOURCE_REMOVE;
+}
+
+// Loads the page from a note's session state: its current item, if that is
+// a page of the origin. Otherwise false is returned, for the entry page to
+// load; the restored history stays behind it, where `decide_policy` keeps
+// the page from going back.
+bool restore(OcWeb* web, const uint8_t* bytes, size_t length) {
+  if (bytes == nullptr || length == 0) return false;
+  g_autoptr(GBytes) data = g_bytes_new(bytes, length);
+  WebKitWebViewSessionState* state = webkit_web_view_session_state_new(data);
+  if (state == nullptr) return false;
+  webkit_web_view_restore_session_state(web->view, state);
+  webkit_web_view_session_state_unref(state);
+  WebKitBackForwardListItem* item = webkit_back_forward_list_get_current_item(
+      webkit_web_view_get_back_forward_list(web->view));
+  if (item == nullptr ||
+      !under_origin(web, webkit_back_forward_list_item_get_uri(item))) {
+    return false;
+  }
+  webkit_web_view_go_to_back_forward_list_item(web->view, item);
+  return true;
+}
+
 // --- The table ----------------------------------------------------------------
 
 OcWeb* create(GtkWidget* overlay, int64_t area, const char* storage_dir,
               const char* origin, const char* entry_url,
               const char* init_script, int dev_tools,
+              const uint8_t* restore_state, size_t restore_length,
               const OcWebEvents* events, void* ctx, char** error) {
   if (!GTK_IS_OVERLAY(overlay)) {
     *error = g_strdup("the window has no overlay for web areas");
@@ -884,7 +1008,9 @@ OcWeb* create(GtkWidget* overlay, int64_t area, const char* storage_dir,
   gtk_overlay_add_overlay(GTK_OVERLAY(overlay), web->clip);
   // Hidden until the first frame.
   gtk_widget_set_visible(web->clip, FALSE);
-  webkit_web_view_load_uri(web->view, entry_url);
+  if (!restore(web, restore_state, restore_length)) {
+    webkit_web_view_load_uri(web->view, entry_url);
+  }
   return web;
 }
 
@@ -974,6 +1100,20 @@ void snapshot(OcWeb* web, OcWebSnapshotDone done, void* user) {
                                snapshot_ready, shot);
 }
 
+void take_note(OcWeb* web, const char* script, int wait_ms, OcWebNoteDone done,
+               void* user) {
+  auto* note = new Note{web, done, user, g_cancellable_new(), 0, false, 2};
+  web->notes.push_back(note);
+  note->guard = g_timeout_add(
+      static_cast<guint>(MAX(0, wait_ms)) + kNoteGraceMs, note_guard, note);
+  GVariantDict arguments;
+  g_variant_dict_init(&arguments, nullptr);
+  g_variant_dict_insert(&arguments, "wait", "i", wait_ms);
+  webkit_web_view_call_async_javascript_function(
+      web->view, script, -1, g_variant_dict_end(&arguments), kWorld, nullptr,
+      note->cancellable, note_ready, note);
+}
+
 void set_shortcuts(OcWeb* web, const OcWebShortcut* list, int n) {
   web->shortcuts.assign(list, list + (n > 0 ? n : 0));
 }
@@ -998,6 +1138,11 @@ void destroy(OcWeb* web) {
     finish_snapshot(shot, nullptr);
   }
   web->snapshots.clear();
+  // Answered while the view is still there: its state, without the page's
+  // part.
+  std::vector<Note*> notes = web->notes;
+  for (Note* note : notes) finish_note(note, nullptr);
+  web->notes.clear();
   g_signal_handler_disconnect(web->overlay, web->child_position_handler);
   g_signal_handlers_disconnect_by_data(web->view, web);
   g_signal_handlers_disconnect_by_data(web->clip, web);
@@ -1019,8 +1164,9 @@ void destroy(OcWeb* web) {
 
 const OcWebApi kApi = {
     OC_WEB_ABI_VERSION, create,        set_frame,     post,
-    reload,             focus,         snapshot,      set_shortcuts,
-    answer_fetch,       answer_dialog, answer_files,  destroy,
+    reload,             focus,         snapshot,      take_note,
+    set_shortcuts,      answer_fetch,  answer_dialog, answer_files,
+    destroy,
 };
 
 }  // namespace

@@ -1,6 +1,7 @@
 // Opencord's bridge for a plugin's web app (web apps design §8). The core
 // puts it first on every page, called with the app's start settings:
-// `{"theme": {"mode", "vars"}, "fileInputs": "engine" | "bridge"}`. It
+// `{"theme": {"mode", "vars"}, "fileInputs": "engine" | "bridge",
+// "restoreSession"?: true}`. It
 // defines `window.opencord` (send, on, upload, readClipboard) and nothing
 // else for the page to call; the rest is the web platform with Opencord
 // standing in: dialogs, links and the engine's file chooser go through the
@@ -80,6 +81,28 @@
 
   // Everything below is the plugin's own page's. `top` can't be redefined.
   if (win.top !== win) return;
+
+  // A page loaded from its note gets its `sessionStorage` back before its
+  // own scripts run: the core answers this once, to the view's first
+  // document. Anything going wrong leaves the page to start without it.
+  if (start.restoreSession === true) {
+    try {
+      const request = new win.XMLHttpRequest();
+      request.open('GET', '/_opencord/session', false);
+      request.send();
+      if (request.status === 200) {
+        const pairs = parse(request.responseText);
+        const storage = win.sessionStorage;
+        for (const pair of Array.isArray(pairs) ? pairs : []) {
+          if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') {
+            storage.setItem(pair[0], pair[1]);
+          }
+        }
+      }
+    } catch (error) {
+      // No session: the page starts as it would without a note.
+    }
+  }
 
   let nextId = 1;
   const listeners = new Map();
