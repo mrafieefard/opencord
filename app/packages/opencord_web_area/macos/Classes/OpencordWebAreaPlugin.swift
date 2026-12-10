@@ -578,7 +578,7 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
     web.autoresizingMask = [.width, .height]
     container.roundCorners(top: 0, bottom: 0)
     container.isHidden = false
-    host.addSubview(container)
+    // MUTATION M3: host.addSubview(container)
   }
 
   /// Parks the page hidden in `parent`, still running, at the size it had.

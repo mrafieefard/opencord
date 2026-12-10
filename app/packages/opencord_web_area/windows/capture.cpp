@@ -281,8 +281,7 @@ struct Capture::State {
       if (!target.texture) return;
     }
     D3D11_BOX box{0, 0, 0, copy_width, copy_height, 1};
-    gpu->context->CopySubresourceRegion(target.texture.Get(), 0, 0, 0, 0,
-                                        source.Get(), 0, &box);
+    (void)box;  // MUTATION M1: nothing copied
     gpu->context->Flush();
     {
       std::lock_guard<std::mutex> hold(lock);

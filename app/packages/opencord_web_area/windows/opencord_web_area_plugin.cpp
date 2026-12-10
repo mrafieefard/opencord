@@ -1279,8 +1279,8 @@ void Area::Pointer(const EncodableMap& event) {
   if (!composition_ || !interactive_) return;
   double scale = Scale();
   // Where in the page, in its physical pixels.
-  POINT point{static_cast<LONG>(DoubleOf(event, "x") * scale),
-              static_cast<LONG>(DoubleOf(event, "y") * scale)};
+  POINT point{static_cast<LONG>(DoubleOf(event, "x") * scale) + shown_.left,
+              static_cast<LONG>(DoubleOf(event, "y") * scale) + shown_.top};  // MUTATION M2
   std::string kind = StringOf(event, "kind");
   std::string phase = StringOf(event, "phase");
   if (kind == "mouse") {
