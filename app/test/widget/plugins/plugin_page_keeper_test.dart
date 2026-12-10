@@ -455,6 +455,59 @@ void main() {
     await app.dispose(tester);
   });
 
+  // Fails if the limit waits only for the offloads running when it starts:
+  // one that starts during the wait (a tab closed meanwhile) would be counted
+  // as an open view, and with an activity opened meanwhile another back
+  // tab's page would go for room it doesn't need.
+  testWidgets('the_limit_waits_for_offloads_started_while_it_waits', (
+    tester,
+  ) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    final b = await _another(tester, app, 'tickets-b');
+    final c = await _another(tester, app, 'tickets-c');
+    final d = await _another(tester, app, 'tickets-d');
+    final e = await _another(tester, app, 'tickets-e');
+    final tabs = _tabs(app);
+    tabs.add();
+    await _openLoaded(tester, app, c);
+    tabs.add();
+    await _openLoaded(tester, app, d);
+    tabs.add();
+    await _openLoaded(tester, app, e);
+    await _open(tester, app, _general(app));
+    final session = await _startPaint(tester, app);
+
+    app.webAreas
+      ..note = _noteFor('wait')
+      ..noteDelay = const Duration(milliseconds: 200);
+    final registry = app.read(pluginViewRegistryProvider);
+    unawaited(_view(app, opened.channel).offload());
+    var roomMade = false;
+    unawaited(
+      registry
+          .makeRoom(pluginServerKey, _view(app, b))
+          .then((_) => roomMade = true),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    // Meanwhile C's page starts going, and an activity opens.
+    unawaited(_view(app, c).offload());
+    final activity = app.container.listen(
+      pluginViewProvider(ActivityPlace(pluginServerKey, session)),
+      (_, _) {},
+    );
+    activity.read().setTheme(const {});
+    await pumpFor(tester, 1000);
+
+    expect(roomMade, isTrue);
+    expect(activity.read().viewId, isNotNull);
+    expect(_view(app, c).viewId, isNull);
+    expect(_view(app, d).viewId, isNotNull);
+    expect(_view(app, e).viewId, isNotNull);
+    activity.close();
+    await app.dispose(tester);
+  });
+
   // Fails if a second caller of offload() goes on before the offload that
   // runs is done: the keeper would let the controller go mid-note.
   testWidgets('a_second_offload_waits_for_the_first', (tester) async {

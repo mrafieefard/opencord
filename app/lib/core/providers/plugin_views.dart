@@ -1426,13 +1426,18 @@ class PluginViewRegistry {
   /// the server's refusal shows.
   Future<void> makeRoom(String server, PluginViewController opening) async {
     // A view being offloaded keeps its id until it has closed: counted now,
-    // it would make another page go too. Its close comes before this open.
-    await Future.wait([
-      for (final controller in _live)
-        if (controller.place.server == server &&
-            !identical(controller, opening))
-          ?controller._offloadRun,
-    ]);
+    // it would make another page go too. Its close comes before this open,
+    // and so does that of one that started while this waited.
+    for (;;) {
+      final running = [
+        for (final controller in _live)
+          if (controller.place.server == server &&
+              !identical(controller, opening))
+            ?controller._offloadRun,
+      ];
+      if (running.isEmpty) break;
+      await Future.wait(running);
+    }
     final open = [
       for (final controller in _live)
         if (controller.place.server == server &&
