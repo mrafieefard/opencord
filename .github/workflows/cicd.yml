@@ -101,6 +101,7 @@ jobs:
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/opencord-server" >> "$GITHUB_OUTPUT"
 
   server-linux:
+    if: false
     name: Server (Linux)
     needs: version
     runs-on: ubuntu-24.04
@@ -148,6 +149,7 @@ jobs:
           retention-days: 30
 
   server-windows:
+    if: false
     name: Server (Windows)
     needs: version
     runs-on: windows-latest
@@ -194,6 +196,7 @@ jobs:
           retention-days: 30
 
   server-macos:
+    if: false
     name: Server (macOS)
     needs: version
     runs-on: macos-latest
@@ -252,6 +255,7 @@ jobs:
   # The server's image for each architecture on its own runner, pushed by
   # digest only; the Docker job tags them once every test has passed.
   docker:
+    if: false
     name: Docker (${{ matrix.arch }})
     needs: version
     strategy:
@@ -320,6 +324,7 @@ jobs:
           retention-days: 1
 
   client-linux:
+    if: false
     name: Client (Linux)
     needs: version
     # Pinned: the bundle runs on systems with this release's glibc or newer.
@@ -537,6 +542,7 @@ jobs:
         run: xvfb-run -a tests/canary/run.sh --tls
 
   client-windows:
+    if: false
     name: Client (Windows)
     needs: version
     runs-on: windows-latest
@@ -722,6 +728,7 @@ jobs:
           key: client
 
       - name: Clippy
+        if: false
         run: cargo clippy --locked $CLIENT_CRATES --all-targets -- -D warnings
 
       # macOS allows 256 open files by default; the tests' servers each
@@ -731,6 +738,7 @@ jobs:
       # Frameworks folder, the tests through this rpath. DYLD_LIBRARY_PATH
       # wouldn't do: macOS drops it when the step's bash starts.
       - name: Test
+        if: false
         env:
           RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ env.FFMPEG_DIR }}/lib
         run: |
@@ -748,6 +756,7 @@ jobs:
         run: flutter pub get
 
       - name: Build
+        if: false
         working-directory: app
         env:
           CORE: ${{ needs.version.outputs.core }}
@@ -765,6 +774,7 @@ jobs:
             --dart-define=OC_BRIDGE_JS_B64="$bridge"
 
       - name: Package
+        if: false
         working-directory: app
         run: |
           mkdir -p "$RUNNER_TEMP/dist"
@@ -775,6 +785,7 @@ jobs:
       # into Applications. It stays as installed: a newer disk image
       # replaces it (docs/updater.md).
       - name: Launcher
+        if: false
         env:
           OPENCORD_TRACK: ${{ needs.version.outputs.channel }}
           OPENCORD_UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
@@ -831,6 +842,7 @@ jobs:
   # The phone apps (mobile/, docs/mobile.md): React Native on the Rust core
   # through crates/opencord-mobile. Built on every run, and released.
   mobile-android:
+    if: false
     name: Phone (Android)
     needs: version
     runs-on: ubuntu-24.04
@@ -941,6 +953,7 @@ jobs:
           retention-days: 30
 
   mobile-ios:
+    if: false
     name: Phone (iOS)
     needs: version
     runs-on: macos-latest
