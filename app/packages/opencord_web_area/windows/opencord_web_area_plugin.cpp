@@ -1443,13 +1443,9 @@ void Area::Drop(double x, double y, const std::vector<std::string>& paths) {
     drops->DragLeave();
     return;
   }
-  if (effect == DROPEFFECT_NONE) {
-    // The page doesn't take files here.
-    plugin_->Log("area " + std::to_string(id_) +
-                 ": the page doesn't take files dropped there");
-    drops->DragLeave();
-    return;
-  }
+  // DragOver's immediate answer isn't the page's: it read "none" even for a
+  // page whose dragover takes the files (preventDefault). So drop always; the
+  // page's own drop handler decides.
   effect = DROPEFFECT_COPY;
   failed("Drop", drops->Drop(data.Get(), 0, at, &effect));
 }
