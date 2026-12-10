@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
@@ -700,5 +701,51 @@ void main() {
     await tester.pump(webAreaUncoverHold);
     await tester.pump();
     expect(platform.calls, isNot(contains('focus:${controller.area}')));
+  });
+  // Fails if an area Flutter draws in a platform view (macOS) still places
+  // a floating view, takes a picture to cover it, or doesn't build the
+  // platform view for its area: the page would be swapped for nothing.
+  testWidgets('a_platform_view_area_takes_no_pictures', (tester) async {
+    final made = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform_views,
+      (call) async {
+        if (call.method == 'create') made.add(call.arguments);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        null,
+      ),
+    );
+    platform = FakeWebAreaPlatform()
+      ..surface = const WebAreaPlatformView('opencord_web_area/view')
+      ..picture = onePixelPng;
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    expect(controller.surface.value, isA<WebAreaPlatformView>());
+
+    await tester.pumpWidget(covering(false));
+    await tester.pumpWidget(covering(true));
+    await pumpTheCover(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(covering(false));
+    await tester.pump(const Duration(seconds: 1));
+
+    final view = tester.widget<AppKitView>(find.byType(AppKitView));
+    expect(view.viewType, 'opencord_web_area/view');
+    expect(view.creationParams, {'area': controller.area});
+    expect(made, hasLength(1));
+    expect(
+      platform.calls.where((call) => call.startsWith('snapshot')),
+      isEmpty,
+    );
+    expect(
+      platform.calls.where((call) => call.startsWith('setFrame')),
+      isEmpty,
+    );
+    expect(find.byType(RawImage), findsNothing);
   });
 }

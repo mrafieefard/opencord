@@ -1,8 +1,13 @@
 // The `opencord/web_area` channel on macOS (web apps plan Task 7): the
-// protocol of lib/src/channel_platform.dart over WKWebView. Each area is a
-// WKWebView above the Flutter view, placed by `setFrame` like on the other
-// desktops (the channel has no platform view type), so a covered area shows
-// the picture `snapshot` takes.
+// protocol of lib/src/channel_platform.dart over WKWebView. Each area's
+// WKWebView is drawn inside Flutter (smooth plugin pages plan Task 10):
+// `create` answers a platform view of `opencord_web_area/view`, whose views
+// are empty hosts, and the area's page moves into the newest host in a
+// window. With no host in a window, the page is parked hidden in the Flutter
+// view, at the size its last `setFrame` gave, and keeps running. Flutter
+// draws over a host itself, so nothing is covered by a picture.
+// With `drawnInFlutter` off, the page floats above the Flutter view, placed
+// by `setFrame`, as before.
 //
 // The page reaches nothing on its own: its scheme's requests go to the app
 // (a WKURLSchemeHandler); navigation stays in its origin (a web link becomes
@@ -23,18 +28,58 @@ import WebKit
 
 private let scheme = "opencord-plugin"
 private let chunk = 256 * 1024
+private let viewType = "opencord_web_area/view"
+
+/// Whether pages are drawn inside Flutter's platform views; off, they float
+/// above the Flutter view (smooth plugin pages design §5's way back).
+private let drawnInFlutter = true
 
 public class OpencordWebAreaPlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private weak var registrar: FlutterPluginRegistrar?
   private var areas: [Int: Area] = [:]
   private var monitor: Any?
+  /// Each area's hosts now in a window, oldest first: the last one shows
+  /// the page.
+  private var shownHosts: [Int: [WeakHost]] = [:]
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
       name: "opencord/web_area", binaryMessenger: registrar.messenger)
     let plugin = OpencordWebAreaPlugin(channel: channel, registrar: registrar)
     registrar.addMethodCallDelegate(plugin, channel: channel)
+    if drawnInFlutter {
+      registrar.register(AreaHostFactory(plugin), withId: viewType)
+    }
+  }
+
+  /// The Flutter view, where pages float or are parked.
+  var flutterView: NSView? { registrar?.view }
+
+  /// A host of `area` went into a window: it shows the page from now on.
+  func hostShown(_ host: AreaHost) {
+    var hosts = (shownHosts[host.area] ?? []).filter { $0.host != nil && $0.host !== host }
+    hosts.append(WeakHost(host))
+    shownHosts[host.area] = hosts
+    areas[host.area]?.place(in: host)
+  }
+
+  /// A host of `area` is leaving its window: the page goes to the host shown
+  /// before it, or is parked, before it would leave the window too.
+  func hostLeaving(_ host: AreaHost) {
+    let hosts = (shownHosts[host.area] ?? []).filter { $0.host != nil && $0.host !== host }
+    shownHosts[host.area] = hosts.isEmpty ? nil : hosts
+    guard let area = areas[host.area], area.container.superview === host else { return }
+    if let next = hosts.last?.host {
+      area.place(in: next)
+    } else {
+      area.park(in: flutterView)
+    }
+  }
+
+  /// Whether `area`'s page takes presses: off, its host lets them through.
+  func interactive(_ area: Int) -> Bool {
+    areas[area]?.container.interactive ?? false
   }
 
   init(channel: FlutterMethodChannel, registrar: FlutterPluginRegistrar) {
@@ -95,6 +140,7 @@ public class OpencordWebAreaPlugin: NSObject, FlutterPlugin {
       Self.clearStorage(id) { result(nil) }
     case "dispose":
       if let id = args["area"] as? Int, let area = areas.removeValue(forKey: id) {
+        shownHosts[id] = nil
         area.close()
       }
       result(nil)
@@ -120,6 +166,9 @@ public class OpencordWebAreaPlugin: NSObject, FlutterPlugin {
           topRadius: Self.number(args["topRadius"]),
           bottomRadius: Self.number(args["bottomRadius"]),
           interactive: args["interactive"] as? Bool ?? true)
+        result(nil)
+      case "setInteractive":
+        area.setInteractive(args["interactive"] as? Bool ?? true)
         result(nil)
       case "post":
         area.post(args["json"] as? String ?? "null")
@@ -176,7 +225,12 @@ public class OpencordWebAreaPlugin: NSObject, FlutterPlugin {
     area.container.isHidden = true
     parent.addSubview(area.container)
     area.load(entryUrl, restoring: (args["restoreState"] as? FlutterStandardTypedData)?.data)
-    result(nil)
+    guard drawnInFlutter else {
+      result(nil)
+      return
+    }
+    if let host = shownHosts[id]?.last?.host { area.place(in: host) }
+    result(["surface": "platformView", "viewType": viewType])
   }
 
   // MARK: storage
@@ -331,6 +385,67 @@ final class ClipView: NSView {
   required init?(coder: NSCoder) { fatalError("not from a nib") }
 }
 
+/// The view of one `opencord_web_area/view` platform view: empty until the
+/// area's page moves in. It tells the plugin when it goes into a window and
+/// when it leaves one; Flutter takes it out of the window as soon as a frame
+/// no longer draws it, before disposing of it.
+final class AreaHost: NSView {
+  let area: Int
+  private weak var plugin: OpencordWebAreaPlugin?
+
+  init(area: Int, plugin: OpencordWebAreaPlugin) {
+    self.area = area
+    self.plugin = plugin
+    super.init(frame: .zero)
+  }
+
+  required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+  override var isFlipped: Bool { true }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow == nil, window != nil { plugin?.hostLeaving(self) }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { plugin?.hostShown(self) }
+  }
+
+  /// Presses on a passive page, or where no page is, go to Flutter.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard plugin?.interactive(area) ?? false else { return nil }
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+}
+
+struct WeakHost {
+  weak var host: AreaHost?
+  init(_ host: AreaHost) { self.host = host }
+}
+
+/// Makes the hosts of `opencord_web_area/view`, from `{area: <id>}`.
+final class AreaHostFactory: NSObject, FlutterPlatformViewFactory {
+  private weak var plugin: OpencordWebAreaPlugin?
+
+  init(_ plugin: OpencordWebAreaPlugin) {
+    self.plugin = plugin
+    super.init()
+  }
+
+  func create(withViewIdentifier viewId: Int64, arguments args: Any?) -> NSView {
+    let area = ((args as? [String: Any])?["area"] as? NSNumber)?.intValue ?? -1
+    guard let plugin else { return NSView(frame: .zero) }
+    return AreaHost(area: area, plugin: plugin)
+  }
+
+  func createArgsCodec() -> (FlutterMessageCodec & NSObjectProtocol)? {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+}
+
 /// The area's view, telling when it takes and loses the keyboard.
 final class AreaWebView: WKWebView {
   var onFocus: ((Bool) -> Void)?
@@ -452,12 +567,57 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
 
   // MARK: placing
 
+  /// Moves the page into `host`, filling it: Flutter places, clips and
+  /// rounds the host.
+  func place(in host: AreaHost) {
+    guard !closed, container.superview !== host else { return }
+    container.removeFromSuperview()
+    container.frame = host.bounds
+    container.autoresizingMask = [.width, .height]
+    web.frame = container.bounds
+    web.autoresizingMask = [.width, .height]
+    container.roundCorners(top: 0, bottom: 0)
+    container.isHidden = false
+    host.addSubview(container)
+  }
+
+  /// Parks the page hidden in `parent`, still running, at the size it had.
+  func park(in parent: NSView?) {
+    guard !closed else { return }
+    giveBackKeys()
+    container.isHidden = true
+    container.removeFromSuperview()
+    container.autoresizingMask = []
+    web.autoresizingMask = []
+    parent?.addSubview(container)
+  }
+
+  private var hosted: Bool { container.superview is AreaHost }
+
+  /// Off, the page takes no pointer or keyboard input, and an earlier press
+  /// stops counting as one in the page.
+  func setInteractive(_ interactive: Bool) {
+    if container.interactive && !interactive {
+      giveBackKeys()
+      lastPress = nil
+    }
+    container.interactive = interactive
+  }
+
   /// `frame` and `clip` in Flutter's logical pixels, which are points,
-  /// from the view's top left.
+  /// from the view's top left. A page drawn inside Flutter only takes the
+  /// frame's size while it's parked (a page loading hidden is laid out at
+  /// its real size); its host places it otherwise.
   func setFrame(
     _ frame: NSRect, clip: NSRect, visible: Bool, topRadius: CGFloat, bottomRadius: CGFloat,
     interactive: Bool
   ) {
+    if drawnInFlutter {
+      guard !hosted else { return }
+      container.frame = NSRect(origin: container.frame.origin, size: frame.size)
+      web.frame = NSRect(origin: .zero, size: frame.size)
+      return
+    }
     guard let parent = container.superview else { return }
     let shown = frame.intersection(clip)
     let any = !shown.isNull && shown.width > 0 && shown.height > 0
@@ -489,7 +649,7 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
   /// which holds this area.
   private func giveBackKeys() {
     guard let window = web.window, let responder = window.firstResponder as? NSView,
-      responder === web || responder.isDescendant(of: web), let flutter = container.superview
+      responder === web || responder.isDescendant(of: web), let flutter = plugin?.flutterView
     else { return }
     window.makeFirstResponder(flutter)
   }
@@ -502,10 +662,14 @@ final class Area: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelega
       guard let responder = window.firstResponder as? NSView else { return false }
       return responder === web || responder.isDescendant(of: web)
     }
-    // A press on a preview is the app's, not the page's.
-    guard container.interactive else { return false }
-    let point = container.convert(event.locationInWindow, from: nil)
-    return container.bounds.contains(point)
+    // A press on a preview is the app's, not the page's; so is one on
+    // anything Flutter draws over the page (a menu), which the window's hit
+    // test gives to Flutter.
+    guard container.interactive, let content = window.contentView else { return false }
+    let point = content.superview?.convert(event.locationInWindow, from: nil)
+      ?? event.locationInWindow
+    guard let hit = content.hitTest(point) else { return false }
+    return hit === web || hit.isDescendant(of: web)
   }
 
   func pressed() { lastPress = Date() }

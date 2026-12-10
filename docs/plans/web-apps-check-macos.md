@@ -97,10 +97,13 @@ Its page counts the server's ticks, one a second. Do not commit `counter.zip`.
 
 ## 6. Only once the page is drawn inside Flutter
 
-Skip this until the branch under test shows the page in an `AppKitView` (smooth plugin pages design §5). Then step 6 of section 4 changes: a menu or dialog draws over the page, which keeps moving.
+Skip this until the branch under test shows the page in an `AppKitView` (smooth plugin pages design §5; from Task 10, `feat/plugin-pages`). Then step 6 of section 4 changes: a menu or dialog draws over the page, which keeps moving.
 
 1. Menus, dialogs and toasts draw over the page, with no still picture and no flash.
 2. Focus, keys and typing with an IME; scrolling and right-click.
 3. Dropping a file on the page; fullscreen; developer tools.
 4. An activity moves between its tile and the large view without reloading.
 5. A video keeps playing behind a menu.
+6. With a menu open over the page, click the menu where the page is under it: the menu takes the click, and the page doesn't count it as a press (a link the page opens on its next message isn't offered without a press of its own).
+7. An activity's tile (a preview): clicking it opens the large view, and the page in the tile never gets the click or the keyboard.
+8. Leave a plugin channel for a text channel while a page counts or plays something, wait a few seconds, and come back: it kept running, and it fills its panel at once.

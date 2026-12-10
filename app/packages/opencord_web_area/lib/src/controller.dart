@@ -143,10 +143,22 @@ class WebAreaController {
   ValueListenable<WebAreaAvailability> get availability => _availability;
   WebAreaPlatform get platform => _platform;
 
+  /// How the page reaches the screen: [WebAreaFloating] until the native
+  /// view is made and says otherwise.
+  ValueListenable<WebAreaSurface> get surface => _surface;
+  final _surface = ValueNotifier<WebAreaSurface>(const WebAreaFloating());
+
   Future<void> _create() async {
     try {
-      await _platform.create(area, config, _shortcuts, _Host(this));
-      if (!_disposed) _availability.value = WebAreaAvailability.ready;
+      final surface = await _platform.create(
+        area,
+        config,
+        _shortcuts,
+        _Host(this),
+      );
+      if (_disposed) return;
+      _surface.value = surface;
+      _availability.value = WebAreaAvailability.ready;
     } on WebAreaUnavailable catch (error) {
       if (!_disposed) _availability.value = error.availability;
     }
@@ -163,6 +175,10 @@ class WebAreaController {
   Future<void> reload() => _whenReady(() => _platform.reload(area));
 
   Future<void> focus() => _whenReady(() => _platform.focus(area));
+
+  /// Whether a platform view's page takes input; [WebArea] calls it.
+  Future<void> setInteractive(bool interactive) =>
+      _whenReady(() => _platform.setInteractive(area, interactive));
 
   /// Places the view; [WebArea] calls it on every layout change.
   Future<void> setFrame(
@@ -318,6 +334,7 @@ class WebAreaController {
     await _messages.close();
     await _events.close();
     _availability.dispose();
+    _surface.dispose();
     if (wasReady) await _platform.dispose(area);
   }
 

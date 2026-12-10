@@ -263,6 +263,32 @@ class WebAreaUnavailable implements Exception {
   String toString() => 'WebAreaUnavailable($availability, $message)';
 }
 
+/// How a web area's page reaches the screen, as `create` answered.
+sealed class WebAreaSurface {
+  const WebAreaSurface();
+}
+
+/// A native view floating above Flutter, placed by `setFrame` (Linux, and
+/// any system whose own way couldn't start): covered by a picture while
+/// Flutter draws over it.
+final class WebAreaFloating extends WebAreaSurface {
+  const WebAreaFloating();
+}
+
+/// A native view inside Flutter's own platform view of [viewType] (macOS):
+/// Flutter draws over it, so it is never covered by a picture.
+final class WebAreaPlatformView extends WebAreaSurface {
+  const WebAreaPlatformView(this.viewType);
+  final String viewType;
+}
+
+/// The page drawn into the Flutter texture [textureId] (Windows): Flutter
+/// draws over it, and sends it its pointer events.
+final class WebAreaTexture extends WebAreaSurface {
+  const WebAreaTexture(this.textureId);
+  final int textureId;
+}
+
 /// The native side of web areas: one per app. [instance] is set at start.
 abstract class WebAreaPlatform {
   static WebAreaPlatform? _instance;
@@ -281,9 +307,10 @@ abstract class WebAreaPlatform {
   static Future<void> clearStorage(String storageId) =>
       instance.clear(storageId);
 
-  /// Makes the native view of [area], hidden until [setFrame]. Throws
+  /// Makes the native view of [area], hidden until [setFrame] or its
+  /// platform view shows it, and says how it reaches the screen. Throws
   /// [WebAreaUnavailable] when the system's web view is missing.
-  Future<void> create(
+  Future<WebAreaSurface> create(
     int area,
     WebAreaConfig config,
     List<SingleActivator> shortcuts,
@@ -308,6 +335,11 @@ abstract class WebAreaPlatform {
     double bottomRadius = 0,
     bool interactive = true,
   });
+
+  /// Whether a [WebAreaPlatformView]'s page takes pointer and keyboard
+  /// input; off, presses on it reach Flutter. A floating view gets it with
+  /// [setFrame].
+  Future<void> setInteractive(int area, bool interactive);
   Future<void> post(int area, String json);
   Future<void> reload(int area);
   Future<void> focus(int area);

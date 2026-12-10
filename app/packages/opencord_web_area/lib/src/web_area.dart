@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'controller.dart';
 import 'log.dart';
+import 'platform.dart';
 
 /// How long an uncover waits before the page shows again. A cover that
 /// comes in that time keeps the picture: a pointer crossing hover bars
@@ -83,17 +85,50 @@ class _WebAreaState extends State<WebArea> {
   /// Runs while an uncover waits [webAreaUncoverHold].
   Timer? _holding;
 
+  /// Whether the page floats above Flutter: only then is it placed by
+  /// frames and covered by pictures. A platform view or texture is drawn by
+  /// Flutter, under whatever Flutter draws over it.
+  bool get _floating => widget.controller.surface.value is WebAreaFloating;
+
+  /// Whether Flutter draws the page here now: not floating, not [hidden],
+  /// and not in a subtree whose tickers are off (a tab at the back).
+  bool get _drawnHere =>
+      !_floating && !widget.hidden && TickerMode.valuesOf(context).enabled;
+
+  /// The interactivity last told to a page Flutter draws.
+  bool? _toldInteractive;
+
   @override
   void initState() {
     super.initState();
-    if (widget.covered) _coverWith();
+    widget.controller.surface.addListener(_surfaceChanged);
+    if (widget.covered && _floating) _coverWith();
     _watch();
+  }
+
+  /// The native view said how it reaches the screen: one Flutter draws needs
+  /// no picture, and is built here.
+  void _surfaceChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (_floating) return;
+      _cover++;
+      _holding?.cancel();
+      _holding = null;
+      _dropPicture();
+      _showView = true;
+      _refocus = false;
+      _toldInteractive = null;
+    });
   }
 
   @override
   void didUpdateWidget(WebArea old) {
     super.didUpdateWidget(old);
     if (old.controller != widget.controller) {
+      old.controller.surface.removeListener(_surfaceChanged);
+      widget.controller.surface.addListener(_surfaceChanged);
+      _toldInteractive = null;
       _hide(old.controller);
       _reported = null;
       _reportedClip = null;
@@ -106,10 +141,11 @@ class _WebAreaState extends State<WebArea> {
       _holding?.cancel();
       _holding = null;
       _dropPicture();
-      _showView = !widget.covered;
-      if (widget.covered) _coverWith();
+      _showView = !widget.covered || !_floating;
+      if (widget.covered && _floating) _coverWith();
       return;
     }
+    if (!_floating) return;
     // Turned passive, the native view gives the keyboard up: it gets it
     // back once it takes input again.
     if (old.interactive &&
@@ -206,11 +242,18 @@ class _WebAreaState extends State<WebArea> {
   /// Tells the native view where it is. Answers when it has been told; null
   /// when nothing changed.
   Future<void>? _report() {
+    if (_drawnHere) {
+      if (widget.interactive == _toldInteractive) return null;
+      _toldInteractive = widget.interactive;
+      return widget.controller.setInteractive(widget.interactive);
+    }
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize || !box.attached) return null;
     final frame = box.localToGlobal(Offset.zero) & box.size;
     final clip = _clip(box, frame);
+    // A page Flutter draws, hidden here, is only given its size.
     final visible =
+        _floating &&
         !widget.hidden &&
         _showView &&
         TickerMode.valuesOf(context).enabled &&
@@ -270,6 +313,27 @@ class _WebAreaState extends State<WebArea> {
     return clip.width > 0 && clip.height > 0 ? clip : null;
   }
 
+  /// The page as Flutter draws it, rounded as the frame would be.
+  Widget _drawn(WebAreaSurface surface) {
+    final Widget page = switch (surface) {
+      WebAreaPlatformView(:final viewType) => AppKitView(
+        key: ObjectKey(widget.controller),
+        viewType: viewType,
+        creationParams: {'area': widget.controller.area},
+        creationParamsCodec: const StandardMessageCodec(),
+      ),
+      WebAreaTexture() || WebAreaFloating() => const SizedBox.expand(),
+    };
+    if (widget.topRadius == 0 && widget.bottomRadius == 0) return page;
+    return ClipRRect(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(widget.topRadius),
+        bottom: Radius.circular(widget.bottomRadius),
+      ),
+      child: page,
+    );
+  }
+
   void _hide(WebAreaController controller) {
     // Another WebArea may have taken the page already: leave it shown.
     if (controller.placedBy != this) return;
@@ -280,6 +344,7 @@ class _WebAreaState extends State<WebArea> {
 
   @override
   void dispose() {
+    widget.controller.surface.removeListener(_surfaceChanged);
     _hide(widget.controller);
     _holding?.cancel();
     _picture?.dispose();
@@ -288,6 +353,7 @@ class _WebAreaState extends State<WebArea> {
 
   @override
   Widget build(BuildContext context) {
+    if (_drawnHere) return _drawn(widget.controller.surface.value);
     final picture = _picture;
     final standIn = picture != null
         ? RawImage(image: picture, fit: BoxFit.fill)

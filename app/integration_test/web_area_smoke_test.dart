@@ -769,6 +769,89 @@ void main() {
     await controller.dispose();
   });
 
+  // Fails if macOS doesn't draw the page in Flutter's platform view, or
+  // moving the page to another WebArea (an activity's tile and its large
+  // view) reloads it, leaves it in the old one, or doesn't size it to the
+  // new one: the page must keep its state and fill whichever area shows it.
+  testWidgets(
+    'a_page_moves_between_platform_views_without_reloading',
+    skip: !Platform.isMacOS,
+    (tester) async {
+      _freshPlatform();
+      const id = 'plugin--a8a8a8a8a8a8';
+      final controller = _controller(
+        id,
+        _Files(
+          'opencord-plugin://$id',
+          files: {
+            '/index.html': _host,
+            '/app.js': '''
+            var me = String(Math.random());
+            window.__opencordReceive = function () {
+              ocPost({t: 'here', me: me, w: innerWidth, h: innerHeight});
+            };
+            addEventListener('load', function () { ocPost({t: 'ready'}); });
+          ''',
+          },
+        ),
+      );
+      final heard = _heard(controller);
+      final loads = <WebAreaEvent>[];
+      controller.events.where((e) => e is WebAreaLoaded).listen(loads.add);
+      Widget at(Key key, double width, double height) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: width,
+            height: height,
+            child: WebArea(key: key, controller: controller),
+          ),
+        ),
+      );
+      Future<Map<String, Object?>> where(num width) async {
+        Map<String, Object?>? found;
+        await _until(tester, 'the page at width $width', () {
+          found = heard.lastWhere(
+            (m) => m['t'] == 'here' && m['w'] == width,
+            orElse: () => const {},
+          );
+          if (found!.isNotEmpty) return true;
+          controller.post('{"t":"where"}');
+          return false;
+        }).catchError(
+          (Object error) => fail('$error; last heard ${heard.lastOrNull}'),
+        );
+        return found!;
+      }
+
+      await tester.pumpWidget(at(const ValueKey('tile'), 320, 200));
+      await _until(
+        tester,
+        'the page',
+        () => heard.any((m) => m['t'] == 'ready'),
+      );
+      expect(controller.surface.value, isA<WebAreaPlatformView>());
+      expect(find.byType(AppKitView), findsOneWidget);
+      final tile = await where(320);
+
+      await tester.pumpWidget(at(const ValueKey('large'), 640, 400));
+      final large = await where(640);
+      expect(large['me'], tile['me']);
+      expect(large['h'], 400);
+
+      // Hidden in between (a text channel), then shown again.
+      await tester.pumpWidget(const SizedBox());
+      await _pumpFor(tester, const Duration(milliseconds: 300));
+      await tester.pumpWidget(at(const ValueKey('tile'), 320, 200));
+      final again = await where(320);
+      expect(again['me'], tile['me']);
+      expect(heard.where((m) => m['t'] == 'ready'), hasLength(1));
+      expect(loads, hasLength(1));
+      await controller.dispose();
+    },
+  );
+
   // Review Focus 5. Fails if a note whose page is on another origin (its
   // engine state on Linux and macOS, its address on Windows) loads that
   // page, or anything but this area's entry page, or makes the area offer

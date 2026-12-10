@@ -43,6 +43,46 @@ void main() {
     return reply.future;
   }
 
+  // Fails if create's answer isn't read as the native part meant it: no
+  // answer (Linux) must stay a floating view, a platform view or texture
+  // must reach the controller, and setInteractive must reach the native part.
+  test('create_says_how_the_page_reaches_the_screen', () async {
+    final answers = <Object?>[
+      null,
+      {'surface': 'platformView', 'viewType': 'opencord_web_area/view'},
+      {'surface': 'texture', 'textureId': 7},
+      {'surface': 'something new'},
+    ];
+    final surfaces = <WebAreaSurface>[];
+    for (final answer in answers) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        sent.add(call);
+        return call.method == 'create' ? answer : null;
+      });
+      final controller = WebAreaController(
+        config(),
+        platform: ChannelWebAreaPlatform(storageRoot: '/data'),
+      );
+      await pumpEventQueue();
+      surfaces.add(controller.surface.value);
+      if (answer == answers[1]) {
+        await controller.setInteractive(false);
+        expect(sent.last.method, 'setInteractive');
+        expect(sent.last.arguments, {
+          'area': controller.area,
+          'interactive': false,
+        });
+      }
+    }
+    expect(surfaces[0], isA<WebAreaFloating>());
+    expect(
+      (surfaces[1] as WebAreaPlatformView).viewType,
+      'opencord_web_area/view',
+    );
+    expect((surfaces[2] as WebAreaTexture).textureId, 7);
+    expect(surfaces[3], isA<WebAreaFloating>());
+  });
+
   test('Dart to native: every method and its arguments', () async {
     final platform = ChannelWebAreaPlatform(storageRoot: '/data/web-apps');
     final controller = WebAreaController(

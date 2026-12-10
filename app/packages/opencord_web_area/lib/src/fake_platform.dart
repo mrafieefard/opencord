@@ -68,8 +68,11 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   FakeWebArea _area(int area) =>
       areas[area] ?? (throw StateError('no area $area'));
 
+  /// What [create] answers.
+  WebAreaSurface surface = const WebAreaFloating();
+
   @override
-  Future<void> create(
+  Future<WebAreaSurface> create(
     int area,
     WebAreaConfig config,
     List<SingleActivator> shortcuts,
@@ -78,6 +81,14 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
     calls.add('create:$area');
     if (unavailable case final why?) throw WebAreaUnavailable(why);
     areas[area] = FakeWebArea(area, config, host, shortcuts);
+    return surface;
+  }
+
+  @override
+  Future<void> setInteractive(int area, bool interactive) async {
+    calls.add('setInteractive:$area:$interactive');
+    _fail();
+    _area(area).interactive = interactive;
   }
 
   @override

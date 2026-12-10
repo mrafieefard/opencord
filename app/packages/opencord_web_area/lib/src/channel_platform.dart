@@ -47,7 +47,7 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
   };
 
   @override
-  Future<void> create(
+  Future<WebAreaSurface> create(
     int area,
     WebAreaConfig config,
     List<SingleActivator> shortcuts,
@@ -55,7 +55,7 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
   ) async {
     _hosts[area] = host;
     try {
-      await channel.invokeMethod<void>('create', {
+      final made = await channel.invokeMethod<Object?>('create', {
         'area': area,
         'storageId': config.storageId,
         'storageRoot': storageRoot,
@@ -69,6 +69,7 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
         'restoreScrollX': ?config.restore?.scrollX,
         'restoreScrollY': ?config.restore?.scrollY,
       });
+      return surfaceOf(made);
     } on PlatformException catch (error) {
       _hosts.remove(area);
       throw WebAreaUnavailable(switch (error.code) {
@@ -82,6 +83,25 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
       throw WebAreaUnavailable(WebAreaAvailability.failed, error.message);
     }
   }
+
+  /// `create`'s answer: nothing (a floating view, as Linux answers), or
+  /// `{surface: platformView, viewType}` or `{surface: texture, textureId}`.
+  @visibleForTesting
+  static WebAreaSurface surfaceOf(Object? made) => switch (made) {
+    {'surface': 'platformView', 'viewType': final String viewType} =>
+      WebAreaPlatformView(viewType),
+    {'surface': 'texture', 'textureId': final int textureId} => WebAreaTexture(
+      textureId,
+    ),
+    _ => const WebAreaFloating(),
+  };
+
+  @override
+  Future<void> setInteractive(int area, bool interactive) =>
+      channel.invokeMethod<void>('setInteractive', {
+        'area': area,
+        'interactive': interactive,
+      });
 
   @override
   Future<void> setFrame(
