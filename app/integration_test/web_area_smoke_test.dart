@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -286,6 +287,105 @@ Future<void> _until(
   while (!done()) {
     if (DateTime.now().isAfter(end)) fail('timed out waiting for $what');
     await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+/// A white page with a red 100×100 square at its top left, which says
+/// where a press landed.
+const _redCorner = {
+  '/index.html':
+      '<!doctype html><html><head><style>'
+      'html,body{margin:0;height:100%;background:#fff}'
+      '#red{position:absolute;left:0;top:0;width:100px;'
+      'height:100px;background:#f00}'
+      '</style><script src="app.js"></script></head>'
+      '<body><div id="red"></div></body></html>',
+  '/app.js': '''
+    addEventListener('pointerdown', function (e) {
+      ocPost({t: 'press', x: e.clientX, y: e.clientY});
+    });
+    addEventListener('load', function () {
+      requestAnimationFrame(function () { ocPost({t: 'ready'}); });
+    });
+  ''',
+};
+
+/// The package's log lines, kept for a failure's message.
+List<String> _logInto() {
+  _freshPlatform();
+  final logged = <String>[];
+  final before = webAreaLogger;
+  webAreaLogger = (line) {
+    logged.add(line);
+    before(line);
+  };
+  addTearDown(() => webAreaLogger = before);
+  return logged;
+}
+
+/// A 200×100 area at [at] from the window's top left.
+Widget _placed(WebAreaController controller, EdgeInsets at) => Directionality(
+  textDirection: TextDirection.ltr,
+  child: Align(
+    alignment: Alignment.topLeft,
+    child: Padding(
+      padding: at,
+      child: SizedBox(
+        width: 200,
+        height: 100,
+        child: WebArea(controller: controller),
+      ),
+    ),
+  ),
+);
+
+void _expectTexture(WebAreaController controller, List<String> logged) {
+  final surface = controller.surface.value;
+  expect(surface, isA<WebAreaTexture>(), reason: logged.join('\n'));
+  final textureId = (surface as WebAreaTexture).textureId;
+  expect(
+    find.byWidgetPredicate((w) => w is Texture && w.textureId == textureId),
+    findsOneWidget,
+  );
+}
+
+/// Waits until the last captured frame, read back, is the page: its size,
+/// red at (50, 50) and white at (150, 50).
+Future<void> _expectRedCorner(
+  WidgetTester tester,
+  WebAreaController controller,
+  List<String> logged,
+) async {
+  final ratio = tester.view.devicePixelRatio;
+  List<int> at(ByteData rgba, int width, double x, double y) {
+    final offset = ((y * ratio).round() * width + (x * ratio).round()) * 4;
+    return rgba.buffer.asUint8List(offset, 4);
+  }
+
+  final end = DateTime.now().add(const Duration(seconds: 30));
+  while (true) {
+    final picture = await tester.runAsync(controller.snapshot);
+    if (picture != null) {
+      final rgba = (await tester.runAsync(picture.toByteData))!;
+      final size = (picture.width, picture.height);
+      final red = at(rgba, picture.width, 50, 50);
+      final white = at(rgba, picture.width, 150, 50);
+      picture.dispose();
+      if (size == ((200 * ratio).round(), (100 * ratio).round()) &&
+          listEquals(red, [255, 0, 0, 255]) &&
+          listEquals(white, [255, 255, 255, 255])) {
+        return;
+      }
+      if (DateTime.now().isAfter(end)) {
+        fail(
+          'the frame is $size at a device pixel ratio of $ratio, '
+          'red part $red, white part $white',
+        );
+      }
+    } else if (DateTime.now().isAfter(end)) {
+      fail('no frame captured; log: ${logged.join('\n')}');
+    }
+    await tester.pump(const Duration(milliseconds: 100));
   }
 }
 
@@ -859,93 +959,67 @@ void main() {
   testWidgets('a_page_draws_into_its_texture', skip: !Platform.isWindows, (
     tester,
   ) async {
-    _freshPlatform();
-    final logged = <String>[];
-    final before = webAreaLogger;
-    webAreaLogger = (line) {
-      logged.add(line);
-      before(line);
-    };
-    addTearDown(() => webAreaLogger = before);
-    const id = 'plugin--d2d2d2d2d2d2';
+    final logged = _logInto();
     final controller = _controller(
-      id,
-      _Files(
-        'opencord-plugin://$id',
-        files: {
-          '/index.html':
-              '<!doctype html><html><head><style>'
-              'html,body{margin:0;height:100%;background:#fff}'
-              '#red{position:absolute;left:0;top:0;width:100px;'
-              'height:100px;background:#f00}'
-              '</style><script src="app.js"></script></head>'
-              '<body><div id="red"></div></body></html>',
-          '/app.js': '''
-              addEventListener('load', function () {
-                requestAnimationFrame(function () { ocPost({t: 'ready'}); });
-              });
-            ''',
-        },
-      ),
+      'plugin--d2d2d2d2d2d2',
+      _Files('opencord-plugin://plugin--d2d2d2d2d2d2', files: _redCorner),
     );
     final heard = _heard(controller);
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: 200,
-            height: 100,
-            child: WebArea(controller: controller),
-          ),
-        ),
-      ),
-    );
+    await tester.pumpWidget(_placed(controller, EdgeInsets.zero));
     await _until(tester, 'the page', () => heard.any((m) => m['t'] == 'ready'));
-
-    final surface = controller.surface.value;
-    expect(surface, isA<WebAreaTexture>(), reason: logged.join('\n'));
-    final textureId = (surface as WebAreaTexture).textureId;
-    expect(
-      find.byWidgetPredicate((w) => w is Texture && w.textureId == textureId),
-      findsOneWidget,
-    );
-
-    // The last captured frame, read back: the page once it has drawn.
-    final ratio = tester.view.devicePixelRatio;
-    List<int> at(ByteData rgba, int width, double x, double y) {
-      final offset = ((y * ratio).round() * width + (x * ratio).round()) * 4;
-      return rgba.buffer.asUint8List(offset, 4);
-    }
-
-    final end = DateTime.now().add(const Duration(seconds: 30));
-    while (true) {
-      final picture = await tester.runAsync(controller.snapshot);
-      if (picture != null) {
-        final rgba = (await tester.runAsync(picture.toByteData))!;
-        final size = (picture.width, picture.height);
-        final red = at(rgba, picture.width, 50, 50);
-        final white = at(rgba, picture.width, 150, 50);
-        picture.dispose();
-        if (size == ((200 * ratio).round(), (100 * ratio).round()) &&
-            listEquals(red, [255, 0, 0, 255]) &&
-            listEquals(white, [255, 255, 255, 255])) {
-          break;
-        }
-        if (DateTime.now().isAfter(end)) {
-          fail(
-            'the frame is $size at a device pixel ratio of $ratio, '
-            'red part $red, white part $white',
-          );
-        }
-      } else if (DateTime.now().isAfter(end)) {
-        fail('no frame captured; log: ${logged.join('\n')}');
-      }
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    _expectTexture(controller, logged);
+    await _expectRedCorner(tester, controller, logged);
     await controller.dispose();
   });
+
+  // Task 11 ruling 1. Fails if a page in a texture away from the window's
+  // corner (where the app's pages are, right of the sidebars) gets presses
+  // at the wrong place (input not taken as page-relative), or is drawn
+  // shifted by its place in the window (WebView2 drawing the content at the
+  // bounds' origin inside its visual).
+  testWidgets(
+    'a_page_away_from_the_corner_takes_presses_and_draws_in_place',
+    skip: !Platform.isWindows,
+    (tester) async {
+      final logged = _logInto();
+      final controller = _controller(
+        'plugin--d5d5d5d5d5d5',
+        _Files('opencord-plugin://plugin--d5d5d5d5d5d5', files: _redCorner),
+      );
+      final heard = _heard(controller);
+      const at = EdgeInsets.only(left: 150, top: 80);
+      await tester.pumpWidget(_placed(controller, at));
+      await _until(
+        tester,
+        'the page',
+        () => heard.any((m) => m['t'] == 'ready'),
+      );
+      _expectTexture(controller, logged);
+
+      // A mouse press at (60, 30) in the page, through Flutter as a real one.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(150 + 60, 80 + 30));
+      await mouse.moveTo(const Offset(150 + 61, 80 + 30));
+      await mouse.down(const Offset(150 + 60, 80 + 30));
+      await mouse.up();
+      await mouse.removePointer();
+      await _until(
+        tester,
+        'the press',
+        () => heard.any((m) => m['t'] == 'press'),
+      ).catchError((Object error) => fail('$error; log: ${logged.join('\n')}'));
+      final press = heard.firstWhere((m) => m['t'] == 'press');
+      expect(
+        ((press['x']! as num) - 60).abs() <= 2 &&
+            ((press['y']! as num) - 30).abs() <= 2,
+        isTrue,
+        reason: 'the press at (60, 30) reached the page at $press',
+      );
+
+      await _expectRedCorner(tester, controller, logged);
+      await controller.dispose();
+    },
+  );
 
   // Review Focus 5. Fails if a note whose page is on another origin (its
   // engine state on Linux and macOS, its address on Windows) loads that
