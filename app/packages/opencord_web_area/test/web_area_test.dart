@@ -10,6 +10,34 @@ Widget _app(Widget child) => Directionality(
   child: Align(alignment: Alignment.topLeft, child: child),
 );
 
+/// A platform that answers `setFrame` late while [frameDelay] is set.
+class _SlowFrames extends FakeWebAreaPlatform {
+  Duration frameDelay = Duration.zero;
+
+  @override
+  Future<void> setFrame(
+    int area,
+    Rect frame, {
+    required bool visible,
+    Rect? clip,
+    double topRadius = 0,
+    double bottomRadius = 0,
+    bool interactive = true,
+  }) async {
+    final delay = frameDelay;
+    await super.setFrame(
+      area,
+      frame,
+      visible: visible,
+      clip: clip,
+      topRadius: topRadius,
+      bottomRadius: bottomRadius,
+      interactive: interactive,
+    );
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
+  }
+}
+
 void main() {
   late FakeWebAreaPlatform platform;
   late WebAreaController controller;
@@ -431,6 +459,64 @@ void main() {
     expect(platform.areas[other.area]!.visible, isTrue);
     await tester.pump(webAreaUncoverHold);
     await other.dispose();
+    await controller.dispose();
+  });
+
+  // Fails if _swapOut doesn't check, after its two frames, that its cover is
+  // still the latest: the page the area was given meanwhile would be hidden,
+  // with nothing left to show it again.
+  testWidgets('another_page_given_mid_cover_stays_shown', (tester) async {
+    await start(tester);
+    final other = WebAreaController(config(), platform: platform);
+    await tester.pumpWidget(covering(false, placeholder: placeholder));
+    await tester.pump();
+    await tester.pumpWidget(covering(true, placeholder: placeholder));
+    await tester.pump();
+    // The stand-in is up and the page not yet hidden: between the two frames.
+    expect(find.byKey(const ValueKey('ph')), findsOneWidget);
+    expect(view().visible, isTrue);
+
+    await tester.pumpWidget(
+      _app(
+        SizedBox(width: 200, height: 100, child: WebArea(controller: other)),
+      ),
+    );
+    await pumpTheCover(tester);
+    expect(platform.areas[other.area]!.visible, isTrue);
+    await other.dispose();
+    await controller.dispose();
+  });
+
+  // Fails if _swapIn doesn't check, once the view has been shown, that no
+  // newer cover came: it would remove that cover's stand-in and leave the
+  // area empty.
+  testWidgets('a_cover_while_the_page_returns_keeps_its_picture', (
+    tester,
+  ) async {
+    final slow = _SlowFrames();
+    platform = slow;
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    await tester.pumpWidget(covering(false, placeholder: placeholder));
+    await tester.pump();
+    await tester.pumpWidget(covering(true, placeholder: placeholder));
+    await pumpTheCover(tester);
+    expect(view().visible, isFalse);
+
+    // The platform is slow to answer that the page is shown again.
+    slow.frameDelay = const Duration(milliseconds: 200);
+    await tester.pumpWidget(covering(false, placeholder: placeholder));
+    await tester.pump(webAreaUncoverHold);
+    expect(view().visible, isTrue);
+    slow.frameDelay = Duration.zero;
+    await tester.pumpWidget(covering(true, placeholder: placeholder));
+    await pumpTheCover(tester);
+    expect(view().visible, isFalse);
+
+    await tester.pump(const Duration(milliseconds: 250));
+    await pumpTheCover(tester);
+    expect(find.byKey(const ValueKey('ph')), findsOneWidget);
+    expect(view().visible, isFalse);
     await controller.dispose();
   });
 
