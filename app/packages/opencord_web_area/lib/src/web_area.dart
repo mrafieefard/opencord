@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -242,7 +243,8 @@ class _WebAreaState extends State<WebArea> {
   /// Tells the native view where it is. Answers when it has been told; null
   /// when nothing changed.
   Future<void>? _report() {
-    if (_drawnHere) {
+    final surface = widget.controller.surface.value;
+    if (surface is WebAreaPlatformView && _drawnHere) {
       if (widget.interactive == _toldInteractive) return null;
       _toldInteractive = widget.interactive;
       return widget.controller.setInteractive(widget.interactive);
@@ -251,19 +253,26 @@ class _WebAreaState extends State<WebArea> {
     if (box is! RenderBox || !box.hasSize || !box.attached) return null;
     final frame = box.localToGlobal(Offset.zero) & box.size;
     final clip = _clip(box, frame);
-    // A page Flutter draws, hidden here, is only given its size.
-    final visible =
-        _floating &&
+    // A platform view's page, hidden here, is only given its size; a
+    // texture's is shown and sized by frames too, and takes no keyboard
+    // while something covers it.
+    final visible = switch (surface) {
+      WebAreaFloating() =>
         !widget.hidden &&
-        _showView &&
-        TickerMode.valuesOf(context).enabled &&
-        clip != null;
+            _showView &&
+            TickerMode.valuesOf(context).enabled &&
+            clip != null,
+      WebAreaTexture() => _drawnHere && clip != null,
+      WebAreaPlatformView() => false,
+    };
+    final interactive =
+        widget.interactive && (surface is! WebAreaTexture || !widget.covered);
     if (frame == _reported &&
         clip == _reportedClip &&
         visible == _reportedVisible &&
         widget.topRadius == _reportedTopRadius &&
         widget.bottomRadius == _reportedRadius &&
-        widget.interactive == _reportedInteractive) {
+        interactive == _reportedInteractive) {
       return null;
     }
     _reported = frame;
@@ -271,7 +280,7 @@ class _WebAreaState extends State<WebArea> {
     _reportedVisible = visible;
     _reportedTopRadius = widget.topRadius;
     _reportedRadius = widget.bottomRadius;
-    _reportedInteractive = widget.interactive;
+    _reportedInteractive = interactive;
     widget.controller.placedBy = this;
     final told = widget.controller.setFrame(
       frame,
@@ -279,11 +288,11 @@ class _WebAreaState extends State<WebArea> {
       clip: clip,
       topRadius: widget.topRadius,
       bottomRadius: widget.bottomRadius,
-      interactive: widget.interactive,
+      interactive: interactive,
     );
     // A page that takes no input, or is still covered, doesn't get the
     // keyboard back yet.
-    if (visible && _refocus && widget.interactive && !widget.covered) {
+    if (visible && _refocus && interactive && !widget.covered) {
       _refocus = false;
       unawaited(widget.controller.focus());
     }
@@ -322,7 +331,8 @@ class _WebAreaState extends State<WebArea> {
         creationParams: {'area': widget.controller.area},
         creationParamsCodec: const StandardMessageCodec(),
       ),
-      WebAreaTexture() || WebAreaFloating() => const SizedBox.expand(),
+      WebAreaTexture(:final textureId) => _texture(textureId),
+      WebAreaFloating() => const SizedBox.expand(),
     };
     if (widget.topRadius == 0 && widget.bottomRadius == 0) return page;
     return ClipRRect(
@@ -331,6 +341,57 @@ class _WebAreaState extends State<WebArea> {
         bottom: Radius.circular(widget.bottomRadius),
       ),
       child: page,
+    );
+  }
+
+  /// A texture's page, with the pointer events that land on it sent to the
+  /// page; a passive one, or one covered by a popup there, gets none.
+  Widget _texture(int textureId) {
+    final page = Texture(textureId: textureId);
+    if (!widget.interactive) return IgnorePointer(child: page);
+    return ValueListenableBuilder<MouseCursor>(
+      valueListenable: widget.controller.cursor,
+      builder: (context, cursor, child) => MouseRegion(
+        cursor: cursor,
+        onExit: (event) => _send(event, WebAreaPointerPhase.leave),
+        child: child,
+      ),
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerHover: (event) => _send(event, WebAreaPointerPhase.hover),
+        onPointerDown: (event) => _send(event, WebAreaPointerPhase.down),
+        onPointerMove: (event) => _send(event, WebAreaPointerPhase.move),
+        onPointerUp: (event) => _send(event, WebAreaPointerPhase.up),
+        onPointerCancel: (event) => _send(event, WebAreaPointerPhase.cancel),
+        onPointerSignal: (event) {
+          if (event is PointerScrollEvent) {
+            _send(event, WebAreaPointerPhase.scroll, event.scrollDelta);
+          }
+        },
+        child: page,
+      ),
+    );
+  }
+
+  void _send(
+    PointerEvent event,
+    WebAreaPointerPhase phase, [
+    Offset scrollDelta = Offset.zero,
+  ]) {
+    widget.controller.pointer(
+      WebAreaPointer(
+        kind: switch (event.kind) {
+          PointerDeviceKind.touch => WebAreaPointerKind.touch,
+          PointerDeviceKind.stylus ||
+          PointerDeviceKind.invertedStylus => WebAreaPointerKind.pen,
+          _ => WebAreaPointerKind.mouse,
+        },
+        phase: phase,
+        position: event.localPosition,
+        pointer: event.pointer,
+        buttons: event.buttons,
+        scrollDelta: scrollDelta,
+      ),
     );
   }
 

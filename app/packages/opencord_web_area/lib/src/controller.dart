@@ -143,6 +143,20 @@ class WebAreaController {
   ValueListenable<WebAreaAvailability> get availability => _availability;
   WebAreaPlatform get platform => _platform;
 
+  /// The pointer the page asks for over a [WebAreaTexture].
+  ValueListenable<MouseCursor> get cursor => _cursor;
+  final _cursor = ValueNotifier<MouseCursor>(SystemMouseCursors.basic);
+
+  /// Sends a [WebAreaTexture]'s page a pointer event; [WebArea] calls it.
+  void pointer(WebAreaPointer event) {
+    if (!_ready) return;
+    unawaited(
+      _platform.pointer(area, event).catchError((Object error) {
+        _log('pointer', error);
+      }, test: (error) => error is PlatformException),
+    );
+  }
+
   /// How the page reaches the screen: [WebAreaFloating] until the native
   /// view is made and says otherwise.
   ValueListenable<WebAreaSurface> get surface => _surface;
@@ -335,6 +349,7 @@ class WebAreaController {
     await _events.close();
     _availability.dispose();
     _surface.dispose();
+    _cursor.dispose();
     if (wasReady) await _platform.dispose(area);
   }
 
@@ -433,6 +448,12 @@ class _Host implements WebAreaHost {
     if (index >= 0 && index < controller._shortcuts.length) {
       controller._emit(WebAreaShortcut(index));
     }
+  }
+
+  @override
+  void cursor(String name) {
+    if (controller._disposed) return;
+    controller._cursor.value = webAreaCursors[name] ?? SystemMouseCursors.basic;
   }
 }
 

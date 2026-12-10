@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -747,5 +748,86 @@ void main() {
       isEmpty,
     );
     expect(find.byType(RawImage), findsNothing);
+  });
+  // Fails if an area drawn into a texture (Windows) doesn't show its
+  // texture, doesn't send the page its pointer events where they landed, in
+  // order and with their buttons, sends them while passive, doesn't follow
+  // the page's cursor, or still covers the page with a picture.
+  testWidgets('a_texture_area_sends_its_pointer_events', (tester) async {
+    platform = FakeWebAreaPlatform()
+      ..surface = const WebAreaTexture(5)
+      ..picture = onePixelPng;
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    await tester.pumpWidget(covering(false));
+    final texture = tester.widget<Texture>(find.byType(Texture));
+    expect(texture.textureId, 5);
+    expect(view().visible, isTrue);
+    expect(view().frame, const Rect.fromLTWH(0, 0, 200, 100));
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(10, 10));
+    await mouse.moveTo(const Offset(12, 14));
+    await mouse.down(const Offset(20, 30));
+    await mouse.moveTo(const Offset(40, 50));
+    await mouse.up();
+    tester.binding.handlePointerEvent(
+      const PointerScrollEvent(
+        position: Offset(40, 50),
+        scrollDelta: Offset(0, 60),
+      ),
+    );
+    await mouse.moveTo(const Offset(300, 300));
+    await tester.pump();
+    expect(platform.pointers, [
+      'mouse:hover:12,14:0',
+      'mouse:down:20,30:1',
+      'mouse:move:40,50:1',
+      'mouse:up:40,50:0',
+      'mouse:scroll:40,50:0:0,60',
+      'mouse:leave:300,300:0',
+    ]);
+
+    view().host.cursor('click');
+    await tester.pump();
+    final region = tester.widget<MouseRegion>(
+      find.descendant(
+        of: find.byType(WebArea),
+        matching: find.byType(MouseRegion),
+      ),
+    );
+    expect(region.cursor, SystemMouseCursors.click);
+
+    // Covered: no picture, and the page gives the keyboard back.
+    await tester.pumpWidget(covering(true));
+    await pumpTheCover(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(
+      platform.calls.where((call) => call.startsWith('snapshot')),
+      isEmpty,
+    );
+    expect(view().visible, isTrue);
+    expect(view().interactive, isFalse);
+
+    // Passive: presses are the app's.
+    platform.pointers.clear();
+    await tester.pumpWidget(
+      _app(
+        SizedBox(
+          width: 200,
+          height: 100,
+          child: WebArea(controller: controller, interactive: false),
+        ),
+      ),
+    );
+    await tester.tapAt(const Offset(20, 30));
+    await tester.pump();
+    expect(platform.pointers, isEmpty);
+
+    // Gone from the tree: hidden, so the page can take its note.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(view().visible, isFalse);
+    await mouse.removePointer();
   });
 }

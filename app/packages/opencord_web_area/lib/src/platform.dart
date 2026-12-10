@@ -250,7 +250,63 @@ abstract interface class WebAreaHost {
   Future<List<String>> chooseFiles(List<String> accept, bool multiple);
   void focus(bool focused);
   void shortcut(int index);
+
+  /// The pointer over a [WebAreaTexture]'s page changed: a name of
+  /// [webAreaCursors].
+  void cursor(String name);
 }
+
+/// What sent a [WebAreaPointer].
+enum WebAreaPointerKind { mouse, touch, pen }
+
+/// What a [WebAreaPointer] did.
+enum WebAreaPointerPhase { hover, down, move, up, cancel, scroll, leave }
+
+/// A pointer event on a [WebAreaTexture]'s page, which only gets the input
+/// the app sends it.
+class WebAreaPointer {
+  const WebAreaPointer({
+    required this.kind,
+    required this.phase,
+    required this.position,
+    this.pointer = 0,
+    this.buttons = 0,
+    this.scrollDelta = Offset.zero,
+  });
+
+  final WebAreaPointerKind kind;
+  final WebAreaPointerPhase phase;
+
+  /// In logical pixels, from the page's top left.
+  final Offset position;
+
+  /// Which pointer, for touch and pen.
+  final int pointer;
+
+  /// Flutter's button bits ([kPrimaryButton], [kSecondaryButton], ...).
+  final int buttons;
+
+  /// In logical pixels, for [WebAreaPointerPhase.scroll].
+  final Offset scrollDelta;
+}
+
+/// The cursors a [WebAreaTexture]'s page may ask for, by the names the
+/// native part sends.
+const webAreaCursors = <String, MouseCursor>{
+  'basic': SystemMouseCursors.basic,
+  'click': SystemMouseCursors.click,
+  'text': SystemMouseCursors.text,
+  'wait': SystemMouseCursors.wait,
+  'progress': SystemMouseCursors.progress,
+  'precise': SystemMouseCursors.precise,
+  'move': SystemMouseCursors.move,
+  'forbidden': SystemMouseCursors.forbidden,
+  'help': SystemMouseCursors.help,
+  'resizeUpDown': SystemMouseCursors.resizeUpDown,
+  'resizeLeftRight': SystemMouseCursors.resizeLeftRight,
+  'resizeUpLeftDownRight': SystemMouseCursors.resizeUpLeftDownRight,
+  'resizeUpRightDownLeft': SystemMouseCursors.resizeUpRightDownLeft,
+};
 
 /// Why a native view couldn't be made.
 class WebAreaUnavailable implements Exception {
@@ -340,6 +396,9 @@ abstract class WebAreaPlatform {
   /// input; off, presses on it reach Flutter. A floating view gets it with
   /// [setFrame].
   Future<void> setInteractive(int area, bool interactive);
+
+  /// Sends a [WebAreaTexture]'s page a pointer event.
+  Future<void> pointer(int area, WebAreaPointer event);
   Future<void> post(int area, String json);
   Future<void> reload(int area);
   Future<void> focus(int area);

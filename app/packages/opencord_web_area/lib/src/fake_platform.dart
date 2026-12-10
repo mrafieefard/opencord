@@ -84,6 +84,22 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
     return surface;
   }
 
+  /// Each pointer event, like `mouse:down:20,30:1` (kind, phase, position,
+  /// buttons, and a scroll's delta).
+  final pointers = <String>[];
+
+  @override
+  Future<void> pointer(int area, WebAreaPointer event) async {
+    String xy(Offset o) => '${o.dx.round()},${o.dy.round()}';
+    pointers.add(
+      '${event.kind.name}:${event.phase.name}:${xy(event.position)}:'
+      '${event.buttons}'
+      '${event.phase == WebAreaPointerPhase.scroll ? ':${xy(event.scrollDelta)}' : ''}',
+    );
+    _fail();
+    _area(area);
+  }
+
   @override
   Future<void> setInteractive(int area, bool interactive) async {
     calls.add('setInteractive:$area:$interactive');

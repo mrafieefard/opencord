@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'log.dart';
 import 'platform.dart';
 import 'ranges.dart';
 
@@ -95,6 +96,20 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
     ),
     _ => const WebAreaFloating(),
   };
+
+  @override
+  Future<void> pointer(int area, WebAreaPointer event) =>
+      channel.invokeMethod<void>('pointer', {
+        'area': area,
+        'kind': event.kind.name,
+        'phase': event.phase.name,
+        'pointer': event.pointer,
+        'x': event.position.dx,
+        'y': event.position.dy,
+        'buttons': event.buttons,
+        'dx': event.scrollDelta.dx,
+        'dy': event.scrollDelta.dy,
+      });
 
   @override
   Future<void> setInteractive(int area, bool interactive) =>
@@ -306,6 +321,12 @@ return await new Promise((resolve) => {
 
   Future<Object?> _handle(MethodCall call) async {
     final arguments = (call.arguments as Map<Object?, Object?>?) ?? const {};
+    // A native line for the app's log, from any area or none (why a page
+    // couldn't be drawn inside Flutter, say).
+    if (call.method == 'log') {
+      webAreaLogger('native: ${arguments['message']}');
+      return null;
+    }
     final host = _hosts[arguments['area']];
     if (host == null) {
       // An area disposed while the native side was still talking.
@@ -362,6 +383,8 @@ return await new Promise((resolve) => {
         host.focus(arguments['focused'] == true);
       case 'shortcut':
         host.shortcut((arguments['index'] as num?)?.toInt() ?? -1);
+      case 'cursor':
+        host.cursor(text('name'));
       default:
         throw MissingPluginException(call.method);
     }
