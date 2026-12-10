@@ -24,8 +24,10 @@ import 'support/xvfb_only.dart';
 // Xvfb, against a latency lab's server with members near and far. Phase
 // `first` sets up (owner claim, the page-counter and Zomboid Map plugins,
 // a channel each) and drives the pages; phase `restart` is a new process
-// on the same profile. Lines starting `PP ` are the script's record;
-// screenshots go to the work folder. Without the script this test skips.
+// on the same profile; phase `swap2x` is one more, at twice the scale
+// (GDK_SCALE=2: a 1280x800 window is 2560x1600 pixels), for the swap's log
+// only. Lines starting `PP ` are the script's record; screenshots go to the
+// work folder. Without the script this test skips.
 const _invite = String.fromEnvironment('OPENCORD_E2E_INVITE');
 const _claim = String.fromEnvironment('OPENCORD_E2E_CLAIM');
 const _phase = String.fromEnvironment('OPENCORD_E2E_PHASE');
@@ -54,7 +56,9 @@ void main() {
     }
     final container = await launch(tester, profile: _profile);
     final logBefore = webAreaLogger;
+    final logs = <String>[];
     webAreaLogger = (line) {
+      logs.add(line);
       _say('LOG $line');
       logBefore(line);
     };
@@ -123,7 +127,9 @@ void main() {
 
     // Each map note's frame address, as the core keeps it (the site keeps
     // its spot in its address's hash).
-    Future<void> noteOfMap(String when) async {
+    Future<String> noteOfMap(String when) async {
+      var latest = '';
+      var latestSaved = -1;
       // Read from disk: the core gives a note only to an open view.
       final notes = Directory(
         '${Platform.environment['XDG_DATA_HOME']}/dev.opencord.opencord/'
@@ -143,7 +149,10 @@ void main() {
           r'https://projectzomboidmap\.com/[#?][0-9x.]*',
         ).allMatches(text).map((m) => m[0]).join(' ');
         _say('MAPNOTE $when saved ${outer['saved_ms']} $at');
+        final saved = outer['saved_ms'] as int? ?? 0;
+        if (saved > latestSaved) (latestSaved, latest) = (saved, at);
       }
+      return latest;
     }
 
     final navigation = container.read(navigationProvider.notifier);
@@ -173,28 +182,57 @@ void main() {
       return controller;
     }
 
-    if (_phase == 'first') {
-      // Step 1: the swap's log at two window sizes, around a dialog.
+    // Step 1: the swap around a dialog, in order: the picture is on screen
+    // before the view hides, and the view is back before the picture goes.
+    // Fails if the swap's steps come in another order or one is missing.
+    Future<void> swap(String size) async {
+      final view = tester.view.physicalSize;
+      _say(
+        'SWAP $size (window ${view.width.round()}x${view.height.round()} px)',
+      );
+      final from = logs.length;
+      final context = tester.element(find.byType(PluginArea).first);
+      final shown = showOcDialog<void>(
+        context: context,
+        builder: (_) => const SizedBox(width: 300, height: 200),
+      );
+      await _pumpFor(tester, 1500);
+      Navigator.of(context, rootNavigator: true).pop();
+      await shown;
+      await _pumpFor(tester, 1500);
+      final steps = [
+        for (final line in logs.skip(from))
+          if (line.startsWith('swap ')) line.split(' ')[2],
+      ];
+      expect(steps, [
+        'cover-asked',
+        'picture-received',
+        'picture-shown',
+        'view-hidden',
+        'uncover-asked',
+        'view-shown',
+        'picture-removed',
+      ], reason: 'the swap at $size');
+    }
+
+    if (_phase == 'swap2x') {
+      await open(counter, 'swap at twice the scale');
+      await loaded(counter);
+      await reports.waitFor(tester, reports.seen + 3, 'the counter counting');
+      await _pumpFor(tester, 1500);
+      expect(tester.view.physicalSize, const Size(2560, 1600));
+      await swap('2560x1600');
+      _say('SWAP2X DONE');
+    } else if (_phase == 'first') {
       await open(counter, 'swap');
       await loaded(counter);
       await reports.waitFor(tester, 3, 'the counter counting');
-      // 2560x1600 is the plan's; on Xvfb, Mesa's llvmpipe crashes in
-      // Flutter's GL draw right after a resize to it (SIGSEGV, both runs on
-      // 2026-12-09), so a large size it draws is used.
-      for (final (width, height) in [(1280, 800), (1920, 1200)]) {
-        await _resize(width, height);
-        await _pumpFor(tester, 1500);
-        _say('SWAP ${width}x$height');
-        final context = tester.element(find.byType(PluginArea).first);
-        final shown = showOcDialog<void>(
-          context: context,
-          builder: (_) => const SizedBox(width: 300, height: 200),
-        );
-        await _pumpFor(tester, 1500);
-        Navigator.of(context, rootNavigator: true).pop();
-        await shown;
-        await _pumpFor(tester, 1500);
-      }
+      // 2560x1600 runs in phase swap2x: a window resized to it on Xvfb
+      // crashed in Mesa llvmpipe (SIGSEGV, 2026-12-09), at twice the scale
+      // the window opens at that size.
+      await _resize(1280, 800);
+      await _pumpFor(tester, 1500);
+      await swap('1280x800');
       await _resize(1600, 1000);
       await _pumpFor(tester, 1000);
 
@@ -206,7 +244,10 @@ void main() {
       _say('BACK TAB');
       final atBack = reports.seen;
       await reports.waitFor(tester, atBack + 5, 'counting in a back tab');
-      _say('HIDDEN REPORTS ${reports.hiddenSince(atBack)}');
+      final hidden = reports.hiddenSince(atBack);
+      _say('HIDDEN REPORTS $hidden');
+      // Fails if the page in the back tab stops, or isn't hidden there.
+      expect(hidden, greaterThanOrEqualTo(3), reason: 'counting while hidden');
       tabs.activate(front);
       await _pumpFor(tester, 1500);
 
@@ -223,9 +264,13 @@ void main() {
       reports.restart();
       await open(counter, 'back after another plugin');
       await loaded(counter);
-      await noteOfMap('after leaving it');
+      final leftAt = await noteOfMap('after leaving it');
       final back = await reports.first(tester);
-      _say('BACK REPORT $back (last before ${reports.lastBefore(beforeMap)})');
+      final last = reports.lastBefore(beforeMap);
+      _say('BACK REPORT $back (last before $last)');
+      _expectCameBack(back, 'back after another plugin');
+      // Fails if the count started over (sessionStorage not brought back).
+      expect(back['seen']! as int, greaterThan(last?['seen'] as int? ?? 0));
 
       await open(map, 'map back after another plugin');
       await loaded(map);
@@ -236,7 +281,10 @@ void main() {
       // Both pages get notes on disk for the restart.
       await open(general, 'hide both for the restart');
       await _pumpFor(tester, 3000);
-      await noteOfMap('hidden for the restart');
+      // The note taken as the map hides again holds where the page that came
+      // back was. Fails if the map came back somewhere else than it was left.
+      final hiddenAt = await noteOfMap('hidden for the restart');
+      expect(hiddenAt, leftAt, reason: 'the map back at the spot it was left');
       _say('FIRST DONE');
     } else {
       reports.restart();
@@ -244,6 +292,7 @@ void main() {
       await loaded(counter);
       final back = await reports.first(tester);
       _say('RESTART REPORT $back');
+      _expectCameBack(back, 'after a restart');
       await open(map, 'map after a restart');
       await loaded(map);
       await noteOfMap('after a restart (the note it came from)');
@@ -253,6 +302,17 @@ void main() {
     }
     reports.close();
   });
+}
+
+/// The counter page came back as it was: from its note (its count kept),
+/// at its spot, with its typed text, and not because it set them again.
+/// Fails if the page fell back to its entry page.
+void _expectCameBack(_Report report, String when) {
+  expect(report['restored'], true, reason: '$when: sessionStorage');
+  expect(report['setSpot'], false, reason: '$when: spot from the note');
+  expect(report['hash'], '#spot', reason: when);
+  expect(report['y'], 600, reason: '$when: scroll');
+  expect(report['typed'], 'typed', reason: '$when: typed text');
 }
 
 Future<void> _ready(

@@ -2,9 +2,11 @@
 # Plugin pages' live check (smooth plugin pages plan, Task 13 steps 1-3):
 # the real app (integration_test/plugin_pages_live_test.dart) on a latency
 # lab's server (crates/opencord-voicebot/latency-lab.sh) with members near
-# (10 ms each way) and far (75 ms each way, jitter, loss). The app's own
-# link to the server is 10 ms each way. It runs twice on one profile: setup
-# and the pages, then a restart.
+# (10-12 ms each way) and far (60-65 ms each way, jitter, loss: up to
+# about 150 ms round trip). The app's own
+# link to the server is 10 ms each way. It runs three times on one profile:
+# setup and the pages, then a restart, then the swap at twice the scale
+# (GDK_SCALE=2: the 1280x800 window is 2560x1600 pixels).
 #
 # Kept away from this machine: the app draws on a virtual display (Xvfb,
 # X11 forced), talks to a D-Bus and keyring of its own and keeps its data
@@ -56,6 +58,10 @@ if [[ -z ${PP_INSIDE:-} ]]; then
     echo "$found" >&2
     status=1
   fi
+  for phase in first restart swap2x; do
+    grep -q 'All tests passed' "$work/test-$phase.out" 2>/dev/null ||
+      { echo "!!! phase $phase didn't pass" >&2; status=1; }
+  done
   grep -h '^PP ' "$work"/test-*.out >"$work/record.txt" 2>/dev/null || true
   echo "record: $work/record.txt"
   exit "$status"
@@ -63,14 +69,28 @@ fi
 
 # Inside: root of a user and network namespace of its own, on Xvfb.
 work=$PP_WORK
-mount -t tmpfs none /run/netns 2>/dev/null || { mkdir -p /run/netns; mount -t tmpfs none /run/netns; }
+# `ip netns` needs /run/netns. Where it doesn't exist (and /run isn't ours
+# to write), a private /run is put in its place, keeping the host's
+# user, dbus and systemd folders.
+if ! mkdir -p /run/netns 2>/dev/null; then
+  mkdir -p "$work/hostrun"
+  mount --rbind /run "$work/hostrun"
+  mount -t tmpfs none /run
+  for dir in user dbus systemd; do
+    [[ -e $work/hostrun/$dir ]] || continue
+    mkdir -p "/run/$dir"
+    mount --rbind "$work/hostrun/$dir" "/run/$dir"
+  done
+  mkdir -p /run/netns
+fi
+mount -t tmpfs none /run/netns
 ip link set lo up
 ip link add br0 type bridge
 ip link set br0 up
 
 LAB_INSIDE=1 "$lab" --bin "$repo/target/debug" --timeline --until "$work/stop" --seconds 3600 \
   --port 7710 --net 0 --dir "$work/lab" --ready "$work/invite" --claim-out "$work/claim" \
-  near1:10:2:0 near2:12:3:0 far1:75:10:1 far2:70:12:0.5 \
+  near1:10:2:0 near2:12:3:0 far1:65:8:1 far2:60:10:0.5 \
   >"$work/lab.out" 2>&1 &
 labpid=$!
 for _ in $(seq 300); do
@@ -107,7 +127,9 @@ cat >"$work/bus.conf" <<BUS
   </policy>
 </busconfig>
 BUS
-for phase in first restart; do
+for phase in first restart swap2x; do
+  scale=1
+  [[ $phase == swap2x ]] && scale=2
   cat >"$work/test-$phase.sh" <<TEST
 set -euo pipefail
 echo -n e2e | XDG_RUNTIME_DIR="$work/run" XDG_DATA_HOME="$work/keyring" \
@@ -116,7 +138,7 @@ echo -n e2e | XDG_RUNTIME_DIR="$work/run" XDG_DATA_HOME="$work/keyring" \
 socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr "UNIX-CONNECT:$work/proxy.sock" &
 [[ -f "$env_sh" ]] && source "$env_sh"
 unset WAYLAND_DISPLAY
-export GDK_BACKEND=x11 CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=4
+export GDK_BACKEND=x11 GDK_SCALE=$scale CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=4
 export XDG_DATA_HOME="$work/xdg/data" XDG_CONFIG_HOME="$work/xdg/config" XDG_CACHE_HOME="$work/xdg/cache"
 export http_proxy=http://127.0.0.1:3128 https_proxy=http://127.0.0.1:3128
 export no_proxy=10.77.0.0/16,127.0.0.1,localhost GIO_USE_PROXY_RESOLVER=libproxy
@@ -131,7 +153,7 @@ flutter test integration_test/plugin_pages_live_test.dart -d linux --no-pub \
 TEST
 done
 status=0
-for phase in first restart; do
+for phase in first restart swap2x; do
   ip netns exec app unshare -U --map-user="$PP_UID" --map-group="$PP_GID" -- \
     dbus-run-session --config-file="$work/bus.conf" -- bash "$work/test-$phase.sh" \
     >"$work/test-$phase.out" 2>&1 || { status=$?; echo "phase $phase failed ($status)"; break; }
