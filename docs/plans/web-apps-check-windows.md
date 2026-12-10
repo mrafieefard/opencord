@@ -99,7 +99,7 @@ Its page counts the server's ticks, one a second. Do not commit `counter.zip`.
 
 ## 6. Only once the page is drawn inside Flutter
 
-Skip this until the branch under test has WebView2's composition mode (smooth plugin pages design §6). Then step 6 of section 4 changes: a menu or dialog draws over the page, which keeps moving.
+Skip this until the branch under test has WebView2's composition mode (smooth plugin pages design §6; from plan Task 11 on feat/plugin-pages). Then step 6 of section 4 changes: a menu or dialog draws over the page, which keeps moving. When the first page opens, the app log says either `pages are drawn inside Flutter, on <the GPU>` or `pages are drawn in windows: <why>`; write down which.
 
 1. Menus, dialogs and toasts draw over the page, with no still picture and no flash.
 2. Focus, keys and typing with an IME; scrolling and right-click; dropping a file on the page; fullscreen; developer tools.
@@ -108,3 +108,5 @@ Skip this until the branch under test has WebView2's composition mode (smooth pl
 5. A video keeps playing behind a menu. Write down whether it looks late (try a YouTube embed or the map).
 6. Two screens with different scales: the page stays sharp and fills its panel on both.
 7. On a PC without a working GPU (or a VM), the page still shows, as a child window with the still picture, and the app log says why.
+8. Click in a text box in the page, then on the app outside the page (the message box, a channel name): typing goes to the app, not the page. Click the page again: typing goes back to it.
+9. A `<select>` list, the page's right-click menu and the IME's candidate window open at the page, not at the window's top-left corner, also with the page scrolled into a panel lower down.

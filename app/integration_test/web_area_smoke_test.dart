@@ -852,6 +852,101 @@ void main() {
     },
   );
 
+  // Task 11. Fails if Windows doesn't draw the page into a Flutter texture:
+  // the area falls back to a window (the log says why), the area doesn't
+  // draw the texture the page is captured into, or the captured frames never
+  // show the page (none, the wrong size, or one colour).
+  testWidgets('a_page_draws_into_its_texture', skip: !Platform.isWindows, (
+    tester,
+  ) async {
+    _freshPlatform();
+    final logged = <String>[];
+    final before = webAreaLogger;
+    webAreaLogger = (line) {
+      logged.add(line);
+      before(line);
+    };
+    addTearDown(() => webAreaLogger = before);
+    const id = 'plugin--d2d2d2d2d2d2';
+    final controller = _controller(
+      id,
+      _Files(
+        'opencord-plugin://$id',
+        files: {
+          '/index.html':
+              '<!doctype html><html><head><style>'
+              'html,body{margin:0;height:100%;background:#fff}'
+              '#red{position:absolute;left:0;top:0;width:100px;'
+              'height:100px;background:#f00}'
+              '</style><script src="app.js"></script></head>'
+              '<body><div id="red"></div></body></html>',
+          '/app.js': '''
+              addEventListener('load', function () {
+                requestAnimationFrame(function () { ocPost({t: 'ready'}); });
+              });
+            ''',
+        },
+      ),
+    );
+    final heard = _heard(controller);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 200,
+            height: 100,
+            child: WebArea(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await _until(tester, 'the page', () => heard.any((m) => m['t'] == 'ready'));
+
+    final surface = controller.surface.value;
+    expect(surface, isA<WebAreaTexture>(), reason: logged.join('\n'));
+    final textureId = (surface as WebAreaTexture).textureId;
+    expect(
+      find.byWidgetPredicate((w) => w is Texture && w.textureId == textureId),
+      findsOneWidget,
+    );
+
+    // The last captured frame, read back: the page once it has drawn.
+    final ratio = tester.view.devicePixelRatio;
+    List<int> at(ByteData rgba, int width, double x, double y) {
+      final offset = ((y * ratio).round() * width + (x * ratio).round()) * 4;
+      return rgba.buffer.asUint8List(offset, 4);
+    }
+
+    final end = DateTime.now().add(const Duration(seconds: 30));
+    while (true) {
+      final picture = await tester.runAsync(controller.snapshot);
+      if (picture != null) {
+        final rgba = (await tester.runAsync(picture.toByteData))!;
+        final size = (picture.width, picture.height);
+        final red = at(rgba, picture.width, 50, 50);
+        final white = at(rgba, picture.width, 150, 50);
+        picture.dispose();
+        if (size == ((200 * ratio).round(), (100 * ratio).round()) &&
+            listEquals(red, [255, 0, 0, 255]) &&
+            listEquals(white, [255, 255, 255, 255])) {
+          break;
+        }
+        if (DateTime.now().isAfter(end)) {
+          fail(
+            'the frame is $size at a device pixel ratio of $ratio, '
+            'red part $red, white part $white',
+          );
+        }
+      } else if (DateTime.now().isAfter(end)) {
+        fail('no frame captured; log: ${logged.join('\n')}');
+      }
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await controller.dispose();
+  });
+
   // Review Focus 5. Fails if a note whose page is on another origin (its
   // engine state on Linux and macOS, its address on Windows) loads that
   // page, or anything but this area's entry page, or makes the area offer

@@ -1,6 +1,12 @@
 // The `opencord/web_area` channel on Windows (web apps plan Task 6): the
 // protocol of lib/src/channel_platform.dart over WebView2, one controller
-// per area as a child window of the Flutter view.
+// per area.
+//
+// The page is drawn inside Flutter (plugin pages plan Task 11): a
+// composition controller draws into a visual that capture.cpp copies into a
+// Flutter texture, and the app sends the page its pointer input. Where that
+// can't start (no GPU for Flutter, no Graphics Capture), the area is a child
+// window of the Flutter view as before, and the app log says why.
 //
 // The page reaches nothing on its own: its scheme's requests go to the app
 // (`WebResourceRequested`); navigation stays in its origin (a web link
@@ -38,6 +44,8 @@
 #pragma warning(disable : 4458)
 #include <WebView2EnvironmentOptions.h>
 #pragma warning(pop)
+
+#include "capture.h"
 
 #include <chrono>
 #include <cstdio>
@@ -259,6 +267,80 @@ bool SafeId(const std::string& id) {
   return true;
 }
 
+// The name Flutter knows for the page's cursor (`webAreaCursors` in
+// platform.dart); a cursor of the page's own is the arrow.
+const char* CursorName(UINT32 id) {
+  struct Known {
+    LPCWSTR cursor;
+    const char* name;
+  };
+  static const Known kKnown[] = {
+      {IDC_IBEAM, "text"},
+      {IDC_WAIT, "wait"},
+      {IDC_CROSS, "precise"},
+      {IDC_HAND, "click"},
+      {IDC_APPSTARTING, "progress"},
+      {IDC_SIZEALL, "move"},
+      {IDC_NO, "forbidden"},
+      {IDC_HELP, "help"},
+      {IDC_SIZENS, "resizeUpDown"},
+      {IDC_SIZEWE, "resizeLeftRight"},
+      {IDC_SIZENWSE, "resizeUpLeftDownRight"},
+      {IDC_SIZENESW, "resizeUpRightDownLeft"},
+  };
+  for (const Known& known : kKnown) {
+    if (id == static_cast<UINT32>(reinterpret_cast<ULONG_PTR>(known.cursor))) {
+      return known.name;
+    }
+  }
+  return "basic";
+}
+
+// Flutter's mouse buttons (kPrimaryButton, kSecondaryButton,
+// kMiddleMouseButton) and what WebView2 takes for each.
+struct MouseButton {
+  int64_t bit;
+  COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS key;
+  COREWEBVIEW2_MOUSE_EVENT_KIND down;
+  COREWEBVIEW2_MOUSE_EVENT_KIND up;
+};
+constexpr MouseButton kMouseButtons[] = {
+    {1, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON,
+     COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN,
+     COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP},
+    {2, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON,
+     COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN,
+     COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP},
+    {4, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON,
+     COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOWN,
+     COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP},
+};
+
+COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS KeysOf(int64_t buttons) {
+  COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS keys =
+      COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
+  for (const MouseButton& button : kMouseButtons) {
+    if (buttons & button.bit) keys |= button.key;
+  }
+  if (GetKeyState(VK_SHIFT) & 0x8000) {
+    keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT;
+  }
+  if (GetKeyState(VK_CONTROL) & 0x8000) {
+    keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL;
+  }
+  return keys;
+}
+
+// Wheel units per pixel of Flutter's scroll: Flutter turns one notch
+// (WHEEL_DELTA) into `lines * 100 / 3` pixels, as Chromium does
+// (flutter_window.cc), so this gives the page the wheel's own steps.
+double WheelPerPixel() {
+  UINT lines = 3;
+  SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+  if (lines == 0 || lines == WHEEL_PAGESCROLL) lines = 3;
+  return WHEEL_DELTA / (lines * 100.0 / 3.0);
+}
+
 class Plugin;
 
 // The child window each area's view lives in, at the visible part of its
@@ -310,8 +392,10 @@ class Area {
 
   // `restore_url`, when it's a page of the origin, loads instead of
   // `entry`, and is scrolled to `scroll_x`, `scroll_y` once it has loaded.
+  // With `gpu`, the page is drawn into a texture if it can be.
   void Start(ICoreWebView2Environment* environment, HWND parent,
-             const std::string& storage_id, const std::string& entry,
+             opencord_web_area::Gpu* gpu, const std::string& storage_id,
+             const std::string& entry,
              const std::string& script, bool dev_tools,
              const std::string& restore_url, double scroll_x, double scroll_y,
              std::unique_ptr<flutter::MethodResult<EncodableValue>> result);
@@ -330,8 +414,28 @@ class Area {
     shortcuts_ = std::move(shortcuts);
   }
   void Pressed(POINT point);
+  // Pointer input for a page drawn in a texture.
+  void Pointer(const EncodableMap& event);
 
  private:
+  using Pending = std::shared_ptr<flutter::MethodResult<EncodableValue>>;
+  bool StartComposed(ICoreWebView2Environment10* environment,
+                     ICoreWebView2ControllerOptions* options,
+                     opencord_web_area::Gpu* gpu, const std::string& first,
+                     const std::string& script, bool dev_tools,
+                     Pending pending);
+  void StartWindowed(ICoreWebView2Environment10* environment,
+                     ICoreWebView2ControllerOptions* options,
+                     const std::string& first, const std::string& script,
+                     bool dev_tools, Pending pending);
+  void SetComposedFrame(const RECT& frame, double scale, bool visible,
+                        bool interactive);
+  void Mouse(const std::string& phase, POINT point, int64_t buttons,
+             double dx, double dy);
+  void Touch(bool pen, const std::string& phase, int64_t pointer,
+             POINT point);
+  void PressedHere();
+  double Scale() const { return FlutterDesktopGetDpiForHWND(parent_) / 96.0; }
   bool SameOrigin(const std::string& uri) const;
   bool UnderOrigin(const std::string& uri) const;
   void GiveBackKeys();
@@ -351,6 +455,16 @@ class Area {
   ComPtr<ICoreWebView2Environment> environment_;
   ComPtr<ICoreWebView2Controller> controller_;
   ComPtr<ICoreWebView2> view_;
+  // Drawn in a texture: the capture, the controller that takes input, and
+  // what makes touch and pen events.
+  std::unique_ptr<opencord_web_area::Capture> capture_;
+  ComPtr<ICoreWebView2CompositionController> composition_;
+  ComPtr<ICoreWebView2Environment3> pointer_infos_;
+  // Flutter's mouse buttons as WebView2 last heard them.
+  int64_t buttons_ = 0;
+  // The touch or pen that went down first, while any is down.
+  std::optional<int64_t> primary_;
+  double scale_ = 0;
   std::vector<Shortcut> shortcuts_;
   std::optional<std::chrono::steady_clock::time_point> last_press_;
   // The visible part, in the Flutter view's physical pixels.
@@ -399,6 +513,11 @@ class Plugin : public flutter::Plugin {
     channel_->InvokeMethod(method,
                            std::make_unique<EncodableValue>(std::move(args)));
   }
+  // A line for the app log.
+  void Log(const std::string& message) {
+    Tell("log", EncodableMap{{EncodableValue("message"),
+                              EncodableValue(message)}});
+  }
 
  private:
   void Handle(const flutter::MethodCall<EncodableValue>& call,
@@ -406,6 +525,7 @@ class Plugin : public flutter::Plugin {
   void Create(const EncodableMap& args,
               std::unique_ptr<flutter::MethodResult<EncodableValue>> result);
   void WatchPresses();
+  opencord_web_area::Gpu* TextureGpu();
   HWND ViewWindow() const {
     return registrar_->GetView() ? registrar_->GetView()->GetNativeWindow()
                                  : nullptr;
@@ -413,6 +533,9 @@ class Plugin : public flutter::Plugin {
 
   flutter::PluginRegistrarWindows* registrar_;
   std::unique_ptr<flutter::MethodChannel<EncodableValue>> channel_;
+  // Before `areas_`, so it goes after them.
+  std::unique_ptr<opencord_web_area::Gpu> gpu_;
+  bool gpu_tried_ = false;
   std::map<int64_t, std::unique_ptr<Area>> areas_;
   ComPtr<ICoreWebView2Environment> environment_;
   std::wstring environment_folder_;
@@ -464,6 +587,18 @@ int64_t Area::SincePress() const {
 }
 
 void Area::Pressed(POINT point) {
+  if (composition_) {
+    // Drawn inside Flutter, which doesn't take the keyboard on a press: a
+    // press in its window off the page's visible part takes it back. One
+    // drawn over the page covers it, and a covered page gives the keyboard
+    // back itself (SetInteractive).
+    POINT local = point;
+    RECT client{};
+    ScreenToClient(parent_, &local);
+    GetClientRect(parent_, &client);
+    if (PtInRect(&client, local) && !PtInRect(&shown_, local)) GiveBackKeys();
+    return;
+  }
   // A press on a preview is the app's, not the page's.
   if (!controller_ || !interactive_) return;
   BOOL visible = FALSE;
@@ -476,21 +611,132 @@ void Area::Pressed(POINT point) {
 
 void Area::Start(
     ICoreWebView2Environment* environment, HWND parent,
-    const std::string& storage_id, const std::string& entry,
-    const std::string& script, bool dev_tools, const std::string& restore_url,
-    double scroll_x, double scroll_y,
+    opencord_web_area::Gpu* gpu, const std::string& storage_id,
+    const std::string& entry, const std::string& script, bool dev_tools,
+    const std::string& restore_url, double scroll_x, double scroll_y,
     std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
   environment_ = environment;
   parent_ = parent;
-  host_ = MakeHost(parent);
   // A note's page off the origin loads the entry page instead.
   std::string first = entry;
   if (UnderOrigin(restore_url)) {
     first = restore_url;
     scroll_to_ = std::make_pair(scroll_x, scroll_y);
   }
-  std::shared_ptr<flutter::MethodResult<EncodableValue>> pending(
-      std::move(result));
+  Pending pending(std::move(result));
+  // One profile per storage id.
+  ComPtr<ICoreWebView2Environment10> with_profiles;
+  ComPtr<ICoreWebView2ControllerOptions> options;
+  if (FAILED(environment->QueryInterface(IID_PPV_ARGS(&with_profiles))) ||
+      FAILED(with_profiles->CreateCoreWebView2ControllerOptions(&options))) {
+    pending->Error("webview2_missing",
+                   "this WebView2 runtime has no profiles; update it");
+    return;
+  }
+  options->put_ProfileName(Wide(storage_id).c_str());
+  options->put_IsInPrivateModeEnabled(FALSE);
+  if (gpu != nullptr && StartComposed(with_profiles.Get(), options.Get(), gpu,
+                                      first, script, dev_tools, pending)) {
+    return;
+  }
+  StartWindowed(with_profiles.Get(), options.Get(), first, script, dev_tools,
+                pending);
+}
+
+// The page in a texture inside Flutter. False when that can't start here,
+// with the reason in the app log.
+bool Area::StartComposed(ICoreWebView2Environment10* environment,
+                         ICoreWebView2ControllerOptions* options,
+                         opencord_web_area::Gpu* gpu, const std::string& first,
+                         const std::string& script, bool dev_tools,
+                         Pending pending) {
+  std::string why;
+  capture_ = opencord_web_area::Capture::Start(gpu, &why);
+  if (!capture_) {
+    plugin_->Log("area " + std::to_string(id_) +
+                 " is a window, not a texture: " + why);
+    return false;
+  }
+  ComPtr<ICoreWebView2Environment10> held(environment);
+  ComPtr<ICoreWebView2ControllerOptions> held_options(options);
+  auto created = Callback<
+      ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
+      [this, alive = std::weak_ptr<void>(alive_), pending, first, script,
+       dev_tools, held,
+       held_options](HRESULT status,
+                     ICoreWebView2CompositionController* made) -> HRESULT {
+        if (alive.expired() || closed_ || !plugin_->Has(this)) return S_OK;
+        ComPtr<ICoreWebView2Controller> controller;
+        if (SUCCEEDED(status) && made != nullptr) {
+          status = made->QueryInterface(IID_PPV_ARGS(&controller));
+        }
+        if (FAILED(status) || !controller) {
+          capture_.reset();
+          plugin_->Log("area " + std::to_string(id_) +
+                       " is a window, not a texture: WebView2 couldn't make "
+                       "a composition view (" +
+                       std::to_string(static_cast<long>(status)) + ")");
+          StartWindowed(held.Get(), held_options.Get(), first, script,
+                        dev_tools, pending);
+          return S_OK;
+        }
+        composition_ = made;
+        controller_ = controller;
+        controller_->get_CoreWebView2(&view_);
+        controller_->put_IsVisible(FALSE);
+        // Bounds in physical pixels at Flutter's scale, set by SetFrame.
+        ComPtr<ICoreWebView2Controller3> scaled;
+        if (SUCCEEDED(controller_.As(&scaled))) {
+          scaled->put_BoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS);
+          scaled->put_ShouldDetectMonitorScaleChanges(FALSE);
+          scale_ = Scale();
+          scaled->put_RasterizationScale(scale_);
+        }
+        composition_->put_RootVisualTarget(capture_->target());
+        held.As(&pointer_infos_);
+        EventRegistrationToken token;
+        composition_->add_CursorChanged(
+            Callback<ICoreWebView2CursorChangedEventHandler>(
+                [this](ICoreWebView2CompositionController* sender,
+                       IUnknown*) -> HRESULT {
+                  UINT32 cursor = 0;
+                  if (FAILED(sender->get_SystemCursorId(&cursor))) cursor = 0;
+                  EncodableMap tell = Args();
+                  tell[EncodableValue("name")] =
+                      EncodableValue(CursorName(cursor));
+                  plugin_->Tell("cursor", std::move(tell));
+                  return S_OK;
+                })
+                .Get(),
+            &token);
+        Wire(script, dev_tools);
+        view_->Navigate(Wide(first).c_str());
+        pending->Success(EncodableValue(EncodableMap{
+            {EncodableValue("surface"), EncodableValue("texture")},
+            {EncodableValue("textureId"),
+             EncodableValue(capture_->texture_id())},
+        }));
+        return S_OK;
+      });
+  HRESULT asked = environment->CreateCoreWebView2CompositionControllerWithOptions(
+      parent_, options, created.Get());
+  if (FAILED(asked)) {
+    capture_.reset();
+    plugin_->Log("area " + std::to_string(id_) +
+                 " is a window, not a texture: WebView2 refused a "
+                 "composition view (" +
+                 std::to_string(static_cast<long>(asked)) + ")");
+    return false;
+  }
+  return true;
+}
+
+// The page in a child window of the Flutter view.
+void Area::StartWindowed(ICoreWebView2Environment10* environment,
+                         ICoreWebView2ControllerOptions* options,
+                         const std::string& first, const std::string& script,
+                         bool dev_tools, Pending pending) {
+  host_ = MakeHost(parent_);
   auto created = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
       [this, alive = std::weak_ptr<void>(alive_), pending, first, script,
        dev_tools](HRESULT status,
@@ -508,19 +754,9 @@ void Area::Start(
         pending->Success();
         return S_OK;
       });
-  // One profile per storage id.
-  ComPtr<ICoreWebView2Environment10> with_profiles;
-  ComPtr<ICoreWebView2ControllerOptions> options;
-  if (SUCCEEDED(environment->QueryInterface(IID_PPV_ARGS(&with_profiles))) &&
-      SUCCEEDED(with_profiles->CreateCoreWebView2ControllerOptions(&options))) {
-    options->put_ProfileName(Wide(storage_id).c_str());
-    options->put_IsInPrivateModeEnabled(FALSE);
-    with_profiles->CreateCoreWebView2ControllerWithOptions(host_, options.Get(),
-                                                           created.Get());
-  } else {
-    pending->Error("webview2_missing",
-                   "this WebView2 runtime has no profiles; update it");
-  }
+  HRESULT asked = environment->CreateCoreWebView2ControllerWithOptions(
+      host_, options, created.Get());
+  if (FAILED(asked)) pending->Error("failed", "WebView2 couldn't make the view");
 }
 
 void Area::Wire(const std::string& script, bool dev_tools) {
@@ -938,7 +1174,7 @@ void Area::SetInteractive(bool interactive) {
     last_press_.reset();
   }
   interactive_ = interactive;
-  EnableWindow(host_, interactive ? TRUE : FALSE);
+  if (host_ != nullptr) EnableWindow(host_, interactive ? TRUE : FALSE);
 }
 
 // Cuts the host, and the view in it, to `frame` (in the host's pixels) with
@@ -974,8 +1210,8 @@ void Area::SetFrame(double x, double y, double width, double height,
                     double clip_x, double clip_y, double clip_width,
                     double clip_height, bool visible, double top_radius,
                     double bottom_radius, bool interactive) {
-  if (!controller_ || host_ == nullptr) return;
-  double scale = FlutterDesktopGetDpiForHWND(parent_) / 96.0;
+  if (!controller_) return;
+  double scale = Scale();
   auto px = [scale](double v) { return static_cast<LONG>(v * scale); };
   RECT frame{px(x), px(y), px(x + width), px(y + height)};
   RECT clip{px(clip_x), px(clip_y), px(clip_x + clip_width),
@@ -985,6 +1221,12 @@ void Area::SetFrame(double x, double y, double width, double height,
   if (!any) shown = RECT{frame.left, frame.top, frame.left + 1, frame.top + 1};
   shown_ = shown;
   if (!(visible && any)) GiveBackKeys();
+  if (capture_) {
+    // Flutter clips and rounds the texture itself.
+    SetComposedFrame(frame, scale, visible, interactive);
+    return;
+  }
+  if (host_ == nullptr) return;
   SetWindowPos(host_, HWND_TOP, shown.left, shown.top,
                shown.right - shown.left, shown.bottom - shown.top,
                SWP_NOACTIVATE | (visible && any ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
@@ -997,6 +1239,149 @@ void Area::SetFrame(double x, double y, double width, double height,
   RoundCorners(RECT{frame.left - shown.left, frame.top - shown.top,
                     frame.right - shown.left, frame.bottom - shown.top},
                px(top_radius), px(bottom_radius));
+}
+
+// Drawn in a texture: the page keeps its whole size, and its bounds say
+// where it is in the Flutter view, for its popups and the keyboard's
+// candidate window.
+void Area::SetComposedFrame(const RECT& frame, double scale, bool visible,
+                            bool interactive) {
+  LONG width = frame.right - frame.left;
+  LONG height = frame.bottom - frame.top;
+  if (width < 1) width = 1;
+  if (height < 1) height = 1;
+  ComPtr<ICoreWebView2Controller3> scaled;
+  if (scale != scale_ && SUCCEEDED(controller_.As(&scaled))) {
+    scale_ = scale;
+    scaled->put_RasterizationScale(scale);
+  }
+  capture_->Resize(width, height);
+  controller_->put_Bounds(RECT{frame.left, frame.top, frame.left + width,
+                               frame.top + height});
+  controller_->put_IsVisible(visible);
+  SetInteractive(interactive);
+}
+
+// A press the page takes: it counts for `sincePressMs`, and the page gets
+// the keyboard first, so the press can focus what it lands on.
+void Area::PressedHere() {
+  last_press_ = std::chrono::steady_clock::now();
+  controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+}
+
+void Area::Pointer(const EncodableMap& event) {
+  // A passive page takes no input, whatever arrives.
+  if (!composition_ || !interactive_) return;
+  double scale = Scale();
+  // Where in the page, in its physical pixels.
+  POINT point{static_cast<LONG>(DoubleOf(event, "x") * scale),
+              static_cast<LONG>(DoubleOf(event, "y") * scale)};
+  std::string kind = StringOf(event, "kind");
+  std::string phase = StringOf(event, "phase");
+  if (kind == "mouse") {
+    Mouse(phase, point, IntOf(event, "buttons", 0), DoubleOf(event, "dx"),
+          DoubleOf(event, "dy"));
+  } else if (kind == "touch" || kind == "pen") {
+    Touch(kind == "pen", phase, IntOf(event, "pointer", 0), point);
+  }
+}
+
+void Area::Mouse(const std::string& phase, POINT point, int64_t buttons,
+                 double dx, double dy) {
+  if (phase == "leave") {
+    composition_->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
+                                 COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0,
+                                 POINT{0, 0});
+    return;
+  }
+  if (phase == "scroll") {
+    double per_pixel = WheelPerPixel();
+    // Down the page is a negative wheel, right a positive one.
+    if (dy != 0) {
+      composition_->SendMouseInput(
+          COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL, KeysOf(buttons_),
+          static_cast<UINT32>(static_cast<INT32>(-dy * per_pixel)), point);
+    }
+    if (dx != 0) {
+      composition_->SendMouseInput(
+          COREWEBVIEW2_MOUSE_EVENT_KIND_HORIZONTAL_WHEEL, KeysOf(buttons_),
+          static_cast<UINT32>(static_cast<INT32>(dx * per_pixel)), point);
+    }
+    return;
+  }
+  if (phase == "cancel") buttons = 0;
+  if (phase == "hover" || phase == "move") {
+    composition_->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
+                                 KeysOf(buttons_), 0, point);
+  }
+  int64_t pressed = buttons & ~buttons_;
+  int64_t released = buttons_ & ~buttons;
+  if (pressed != 0) PressedHere();
+  for (const MouseButton& button : kMouseButtons) {
+    if (pressed & button.bit) {
+      buttons_ |= button.bit;
+      composition_->SendMouseInput(button.down, KeysOf(buttons_), 0, point);
+    }
+    if (released & button.bit) {
+      buttons_ &= ~button.bit;
+      composition_->SendMouseInput(button.up, KeysOf(buttons_), 0, point);
+    }
+  }
+}
+
+// Touch and pen, as the webview_windows package sends them.
+void Area::Touch(bool pen, const std::string& phase, int64_t pointer,
+                 POINT point) {
+  COREWEBVIEW2_POINTER_EVENT_KIND kind = COREWEBVIEW2_POINTER_EVENT_KIND_UPDATE;
+  UINT32 flags = POINTER_FLAG_NONE;
+  if (phase == "down") {
+    kind = COREWEBVIEW2_POINTER_EVENT_KIND_DOWN;
+    flags = POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    if (!primary_) primary_ = pointer;
+  } else if (phase == "move") {
+    kind = COREWEBVIEW2_POINTER_EVENT_KIND_UPDATE;
+    flags = POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+  } else if (phase == "hover") {
+    kind = COREWEBVIEW2_POINTER_EVENT_KIND_UPDATE;
+    flags = POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE;
+  } else if (phase == "up") {
+    kind = COREWEBVIEW2_POINTER_EVENT_KIND_UP;
+    flags = POINTER_FLAG_UP;
+  } else if (phase == "cancel") {
+    kind = COREWEBVIEW2_POINTER_EVENT_KIND_UP;
+    flags = POINTER_FLAG_UP | POINTER_FLAG_CANCELED;
+  } else if (phase == "leave") {
+    kind = COREWEBVIEW2_POINTER_EVENT_KIND_LEAVE;
+  } else {
+    return;
+  }
+  // The first finger down is the one a tap clicks with.
+  if (primary_ == pointer) flags |= POINTER_FLAG_PRIMARY;
+  if (phase == "up" || phase == "cancel" || phase == "leave") {
+    if (primary_ == pointer) primary_.reset();
+  }
+  ComPtr<ICoreWebView2PointerInfo> info;
+  if (!pointer_infos_ ||
+      FAILED(pointer_infos_->CreateCoreWebView2PointerInfo(&info))) {
+    return;
+  }
+  info->put_PointerKind(pen ? PT_PEN : PT_TOUCH);
+  info->put_PointerId(static_cast<UINT32>(pointer));
+  info->put_PointerFlags(flags);
+  info->put_PixelLocation(point);
+  info->put_PixelLocationRaw(point);
+  if (pen) {
+    info->put_PenFlags(PEN_FLAG_NONE);
+    info->put_PenMask(PEN_MASK_NONE);
+  } else {
+    RECT contact{point.x - 2, point.y - 2, point.x + 2, point.y + 2};
+    info->put_TouchFlags(TOUCH_FLAG_NONE);
+    info->put_TouchMask(TOUCH_MASK_CONTACTAREA);
+    info->put_TouchContact(contact);
+    info->put_TouchContactRaw(contact);
+  }
+  if (phase == "down") PressedHere();
+  composition_->SendPointerInput(kind, info.Get());
 }
 
 void Area::Post(const std::string& json) {
@@ -1022,6 +1407,22 @@ void Area::Snapshot(
     std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
   if (!view_) {
     result->Success(EncodableValue());
+    return;
+  }
+  if (capture_) {
+    // The last frame captured, hidden or not: rows as Linux sends them.
+    std::vector<uint8_t> bytes;
+    int width = 0, height = 0, stride = 0;
+    if (!capture_->ReadPixels(&bytes, &width, &height, &stride)) {
+      result->Success(EncodableValue());
+      return;
+    }
+    result->Success(EncodableValue(EncodableMap{
+        {EncodableValue("bgra"), EncodableValue(std::move(bytes))},
+        {EncodableValue("width"), EncodableValue(width)},
+        {EncodableValue("height"), EncodableValue(height)},
+        {EncodableValue("stride"), EncodableValue(stride)},
+    }));
     return;
   }
   ComPtr<IStream> stream;
@@ -1141,6 +1542,30 @@ void Plugin::WatchPresses() {
   }
 }
 
+// The texture pipeline, started on the first page; null when this machine
+// can't capture, which the app log says once.
+opencord_web_area::Gpu* Plugin::TextureGpu() {
+  if (gpu_tried_) return gpu_.get();
+  gpu_tried_ = true;
+  ComPtr<IDXGIAdapter> adapter;
+  if (registrar_->GetView() != nullptr) {
+    // Ours to release.
+    adapter.Attach(registrar_->GetView()->GetGraphicsAdapter());
+  }
+  std::string why;
+  gpu_ = opencord_web_area::Gpu::Start(registrar_->texture_registrar(),
+                                       adapter.Get(), &why);
+  if (gpu_) {
+    DXGI_ADAPTER_DESC described{};
+    adapter->GetDesc(&described);
+    Log("pages are drawn inside Flutter, on " +
+        Narrow(described.Description));
+  } else {
+    Log("pages are drawn in windows: " + why);
+  }
+  return gpu_.get();
+}
+
 Plugin::~Plugin() {
   if (presses().mouse != nullptr) UnhookWindowsHookEx(presses().mouse);
   presses().mouse = nullptr;
@@ -1212,8 +1637,9 @@ void Plugin::Create(
           pending->Error(code, message);
         },
         [pending]() { pending->NotImplemented(); });
-    raw->Start(environment_.Get(), parent, storage_id, entry, script, dev_tools,
-               restore_url, scroll_x, scroll_y, std::move(forward));
+    raw->Start(environment_.Get(), parent, TextureGpu(), storage_id, entry,
+               script, dev_tools, restore_url, scroll_x, scroll_y,
+               std::move(forward));
   };
   std::vector<Shortcut> shortcuts = ShortcutsOf(args);
   raw->SetShortcuts(shortcuts);
@@ -1332,6 +1758,9 @@ void Plugin::Handle(
     result->Success();
   } else if (method == "setShortcuts") {
     area->SetShortcuts(ShortcutsOf(map));
+    result->Success();
+  } else if (method == "pointer") {
+    area->Pointer(map);
     result->Success();
   } else if (method == "snapshot") {
     area->Snapshot(std::move(result));
