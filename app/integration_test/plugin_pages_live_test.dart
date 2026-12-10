@@ -17,6 +17,7 @@ import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
 
 import 'support/e2e.dart';
+import 'support/xvfb_only.dart';
 
 // Plugin pages' live check (smooth plugin pages plan, Task 13 steps 1-3),
 // run by app/tool/check_plugin_pages.sh: the real app on the Rust core, on
@@ -288,15 +289,15 @@ Future<void> _pumpFor(WidgetTester tester, int ms) async {
 
 /// This app's window, on Xvfb (no window manager), resized.
 Future<void> _resize(int width, int height) async {
-  final found = await Process.run('xdotool', ['search', '--pid', '$pid']);
+  final found = await runInsideXvfb('xdotool', ['search', '--pid', '$pid']);
   for (final window in '${found.stdout}'.trim().split('\n')) {
     if (window.isEmpty) continue;
-    await Process.run('xdotool', ['windowsize', window, '$width', '$height']);
+    await runInsideXvfb('xdotool', ['windowsize', window, '$width', '$height']);
   }
 }
 
 Future<void> _shot(String name) async {
-  final result = await Process.run('import', [
+  final result = await runInsideXvfb('import', [
     '-window',
     'root',
     '$_work/$name.png',
@@ -310,7 +311,7 @@ Future<void> _dragMap(WidgetTester tester) async {
   final ratio = tester.view.devicePixelRatio;
   final x = (area.center.dx * ratio).round(),
       y = (area.center.dy * ratio).round();
-  Future<void> run(List<String> args) => Process.run('xdotool', args);
+  Future<void> run(List<String> args) => runInsideXvfb('xdotool', args);
   await run(['mousemove', '$x', '$y']);
   for (var i = 0; i < 3; i++) {
     await run(['click', '4']);
