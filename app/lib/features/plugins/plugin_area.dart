@@ -657,7 +657,6 @@ String _css(Color color) {
       '${argb & 0xff}, ${(alpha / 255).toStringAsFixed(3)})';
 }
 
-/// The page's last error, for those who see errors, under the page.
 /// A page's picture from its note, drawn to fill the area.
 class _NotePicture extends StatefulWidget {
   const _NotePicture({super.key, required this.pixels});
@@ -703,6 +702,7 @@ class _NotePictureState extends State<_NotePicture> {
       RawImage(image: _image, fit: BoxFit.fill);
 }
 
+/// The page's last error, for those who see errors, under the page.
 class _ErrorStrip extends StatelessWidget {
   const _ErrorStrip({required this.message});
 

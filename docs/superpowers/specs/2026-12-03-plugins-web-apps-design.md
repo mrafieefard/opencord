@@ -386,7 +386,7 @@ WebView2 on Windows, WKWebView on macOS.
 
   | System | How the web view sits in the window | Flutter over it? |
   |---|---|---|
-  | Linux | A GTK overlay child above the Flutter view (Flutter has no platform views on Linux). WPE WebKit in a texture is being tried first | No (§13) |
+  | Linux | A GTK overlay child above the Flutter view (Flutter has no platform views on Linux). WPE WebKit in a texture was tried in a test app; the owner decides whether Linux moves to it | No (§13) |
   | Windows | WebView2's composition mode, drawn into a Flutter texture; a child window where capture can't start | Yes in composition mode |
   | macOS | Flutter's own platform view (`AppKitView`, hybrid composition) | Expected yes; the macOS task checks |
 
