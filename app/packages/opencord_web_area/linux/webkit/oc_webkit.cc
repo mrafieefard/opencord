@@ -817,7 +817,9 @@ gboolean snapshot_fallback(gpointer data) {
 // --- Notes --------------------------------------------------------------------
 
 struct Note {
-  OcWeb* web;  // Null once the note is answered.
+  // Read only by the first `finish_note`: `oc_web_destroy` answers every
+  // note while the view is still there, so it never dangles before then.
+  OcWeb* web;
   OcWebNoteDone done;
   void* user;
   GCancellable* cancellable;
@@ -846,11 +848,6 @@ void finish_note(Note* note, const char* page) {
   }
   g_cancellable_cancel(note->cancellable);
   OcWeb* web = note->web;
-  note->web = nullptr;
-  if (web == nullptr) {
-    note->done(note->user, nullptr, 0, nullptr, page);
-    return;
-  }
   auto& list = web->notes;
   for (auto it = list.begin(); it != list.end(); ++it) {
     if (*it == note) {
