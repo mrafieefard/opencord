@@ -391,8 +391,8 @@ WebView2 on Windows, WKWebView on macOS.
   | macOS | Flutter's own platform view (`AppKitView`, hybrid composition) | Expected yes; the macOS task checks |
 
   Changed 2026-12-09 by `2026-12-09-plugin-pages-smooth-and-kept-design.md`
-  (§5 to §7). Until its Windows and macOS parts are built, both swap as
-  below.
+  (§5 to §7), and built: macOS and Windows no longer swap, and Linux (and
+  Windows' child window, where capture can't start) swaps as below.
 
   Where it can't, the web view is swapped for a still picture of itself
   while an Opencord menu, dialog, toast or panel crosses the plugin area,
