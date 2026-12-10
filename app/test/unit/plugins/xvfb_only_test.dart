@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../../integration_test/support/xvfb_only.dart';
 
 /// Files as /proc and /tmp would show them: an X server's lock file holds
-/// its pid, and /proc/<pid>/comm its program's name.
+/// its pid, and `/proc/<pid>/comm` its program's name.
 String? Function(String) _files(Map<String, String> files) =>
     (path) => files[path];
 
