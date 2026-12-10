@@ -746,6 +746,33 @@ void main() {
     await app.dispose(tester);
   });
 
+  // Fails if a note the core couldn't keep for any reason but its size drops
+  // the older note: here the view went while the note was on its way, and
+  // the page must still come back from the note before.
+  testWidgets('a_note_kept_too_late_leaves_the_older_one', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('older');
+    await _open(tester, app, _general(app));
+    await _open(tester, app, opened.channel);
+    expect(_noteOf(app, opened.channel), contains('#older'));
+
+    app.webAreas.note = _noteFor('late');
+    app.repository.onSaveNote = (viewId) =>
+        unawaited(app.repository.closeView(viewId));
+    await _open(tester, app, _general(app));
+    expect(_calls(app, 'takeNote'), hasLength(2));
+    expect(_noteOf(app, opened.channel), contains('#older'));
+    app.repository.onSaveNote = null;
+
+    // Left for another plugin, it comes back from that note.
+    final second = await _second(tester, app);
+    await _open(tester, app, second);
+    await _open(tester, app, opened.channel);
+    expect(_newest(app).config.restore?.url, _noteFor('older').url);
+    await app.dispose(tester);
+  });
+
   // Fails if a note the core refuses (over 3 MiB) leaves the older note in
   // place: the page would come back as it was long before.
   testWidgets('a_note_too_big_to_keep_drops_the_old_one', (tester) async {

@@ -62,6 +62,24 @@ void main() {
     expect(int.parse(found!.group(1)!), pluginViewsPerSession);
   });
 
+  // Fails if the app's note limit and the core's differ: a note the core
+  // refuses would read as a closed view, or one it keeps would be dropped.
+  test('the_note_limit_matches_the_core', () {
+    final notes = File(
+      '../crates/opencord-core/src/views/web/notes.rs',
+    ).readAsStringSync();
+    final found = RegExp(
+      r'pub\(crate\) const NOTE_MAX_BYTES: usize = ([\d_ *]+);',
+    ).firstMatch(notes);
+    expect(found, isNotNull);
+    final bytes = found!
+        .group(1)!
+        .split('*')
+        .map((factor) => int.parse(factor.trim().replaceAll('_', '')))
+        .reduce((a, b) => a * b);
+    expect(bytes, pluginNoteMaxBytes);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   // Fails if core plugin channel or state cannot be mapped to model, or Ready ignores pluginChannelTypes.

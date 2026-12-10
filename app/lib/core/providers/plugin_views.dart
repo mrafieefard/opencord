@@ -199,6 +199,10 @@ const pluginLoadWait = Duration(seconds: 15);
 /// `VIEWS_PER_SESSION`); past it, a hidden kept page is offloaded first.
 const pluginViewsPerSession = 4;
 
+/// The biggest page note the core keeps (its `NOTE_MAX_BYTES`); a bigger
+/// one is never sent.
+const pluginNoteMaxBytes = 3 * 1024 * 1024;
+
 /// The most bytes of note pictures kept in memory in all.
 const pluginNotePicturesMaxBytes = 64 * 1024 * 1024;
 
@@ -346,16 +350,19 @@ class PluginViewController extends ChangeNotifier {
     if (!_loaded) return null;
     final note = await web.takeNote();
     if (note == null) return null;
-    try {
-      await _repository.saveWebNote(
-        viewId,
-        notePlace,
-        jsonEncode(note.toJson()),
-      );
-    } on RepoException catch (error) {
-      // Too big for the core, or the view went meanwhile.
-      appLog('keeping a page note failed: $error', name: 'views');
+    final json = jsonEncode(note.toJson());
+    // Told here, not by the core's refusal: it refuses a closed view the
+    // same way. The page has moved on from the older note, so it goes.
+    if (utf8.encode(json).length > pluginNoteMaxBytes) {
+      appLog('a page note is too big to keep', name: 'views');
       await dropNote();
+      return null;
+    }
+    try {
+      await _repository.saveWebNote(viewId, notePlace, json);
+    } on RepoException catch (error) {
+      // The view went meanwhile: the older note is still the best there is.
+      appLog('keeping a page note failed: $error', name: 'views');
       return null;
     }
     // A newer note than whatever a Reload or a refused note dropped.
