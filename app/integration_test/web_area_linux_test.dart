@@ -874,8 +874,18 @@ void main() {
     await _until(tester, 'a in the page', () => typed() == 'a');
     expect(app, isNot(contains(LogicalKeyboardKey.keyA)));
 
+    // The page hides only once its picture is on screen, which takes frames
+    // that only pumping draws here: wait for that, not for a length of time.
+    final steps = <String>[];
+    final logger = webAreaLogger;
+    webAreaLogger = steps.add;
+    addTearDown(() => webAreaLogger = logger);
     await _show(tester, controller, covered: true);
-    await tester.pump(const Duration(seconds: 1));
+    await _until(
+      tester,
+      'the page hidden',
+      () => steps.any((step) => step.contains('view-hidden')),
+    );
     await _xdo(['key', 'b']);
     await _until(
       tester,
