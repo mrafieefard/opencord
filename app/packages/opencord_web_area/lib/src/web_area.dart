@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -358,6 +359,18 @@ class _WebAreaState extends State<WebArea> {
   Widget _texture(int textureId) {
     final page = Texture(textureId: textureId);
     if (!widget.interactive) return IgnorePointer(child: page);
+    // The app's drop target gets every file dropped on the window: those on
+    // the page are the page's, unless something covers it.
+    return DropTarget(
+      enable: !widget.covered,
+      onDragDone: (details) => widget.controller.drop(details.localPosition, [
+        for (final file in details.files) file.path,
+      ]),
+      child: _input(page),
+    );
+  }
+
+  Widget _input(Widget page) {
     return ValueListenableBuilder<MouseCursor>(
       valueListenable: widget.controller.cursor,
       builder: (context, cursor, child) => MouseRegion(

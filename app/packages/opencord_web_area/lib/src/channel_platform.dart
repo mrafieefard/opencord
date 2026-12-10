@@ -112,6 +112,15 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
       });
 
   @override
+  Future<void> drop(int area, Offset position, List<String> paths) =>
+      channel.invokeMethod<void>('drop', {
+        'area': area,
+        'x': position.dx,
+        'y': position.dy,
+        'paths': paths,
+      });
+
+  @override
   Future<void> setInteractive(int area, bool interactive) =>
       channel.invokeMethod<void>('setInteractive', {
         'area': area,

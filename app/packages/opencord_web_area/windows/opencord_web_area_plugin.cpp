@@ -36,6 +36,7 @@
 #include <flutter/standard_method_codec.h>
 #include <flutter_windows.h>
 #include <objidl.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <wrl.h>
 
@@ -418,6 +419,8 @@ class Area {
   void Pressed(POINT point);
   // Pointer input for a page drawn in a texture.
   void Pointer(const EncodableMap& event);
+  // Files dropped on a page drawn in a texture, at `x`, `y` in it.
+  void Drop(double x, double y, const std::vector<std::string>& paths);
 
  private:
   using Pending = std::shared_ptr<flutter::MethodResult<EncodableValue>>;
@@ -1386,6 +1389,55 @@ void Area::Touch(bool pen, const std::string& phase, int64_t pointer,
   composition_->SendPointerInput(kind, info.Get());
 }
 
+// In a texture the page has no window of its own, so the app's drop target
+// (desktop_drop's, on the Flutter view) gets every drop; WebArea hands over
+// those that landed on the page, uncovered. The drag reaches the page only
+// as it ends: entered, moved over and dropped at once.
+void Area::Drop(double x, double y, const std::vector<std::string>& paths) {
+  if (!composition_ || !interactive_ || paths.empty()) return;
+  ComPtr<ICoreWebView2CompositionController3> drops;
+  if (FAILED(composition_.As(&drops))) {
+    plugin_->Log("area " + std::to_string(id_) +
+                 ": this WebView2 runtime takes no dropped files");
+    return;
+  }
+  std::vector<PIDLIST_ABSOLUTE> owned;
+  for (const std::string& path : paths) {
+    PIDLIST_ABSOLUTE item = ILCreateFromPathW(Wide(path).c_str());
+    if (item != nullptr) owned.push_back(item);
+  }
+  std::vector<PCIDLIST_ABSOLUTE> items(owned.begin(), owned.end());
+  ComPtr<IShellItemArray> files;
+  ComPtr<IDataObject> data;
+  HRESULT status =
+      items.empty() ? E_INVALIDARG
+                    : SHCreateShellItemArrayFromIDLists(
+                          static_cast<UINT>(items.size()), items.data(), &files);
+  if (SUCCEEDED(status)) {
+    status = files->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data));
+  }
+  for (PIDLIST_ABSOLUTE item : owned) ILFree(item);
+  if (FAILED(status)) {
+    plugin_->Log("area " + std::to_string(id_) +
+                 ": the dropped files couldn't be handed over (" +
+                 std::to_string(static_cast<long>(status)) + ")");
+    return;
+  }
+  double scale = Scale();
+  POINT at{static_cast<LONG>(x * scale), static_cast<LONG>(y * scale)};
+  DWORD effect = DROPEFFECT_COPY;
+  drops->DragEnter(data.Get(), MK_LBUTTON, at, &effect);
+  effect = DROPEFFECT_COPY;
+  drops->DragOver(MK_LBUTTON, at, &effect);
+  if (effect == DROPEFFECT_NONE) {
+    // The page doesn't take files here.
+    drops->DragLeave();
+    return;
+  }
+  effect = DROPEFFECT_COPY;
+  drops->Drop(data.Get(), 0, at, &effect);
+}
+
 void Area::Post(const std::string& json) {
   if (!view_) return;
   // `json` is JSON from the app, and JSON is a JavaScript expression.
@@ -1763,6 +1815,19 @@ void Plugin::Handle(
     result->Success();
   } else if (method == "pointer") {
     area->Pointer(map);
+    result->Success();
+  } else if (method == "drop") {
+    std::vector<std::string> paths;
+    const EncodableValue* given = Find(map, "paths");
+    const auto* list = given ? std::get_if<EncodableList>(given) : nullptr;
+    if (list != nullptr) {
+      for (const auto& item : *list) {
+        if (const auto* path = std::get_if<std::string>(&item)) {
+          paths.push_back(*path);
+        }
+      }
+    }
+    area->Drop(DoubleOf(map, "x"), DoubleOf(map, "y"), paths);
     result->Success();
   } else if (method == "snapshot") {
     area->Snapshot(std::move(result));

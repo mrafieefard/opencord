@@ -157,6 +157,16 @@ class WebAreaController {
     );
   }
 
+  /// Drops files on a [WebAreaTexture]'s page; [WebArea] calls it.
+  void drop(Offset position, List<String> paths) {
+    if (!_ready || paths.isEmpty) return;
+    unawaited(
+      _platform.drop(area, position, paths).catchError((Object error) {
+        _log('drop', error);
+      }, test: (error) => error is PlatformException),
+    );
+  }
+
   /// How the page reaches the screen: [WebAreaFloating] until the native
   /// view is made and says otherwise.
   ValueListenable<WebAreaSurface> get surface => _surface;

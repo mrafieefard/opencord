@@ -1,3 +1,4 @@
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -912,5 +913,75 @@ void main() {
     await tester.pumpWidget(covering(false));
     await tester.pump();
     expect(platform.calls, contains('focus:${controller.area}'));
+  });
+  // Fails if files dropped on a texture's page (Windows, where the app's own
+  // drop target gets every drop on the window) don't reach the page where
+  // they landed, or if the page takes a drop while covered or passive, or
+  // one off its area, which stays the app's.
+  testWidgets('files_dropped_on_a_texture_reach_its_page', (tester) async {
+    final drops = <String, List<String>>{};
+    Future<void> drag(String method, Object? arguments) =>
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'desktop_drop',
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall(method, arguments),
+          ),
+          (_) {},
+        );
+    Future<void> dropAt(Offset at, String file) async {
+      await drag('entered', [at.dx, at.dy]);
+      await drag('updated', [at.dx, at.dy]);
+      await drag('performOperation', [file]);
+      await tester.pump();
+    }
+
+    platform = FakeWebAreaPlatform()
+      ..surface = const WebAreaTexture(5)
+      ..picture = onePixelPng;
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    // Away from the window's corner: the page gets its own position.
+    Widget app({bool covered = false, bool interactive = true}) => _app(
+      Padding(
+        padding: const EdgeInsets.only(left: 10, top: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 200,
+              height: 100,
+              child: WebArea(
+                controller: controller,
+                covered: covered,
+                interactive: interactive,
+              ),
+            ),
+            // The app's own drop zone, below the page.
+            DropTarget(
+              onDragDone: (details) =>
+                  drops['app'] = [for (final file in details.files) file.path],
+              child: const SizedBox(width: 200, height: 100),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpWidget(app());
+    await tester.pump();
+
+    await dropAt(const Offset(40, 60), '/a.png');
+    expect(platform.drops, ['30,40:/a.png']);
+
+    await dropAt(const Offset(40, 160), '/b.png');
+    expect(platform.drops, ['30,40:/a.png']);
+    expect(drops['app'], ['/b.png']);
+
+    await tester.pumpWidget(app(covered: true));
+    await tester.pump();
+    await dropAt(const Offset(40, 60), '/c.png');
+    await tester.pumpWidget(app(interactive: false));
+    await tester.pump();
+    await dropAt(const Offset(40, 60), '/d.png');
+    expect(platform.drops, ['30,40:/a.png']);
   });
 }

@@ -45,7 +45,8 @@ void main() {
 
   // Fails if create's answer isn't read as the native part meant it: no
   // answer (Linux) must stay a floating view, a platform view or texture
-  // must reach the controller, and setInteractive must reach the native part.
+  // must reach the controller, and setInteractive and a texture's drop must
+  // reach the native part.
   test('create_says_how_the_page_reaches_the_screen', () async {
     final answers = <Object?>[
       null,
@@ -71,6 +72,17 @@ void main() {
         expect(sent.last.arguments, {
           'area': controller.area,
           'interactive': false,
+        });
+      }
+      if (answer == answers[2]) {
+        controller.drop(const Offset(3, 4), ['C:\\a.png']);
+        await pumpEventQueue();
+        expect(sent.last.method, 'drop');
+        expect(sent.last.arguments, {
+          'area': controller.area,
+          'x': 3.0,
+          'y': 4.0,
+          'paths': ['C:\\a.png'],
         });
       }
     }

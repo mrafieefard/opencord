@@ -9,6 +9,9 @@ environment:
   sdk: ^3.12.0
 
 dependencies:
+  # Windows draws the page in a texture, so the app's drop target gets the
+  # files dropped on it; WebArea hands those over the page to the page.
+  desktop_drop: ^0.8.4
   flutter:
     sdk: flutter
 

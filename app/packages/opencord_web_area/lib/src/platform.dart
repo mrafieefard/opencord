@@ -399,6 +399,10 @@ abstract class WebAreaPlatform {
 
   /// Sends a [WebAreaTexture]'s page a pointer event.
   Future<void> pointer(int area, WebAreaPointer event);
+
+  /// Drops files on a [WebAreaTexture]'s page at [position] (logical, in
+  /// the page).
+  Future<void> drop(int area, Offset position, List<String> paths);
   Future<void> post(int area, String json);
   Future<void> reload(int area);
   Future<void> focus(int area);

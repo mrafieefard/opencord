@@ -100,6 +100,18 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
     _area(area);
   }
 
+  /// The files dropped on pages, as `x,y:path,path`.
+  final drops = <String>[];
+
+  @override
+  Future<void> drop(int area, Offset position, List<String> paths) async {
+    drops.add(
+      '${position.dx.round()},${position.dy.round()}:${paths.join(',')}',
+    );
+    _fail();
+    _area(area);
+  }
+
   @override
   Future<void> setInteractive(int area, bool interactive) async {
     calls.add('setInteractive:$area:$interactive');
