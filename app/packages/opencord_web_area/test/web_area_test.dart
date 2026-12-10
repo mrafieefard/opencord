@@ -830,4 +830,87 @@ void main() {
     expect(view().visible, isFalse);
     await mouse.removePointer();
   });
+  // Fails if a page Flutter draws itself (a texture on Windows, a platform
+  // view on macOS) that had the keyboard when a menu opened doesn't get it
+  // back when the menu closes: the native side gives it up while the area
+  // is passive, and only the widget can remember it.
+  testWidgets('a_drawn_page_gets_the_keyboard_back_after_a_menu', (
+    tester,
+  ) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform_views,
+      (call) async => null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        null,
+      ),
+    );
+    for (final surface in const <WebAreaSurface>[
+      WebAreaTexture(5),
+      WebAreaPlatformView('opencord_web_area/view'),
+    ]) {
+      platform = FakeWebAreaPlatform()
+        ..surface = surface
+        ..picture = onePixelPng;
+      controller = WebAreaController(config(), platform: platform);
+      await tester.pump();
+      Widget area(bool interactive) => _app(
+        SizedBox(
+          width: 200,
+          height: 100,
+          child: WebArea(controller: controller, interactive: interactive),
+        ),
+      );
+      await tester.pumpWidget(area(true));
+      await tester.pump();
+      view().host.focus(true);
+
+      // A menu opens: the area turns passive, and the page loses the keys.
+      await tester.pumpWidget(area(false));
+      await tester.pump();
+      view().host.focus(false);
+      platform.calls.clear();
+
+      await tester.pumpWidget(area(true));
+      await tester.pump();
+      expect(
+        platform.calls,
+        contains('focus:${controller.area}'),
+        reason: '$surface',
+      );
+
+      // Not focused when the menu opened: nothing is focused after.
+      await tester.pumpWidget(area(false));
+      await tester.pump();
+      platform.calls.clear();
+      await tester.pumpWidget(area(true));
+      await tester.pump();
+      expect(
+        platform.calls,
+        isNot(contains('focus:${controller.area}')),
+        reason: '$surface',
+      );
+      await tester.pumpWidget(const SizedBox());
+      await controller.dispose();
+    }
+
+    // A texture under a menu takes no keys either: covered, then uncovered.
+    platform = FakeWebAreaPlatform()
+      ..surface = const WebAreaTexture(5)
+      ..picture = onePixelPng;
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    await tester.pumpWidget(covering(false));
+    await tester.pump();
+    view().host.focus(true);
+    await tester.pumpWidget(covering(true));
+    await tester.pump();
+    view().host.focus(false);
+    platform.calls.clear();
+    await tester.pumpWidget(covering(false));
+    await tester.pump();
+    expect(platform.calls, contains('focus:${controller.area}'));
+  });
 }

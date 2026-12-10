@@ -146,14 +146,18 @@ class _WebAreaState extends State<WebArea> {
       if (widget.covered && _floating) _coverWith();
       return;
     }
-    if (!_floating) return;
     // Turned passive, the native view gives the keyboard up: it gets it
-    // back once it takes input again.
-    if (old.interactive &&
-        !widget.interactive &&
-        widget.controller.pageFocused) {
+    // back once it takes input again. So does a texture while it's covered.
+    final passive =
+        !widget.interactive ||
+        (widget.covered && widget.controller.surface.value is WebAreaTexture);
+    final wasPassive =
+        !old.interactive ||
+        (old.covered && widget.controller.surface.value is WebAreaTexture);
+    if (passive && !wasPassive && widget.controller.pageFocused) {
       _refocus = true;
     }
+    if (!_floating) return;
     if (widget.covered != old.covered) {
       widget.covered ? _coverWith() : _uncover();
     }
@@ -247,7 +251,12 @@ class _WebAreaState extends State<WebArea> {
     if (surface is WebAreaPlatformView && _drawnHere) {
       if (widget.interactive == _toldInteractive) return null;
       _toldInteractive = widget.interactive;
-      return widget.controller.setInteractive(widget.interactive);
+      final told = widget.controller.setInteractive(widget.interactive);
+      if (widget.interactive && _refocus) {
+        _refocus = false;
+        unawaited(widget.controller.focus());
+      }
+      return told;
     }
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize || !box.attached) return null;

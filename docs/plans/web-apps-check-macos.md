@@ -107,3 +107,4 @@ Skip this until the branch under test shows the page in an `AppKitView` (smooth 
 6. With a menu open over the page, click the menu where the page is under it: the menu takes the click, and the page doesn't count it as a press (a link the page opens on its next message isn't offered without a press of its own).
 7. An activity's tile (a preview): clicking it opens the large view, and the page in the tile never gets the click or the keyboard.
 8. Leave a plugin channel for a text channel while a page counts or plays something, wait a few seconds, and come back: it kept running, and it fills its panel at once.
+9. Type in a text box in the page, open a menu over it (right-click a channel), close it with Escape or a click outside: typing goes to the page again without clicking it.
