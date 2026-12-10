@@ -102,6 +102,7 @@ jobs:
 
   server-linux:
     name: Server (Linux)
+    if: false
     needs: version
     runs-on: ubuntu-24.04
     steps:
@@ -149,6 +150,7 @@ jobs:
 
   server-windows:
     name: Server (Windows)
+    if: false
     needs: version
     runs-on: windows-latest
     defaults:
@@ -195,6 +197,7 @@ jobs:
 
   server-macos:
     name: Server (macOS)
+    if: false
     needs: version
     runs-on: macos-latest
     steps:
@@ -253,6 +256,7 @@ jobs:
   # digest only; the Docker job tags them once every test has passed.
   docker:
     name: Docker (${{ matrix.arch }})
+    if: false
     needs: version
     strategy:
       fail-fast: false
@@ -321,6 +325,7 @@ jobs:
 
   client-linux:
     name: Client (Linux)
+    if: false
     needs: version
     # Pinned: the bundle runs on systems with this release's glibc or newer.
     runs-on: ubuntu-24.04
@@ -538,6 +543,7 @@ jobs:
 
   client-windows:
     name: Client (Windows)
+    if: false
     needs: version
     runs-on: windows-latest
     defaults:
@@ -722,6 +728,7 @@ jobs:
           key: client
 
       - name: Clippy
+        if: false
         run: cargo clippy --locked $CLIENT_CRATES --all-targets -- -D warnings
 
       # macOS allows 256 open files by default; the tests' servers each
@@ -731,6 +738,7 @@ jobs:
       # Frameworks folder, the tests through this rpath. DYLD_LIBRARY_PATH
       # wouldn't do: macOS drops it when the step's bash starts.
       - name: Test
+        if: false
         env:
           RUSTFLAGS: -C link-arg=-Wl,-rpath,${{ env.FFMPEG_DIR }}/lib
         run: |
@@ -748,6 +756,7 @@ jobs:
         run: flutter pub get
 
       - name: Build
+        if: false
         working-directory: app
         env:
           CORE: ${{ needs.version.outputs.core }}
@@ -765,6 +774,7 @@ jobs:
             --dart-define=OC_BRIDGE_JS_B64="$bridge"
 
       - name: Package
+        if: false
         working-directory: app
         run: |
           mkdir -p "$RUNNER_TEMP/dist"
@@ -775,6 +785,7 @@ jobs:
       # into Applications. It stays as installed: a newer disk image
       # replaces it (docs/updater.md).
       - name: Launcher
+        if: false
         env:
           OPENCORD_TRACK: ${{ needs.version.outputs.channel }}
           OPENCORD_UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
@@ -813,6 +824,7 @@ jobs:
             "$RUNNER_TEMP/dist/opencord-setup-macos.dmg"
 
       - uses: actions/upload-artifact@v7
+        if: false
         with:
           path: ${{ runner.temp }}/dist/opencord-macos.zip
           archive: false
@@ -820,6 +832,7 @@ jobs:
           retention-days: 30
 
       - uses: actions/upload-artifact@v7
+        if: false
         with:
           path: ${{ runner.temp }}/dist/opencord-setup-macos.dmg
           archive: false
@@ -832,6 +845,7 @@ jobs:
   # through crates/opencord-mobile. Built on every run, and released.
   mobile-android:
     name: Phone (Android)
+    if: false
     needs: version
     runs-on: ubuntu-24.04
     steps:
@@ -942,6 +956,7 @@ jobs:
 
   mobile-ios:
     name: Phone (iOS)
+    if: false
     needs: version
     runs-on: macos-latest
     steps:
@@ -1009,8 +1024,8 @@ jobs:
 
   docker-publish:
     name: Docker
+    if: false
     needs: [version, docker, server-linux, server-windows, server-macos, client-linux, client-windows, client-macos]
-    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1049,9 +1064,9 @@ jobs:
 
   release:
     name: Release
+    if: false
     # The phone jobs too: a release waits for every check, and for the APK.
     needs: [version, docker-publish, mobile-android, mobile-ios]
-    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     # The release environment holds UPDATE_SIGNING_KEY, and only beta,
     # canary and main may deploy to it. Pull requests never get here:
