@@ -690,21 +690,25 @@ class PluginViewController extends ChangeNotifier {
       return;
     }
     final environment = _environment();
-    final restore = await _loadNote(opened);
+    var restore = await _loadNote(opened);
     if (_disposed || gen != _gen) return;
-    final start = jsonEncode({
-      'theme': theme,
-      'fileInputs': _engineChoosesFiles ? 'engine' : 'bridge',
-      // The page's sessionStorage, written back before its scripts run.
-      'session': ?restore?.session,
-    });
-    final String initScript;
-    try {
-      initScript = await _repository.webAppInitScript(opened.viewId, start);
-    } on RepoException catch (error) {
-      // The core no longer has the view: it was closed meanwhile.
-      appLog('the view went before its page: $error', name: 'views');
+    var initScript = await _initScript(opened.viewId, theme, restore?.session);
+    if (initScript == null && restore?.session != null) {
+      // The core refuses a session it can't read (half a surrogate pair, as
+      // JSON.stringify writes a cut emoji) just as it refuses a closed
+      // view: asked without it, an open view answers, and the page starts
+      // fresh, its note dropped.
       if (_disposed || gen != _gen) return;
+      initScript = await _initScript(opened.viewId, theme, null);
+      if (initScript != null) {
+        appLog('a page note was refused: the page starts fresh', name: 'views');
+        restore = null;
+        await dropNote();
+      }
+    }
+    if (_disposed || gen != _gen) return;
+    if (initScript == null) {
+      // The core no longer has the view: it was closed meanwhile.
       await shutDown(const PluginViewClosed('closed'));
       return;
     }
@@ -747,6 +751,27 @@ class PluginViewController extends ChangeNotifier {
       }
     });
     notifyListeners();
+  }
+
+  /// The page's start script from the core, with the noted [session] if
+  /// there is one; null if the core refused it.
+  Future<String?> _initScript(
+    String viewId,
+    Map<String, Object?> theme,
+    String? session,
+  ) async {
+    final start = jsonEncode({
+      'theme': theme,
+      'fileInputs': _engineChoosesFiles ? 'engine' : 'bridge',
+      // The page's sessionStorage, written back before its scripts run.
+      'session': ?session,
+    });
+    try {
+      return await _repository.webAppInitScript(viewId, start);
+    } on RepoException catch (error) {
+      appLog('the page start was refused: $error', name: 'views');
+      return null;
+    }
   }
 
   /// Linux and macOS have a file chooser hook; elsewhere the bridge turns

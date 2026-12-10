@@ -6009,7 +6009,51 @@ class MockRepository implements OpencordRepository {
   @override
   Future<String> webAppInitScript(String viewId, String startJson) async {
     onInitScript?.call(viewId);
+    if (jsonDecode(startJson) case {'session': final Object? session}) {
+      _checkSession(session);
+    }
     return 'window.__opencordStart = $startJson;';
+  }
+
+  /// Refuses a page's noted session as the core does: not a JSON text of
+  /// `[key, value]` texts within 1 MiB, or one with half a surrogate pair
+  /// (serde_json refuses those, where Dart's JSON reads them).
+  static void _checkSession(Object? session) {
+    if (session == null) return;
+    const refused = RepoException(
+      RepoErrorKind.invalidArgument,
+      'the session is a list of [key, value] texts',
+    );
+    if (session is! String) throw refused;
+    if (utf8.encode(session).length > 1048576) throw refused;
+    final Object? pairs;
+    try {
+      pairs = jsonDecode(session);
+    } on FormatException {
+      throw refused;
+    }
+    if (pairs is! List) throw refused;
+    for (final pair in pairs) {
+      if (pair case [final String key, final String value]) {
+        if (_halfSurrogate(key) || _halfSurrogate(value)) throw refused;
+      } else {
+        throw refused;
+      }
+    }
+  }
+
+  static bool _halfSurrogate(String text) {
+    for (var i = 0; i < text.length; i++) {
+      final unit = text.codeUnitAt(i);
+      if (unit >= 0xD800 && unit <= 0xDBFF) {
+        final next = i + 1 < text.length ? text.codeUnitAt(i + 1) : 0;
+        if (next < 0xDC00 || next > 0xDFFF) return true;
+        i++;
+      } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override

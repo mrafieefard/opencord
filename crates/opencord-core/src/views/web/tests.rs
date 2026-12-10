@@ -1701,7 +1701,9 @@ async fn the_session_is_served_once_to_its_view_only() {
 }
 
 // Fails if a session that isn't a JSON string of `[text, text]` pairs, or
-// is over 1 MB, is taken, or one of exactly 1 MB is refused.
+// is over 1 MB, is taken, or one of exactly 1 MB is refused. Half a
+// surrogate pair, as JSON.stringify writes a cut emoji, is refused too: the
+// app starts such a page fresh (plugin_views.dart `_start`).
 #[tokio::test]
 async fn a_bad_session_is_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -1718,6 +1720,7 @@ async fn a_bad_session_is_refused() {
         start_with_session(r#"[["k",1]]"#),
         start_with_session(r#"[["k",null]]"#),
         start_with_session(r#"["k","v"]"#),
+        start_with_session(r#"[["k","\ud83d"]]"#),
         start_with_session(&too_big),
         r#"{"theme":{"mode":"dark","vars":{}},"fileInputs":"engine","session":[["k","v"]]}"#
             .to_owned(),

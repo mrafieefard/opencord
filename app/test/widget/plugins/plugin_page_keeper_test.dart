@@ -346,6 +346,36 @@ void main() {
     await app.dispose(tester);
   });
 
+  // Fails if a note whose session the core refuses leaves the page closed:
+  // the note must go, and the page start fresh, at once and only once.
+  testWidgets('a_note_whose_session_is_refused_starts_fresh', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    // Half an emoji, as JSON.stringify writes a cut-off sessionStorage text.
+    app.webAreas.note = WebAreaNote(
+      url: _noteFor('cut').url,
+      scrollY: 40,
+      session: r'[["k","\ud83d"]]',
+    );
+    final second = await _second(tester, app);
+    await _open(tester, app, second);
+    expect(_noteOf(app, opened.channel), contains('#cut'));
+    final creates = _calls(app, 'create').length;
+
+    await _open(tester, app, opened.channel);
+    final view = _view(app, opened.channel);
+    expect(view.state, isA<PluginViewLoading>());
+    expect(_calls(app, 'create'), hasLength(creates + 1));
+    final fresh = _newest(app);
+    expect(fresh.config.restore, isNull);
+    expect(fresh.config.initScript, isNot(contains('session')));
+    expect(_noteOf(app, opened.channel), isNull);
+    app.webAreas.load(fresh.area);
+    await pumpFor(tester);
+    expect(view.state, isA<PluginViewOpen>());
+    await app.dispose(tester);
+  });
+
   // Fails if the server's limit offloads any page but the hidden kept one
   // shown longest ago: the first opened, the newest, or none.
   testWidgets('the_limit_offloads_the_page_shown_longest_ago', (tester) async {
