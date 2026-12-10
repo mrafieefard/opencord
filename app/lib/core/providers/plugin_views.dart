@@ -1393,6 +1393,14 @@ class PluginViewRegistry {
   /// shown longest ago is offloaded. With none, the view opens anyway and
   /// the server's refusal shows.
   Future<void> makeRoom(String server, PluginViewController opening) async {
+    // A view being offloaded keeps its id until it has closed: counted now,
+    // it would make another page go too. Its close comes before this open.
+    await Future.wait([
+      for (final controller in _live)
+        if (controller.place.server == server &&
+            !identical(controller, opening))
+          ?controller._offloadRun,
+    ]);
     final open = [
       for (final controller in _live)
         if (controller.place.server == server &&

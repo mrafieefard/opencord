@@ -378,6 +378,53 @@ void main() {
     await app.dispose(tester);
   });
 
+  // Fails if the limit counts a page that is already being offloaded: a tab
+  // that moves to another plugin at the limit frees its own page, so no back
+  // tab's page may go for room too.
+  testWidgets('a_tab_switching_plugins_at_the_limit_offloads_only_its_page', (
+    tester,
+  ) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    final b = await _another(tester, app, 'tickets-b');
+    final c = await _another(tester, app, 'tickets-c');
+    final d = await _another(tester, app, 'tickets-d');
+    final e = await _another(tester, app, 'tickets-e');
+    final tabs = _tabs(app);
+    tabs.add();
+    await _openLoaded(tester, app, c);
+    tabs.add();
+    await _openLoaded(tester, app, d);
+    tabs.add();
+    await _openLoaded(tester, app, e);
+    tabs.activate(1);
+    await pumpFor(tester);
+    final pages = {
+      for (final channel in [c, d, e]) channel: _view(app, channel).web!.area,
+    };
+    final disposed = _calls(app, 'dispose').length;
+
+    app.webAreas
+      ..note = _noteFor('switch')
+      ..noteDelay = const Duration(milliseconds: 200);
+    final a = _view(app, opened.channel);
+    app.read(navigationProvider.notifier).openChannel(pluginServerKey, b);
+    await tester.pump(const Duration(milliseconds: 50));
+    // A's offload is under way while B's open counts the views.
+    expect(_calls(app, 'takeNote'), contains('takeNote:${opened.area}'));
+    expect(_page(opened).disposed, isFalse);
+    expect(a.viewId, isNotNull);
+    await pumpFor(tester, 1000);
+
+    expect(_calls(app, 'dispose').skip(disposed), ['dispose:${opened.area}']);
+    for (final MapEntry(key: channel, value: area) in pages.entries) {
+      expect(_view(app, channel).viewId, isNotNull, reason: '$channel');
+      expect(app.webAreas.areas[area]!.disposed, isFalse, reason: '$channel');
+    }
+    expect(_view(app, b).viewId, isNotNull);
+    await app.dispose(tester);
+  });
+
   // Fails if a second caller of offload() goes on before the offload that
   // runs is done: the keeper would let the controller go mid-note.
   testWidgets('a_second_offload_waits_for_the_first', (tester) async {
