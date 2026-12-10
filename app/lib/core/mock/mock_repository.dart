@@ -6079,8 +6079,13 @@ class MockRepository implements OpencordRepository {
     );
   }
 
+  /// Called before a note is kept; a test closes the view here, or fails
+  /// the call, as the core can while a note is on its way.
+  void Function(String viewId)? onSaveNote;
+
   @override
   Future<void> saveWebNote(String viewId, String place, String note) async {
+    onSaveNote?.call(viewId);
     final noted = _noted(viewId, place);
     if (utf8.encode(note).length > _noteMaxBytes) {
       throw const RepoException(

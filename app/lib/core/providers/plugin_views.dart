@@ -366,13 +366,24 @@ class PluginViewController extends ChangeNotifier {
 
   /// Takes the page's note, then closes the page and the view; the
   /// controller stays, and opens again from the note when it's shown or
-  /// wanted again ([wake]).
-  Future<void> offload() async {
-    if (_disposed || _offloading) return;
+  /// wanted again ([wake]). A second caller gets the offload that runs.
+  Future<void> offload() {
+    if (_disposed) return Future.value();
+    return _offloadRun ??= _offloadNow().whenComplete(() => _offloadRun = null);
+  }
+
+  Future<void>? _offloadRun;
+
+  Future<void> _offloadNow() async {
     _offloading = true;
     _shownDuringOffload = false;
     try {
-      await takeNoteNow();
+      try {
+        await takeNoteNow();
+      } on Object catch (error) {
+        // A note is a bonus: the page closes whatever became of it.
+        appLog('taking a page note failed: $error', name: 'views');
+      }
       await shutDown(const PluginViewLoading());
     } finally {
       _offloading = false;

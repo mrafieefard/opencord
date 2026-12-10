@@ -378,6 +378,55 @@ void main() {
     await app.dispose(tester);
   });
 
+  // Fails if a second caller of offload() goes on before the offload that
+  // runs is done: the keeper would let the controller go mid-note.
+  testWidgets('a_second_offload_waits_for_the_first', (tester) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    await _open(tester, app, _general(app));
+    app.webAreas
+      ..note = _noteFor('twice')
+      ..noteDelay = const Duration(milliseconds: 200);
+    final view = _view(app, opened.channel);
+    var firstDone = false;
+    var secondDone = false;
+    unawaited(view.offload().then((_) => firstDone = true));
+    unawaited(view.offload().then((_) => secondDone = true));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(secondDone, isFalse);
+
+    await pumpFor(tester, 1000);
+    expect(firstDone, isTrue);
+    expect(secondDone, isTrue);
+    expect(_page(opened).disposed, isTrue);
+    expect(_calls(app, 'takeNote'), hasLength(2));
+    await app.dispose(tester);
+  });
+
+  // Fails if an error the note step doesn't expect skips the close: the page
+  // and its server view would stay, and the error would reach the open that
+  // asked for room.
+  testWidgets('an_offload_whose_note_fails_still_closes_the_page', (
+    tester,
+  ) async {
+    final opened = await openTickets(tester);
+    final app = opened.app;
+    app.webAreas.note = _noteFor('fails');
+    await _open(tester, app, _general(app));
+    app.repository.onSaveNote = (_) => throw StateError('the disk went');
+    final view = _view(app, opened.channel);
+    Object? failed;
+    unawaited(view.offload().catchError((Object error) => failed = error));
+    await pumpFor(tester);
+
+    expect(failed, isNull);
+    expect(_page(opened).disposed, isTrue);
+    expect(app.repository.closedViews, contains(opened.viewId));
+    expect(view.viewId, isNull);
+    expect(view.state, isA<PluginViewLoading>());
+    await app.dispose(tester);
+  });
+
   // Fails if a page offloaded for room stays empty when its tab comes back
   // to the front: no new `create`, or one not from its note.
   testWidgets('a_page_offloaded_for_room_comes_back_when_its_tab_does', (
