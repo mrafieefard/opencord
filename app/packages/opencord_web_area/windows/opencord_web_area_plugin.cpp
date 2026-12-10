@@ -1425,17 +1425,33 @@ void Area::Drop(double x, double y, const std::vector<std::string>& paths) {
   }
   double scale = Scale();
   POINT at{static_cast<LONG>(x * scale), static_cast<LONG>(y * scale)};
+  auto failed = [this](const char* step, HRESULT result) {
+    if (FAILED(result)) {
+      plugin_->Log("area " + std::to_string(id_) + ": the drop's " + step +
+                   " failed (" + std::to_string(static_cast<long>(result)) +
+                   ")");
+    }
+    return FAILED(result);
+  };
   DWORD effect = DROPEFFECT_COPY;
-  drops->DragEnter(data.Get(), MK_LBUTTON, at, &effect);
+  if (failed("DragEnter",
+             drops->DragEnter(data.Get(), MK_LBUTTON, at, &effect))) {
+    return;
+  }
   effect = DROPEFFECT_COPY;
-  drops->DragOver(MK_LBUTTON, at, &effect);
+  if (failed("DragOver", drops->DragOver(MK_LBUTTON, at, &effect))) {
+    drops->DragLeave();
+    return;
+  }
   if (effect == DROPEFFECT_NONE) {
     // The page doesn't take files here.
+    plugin_->Log("area " + std::to_string(id_) +
+                 ": the page doesn't take files dropped there");
     drops->DragLeave();
     return;
   }
   effect = DROPEFFECT_COPY;
-  drops->Drop(data.Get(), 0, at, &effect);
+  failed("Drop", drops->Drop(data.Get(), 0, at, &effect));
 }
 
 void Area::Post(const std::string& json) {

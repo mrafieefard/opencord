@@ -1026,6 +1026,63 @@ void main() {
     },
   );
 
+  // CP3 round 2 Important 1. Fails if a file dropped on a Windows page in a
+  // texture doesn't reach the page: the data object isn't built from the
+  // path, the drop isn't handed to WebView2's composition controller, or it
+  // is refused before WebView2 hears the page's answer.
+  testWidgets(
+    'a_file_dropped_on_a_page_in_a_texture_reaches_it',
+    skip: !Platform.isWindows,
+    (tester) async {
+      final logged = _logInto();
+      final folder = Directory.systemTemp.createTempSync('oc-drop-');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final file = File('${folder.path}${Platform.pathSeparator}dropped.txt')
+        ..writeAsStringSync('dropped');
+      final controller = _controller(
+        'plugin--d6d6d6d6d6d6',
+        _Files(
+          'opencord-plugin://plugin--d6d6d6d6d6d6',
+          files: {
+            '/index.html':
+                '<!doctype html><html><head><style>'
+                'html,body{margin:0;height:100%;background:#fff}'
+                '</style><script src="app.js"></script></head><body></body></html>',
+            '/app.js': '''
+          addEventListener('dragenter', function (e) { e.preventDefault(); });
+          addEventListener('dragover', function (e) { e.preventDefault(); });
+          addEventListener('drop', function (e) {
+            e.preventDefault();
+            var files = e.dataTransfer && e.dataTransfer.files;
+            ocPost({t: 'drop', name: files && files[0] ? files[0].name : null});
+          });
+          addEventListener('load', function () {
+            requestAnimationFrame(function () { ocPost({t: 'ready'}); });
+          });
+        ''',
+          },
+        ),
+      );
+      final heard = _heard(controller);
+      await tester.pumpWidget(_placed(controller, EdgeInsets.zero));
+      await _until(
+        tester,
+        'the page',
+        () => heard.any((m) => m['t'] == 'ready'),
+      );
+      _expectTexture(controller, logged);
+
+      controller.drop(const Offset(50, 50), [file.path]);
+      await _until(
+        tester,
+        'the drop',
+        () => heard.any((m) => m['t'] == 'drop'),
+      ).catchError((Object error) => fail('$error; log: ${logged.join('\n')}'));
+      expect(heard.firstWhere((m) => m['t'] == 'drop')['name'], 'dropped.txt');
+      await controller.dispose();
+    },
+  );
+
   // Review Focus 5. Fails if a note whose page is on another origin (its
   // engine state on Linux and macOS, its address on Windows) loads that
   // page, or anything but this area's entry page, or makes the area offer
