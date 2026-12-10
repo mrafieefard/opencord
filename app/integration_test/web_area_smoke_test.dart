@@ -873,6 +873,9 @@ void main() {
   // moving the page to another WebArea (an activity's tile and its large
   // view) reloads it, leaves it in the old one, or doesn't size it to the
   // new one: the page must keep its state and fill whichever area shows it.
+  // The page answers only on an animation frame, which WebKit gives only a
+  // page in a window, so a page left in no view (not put into its host)
+  // never answers.
   testWidgets(
     'a_page_moves_between_platform_views_without_reloading',
     skip: !Platform.isMacOS,
@@ -888,7 +891,9 @@ void main() {
             '/app.js': '''
             var me = String(Math.random());
             window.__opencordReceive = function () {
-              ocPost({t: 'here', me: me, w: innerWidth, h: innerHeight});
+              requestAnimationFrame(function () {
+                ocPost({t: 'here', me: me, w: innerWidth, h: innerHeight});
+              });
             };
             addEventListener('load', function () { ocPost({t: 'ready'}); });
           ''',
