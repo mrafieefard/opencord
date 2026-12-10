@@ -107,6 +107,7 @@ Skip this until the branch under test has WebView2's composition mode (smooth pl
 4. An activity moves between its tile and the large view without reloading.
 5. A video keeps playing behind a menu. Write down whether it looks late (try a YouTube embed or the map).
 6. Two screens with different scales: the page stays sharp and fills its panel on both.
-7. On a PC without a working GPU (or a VM), the page still shows, as a child window with the still picture, and the app log says why.
+7. On a PC without a working GPU (or a VM), expect texture mode on the software adapter: the app log says `pages are drawn inside Flutter, on Microsoft Basic Render Driver`. Write down that line, the app's CPU use with the Zomboid map or a video playing in the page (Task Manager), and how late the map or video looks. A child window (with the still picture under menus) appears only where Flutter itself draws in software; then the log says `pages are drawn in windows: …`.
 8. Click in a text box in the page, then on the app outside the page (the message box, a channel name): typing goes to the app, not the page. Click the page again: typing goes back to it.
 9. A `<select>` list, the page's right-click menu and the IME's candidate window open at the page, not at the window's top-left corner, also with the page scrolled into a panel lower down.
+10. Type in a text box in the page, open a menu over it (right-click a channel), close it with Escape or a click outside: typing goes to the page again without clicking it.

@@ -116,10 +116,13 @@ std::unique_ptr<Gpu> Gpu::Start(flutter::TextureRegistrar* textures,
     *why = "no texture registrar";
     return nullptr;
   }
-  // Flutter's textures are opened on its own adapter: without one it draws
-  // without a GPU, and a shared texture from another adapter won't open.
+  // Flutter opens the texture on its own adapter, so the copy is made on the
+  // same one; a shared texture from another adapter won't open. On a PC
+  // without a GPU driver that adapter is the software one (Microsoft Basic
+  // Render Driver), and this works there too. There is none only when
+  // Flutter itself draws in software, after its EGL setup failed.
   if (adapter == nullptr) {
-    *why = "Flutter has no GPU adapter";
+    *why = "Flutter draws in software, with no Direct3D adapter";
     return nullptr;
   }
   auto parts = std::make_unique<Parts>();

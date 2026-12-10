@@ -4,9 +4,11 @@
 //
 // The page is drawn inside Flutter (plugin pages plan Task 11): a
 // composition controller draws into a visual that capture.cpp copies into a
-// Flutter texture, and the app sends the page its pointer input. Where that
-// can't start (no GPU for Flutter, no Graphics Capture), the area is a child
-// window of the Flutter view as before, and the app log says why.
+// Flutter texture, and the app sends the page its pointer input. That runs
+// on whatever adapter Flutter draws with, the software one on a PC without a
+// GPU driver included. Where it can't start (Flutter drawing in software,
+// no Graphics Capture), the area is a child window of the Flutter view as
+// before, and the app log says why.
 //
 // The page reaches nothing on its own: its scheme's requests go to the app
 // (`WebResourceRequested`); navigation stays in its origin (a web link
