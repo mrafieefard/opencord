@@ -337,6 +337,7 @@ platform, with Opencord standing in where a browser would show its own UI:
 | `prefers-color-scheme`, `data-opencord-theme` on `<html>`, `--opencord-*` CSS variables | The app's theme, updated live |
 | `navigator.clipboard.writeText` | Allowed right after a press, where the engine allows it. Reading goes only through `opencord.readClipboard()` |
 | `localStorage`, IndexedDB, `sessionStorage` | Kept per plugin and server by the private origin (§6) |
+| A page the app closed and loads again (desktop) | `sessionStorage` comes back with it, with its address and scroll (§9.1; added 2026-12-09) |
 
 **Messages** between the page and the app pass both ways as JSON. A message
 is accepted only from the page's main frame and its own origin, on every
@@ -385,9 +386,13 @@ WebView2 on Windows, WKWebView on macOS.
 
   | System | How the web view sits in the window | Flutter over it? |
   |---|---|---|
-  | Linux | A GTK overlay child above the Flutter view (Flutter has no platform views on Linux) | No (§13) |
-  | Windows | A child window of the Flutter window. WebView2's composition mode (drawn into a Flutter texture) only if the child window fails its checks | No |
-  | macOS | Flutter's own platform view (`AppKitView`, hybrid composition) | Expected yes; the first macOS task checks |
+  | Linux | A GTK overlay child above the Flutter view (Flutter has no platform views on Linux). WPE WebKit in a texture is being tried first | No (§13) |
+  | Windows | WebView2's composition mode, drawn into a Flutter texture; a child window where capture can't start | Yes in composition mode |
+  | macOS | Flutter's own platform view (`AppKitView`, hybrid composition) | Expected yes; the macOS task checks |
+
+  Changed 2026-12-09 by `2026-12-09-plugin-pages-smooth-and-kept-design.md`
+  (§5 to §7). Until its Windows and macOS parts are built, both swap as
+  below.
 
   Where it can't, the web view is swapped for a still picture of itself
   while an Opencord menu, dialog, toast or panel crosses the plugin area,
@@ -402,6 +407,12 @@ WebView2 on Windows, WKWebView on macOS.
 - **An activity's page moves between its tile and the large view without
   reloading:** the page belongs to the open view, not to the widget showing
   it.
+- **Each app tab keeps one channel page alive:** the last plugin channel
+  opened in it, hidden while the tab shows something else. A page that is
+  closed (its tab opens another plugin, or closes, or the view limit needs
+  room) leaves a note on disk, and is loaded from it next time
+  (`2026-12-09-plugin-pages-smooth-and-kept-design.md`, §9 to §11; added
+  2026-12-09).
 - **The area's states** from old §14.3 stay: loading (until the page has
   loaded), running, error, unavailable and too old. "Declined" (§7.3) is
   added.
@@ -433,6 +444,9 @@ Old §21 stands. These are new or changed:
 | Event payload | 64 KB (unchanged) |
 | Web storage per plugin and server | The engine's own quota |
 | Web views open at once | 4 per session (the server's existing `VIEWS_PER_SESSION`, unchanged) |
+| Channel pages kept alive (desktop) | 1 per app tab |
+| A closed page's note | Dropped after 30 days; at most 3 MiB, and 256 notes or 64 MiB in all |
+| `sessionStorage` in a note | Over 1 MB isn't kept |
 | A picked file | None of Opencord's own: it's streamed from disk, never held whole (§2, item 18) |
 | A file answer without `Range` | 64 MB; above it, `416` and pieces of at most 8 MB with `Range` (§2, item 18) |
 | An upload from the page | The server's upload limit; it's written to a temporary file chunk by chunk |

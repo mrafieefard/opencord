@@ -423,6 +423,28 @@ Everything else is the standard web platform. Where a browser would show its own
 
 **Storage** shows in User settings → Windows & behavior → Plugin storage, with its size and **Clear**, which closes that plugin's open pages first. It is also cleared when the plugin is uninstalled or the viewer leaves the server.
 
+#### When a page comes back
+
+In the desktop app, a channel's page isn't closed just because the viewer leaves the channel. Each app tab keeps the last plugin channel opened in it running. While the viewer reads a text channel or another tab, that page is hidden: it gets `visibilitychange`, its view stays open and it still receives your events. Coming back shows it as it was.
+
+The page is closed when its tab opens another plugin channel, when its tab closes, or when the server's limit of 4 open views needs room (the hidden page seen longest ago goes first). Your script gets `view_close`. The app keeps a note of the page on the device, and loads the page from it next time, also after a restart:
+
+| What comes back | Linux and macOS | Windows |
+|---|---|---|
+| The page's address | With its back and forward history | The address only, if it's one of your own pages |
+| Scroll position | Also inside frames | The page's own only, not inside frames |
+| Text typed into forms | Yes | No |
+| Where a framed website had gone | Yes | No: the frame starts at its `src` |
+| `sessionStorage` | Yes, up to 1 MB | Yes, up to 1 MB |
+
+JavaScript memory doesn't come back: variables, what's drawn on a canvas, open connections. So:
+
+- Keep what matters in `sessionStorage` or on your server. Write it as it changes, or on `visibilitychange`.
+- The page that comes back has a new view: your script gets `view_open` again with a new `view.id`, and the page should ask it for fresh data.
+- Nothing new to call: this is the standard web platform.
+
+The page starts fresh instead when your plugin's web files changed, when the note is older than 30 days, when loading from it fails, after **Reload**, and after the plugin's storage is cleared. A note isn't kept if it is over 3 MB, and the app keeps at most 256 notes and 64 MB of them, dropping the oldest. A page that was still on screen when the app quit comes back from an older note, or fresh. On Windows the note is read by a script beside yours, so a page that replaces `JSON.stringify`, `Array.from` or `MessageChannel` can spoil its own note.
+
 ### 6. WebAssembly and game engines
 
 WebAssembly is allowed. Opencord's package zip already compresses the files, and the page is served with the content types above, so builds from game engines need these settings:

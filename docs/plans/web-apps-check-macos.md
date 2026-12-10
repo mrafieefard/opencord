@@ -37,7 +37,7 @@ cd app
 flutter test integration_test/web_area_smoke_test.dart -d macos
 ```
 
-Pass: all seven tests pass (CI runs them too).
+Pass: every test passes; those for another system are skipped (CI runs them too).
 
 ## 2. The canary test
 
@@ -71,9 +71,36 @@ Open the Web check channel. A popup asks **Open Web check?** and says it can con
 11. **Refused things.** Press **go to a data: address**, **A download**, **microphone**, **notifications** and **clipboard.readText**. Pass: no download, no prompt of any kind, no line starting with FAIL, and the page stays.
 12. **The clipboard.** Press **write the clipboard**, then **opencord.readClipboard**. Pass: Opencord asks first; after Allow the page shows `from web check`.
 13. **Fullscreen.** Press **fullscreen**. Pass: the square's panel fills the page's area only; the window doesn't go fullscreen.
-14. **Storage.** Leave the channel and come back: **loads kept on this device** went up. Settings → Storage lists the plugin; **Clear** empties it (the count starts at 1 again).
+14. **Storage.** Quit Opencord, start it and open the channel again: **loads kept on this device** went up. Settings → Storage lists the plugin; **Clear** empties it (the count starts at 1 again).
 15. **Developer tools.** Server settings → Plugins → Web check → Dev tokens → Create, then run the command shown, replacing `opencord-plugin` with `cargo run -p opencord-plugin-cli --` and adding `tests/web-check` at the end. Open the channel again and right-click the page. Pass: inspecting is offered and opens. An ordinary member (join with an invite from a second profile) is not offered it.
 16. **macOS 13.** Repeat steps 6 and 14 on macOS 13. On macOS 14 and later each storage id has its own `WKWebsiteDataStore`; on macOS 13 every page shares the default store, kept apart by origin, and Storage shows no size.
 17. **Closing.** Open three plugin pages in tabs, close them, close the app. Pass: no `com.apple.WebKit.WebContent` process of Opencord left in Activity Monitor after a few seconds.
 18. **Round corners.** Open the plugin channel and look at the bottom two corners; then start the activity (voice channel, Activities) and look at all four corners of its tile, large and (after **Back to grid** in the channel's header) small. Pass: the page's corners follow the panel's and the tile's rounding, with nothing square sticking out, also after resizing the window and under a menu (the still picture).
 19. **The activity preview.** In the grid, move over the activity and press it. Pass: the call's controls show above it and aren't hidden by the page, the pointer is a hand, the press only makes the activity large (nothing is drawn or pressed inside the page), and while it is small, typing goes to the app. Right-press the small one: the menu offers **Close**. In the large view the page takes presses and typing again, fills the tile with no bar of the app's above it, and **Back to grid** and **Close activity** are in the channel's header.
+
+## 5. Pages kept per tab, and their notes
+
+For a branch with kept plugin pages (`feat/plugin-pages` or later). Pack the counting plugin too, install it and create a channel of the type **Counter**:
+
+```sh
+cargo run -p opencord-plugin-cli -- pack app/integration_test/plugins/page-counter --out counter.zip
+```
+
+Its page counts the server's ticks, one a second. Do not commit `counter.zip`.
+
+1. **Kept in its tab.** Open the Counter channel, replace the text in its box with `hello` and scroll about halfway. Open `#general`, wait ten seconds and come back. Pass: no loading, the count went up by about ten while you were away, and the box and the scroll are as you left them.
+2. **Kept in a back tab.** The same, with another app tab in front instead. Pass: as above.
+3. **Back after another plugin.** In the same tab, open the Web check channel, then Counter again. Pass: the page loads again, the count goes on from where it was (not from 0), and the scroll is where you left it. The box says `hello`.
+4. **Back after a restart.** Open `#general`, quit Opencord, start it and open Counter. Pass: as in step 3.
+5. **Clear.** User settings → Windows & behavior → Plugin storage → **Clear** for Page Counter, then open the channel. Pass: the count starts at 0 and the box says `typed`.
+6. **Switching at the limit.** Make five plugin channels and open four of them, each in its own app tab. In one tab, switch to the fifth and back several times quickly. Pass: no error state, no endless loading, and the other three tabs' pages are still as you left them.
+
+## 6. Only once the page is drawn inside Flutter
+
+Skip this until the branch under test shows the page in an `AppKitView` (smooth plugin pages design §5). Then step 6 of section 4 changes: a menu or dialog draws over the page, which keeps moving.
+
+1. Menus, dialogs and toasts draw over the page, with no still picture and no flash.
+2. Focus, keys and typing with an IME; scrolling and right-click.
+3. Dropping a file on the page; fullscreen; developer tools.
+4. An activity moves between its tile and the large view without reloading.
+5. A video keeps playing behind a menu.
