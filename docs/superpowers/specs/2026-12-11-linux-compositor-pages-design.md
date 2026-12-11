@@ -150,6 +150,7 @@ Linux bundle like the existing library. At run time it needs only what the exist
 ## 6. Known limits of the first version
 
 Said in the switch's subtitle, in plain words:
+- on X11 sessions pages stay as today (owner, 2026-12-11): menus over a page still swap it for a still picture;
 - no input methods (typing Chinese or Japanese, for example);
 - no dropping files on a page, or dragging out of one;
 - pages may look soft at 125% and 150% display scale (GTK 3 draws at whole scales only);
