@@ -58,7 +58,7 @@ oc_protocol(xdg-shell server OC_XDG_SERVER)
 oc_protocol(text-input-unstable-v3 server OC_TEXT_INPUT_SERVER)
 
 add_library(oc_compositor STATIC
-  oc_compositor.cc oc_shm.cc oc_seat.cc
+  oc_compositor.cc oc_xdg_shell.cc oc_frames.cc oc_shm.cc oc_seat.cc
   ${OC_XDG_SERVER} ${OC_TEXT_INPUT_SERVER})
 target_include_directories(oc_compositor
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"

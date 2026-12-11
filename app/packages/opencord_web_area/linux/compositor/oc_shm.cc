@@ -3,23 +3,27 @@
 //   pixel count (Limits::max_buffer_pixels), when they are made;
 // - the pool's file is never mapped: pixels are copied with pread(), so a
 //   client that shrinks its file can't raise SIGBUS in the app;
-// - only memory files (memfd, tmpfs) are taken, so a read never blocks.
+// - only memory files (memfd, tmpfs) are taken, so a read never blocks;
+// - a read costs pixels: width*4 bytes a row, whatever the stride;
+// - a client's pools (each holds its fd open in the app) and buffers are
+//   counted against Limits::max_pools and max_buffers.
 #include <linux/magic.h>
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <utility>
 
 #include "oc_compositor_internal.h"
 
 namespace oc {
 
 struct Pool {
+  ClientState* owner = nullptr;  // outlives it: every pool and buffer of a
+                                 // client goes in wl_client_destroy
   int fd = -1;
   int64_t size = 0;
-  int64_t max_bytes = 0;
-  int64_t max_buffer_pixels = 0;
   int refs = 1;  // the pool resource and each of its buffers
 };
 
@@ -27,11 +31,13 @@ static void Unref(Pool* pool) {
   if (--pool->refs > 0)
     return;
   close(pool->fd);
+  pool->owner->pools--;
   delete pool;
 }
 
 static void BufferDestroyed(wl_resource* r) {
   auto* b = static_cast<ShmBuffer*>(wl_resource_get_user_data(r));
+  b->owner->buffers--;
   Unref(b->pool);
   delete b;
 }
@@ -44,31 +50,41 @@ ShmBuffer* ShmBufferFrom(wl_resource* buffer) {
   return static_cast<ShmBuffer*>(wl_resource_get_user_data(buffer));
 }
 
-bool ReadShmPixels(const ShmBuffer& b, std::vector<uint8_t>* rgba) {
-  const size_t row = (size_t)b.width * 4;
-  const size_t span = (size_t)b.stride * (b.height - 1) + row;
-  std::vector<uint8_t> raw(span);
+// Reads `size` bytes at `offset` of the pool's file into `out`.
+static bool ReadAt(const ShmBuffer& b,
+                   uint8_t* out,
+                   size_t size,
+                   int64_t offset) {
   size_t got = 0;
-  while (got < span) {
-    ssize_t n = pread(b.pool->fd, raw.data() + got, span - got,
-                      (off_t)(b.offset + got));
+  while (got < size) {
+    ssize_t n = pread(b.pool->fd, out + got, size - got, (off_t)(offset + got));
     if (n < 0 && errno == EINTR)
       continue;
     if (n <= 0)
       return false;  // the file is shorter than the pool now
     got += n;
   }
+  return true;
+}
+
+bool ReadShmPixels(const ShmBuffer& b, std::vector<uint8_t>* rgba) {
+  const size_t row = (size_t)b.width * 4;
   rgba->resize(row * b.height);
+  uint8_t* out = rgba->data();
+  if ((size_t)b.stride == row) {  // one read
+    if (!ReadAt(b, out, row * b.height, b.offset))
+      return false;
+  } else {  // a read a row (at most max_buffer_side of them)
+    for (int y = 0; y < b.height; y++)
+      if (!ReadAt(b, out + (size_t)y * row, row,
+                  b.offset + (int64_t)y * b.stride))
+        return false;
+  }
   const bool opaque = b.format == WL_SHM_FORMAT_XRGB8888;
-  for (int y = 0; y < b.height; y++) {
-    const uint8_t* in = raw.data() + (size_t)y * b.stride;
-    uint8_t* out = rgba->data() + (size_t)y * row;
-    for (int x = 0; x < b.width; x++) {  // BGRA in memory -> RGBA
-      out[x * 4 + 0] = in[x * 4 + 2];
-      out[x * 4 + 1] = in[x * 4 + 1];
-      out[x * 4 + 2] = in[x * 4 + 0];
-      out[x * 4 + 3] = opaque ? 255 : in[x * 4 + 3];
-    }
+  for (size_t i = 0; i < row * b.height; i += 4) {  // BGRA in memory -> RGBA
+    std::swap(out[i], out[i + 2]);
+    if (opaque)
+      out[i + 3] = 255;
   }
   return true;
 }
@@ -86,6 +102,8 @@ static void PoolCreateBuffer(wl_client* client,
                              int32_t stride,
                              uint32_t format) {
   Pool* pool = PoolOf(r);
+  ClientState* cs = pool->owner;
+  const Limits& limits = cs->c->options.limits;
   if (format != WL_SHM_FORMAT_ARGB8888 && format != WL_SHM_FORMAT_XRGB8888) {
     wl_resource_post_error(r, WL_SHM_ERROR_INVALID_FORMAT, "bad format");
     return;
@@ -98,10 +116,20 @@ static void PoolCreateBuffer(wl_client* client,
                            "the buffer doesn't fit its pool");
     return;
   }
-  if ((int64_t)width * height > pool->max_buffer_pixels) {
+  if ((int64_t)width * height > limits.max_buffer_pixels) {
     wl_resource_post_error(r, WL_SHM_ERROR_INVALID_STRIDE,
                            "a %dx%d buffer is over the pixel limit", width,
                            height);
+    return;
+  }
+  if (width > limits.max_buffer_side || height > limits.max_buffer_side) {
+    wl_resource_post_error(r, WL_SHM_ERROR_INVALID_STRIDE,
+                           "a %dx%d buffer is over the side limit", width,
+                           height);
+    return;
+  }
+  if (cs->buffers >= limits.max_buffers) {
+    KillClient(cs, "too many buffers");
     return;
   }
   wl_resource* b = wl_resource_create(client, &wl_buffer_interface, 1, id);
@@ -116,6 +144,8 @@ static void PoolCreateBuffer(wl_client* client,
   buffer->offset = offset;
   buffer->format = format;
   buffer->pool = pool;
+  buffer->owner = cs;
+  cs->buffers++;
   pool->refs++;
   wl_resource_set_implementation(b, &kShmBufferImpl, buffer, BufferDestroyed);
 }
@@ -147,7 +177,7 @@ static void PoolResize(wl_client*, wl_resource* r, int32_t size) {
                            "a pool can't shrink");
     return;
   }
-  if (size > pool->max_bytes) {
+  if (size > pool->owner->c->options.limits.max_shm_bytes) {
     wl_resource_post_error(r, WL_SHM_ERROR_INVALID_FD,
                            "the pool is over the size limit");
     return;
@@ -181,6 +211,11 @@ static void ShmCreatePool(wl_client* client,
     wl_resource_post_error(r, WL_SHM_ERROR_INVALID_FD, "%s", why);
     return;
   }
+  if (cs->pools >= limits.max_pools) {  // its files, kept open in the app
+    close(fd);
+    KillClient(cs, "too many pools");
+    return;
+  }
   wl_resource* res = wl_resource_create(client, &wl_shm_pool_interface, 1, id);
   if (!res) {
     close(fd);
@@ -188,10 +223,10 @@ static void ShmCreatePool(wl_client* client,
     return;
   }
   auto* pool = new Pool();
+  pool->owner = cs;
   pool->fd = fd;
   pool->size = size;
-  pool->max_bytes = limits.max_shm_bytes;
-  pool->max_buffer_pixels = limits.max_buffer_pixels;
+  cs->pools++;
   wl_resource_set_implementation(res, &kPoolImpl, pool,
                                  [](wl_resource* p) { Unref(PoolOf(p)); });
 }

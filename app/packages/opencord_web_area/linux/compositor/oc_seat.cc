@@ -8,6 +8,7 @@
 #include <glib-unix.h>
 #include <linux/input-event-codes.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -141,13 +142,17 @@ static void SendSelectionOffer(Impl* c, ClientState* cs);
 
 static bool TextFieldOpen(ClientState* cs);
 
-static void SetKeyboardFocus(Impl* c, Surface* s) {
+// `full`: the page gets the keys held now and the host clipboard. Not full
+// (a popup in an unfocused area closed with an Escape): neither.
+static void SetKeyboardFocus(Impl* c, Surface* s, bool full = true) {
   if (c->keyboard_focus == s)
     return;
   uint32_t serial = wl_display_next_serial(c->display);
   bool field_closed = false;
   int64_t old_area = 0;
-  if (Surface* old = c->keyboard_focus) {
+  c->offer_serial++;  // offers made before this focus can't be read any more
+  Surface* old = c->keyboard_focus;
+  if (old && Alive(old)) {
     field_closed = TextFieldOpen(old->owner);
     old_area = old->area;
     for (wl_resource* k : old->owner->keyboards)
@@ -157,10 +162,11 @@ static void SetKeyboardFocus(Impl* c, Surface* s) {
   }
   c->keyboard_focus = s;
   if (s) {
-    SendSelectionOffer(c, s->owner);  // the selection goes before enter
+    if (full)
+      SendSelectionOffer(c, s->owner);  // the selection goes before enter
     wl_array keys;
     wl_array_init(&keys);
-    for (uint32_t key : c->keys_down) {
+    for (uint32_t key : full ? c->keys_down : std::set<uint32_t>()) {
       void* slot = wl_array_add(&keys, sizeof(uint32_t));
       if (slot)
         *static_cast<uint32_t*>(slot) = key;
@@ -183,7 +189,7 @@ static Surface* AreaToplevel(Impl* c, int64_t area) {
   if (it == c->areas.end())
     return nullptr;
   Surface* s = it->second.toplevel;
-  return s && s->mapped ? s : nullptr;
+  return s && s->mapped && Alive(s) ? s : nullptr;
 }
 
 void UpdateKeyboardFocus(Impl* c) {
@@ -205,7 +211,7 @@ static Surface* HitTest(Impl* c,
                         double* sy) {
   for (auto it = c->stack.rbegin(); it != c->stack.rend(); ++it) {
     Surface* s = *it;
-    if (s->area != area)
+    if (s->area != area || !Alive(s))
       continue;
     int ox, oy;
     BufferOrigin(s, &ox, &oy);
@@ -274,6 +280,25 @@ void RefreshPointer(Impl* c) {
   Motion(c);
 }
 
+void ForgetClient(Impl* c, ClientState* cs) {
+  bool field_closed = false;
+  int64_t area = 0;
+  if (c->keyboard_focus && c->keyboard_focus->owner == cs) {
+    field_closed = TextFieldOpen(cs);
+    area = c->keyboard_focus->area;
+    c->keyboard_focus = nullptr;
+  }
+  if (c->pointer_focus && c->pointer_focus->owner == cs)
+    c->pointer_focus = nullptr;
+  if (c->cursor_surface && c->cursor_surface->owner == cs)
+    c->cursor_surface = nullptr;
+  if (c->client_selection &&
+      wl_resource_get_client(c->client_selection) == cs->client)
+    c->client_selection = nullptr;
+  if (field_closed && Callable(c) && c->cb.text_input)
+    c->cb.text_input(c->cb.data, area, false, 0, 0, 0, 0);
+}
+
 void ForgetSurface(Impl* c, Surface* s) {
   if (c->pointer_focus == s)
     c->pointer_focus = nullptr;
@@ -292,9 +317,9 @@ static gboolean FinishDismiss(gpointer data) {
   g_source_unref(c->dismiss_source);
   c->dismiss_source = nullptr;
   for (Surface* s : c->surfaces)
-    if (s->escape_sent && s->role_resource) {
+    if (s->escape_sent) {
       s->escape_sent = false;
-      xdg_popup_send_popup_done(s->role_resource);
+      PopupDone(c, s);
     }
   Flush(c);
   return G_SOURCE_REMOVE;
@@ -305,21 +330,26 @@ static gboolean FinishDismiss(gpointer data) {
 // its GTK grab when it is only told popup_done, and the helper's pages then
 // lose every click. GDK hides a popup on popup_done before its queued keys
 // are handled, so popup_done follows later, for clients that ignore Escape.
+// In an area without keyboard focus the page gets the keyboard only for
+// that Escape: no keys held, no clipboard offer, and focus goes back at once.
 void DismissPopups(Impl* c, int64_t area) {
   std::vector<Surface*> popups;
   for (auto it = c->surfaces.rbegin(); it != c->surfaces.rend(); ++it) {
     Surface* s = *it;
     if (s->role == Role::Popup && s->role_resource && s->area == area &&
-        !s->rejected && !s->dismissed)
+        !s->rejected && !s->dismissed && Alive(s))
       popups.push_back(s);
   }
+  const bool focused = c->has_focus_area && c->focus_area == area;
   for (Surface* s : popups) {
+    if (s->rejected)
+      continue;  // closed with its parent meanwhile
     s->dismissed = true;
     if (!s->grab || !s->mapped || s->owner->keyboards.empty()) {
-      xdg_popup_send_popup_done(s->role_resource);
+      PopupDone(c, s);
       continue;
     }
-    SetKeyboardFocus(c, s);
+    SetKeyboardFocus(c, s, focused);
     for (bool pressed : {true, false}) {
       uint32_t serial = wl_display_next_serial(c->display);
       for (wl_resource* k : s->owner->keyboards)
@@ -529,22 +559,43 @@ void Compositor::set_keymap(const char* xkb_text) {
 
 struct Offer {
   Impl* c;
-  std::string text;
+  ClientState* cs;
+  std::shared_ptr<const std::string> text;  // the host's, shared
+  uint64_t serial;                          // Impl::offer_serial when made
 };
 
-static void OfferAccept(wl_client*, wl_resource*, uint32_t, const char*) {}
+// Written only to a pipe or a socket (a regular file, on FUSE or slow
+// storage, would block the app in write()), only from the newest offer,
+// and only while its page has the keyboard.
 static void OfferReceive(wl_client*, wl_resource* r, const char*, int32_t fd) {
   auto* offer = static_cast<Offer*>(wl_resource_get_user_data(r));
-  StartTransfer(offer->c, fd, true, offer->text);
+  Impl* c = offer->c;
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !(S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode))) {
+    OC_LOG("client %d: a paste into something not a pipe: refused",
+           offer->cs->id);
+    close(fd);
+    return;
+  }
+  Surface* focus = c->keyboard_focus;
+  if (offer->serial != c->offer_serial || !offer->text || !focus ||
+      focus->owner != offer->cs) {
+    close(fd);
+    return;
+  }
+  StartTransfer(c, fd, true, *offer->text);
 }
+static void OfferAccept(wl_client*, wl_resource*, uint32_t, const char*) {}
 static void OfferFinish(wl_client*, wl_resource*) {}
 static void OfferSetActions(wl_client*, wl_resource*, uint32_t, uint32_t) {}
 static const struct wl_data_offer_interface kOfferImpl = {
     OfferAccept, OfferReceive, ResourceDestroy, OfferFinish, OfferSetActions};
 
 static void SendSelectionOffer(Impl* c, ClientState* cs) {
+  if (!cs->client || cs->gone)
+    return;  // being destroyed
   for (wl_resource* d : cs->data_devices) {
-    if (!c->has_host_selection) {
+    if (!c->host_selection) {
       wl_data_device_send_selection(d, nullptr);
       continue;
     }
@@ -555,7 +606,8 @@ static void SendSelectionOffer(Impl* c, ClientState* cs) {
       return;
     }
     wl_resource_set_implementation(
-        offer, &kOfferImpl, new Offer{c, c->host_selection},
+        offer, &kOfferImpl,
+        new Offer{c, cs, c->host_selection, c->offer_serial},
         [](wl_resource* res) {
           delete static_cast<Offer*>(wl_resource_get_user_data(res));
         });
@@ -575,9 +627,11 @@ void Compositor::set_host_selection(const char* text) {
     c->client_selection = nullptr;
   }
   size_t size = text ? strnlen(text, kMaxSelectionBytes + 1) : 0;
-  c->has_host_selection = text && size <= kMaxSelectionBytes;
-  c->host_selection = c->has_host_selection ? std::string(text, size) : "";
-  if (c->keyboard_focus)
+  c->host_selection = text && size <= kMaxSelectionBytes
+                          ? std::make_shared<const std::string>(text, size)
+                          : nullptr;
+  c->offer_serial++;  // the older offers' text is out of date
+  if (c->keyboard_focus && Alive(c->keyboard_focus))
     SendSelectionOffer(c, c->keyboard_focus->owner);
   Flush(c);
 }
@@ -665,6 +719,10 @@ static void ManagerGetDevice(wl_client* client,
                              uint32_t id,
                              wl_resource*) {
   ClientState* cs = ClientOfResource(r);
+  if ((int)cs->data_devices.size() >= cs->c->options.limits.max_input_objects) {
+    KillClient(cs, "too many data devices");
+    return;
+  }
   wl_resource* d = wl_resource_create(client, &wl_data_device_interface,
                                       wl_resource_get_version(r), id);
   if (!d) {
@@ -743,19 +801,20 @@ static void PointerSetCursor(wl_client*,
   SetCursorRole(r, s, hx, hy);
 }
 
-void CursorCommit(Impl* c, Surface* s, wl_resource* buffer) {
+bool CursorWanted(Impl* c, Surface* s) {
   Surface* focus = c->pointer_focus;
-  if (c->cursor_surface != s || !focus || focus->owner != s->owner)
+  return c->cursor_surface == s && focus && focus->owner == s->owner &&
+         Alive(s) && Callable(c) && c->cb.cursor;
+}
+
+void ApplyCursor(Impl* c, Surface* s, const ShmBuffer* shm) {
+  if (!CursorWanted(c, s))
     return;
-  if (!Callable(c) || !c->cb.cursor)
-    return;
-  ShmBuffer* shm = ShmBufferFrom(buffer);
-  if (!buffer) {
+  Surface* focus = c->pointer_focus;
+  if (!shm) {
     c->cb.cursor(c->cb.data, focus->area, nullptr, 0, 0, 0, 0, 1);
     return;
   }
-  if (!shm || (int64_t)shm->width * shm->height > kMaxCursorPixels)
-    return;
   std::vector<uint8_t> rgba;
   if (!ReadShmPixels(*shm, &rgba)) {
     KillClient(s->owner, "a cursor outside its pool's memory");
@@ -778,6 +837,10 @@ static void KeyboardUnlink(wl_resource* r) {
 
 static void SeatGetPointer(wl_client* client, wl_resource* r, uint32_t id) {
   ClientState* cs = ClientOfResource(r);
+  if ((int)cs->pointers.size() >= cs->c->options.limits.max_input_objects) {
+    KillClient(cs, "too many pointers");
+    return;
+  }
   wl_resource* p = wl_resource_create(client, &wl_pointer_interface,
                                       wl_resource_get_version(r), id);
   if (!p) {
@@ -790,6 +853,10 @@ static void SeatGetPointer(wl_client* client, wl_resource* r, uint32_t id) {
 static void SeatGetKeyboard(wl_client* client, wl_resource* r, uint32_t id) {
   ClientState* cs = ClientOfResource(r);
   Impl* c = cs->c;
+  if ((int)cs->keyboards.size() >= c->options.limits.max_input_objects) {
+    KillClient(cs, "too many keyboards");
+    return;
+  }
   wl_resource* k = wl_resource_create(client, &wl_keyboard_interface,
                                       wl_resource_get_version(r), id);
   if (!k) {

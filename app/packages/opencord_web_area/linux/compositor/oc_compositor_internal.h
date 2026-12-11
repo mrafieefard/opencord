@@ -1,5 +1,7 @@
 // Internal state of oc::Compositor, shared by its source files:
-//   oc_compositor.cc  clients, limits, surfaces, xdg-shell, areas, frames
+//   oc_compositor.cc  clients, limits, surfaces, output, the public calls
+//   oc_xdg_shell.cc   xdg-shell, areas, popup placement
+//   oc_frames.cc      copies to the embedder, held buffers, pacing
 //   oc_shm.cc         our own wl_shm (pools capped, pixels read with pread)
 //   oc_seat.cc        seat, input, keymap, clipboard, text input
 #pragma once
@@ -9,6 +11,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -32,17 +35,29 @@ constexpr int kMaxTransfers = 8;  // clipboard pipes at once
 constexpr int kMaxCursorPixels = 512 * 512;
 constexpr int kMaxAreaSize = 16384;
 
+// How much of something was used in the current second.
+struct Rate {
+  int64_t start = 0;  // g_get_monotonic_time() the second began
+  int64_t used = 0;
+};
+
 enum class Role { None, Toplevel, Popup, Cursor, Subsurface };
 
 struct ClientState {
   Impl* c = nullptr;
   int id = 0;
-  wl_client* client = nullptr;
+  wl_client* client = nullptr;  // null once libwayland is destroying it
   wl_listener destroy_listener;
   wl_listener created_listener;
   bool gone = false;
   bool removed_by_host = false;
   int surfaces = 0, popups = 0, objects = 0;
+  int pools = 0;    // live Pools (each holds the client's fd)
+  int buffers = 0;  // live wl_buffers
+  Rate copy_bytes;  // pixels copied this second
+  // A vector, not a set: ClientState must stay standard-layout for
+  // wl_container_of.
+  std::vector<int64_t> expected_areas;
   std::vector<wl_resource*> outputs, pointers, keyboards, data_devices,
       text_inputs;
 };
@@ -66,7 +81,7 @@ struct Surface {
   // The area: a toplevel's from its app_id, a popup's from its parent.
   int64_t area = -1;
   bool bound = false;     // holds `area`
-  bool rejected = false;  // never reported (no area, or a popup of one)
+  bool rejected = false;  // never (again) reported: no area, or popup_done
   bool mapped = false;
   bool configured = false;      // the client acked a configure
   bool initial_commit = false;  // the first commit after the role was given
@@ -85,13 +100,16 @@ struct Surface {
   int gx = 0, gy = 0, gw = 0, gh = 0;
   bool has_geometry = false;
   std::vector<wl_resource*> frames;  // waiting for done
-  // The newest buffer committed while the last frame wasn't presented: read
-  // when it is, so copies follow the embedder's pace, not the client's.
-  wl_resource* deferred = nullptr;
-  wl_listener deferred_listener;
-  bool deferred_listening = false;
+  // The newest buffer not copied yet: committed while the last frame wasn't
+  // presented, or past a copy limit. Copied when that ends, so copies follow
+  // the embedder's pace and the limits, never the client's.
+  wl_resource* held = nullptr;
+  wl_listener held_listener;
+  bool held_listening = false;
   bool awaiting_present = false;
   int64_t awaiting_since = 0;
+  // Kept across unmaps: they pace a surface mapped again and again.
+  Rate copies, maps;
   // popups
   Surface* parent = nullptr;
   Positioner positioner;
@@ -156,8 +174,10 @@ struct Compositor::Impl {
   Surface* cursor_surface = nullptr;
   // clipboard
   wl_resource* client_selection = nullptr;  // the focused page's source
-  std::string host_selection;
-  bool has_host_selection = false;
+  // The host's text, shared by every offer made of it (null = empty).
+  std::shared_ptr<const std::string> host_selection;
+  // Bumped whenever offers are made: only the newest ones may be read.
+  uint64_t offer_serial = 0;
   std::vector<Transfer*> transfers;
 };
 
@@ -168,10 +188,41 @@ void KillClient(ClientState* cs, const char* why);
 void ResourceDestroy(wl_client*, wl_resource* r);
 void RemoveFrom(std::vector<wl_resource*>& list, wl_resource* r);
 uint32_t NowMs();
-void BufferOrigin(Surface* s, int* x, int* y);  // in its area
+bool InRange(int64_t v);  // within ±kMaxCoordinate
+// A global's bind (`data` is the Impl): the resource's user data is the
+// client's state. Null (and the client told) on failure.
+wl_resource* BindResource(wl_client* client,
+                          void* data,
+                          const wl_interface* interface,
+                          uint32_t version,
+                          uint32_t id,
+                          const void* impl);
+// A surface whose client is still connected (not being destroyed).
+bool Alive(const Surface* s);
+void GeometryOrigin(Surface* s, int* x, int* y);  // in its area
+void BufferOrigin(Surface* s, int* x, int* y);    // in its area
 int LogicalW(Surface* s);
 int LogicalH(Surface* s);
+void ReportMove(Impl* c, Surface* s);
+void Unmap(Impl* c, Surface* s);
 bool Callable(Impl* c);  // callbacks allowed (not dying)
+
+// oc_xdg_shell.cc
+void CreateXdgShellGlobal(Impl* c);
+void SendConfigure(Impl* c, Surface* s);
+void Unbind(Impl* c, Surface* s);
+bool Admit(Impl* c, Surface* s);      // a toplevel's first buffer: has an area?
+void PopupDone(Impl* c, Surface* s);  // closes it; never reported again
+Surface* TopGrabPopup(Impl* c, int64_t area);
+
+// oc_frames.cc
+// Shows the role's newly committed `buffer` (one of ours): maps the view if
+// needed and copies it, or holds it until the present or the limits allow.
+void ShowCommit(Impl* c, Surface* s, wl_resource* buffer);
+void CursorCommit(Impl* c, Surface* s, wl_resource* buffer);  // cursor role
+void DropHeld(Surface* s);  // releases the held buffer, if any
+void EnsureTick(Impl* c);
+void ViewPresented(Impl* c, int64_t area, uint32_t view);
 
 // oc_shm.cc
 struct ShmBuffer {
@@ -179,10 +230,12 @@ struct ShmBuffer {
   int64_t offset = 0;
   uint32_t format = 0;
   struct Pool* pool = nullptr;  // shared, ref-counted
+  ClientState* owner = nullptr;
 };
 void CreateShmGlobal(Impl* c);
 ShmBuffer* ShmBufferFrom(wl_resource* buffer);  // null if not ours
-// RGBA, width*4 a row. False if the client's file can't supply it.
+// RGBA, width*4 a row; reads width*4 bytes a row, whatever the stride.
+// False if the client's file can't supply them.
 bool ReadShmPixels(const ShmBuffer& b, std::vector<uint8_t>* rgba);
 
 // oc_seat.cc
@@ -190,11 +243,14 @@ void CreateSeatGlobals(Impl* c);
 bool InitKeymap(Impl* c);
 void FreeSeat(Impl* c);
 void UpdateKeyboardFocus(Impl* c);
-void RefreshPointer(Impl* c);             // hit-test again after map/unmap
-void ForgetSurface(Impl* c, Surface* s);  // it's going: drop focus on it
-void CursorCommit(Impl* c, Surface* s, wl_resource* buffer);
+void RefreshPointer(Impl* c);                 // hit-test again after map/unmap
+void ForgetSurface(Impl* c, Surface* s);      // it's going: drop focus on it
+void ForgetClient(Impl* c, ClientState* cs);  // it's being destroyed
 void SetCursorRole(wl_resource* pointer, Surface* s, int hot_x, int hot_y);
-Surface* TopGrabPopup(Impl* c, int64_t area);
+// The cursor image from `shm` (null: hidden), if `s` is still the cursor
+// of the page under the pointer.
+void ApplyCursor(Impl* c, Surface* s, const ShmBuffer* shm);
+bool CursorWanted(Impl* c, Surface* s);
 void DismissPopups(Impl* c, int64_t area);
 void SendOutput(Impl* c, wl_resource* output);
 

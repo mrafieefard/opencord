@@ -12,6 +12,7 @@
 #include <linux/input-event-codes.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -60,6 +61,7 @@ class Harness {
       v.area = area;
       v.popup = popup;
       h->added_order.push_back(view);
+      h->added_count[area]++;
       printf("TEST view %u added in area %lld (%s)\n", view, (long long)area,
              popup ? "popup" : "toplevel");
     };
@@ -71,12 +73,17 @@ class Harness {
       v.geometry = geometry;
     };
     cb.view_removed = [](void* d, int64_t area, uint32_t view) {
-      static_cast<Harness*>(d)->views[view].removed = true;
+      auto* h = static_cast<Harness*>(d);
+      h->views[view].removed = true;
+      h->frames_at_removal[view] = h->frames_by_view[view];
       printf("TEST view %u removed\n", view);
     };
     cb.frame = [](void* d, std::shared_ptr<oc::Frame> f) {
       auto* h = static_cast<Harness*>(d);
       h->frames[f->area]++;
+      h->frames_by_view[f->view]++;
+      if (f->has_pixels && !f->pixels.empty())
+        h->last_pixel[f->area] = f->pixels[0];
       if (!h->views[f->view].popup) {
         h->last_size[f->area] = {f->width, f->height};
         if (h->expected_size.count(f->area) &&
@@ -87,14 +94,27 @@ class Harness {
       if (h->auto_present)
         h->c->view_presented(f->area, f->view);
     };
+    cb.cursor = [](void* d, int64_t, const uint8_t*, int, int, int, int, int) {
+      static_cast<Harness*>(d)->cursors++;
+    };
     cb.client_gone = [](void* d, int id) {
       static_cast<Harness*>(d)->gone.push_back(id);
       printf("TEST client %d gone\n", id);
     };
     c = oc::Compositor::create(options, cb);
-    // Wakes the loop so deadlines are seen.
-    tick_ =
-        g_timeout_add(20, [](gpointer) -> gboolean { return TRUE; }, nullptr);
+    // Wakes the loop so deadlines are seen, and measures how long the main
+    // loop was blocked between two wake-ups.
+    tick_ = g_timeout_add(
+        10,
+        [](gpointer d) -> gboolean {
+          auto* h = static_cast<Harness*>(d);
+          gint64 now = g_get_monotonic_time();
+          if (h->last_tick_)
+            h->max_gap_us = std::max(h->max_gap_us, now - h->last_tick_);
+          h->last_tick_ = now;
+          return TRUE;
+        },
+        this);
   }
 
   ~Harness() {
@@ -111,12 +131,17 @@ class Harness {
       g_rmdir(runtime_dir_.c_str());
   }
 
-  // Starts `program args` on a new private connection. Null on failure.
-  Proc* Spawn(const char* program, const std::vector<std::string>& args) {
+  // Starts `program args` on a new private connection, expected in `areas`.
+  // Null on failure.
+  Proc* Spawn(const char* program,
+              const std::vector<std::string>& args,
+              const std::vector<int64_t>& areas = {}) {
     int id = 0;
     int fd = c->add_client(&id);
     if (fd < 0)
       return nullptr;
+    for (int64_t area : areas)
+      c->expect_area(id, area);
     GSubprocessLauncher* launcher =
         g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE);
     g_subprocess_launcher_take_fd(launcher, fd, 3);
@@ -178,11 +203,14 @@ class Harness {
   Proc* SpawnPages(const std::vector<std::pair<std::string, std::string>>&
                        pages) {  // area label, page hash
     std::vector<std::string> args;
+    std::vector<int64_t> areas;
     for (auto& [label, hash] : pages) {
       args.push_back(label);
       args.push_back(std::string("file://") + OC_TEST_PAGE + hash);
+      if (label != "none")
+        areas.push_back(std::stoll(label));
     }
-    return Spawn(OC_TEST_CLIENT, args);
+    return Spawn(OC_TEST_CLIENT, args, areas);
   }
 
   bool WaitFor(const std::function<bool()>& done, int timeout_ms) {
@@ -197,6 +225,26 @@ class Harness {
 
   void Pump(int ms) {
     WaitFor([] { return false; }, ms);
+  }
+
+  // A hostile client in `mode`, its page in `area` (expected for it).
+  Proc* Hostile(const char* mode, int64_t area) {
+    return Spawn(OC_HOSTILE_CLIENT, {mode, std::to_string(area)}, {area});
+  }
+
+  bool WaitSaw(const Proc* proc,
+               const std::vector<std::string>& parts,
+               int timeout_ms = kEventMs) {
+    return WaitFor([&] { return Saw(proc, parts); }, timeout_ms);
+  }
+
+  bool Gone(int client_id) {
+    return std::find(gone.begin(), gone.end(), client_id) != gone.end();
+  }
+
+  void ResetStall() {
+    max_gap_us = 0;
+    last_tick_ = 0;
   }
 
   // A line of `proc` containing every one of `parts`.
@@ -220,12 +268,12 @@ class Harness {
     return n;
   }
 
-  // The newest live popup of `area`, or 0.
-  uint32_t Popup(int64_t area) {
+  // The newest popup of `area` (live, or any), or 0.
+  uint32_t Popup(int64_t area, bool live = true) {
     uint32_t found = 0;
     for (uint32_t id : added_order) {
       const View& v = views[id];
-      if (v.area == area && v.popup && !v.removed)
+      if (v.area == area && v.popup && (!live || !v.removed))
         found = id;
     }
     return found;
@@ -272,6 +320,11 @@ class Harness {
   std::map<int64_t, std::pair<int, int>> last_size, expected_size;
   std::map<int64_t, int> wrong_size;
   std::map<int64_t, uint32_t> last_view;
+  std::map<int64_t, int> last_pixel;  // first byte of the newest frame
+  std::map<uint32_t, int> frames_by_view, frames_at_removal;
+  std::map<int64_t, int> added_count;  // view_added, maps again included
+  int cursors = 0;
+  gint64 max_gap_us = 0, last_tick_ = 0;
   bool auto_present = true;  // present each frame as it arrives
   std::vector<int> gone;
   std::vector<std::unique_ptr<Proc>> procs;
@@ -428,6 +481,22 @@ bool a_select_popup_stays_inside_the_area() {
     CHECK(h.WaitFor([&] { return h.views[popup].removed; }, kEventMs),
           "area %d: the popup stayed after dismiss", area);
   }
+  // The same select again: GTK makes the popup again, and it is placed and
+  // dismissed like the first.
+  h.Click(21, 60, 22);
+  CHECK(h.WaitFor(
+            [&] {
+              uint32_t v = h.Popup(21);
+              return v && h.views[v].placed;
+            },
+            kEventMs),
+        "the select in area 21 didn't open a second time");
+  uint32_t again = h.Popup(21);
+  CHECK(Inside(h.views[again].geometry, W, H),
+        "the second popup leaves the area");
+  h.c->dismiss_popups(21);
+  CHECK(h.WaitFor([&] { return h.views[again].removed; }, kEventMs),
+        "the second popup stayed after dismiss");
   return true;
 }
 
@@ -532,7 +601,14 @@ bool a_client_that_sends_garbage_is_dropped_and_the_compositor_goes_on() {
                          "destroy-mid-commit",
                          "close-mid-request",
                          "garbage",
-                         "object-flood"};
+                         "object-flood",
+                         "big-side",
+                         "pools",
+                         "pool-fds",
+                         "buffers",
+                         "pointers",
+                         "keyboards",
+                         "data-devices"};
   for (const char* mode : modes) {
     printf("TEST hostile mode %s\n", mode);
     Proc* bad = h.Spawn(OC_HOSTILE_CLIENT, {mode});
@@ -567,7 +643,7 @@ bool a_client_that_commits_without_waiting_is_paced_by_the_embedder() {
   Harness h;
   h.auto_present = false;
   h.c->set_size(99, 64, 64, 1);
-  Proc* flood = h.Spawn(OC_HOSTILE_CLIENT, {"flood"});
+  Proc* flood = h.Spawn(OC_HOSTILE_CLIENT, {"flood"}, {99});
   CHECK(flood, "no client");
   CHECK(h.WaitFor([&] { return Harness::Saw(flood, {"FLOODED"}); }, kEventMs),
         "the client didn't flood");
@@ -585,18 +661,30 @@ bool a_client_that_commits_without_waiting_is_paced_by_the_embedder() {
 }
 
 bool a_held_buffer_never_replaces_a_newer_frame() {
-  // Mutation: the direct present keeps the held buffer, so B (held while A
-  // waited) arrives after C when C is presented.
+  // Mutation: Hold keeps the buffer it already holds and releases the new
+  // one, so the present brings B (80), not C (120).
+  // (Round 2: nothing is copied before a present, so A alone arrives first;
+  // B is replaced by C while held, and the present brings C, by its pixels.
+  // The first round's mutation, the direct copy keeping the held buffer,
+  // can't happen in this order any more.)
   Harness h;
   h.auto_present = false;
   h.c->set_size(98, 64, 64, 1);
-  Proc* p = h.Spawn(OC_HOSTILE_CLIENT, {"stale"});
+  Proc* p = h.Spawn(OC_HOSTILE_CLIENT, {"stale"}, {98});
   CHECK(p, "no client");
   CHECK(h.WaitFor([&] { return Harness::Saw(p, {"COMMITTED"}); }, kEventMs),
         "the client didn't commit A, B and C");
   h.Pump(200);
-  CHECK(h.frames[98] == 2, "%d frames before C was presented, not 2 (A, C)",
+  CHECK(h.frames[98] == 1, "%d frames before A was presented, not 1 (A)",
         h.frames[98]);
+  CHECK(h.last_pixel[98] == 40, "the first frame is %d, not A (40)",
+        h.last_pixel[98]);
+  h.c->view_presented(98, h.last_view[98]);
+  h.Pump(200);
+  CHECK(h.frames[98] == 2, "%d frames after A was presented, not 2 (A, C)",
+        h.frames[98]);
+  CHECK(h.last_pixel[98] == 120, "the frame after A is %d, not C (120)",
+        h.last_pixel[98]);
   h.c->view_presented(98, h.last_view[98]);
   h.Pump(200);
   CHECK(h.frames[98] == 2, "%d frames after C was presented: B came after C",
@@ -639,6 +727,290 @@ bool more_clients_than_the_limit_are_refused() {
   return true;
 }
 
+// A page in area 7 with the keyboard and the host clipboard set.
+void FocusedArea(Harness& h) {
+  h.c->set_size(7, 400, 300, 1);
+  h.c->set_host_selection("oc-clip");
+  h.c->keyboard_focus(7, true);
+}
+
+bool a_client_that_exits_while_its_popup_has_the_keyboard_leaves_the_app_up() {
+  // Mutation: Alive() is true for a client being destroyed and
+  // SendSelectionOffer drops its `!cs->client` check, so the popup's
+  // destruction moves focus to its page and the clipboard offer is made for
+  // a null wl_client (SEGV). (Each alone is caught by the other.)
+  Harness h;
+  FocusedArea(h);
+  // The client exits with its popup, page and data device alive.
+  Proc* a = h.Hostile("grab-exit", 7);
+  CHECK(a, "no client");
+  CHECK(h.WaitFor([&] { return h.Gone(a->client_id); }, kEventMs),
+        "the client that exited wasn't reported gone");
+  CHECK(h.Toplevels(7) == 0 && h.Popup(7) == 0,
+        "the gone client's views are still reported");
+  Proc* d = h.Hostile("claim", 7);
+  CHECK(d && h.WaitSaw(d, {"SHOWN"}), "a new page in area 7 wasn't shown");
+  return true;
+}
+
+bool a_client_removed_while_its_popup_has_the_keyboard_leaves_the_app_up() {
+  // Mutation: as above (Alive() true, no `!cs->client` check);
+  // remove_client's wl_client_destroy takes the same path (SEGV).
+  Harness h;
+  FocusedArea(h);
+  Proc* b = h.Hostile("grab-wait", 7);
+  CHECK(b, "no second client");
+  CHECK(h.WaitSaw(b, {"READY"}), "the second client didn't get ready");
+  CHECK(h.WaitFor([&] { return h.Toplevels(7) == 1 && h.Popup(7) != 0; },
+                  kEventMs),
+        "the second client's page and popup weren't shown");
+  h.Pump(300);
+  h.c->remove_client(b->client_id);
+  CHECK(h.WaitFor([&] { return h.Toplevels(7) == 0 && h.Popup(7) == 0; },
+                  kEventMs),
+        "the removed client's views are still reported");
+  // And the compositor goes on.
+  Proc* d = h.Hostile("claim", 7);
+  CHECK(d && h.WaitSaw(d, {"SHOWN"}), "a new page in area 7 wasn't shown");
+  return true;
+}
+
+bool a_page_is_shown_only_in_an_area_expected_for_its_client() {
+  // Mutation: TlSetAppId ignores the expected areas, so the squatter's page
+  // in area 5 is shown.
+  Harness h;
+  h.c->set_size(5, 200, 200, 1);
+  h.c->set_size(6, 200, 200, 1);
+  // Area 5 belongs to a client that hasn't made its page yet.
+  int owner = 0;
+  int owner_fd = h.c->add_client(&owner);
+  CHECK(owner_fd >= 0, "no owner client");
+  h.c->expect_area(owner, 5);
+  Proc* squat = h.Spawn(OC_HOSTILE_CLIENT, {"claim", "5"}, {});
+  Proc* other = h.Spawn(OC_HOSTILE_CLIENT, {"claim", "5"}, {6});
+  Proc* unsized = h.Hostile("claim", 8);  // expected, never sized
+  Proc* good = h.Hostile("claim", 6);
+  CHECK(squat && other && unsized && good, "no clients");
+  for (Proc* p : {squat, other, unsized, good})
+    CHECK(h.WaitFor(
+              [&] {
+                return Harness::Saw(p, {"CLOSED"}) ||
+                       Harness::Saw(p, {"SHOWN"});
+              },
+              kEventMs),
+          "client %d didn't finish its claim", p->client_id);
+  close(owner_fd);
+  CHECK(Harness::Saw(squat, {"CLOSED"}),
+        "a client expected nowhere took area 5");
+  CHECK(Harness::Saw(other, {"CLOSED"}),
+        "a client expected in area 6 took area 5");
+  CHECK(Harness::Saw(unsized, {"CLOSED"}),
+        "a page was shown in area 8, which was never sized");
+  CHECK(Harness::Saw(good, {"SHOWN"}), "the expected page wasn't shown");
+  for (auto& [id, v] : h.views)
+    CHECK(v.area == 6, "a view was reported in area %lld", (long long)v.area);
+  CHECK(h.Toplevels(6) == 1, "area 6 has %d pages", h.Toplevels(6));
+  return true;
+}
+
+bool copies_cost_pixels_not_stride() {
+  // Mutation: ReadShmPixels reads stride * (height - 1) + width * 4 bytes, so
+  // each copy of the 64x64 buffer with a 2 MiB stride reads 126 MiB and the
+  // main loop stalls for seconds.
+  Harness h;
+  h.c->set_size(97, 64, 64, 1);
+  Proc* p = h.Hostile("big-stride", 97);
+  CHECK(p, "no client");
+  h.ResetStall();
+  bool flooded = h.WaitSaw(p, {"FLOODED"});
+  h.Pump(500);
+  CHECK(flooded, "the client didn't finish its commits");
+  CHECK(h.frames[97] >= 1, "no frame");
+  CHECK(h.max_gap_us < 1000000, "the main loop was blocked for %lld ms",
+        (long long)(h.max_gap_us / 1000));
+  return true;
+}
+
+bool a_view_never_presented_is_copied_once() {
+  // Mutation: the 100 ms frame-callback timeout also ends the wait for a
+  // present, so a client that waits for each callback is copied 10 times a
+  // second with nothing presented.
+  Harness h;
+  h.auto_present = false;
+  h.c->set_size(96, 64, 64, 1);
+  Proc* p = h.Hostile("callback-flood", 96);
+  CHECK(p, "no client");
+  CHECK(h.WaitSaw(p, {"DONE"}), "the client's frame callbacks stalled");
+  h.Pump(300);
+  CHECK(h.frames[96] == 1, "%d frames with none presented, not 1",
+        h.frames[96]);
+  h.c->view_presented(96, h.last_view[96]);
+  h.Pump(300);
+  CHECK(h.frames[96] == 2, "%d frames after the present, not 2", h.frames[96]);
+  CHECK(h.last_pixel[96] == 1, "the present brought %d, not the newest (1)",
+        h.last_pixel[96]);
+  return true;
+}
+
+bool copies_are_capped_per_view_and_per_client() {
+  // Mutation: the copy gate always allows, so with presents at once every
+  // one of the 300 commits is copied.
+  {
+    oc::Limits limits;
+    limits.max_copies_per_second = 5;
+    Harness h(limits);
+    h.c->set_size(99, 64, 64, 1);
+    Proc* p = h.Spawn(OC_HOSTILE_CLIENT, {"flood"}, {99});
+    CHECK(p && h.WaitSaw(p, {"FLOODED"}), "the client didn't flood");
+    h.Pump(200);
+    int first = h.frames[99];
+    CHECK(first >= 1 && first <= 5,
+          "%d frames in the first second, with 5 copies a second allowed",
+          first);
+    h.Pump(1500);  // the held, newest buffer comes in the next second
+    CHECK(h.frames[99] > first && h.frames[99] <= first + 5,
+          "%d frames after the first second, from %d", h.frames[99], first);
+  }
+  {
+    oc::Limits limits;
+    limits.max_copy_bytes_per_second = 64 * 64 * 4 * 3;  // 3 frames
+    Harness h(limits);
+    h.c->set_size(99, 64, 64, 1);
+    Proc* p = h.Spawn(OC_HOSTILE_CLIENT, {"flood"}, {99});
+    CHECK(p && h.WaitSaw(p, {"FLOODED"}), "the client didn't flood");
+    h.Pump(200);
+    int first = h.frames[99];
+    CHECK(first >= 1 && first <= 3,
+          "%d frames in the first second, with 3 frames' bytes allowed", first);
+    h.Pump(1500);
+    CHECK(h.frames[99] > first && h.frames[99] <= first + 3,
+          "%d frames after the first second, from %d", h.frames[99], first);
+  }
+  return true;
+}
+
+bool a_view_mapped_again_and_again_is_paced() {
+  // Mutation: a map is never held, so each of the 60 unmaps and maps is
+  // reported (view_added 61 times).
+  Harness h;  // max_maps_per_second 10
+  h.c->set_size(95, 64, 64, 1);
+  Proc* p = h.Hostile("remap", 95);
+  CHECK(p, "no client");
+  gint64 start = g_get_monotonic_time();
+  CHECK(h.WaitSaw(p, {"REMAPPED"}), "the client didn't finish");
+  h.Pump(100);
+  int seconds = (int)((g_get_monotonic_time() - start) / 1000000) + 1;
+  CHECK(h.added_count[95] <= 10 * seconds,
+        "%d maps in %d s, with 10 a second allowed", h.added_count[95],
+        seconds);
+  return true;
+}
+
+bool cursor_copies_are_paced() {
+  // Mutation: every cursor commit is copied at once, so 300 cursor images
+  // reach the embedder.
+  oc::Limits limits;
+  limits.max_copies_per_second = 5;
+  Harness h(limits);
+  h.c->set_size(94, 200, 200, 1);
+  Proc* p = h.Hostile("cursor-flood", 94);
+  CHECK(p && h.WaitSaw(p, {"MAPPED"}), "the page wasn't shown");
+  h.Pump(100);
+  h.c->pointer_motion(94, 50, 50);
+  CHECK(h.WaitSaw(p, {"FLOODED"}), "the client didn't flood its cursor");
+  h.Pump(200);
+  int first = h.cursors;
+  CHECK(first >= 1 && first <= 5,
+        "%d cursor images in the first second, with 5 allowed", first);
+  h.Pump(1500);  // the newest, held, comes in the next second
+  CHECK(h.cursors > first && h.cursors <= first + 5,
+        "%d cursor images after the first second, from %d", h.cursors, first);
+  return true;
+}
+
+bool the_clipboard_goes_only_to_the_focused_page_and_only_into_a_pipe() {
+  // Mutation: OfferReceive writes to any fd, from any offer, focused or not:
+  // the regular file and the old offer both get the text.
+  Harness h;
+  h.c->set_size(93, 64, 64, 1);
+  h.c->set_host_selection("oc-clip-text");
+  Proc* p = h.Hostile("clipboard", 93);
+  CHECK(p && h.WaitSaw(p, {"MAPPED"}), "the page wasn't shown");
+  h.c->keyboard_focus(93, true);
+  CHECK(h.WaitSaw(p, {"FILE"}), "the client didn't paste");
+  h.c->keyboard_focus(93, false);
+  CHECK(h.WaitSaw(p, {"STALE"}), "the client didn't try the old offer");
+  CHECK(Harness::Saw(p, {"PIPE oc-clip-text"}),
+        "the focused page didn't get the clipboard");
+  CHECK(Harness::Saw(p, {"FILE 0"}), "the clipboard was written to a file");
+  CHECK(Harness::Saw(p, {"STALE 0"}),
+        "the old offer still worked after the keyboard left");
+  return true;
+}
+
+bool a_dismiss_in_an_unfocused_area_gives_no_keys_or_clipboard() {
+  // Mutation: DismissPopups gives the popup full keyboard focus, so the page
+  // gets the key the user holds and a clipboard offer.
+  Harness h;
+  h.c->set_size(92, 200, 200, 1);
+  h.c->set_size(91, 200, 200, 1);
+  h.c->set_host_selection("secret");
+  h.c->keyboard_focus(91, true);  // the user is elsewhere
+  Proc* p = h.Hostile("grab-dismiss", 92);
+  CHECK(p && h.WaitSaw(p, {"READY"}), "the popup wasn't shown");
+  h.c->key(KEY_A, true);
+  h.c->dismiss_popups(92);
+  bool done = h.WaitSaw(p, {"ENTERS"}, 5000);
+  h.c->key(KEY_A, false);
+  CHECK(done, "the popup was never closed");
+  CHECK(Harness::Saw(p, {"KEYS 0"}), "the dismissed page saw a held key");
+  CHECK(Harness::Saw(p, {"OFFERS 0"}),
+        "the dismissed page was offered the clipboard");
+  return true;
+}
+
+bool a_popup_made_again_on_the_same_surface_can_be_dismissed() {
+  // Mutation: a new popup role keeps the old one's `dismissed`, so the second
+  // dismiss skips it and it never closes.
+  Harness h;
+  h.c->set_size(90, 200, 200, 1);
+  Proc* p = h.Hostile("popup-reuse", 90);
+  CHECK(p && h.WaitSaw(p, {"OPEN 1"}), "the first popup wasn't shown");
+  h.Pump(100);
+  h.c->dismiss_popups(90);
+  CHECK(h.WaitSaw(p, {"DONE 1"}, 3000), "the first popup wasn't closed");
+  CHECK(h.WaitSaw(p, {"OPEN 2"}), "the second popup wasn't shown");
+  h.Pump(100);
+  h.c->dismiss_popups(90);
+  CHECK(h.WaitSaw(p, {"DONE 2"}, 3000),
+        "the popup made again on the same surface was never closed");
+  return true;
+}
+
+bool a_popup_is_reported_inside_the_area_whatever_it_draws() {
+  // Mutation: ReportMove reports the client's own window geometry, so the
+  // popup's geometry is (-5000,-5000) 100000x100000.
+  Harness h;
+  h.c->set_size(89, 200, 150, 1);
+  Proc* p = h.Hostile("wild-popup", 89);
+  CHECK(p && h.WaitSaw(p, {"POPUP"}), "the popup wasn't shown");
+  CHECK(h.WaitSaw(p, {"AFTER"}), "the client didn't go on drawing");
+  uint32_t popup = h.Popup(89, false);  // closed by now, live or not
+  CHECK(popup && h.views[popup].placed, "no popup was reported");
+  const oc::ViewRect g = h.views[popup].geometry;
+  h.Pump(200);
+  printf("TEST popup geometry %d,%d %dx%d\n", g.x, g.y, g.width, g.height);
+  CHECK(Inside(g, 200, 150),
+        "popup geometry %d,%d %dx%d leaves [0,200]x[0,150]", g.x, g.y, g.width,
+        g.height);
+  CHECK(Harness::Saw(p, {"AFTER 1"}), "the popup wasn't sent popup_done");
+  CHECK(h.views[popup].removed, "the popup is still shown after popup_done");
+  CHECK(h.frames_by_view[popup] == h.frames_at_removal[popup],
+        "%d frames of the popup after it was closed",
+        h.frames_by_view[popup] - h.frames_at_removal[popup]);
+  return true;
+}
+
 struct Test {
   const char* name;
   bool (*run)();
@@ -655,6 +1027,19 @@ const Test kTests[] = {
     TEST(a_client_that_commits_without_waiting_is_paced_by_the_embedder),
     TEST(a_held_buffer_never_replaces_a_newer_frame),
     TEST(more_clients_than_the_limit_are_refused),
+    TEST(
+        a_client_that_exits_while_its_popup_has_the_keyboard_leaves_the_app_up),
+    TEST(a_client_removed_while_its_popup_has_the_keyboard_leaves_the_app_up),
+    TEST(a_page_is_shown_only_in_an_area_expected_for_its_client),
+    TEST(copies_cost_pixels_not_stride),
+    TEST(a_view_never_presented_is_copied_once),
+    TEST(copies_are_capped_per_view_and_per_client),
+    TEST(a_view_mapped_again_and_again_is_paced),
+    TEST(cursor_copies_are_paced),
+    TEST(the_clipboard_goes_only_to_the_focused_page_and_only_into_a_pipe),
+    TEST(a_dismiss_in_an_unfocused_area_gives_no_keys_or_clipboard),
+    TEST(a_popup_made_again_on_the_same_surface_can_be_dismissed),
+    TEST(a_popup_is_reported_inside_the_area_whatever_it_draws),
 };
 
 }  // namespace

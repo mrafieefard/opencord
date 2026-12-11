@@ -6,8 +6,15 @@
 //
 // One private connection per helper (`add_client`, a socketpair; there is no
 // socket file). Each page is a toplevel of a helper, tied to a web area by
-// its app_id `opencord-area-<n>`. A toplevel without a valid, free area is
-// sent `close` and never reported.
+// its app_id `opencord-area-<n>`. A toplevel binds to an area only if the
+// host sized it (`set_size`) and expects that client there (`expect_area`),
+// and no other page holds it; any other toplevel is sent `close` and never
+// reported.
+//
+// Every rectangle reported is in the area's logical pixels; the embedder
+// clips every view to [0,w]×[0,h] of its area. A popup's reported geometry
+// is always inside the area, but its buffer (shadows, or a client that
+// ignores the size it was given) may not be.
 //
 // No GTK or Flutter types. Everything runs on the GLib main context that was
 // the thread's default when `create` was called; call it only from there.
@@ -26,7 +33,19 @@ struct Limits {
   int max_surfaces = 16;                   // live wl_surfaces per client
   int max_popups = 8;                      // live xdg_popups per client
   int64_t max_buffer_pixels = 16'000'000;  // width * height of one buffer
+  int max_buffer_side = 16384;             // width or height of one buffer
   int64_t max_shm_bytes = 128 << 20;       // one wl_shm pool
+  // Shared-memory files a client keeps open in the app: one per pool, held
+  // while the pool or any of its buffers lives.
+  int max_pools = 32;
+  int max_buffers = 256;      // live wl_buffers per client
+  int max_input_objects = 4;  // per client: wl_pointers, wl_keyboards and
+                              // wl_data_devices, each
+  // Pixel copies are paced: past these, the newest buffer is held and copied
+  // when the second is over (nothing is dropped, no client is cut off).
+  int max_copies_per_second = 240;  // of one surface (a view or a cursor)
+  int max_maps_per_second = 10;     // one surface mapped again after unmap
+  int64_t max_copy_bytes_per_second = int64_t{1} << 30;  // per client
   int max_clients = 16;
 };
 
@@ -74,13 +93,15 @@ struct ViewRect {
 
 struct Callbacks {
   void* data = nullptr;
-  // A toplevel or popup of `area` got its first buffer.
+  // A toplevel or popup of `area` got its first buffer (again, after a
+  // view_removed, when it is mapped again).
   void (*view_added)(void* data,
                      int64_t area,
                      uint32_t view,
                      bool popup) = nullptr;
-  // Where the view's buffer is drawn (`buffer`, shadows included) and its
-  // window geometry inside it (`geometry`, what popups are placed by).
+  // Where the view's buffer is drawn (`buffer`, shadows included; it may
+  // leave the area) and its window geometry (`geometry`: for a popup, the
+  // rectangle it was given, always inside the area).
   void (*view_moved)(void* data,
                      int64_t area,
                      uint32_t view,
@@ -128,6 +149,9 @@ class Compositor {
   // it and hands it over as WAYLAND_SOCKET), or -1 (over max_clients, or the
   // socketpair failed). `*client_id` names it in remove_client/client_gone.
   int add_client(int* client_id);
+  // `client_id` may show a page in `area` (call it before the helper makes
+  // the page). Pages in areas not expected for their client are refused.
+  void expect_area(int client_id, int64_t area);
   // Disconnects it, on idle (it is safe inside a callback); its views are
   // then reported removed. It no longer counts against max_clients.
   void remove_client(int client_id);
@@ -152,7 +176,10 @@ class Compositor {
   void set_host_selection(const char* text_or_null);
 
   void view_presented(int64_t area, uint32_t view);
-  // Closes every popup of the area (the host clicked outside it).
+  // Closes every popup of the area (the host clicked outside it). Call it
+  // before moving keyboard focus away from that area: a popup holding a
+  // grab is closed with an Escape, which it then gets with no keys held
+  // and no clipboard offer if the area isn't focused.
   void dismiss_popups(int64_t area);
 
   struct Impl;
