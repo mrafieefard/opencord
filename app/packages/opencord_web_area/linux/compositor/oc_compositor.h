@@ -15,8 +15,14 @@
 //
 // Frames: the embedder calls view_presented(area, view) for every frame it
 // was given, shown or dropped. Until it does, nothing newer of that view is
-// copied (the newest buffer is held); a view never presented stays frozen.
-// Frame callbacks go to the client either way (after a present, or 100 ms).
+// copied or read back (the newest buffer is held); a view never presented
+// stays frozen. Frame callbacks go to the client either way (after a
+// present, or 100 ms). Each committed buffer becomes at most one frame.
+//
+// GPU buffers (Options::gpu): zwp_linux_dmabuf_v1 v4 is offered with the
+// render node as its main device. A dmabuf frame is given to the embedder to
+// import (Options::embedder_imports), or read back on a worker thread and
+// given as pixels, on this main context, like a shared-memory frame.
 //
 // Focus: call dismiss_popups(area) before moving keyboard focus away from
 // that area.
@@ -60,19 +66,31 @@ struct Limits {
   int max_client_maps_per_second = 20;
   // Per client. A copy costs the bytes it reads; rows far apart in the
   // client's memory cost at least 4 KiB each (one read a row).
+  // A dmabuf read-back costs its pixels' bytes (width*height*4).
   int64_t max_copy_bytes_per_second = int64_t{1} << 30;
+  // The same, for every client together.
+  int64_t max_total_copy_bytes_per_second = int64_t{2} << 30;
+  // dmabuf files a client keeps open in the app: one per plane of each of
+  // its GPU buffers, and of each zwp_linux_buffer_params not used yet.
+  int max_dmabuf_fds = 128;
   int max_clients = 16;
 };
 
 struct Options {
-  // GPU buffers (zwp_linux_dmabuf_v1) come with the GPU task; until then
-  // every frame is shared memory and these are kept for it.
+  // GPU buffers: with `gpu` and a `render_node` (/dev/dri/renderD*, see
+  // render_node_of_egl_display in oc_gpu.h) that has EGL on GBM,
+  // zwp_linux_dmabuf_v1 v4 is offered, its main device that node. Otherwise
+  // it isn't, and every frame is shared memory.
   bool gpu = false;
   std::string render_node;
+  // The embedder imports dmabufs made on `render_node` into its own GL
+  // context: dmabuf frames come with Frame::dmabuf and no pixels. Otherwise
+  // (its context isn't EGL on that node) they are read back to pixels.
+  bool embedder_imports = false;
   Limits limits;
 };
 
-// A dmabuf frame's planes (filled by the GPU path; empty until then).
+// A dmabuf frame's planes.
 struct Dmabuf {
   int width = 0, height = 0;
   uint32_t format = 0;  // DRM fourcc
@@ -88,11 +106,14 @@ struct Dmabuf {
 };
 
 // One frame of one view. Pixels are RGBA8 (premultiplied), top row first,
-// `width * 4` bytes a row, when `has_pixels`.
+// `width * 4` bytes a row, when `has_pixels` (shared memory, or a dmabuf
+// read back). Otherwise `dmabuf` is set, for the embedder to import: it may
+// use it until it presents the view's next frame or the view is removed
+// (the client's buffer is released then).
 struct Frame {
   int64_t area = 0;
   uint32_t view = 0;
-  std::string kind;           // "shm" or "dmabuf"
+  std::string kind;           // what the client sent: "shm" or "dmabuf"
   int width = 0, height = 0;  // buffer pixels
   int scale = 1;
   bool has_pixels = false;
@@ -171,6 +192,9 @@ class Compositor {
   // Disconnects it, on idle (it is safe inside a callback); its views are
   // then reported removed. It no longer counts against max_clients.
   void remove_client(int client_id);
+
+  // Whether zwp_linux_dmabuf_v1 is offered; if not, `*why` says why.
+  bool gpu_buffers(std::string* why) const;
 
   // Configures that area's toplevel fullscreen at w×h (logical) and keeps
   // its popups inside [0,w]×[0,h].

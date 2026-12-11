@@ -18,11 +18,11 @@ option(OC_COMPOSITOR_SANITIZE
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(OC_COMPOSITOR_DEPS IMPORTED_TARGET
-  wayland-server xkbcommon glib-2.0 gio-2.0 gio-unix-2.0)
+  wayland-server xkbcommon glib-2.0 gio-2.0 gio-unix-2.0 epoxy gbm libdrm)
 find_program(OC_WAYLAND_SCANNER wayland-scanner)
 if(NOT OC_COMPOSITOR_DEPS_FOUND OR NOT OC_WAYLAND_SCANNER)
-  message(WARNING "libwayland-server, xkbcommon or wayland-scanner wasn't "
-    "found: the plugin page compositor isn't built")
+  message(WARNING "libwayland-server, xkbcommon, epoxy, gbm, libdrm or "
+    "wayland-scanner wasn't found: the plugin page compositor isn't built")
   set(OC_COMPOSITOR_FOUND FALSE)
   if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(OC_COMPOSITOR_FOUND FALSE PARENT_SCOPE)
@@ -56,10 +56,12 @@ endfunction()
 
 oc_protocol(xdg-shell server OC_XDG_SERVER)
 oc_protocol(text-input-unstable-v3 server OC_TEXT_INPUT_SERVER)
+oc_protocol(linux-dmabuf-v1 server OC_DMABUF_SERVER)
 
 add_library(oc_compositor STATIC
   oc_compositor.cc oc_xdg_shell.cc oc_frames.cc oc_shm.cc oc_seat.cc
-  ${OC_XDG_SERVER} ${OC_TEXT_INPUT_SERVER})
+  oc_dmabuf.cc oc_gpu.cc
+  ${OC_XDG_SERVER} ${OC_TEXT_INPUT_SERVER} ${OC_DMABUF_SERVER})
 target_include_directories(oc_compositor
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
   PRIVATE "${OC_GENERATED_DIR}")
@@ -75,6 +77,7 @@ if(OC_BUILD_COMPOSITOR_TESTS)
     gtk+-3.0 webkit2gtk-4.1)
   pkg_check_modules(OC_HOSTILE_DEPS REQUIRED IMPORTED_TARGET wayland-client)
   oc_protocol(xdg-shell client OC_XDG_CLIENT)
+  oc_protocol(linux-dmabuf-v1 client OC_DMABUF_CLIENT)
 
   # The well-behaved client: GTK 3 + WebKitGTK pages.
   add_executable(oc_compositor_test_client test/test_client.c)
@@ -92,15 +95,27 @@ if(OC_BUILD_COMPOSITOR_TESTS)
   target_link_libraries(oc_compositor_hostile_client PRIVATE
     PkgConfig::OC_HOSTILE_DEPS)
 
-  add_executable(oc_compositor_test test/compositor_test.cc)
+  # The GPU client: dmabuf pages made with GBM, well-behaved or hostile.
+  pkg_check_modules(OC_GPU_CLIENT_DEPS REQUIRED IMPORTED_TARGET
+    wayland-client gbm libdrm)
+  add_executable(oc_compositor_gpu_client
+    test/gpu_client.c ${OC_XDG_CLIENT} ${OC_DMABUF_CLIENT})
+  target_include_directories(oc_compositor_gpu_client PRIVATE
+    "${OC_GENERATED_DIR}")
+  target_compile_options(oc_compositor_gpu_client PRIVATE -Wall -Werror)
+  target_link_libraries(oc_compositor_gpu_client PRIVATE
+    PkgConfig::OC_GPU_CLIENT_DEPS)
+
+  add_executable(oc_compositor_test test/compositor_test.cc test/gpu_test.cc)
   target_compile_options(oc_compositor_test PRIVATE -Wall -Werror)
   target_compile_definitions(oc_compositor_test PRIVATE
     "OC_TEST_CLIENT=\"$<TARGET_FILE:oc_compositor_test_client>\""
     "OC_HOSTILE_CLIENT=\"$<TARGET_FILE:oc_compositor_hostile_client>\""
+    "OC_GPU_CLIENT=\"$<TARGET_FILE:oc_compositor_gpu_client>\""
     "OC_TEST_PAGE=\"${CMAKE_CURRENT_SOURCE_DIR}/test/page.html\"")
   target_link_libraries(oc_compositor_test PRIVATE oc_compositor)
-  add_dependencies(oc_compositor_test
-    oc_compositor_test_client oc_compositor_hostile_client)
+  add_dependencies(oc_compositor_test oc_compositor_test_client
+    oc_compositor_hostile_client oc_compositor_gpu_client)
 
   if(OC_COMPOSITOR_SANITIZE)
     set(OC_SANITIZE -fsanitize=address,undefined -fno-omit-frame-pointer

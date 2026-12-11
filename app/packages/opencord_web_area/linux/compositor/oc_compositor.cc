@@ -7,7 +7,8 @@
 // Globals, a fixed allow-list: wl_compositor 4, wl_subcompositor 1 (role
 // only), wl_shm 1 (ours, oc_shm.cc), wl_output 3, wl_seat 5,
 // wl_data_device_manager 3 (selection only), xdg_wm_base 3
-// (oc_xdg_shell.cc), zwp_text_input_manager_v3 1 (oc_seat.cc).
+// (oc_xdg_shell.cc), zwp_text_input_manager_v3 1 (oc_seat.cc), and
+// zwp_linux_dmabuf_v1 4 when GPU buffers are on (oc_dmabuf.cc).
 #include <glib-unix.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -225,6 +226,7 @@ static void BindOutput(wl_client* client,
 void Unmap(Impl* c, Surface* s) {
   ForgetSurface(c, s);
   DropHeld(s);
+  ForgetFrames(s);  // a read-back in flight, the dmabufs the embedder shows
   if (s->mapped) {
     s->mapped = false;
     c->stack.erase(std::remove(c->stack.begin(), c->stack.end(), s),
@@ -388,7 +390,7 @@ static void SurfaceCommit(wl_client*, wl_resource* r) {
     ReleaseBuffer(buffer);
     return;
   }
-  if (!ShmBufferFrom(buffer)) {
+  if (!ShmBufferFrom(buffer) && !DmabufBufferFrom(buffer)) {
     KillClient(s->owner, "a buffer of an unknown kind");
     return;
   }
@@ -645,6 +647,7 @@ std::unique_ptr<Compositor> Compositor::create(const Options& options,
   CreateShmGlobal(c);
   CreateXdgShellGlobal(c);
   CreateSeatGlobals(c);
+  CreateDmabufGlobal(c);
   c->loop_source = g_unix_fd_source_new(wl_event_loop_get_fd(c->loop), G_IO_IN);
   g_source_set_callback(c->loop_source, (GSourceFunc)(void*)Dispatch, c,
                         nullptr);
@@ -669,6 +672,7 @@ Compositor::~Compositor() {
       g_source_unref(*source);
       *source = nullptr;
     }
+  FreeDmabuf(c);  // after the clients: stops the read-back worker
   FreeSeat(c);
   if (c->context)
     g_main_context_unref(c->context);

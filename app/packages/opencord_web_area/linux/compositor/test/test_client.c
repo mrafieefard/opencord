@@ -11,6 +11,10 @@
 //
 // stdout: "PAGE <area> <json>" for every window.webkit.messageHandlers.oc
 // message, and "CLIENT closed <area>" when the compositor closes a window.
+//
+// Pages draw in software (the same path with or without a GPU; CI has none),
+// unless OC_TEST_GPU=1: then WebKit and GTK draw on the GPU, and their frames
+// come as dmabufs where the compositor offers them.
 #include <gdk/gdkwayland.h>
 #include <gtk/gtk.h>
 #include <stdio.h>
@@ -49,10 +53,12 @@ static void open_page(const char* label, const char* url) {
   webkit_user_content_manager_register_script_message_handler(content, "oc");
   g_signal_connect(content, "script-message-received::oc",
                    G_CALLBACK(on_message), (gpointer)label);
-  // Software drawing: the same path with or without a GPU (CI has none).
+  const gboolean gpu = g_strcmp0(g_getenv("OC_TEST_GPU"), "1") == 0;
   WebKitSettings* settings = webkit_settings_new_with_settings(
       "enable-developer-extras", FALSE, "hardware-acceleration-policy",
-      WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER, NULL);
+      gpu ? WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS
+          : WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
+      NULL);
   GtkWidget* web =
       GTK_WIDGET(g_object_new(WEBKIT_TYPE_WEB_VIEW, "user-content-manager",
                               content, "settings", settings, NULL));

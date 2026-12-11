@@ -7,11 +7,16 @@
 //   nothing is presented (the client isn't stalled), but that doesn't allow a
 //   copy.
 // - Every copy passes one gate: copies and maps per surface and per client
-//   per second, and their cost in bytes per client per second (Limits). Past
-//   them the buffer is held, and the 16 ms tick copies it when the second is
-//   over. Nothing is dropped and no client is cut off for it.
+//   per second, and their cost in bytes per client and for every client
+//   together per second (Limits). Past them the buffer is held, and the
+//   16 ms tick copies it when the second is over. Nothing is dropped and no
+//   client is cut off for it.
 // - Reads cost pixels, never strides (ReadShmPixels); rows read one by one
 //   are charged at least 4 KiB each (ShmCopyCost).
+// - A dmabuf is given to the embedder to import (kept until the frame after
+//   it is presented), or read back on the GPU worker: the view waits as if
+//   its frame weren't presented, and the pixels come back on this context
+//   (ReadBacksDone), as one frame. A read-back costs width*height*4 bytes.
 #include <algorithm>
 
 #include "oc_compositor_internal.h"
@@ -34,25 +39,37 @@ static bool Fits(const Rate& rate, int64_t cost, int64_t cap) {
   return rate.used == 0 || rate.used + cost <= cap;
 }
 
+// What showing `buffer` costs against the byte budgets.
+static int64_t CopyCost(Impl* c, wl_resource* buffer) {
+  if (ShmBuffer* shm = ShmBufferFrom(buffer))
+    return ShmCopyCost(*shm);
+  if (DmabufBuffer* d = DmabufBufferFrom(buffer))
+    return c->options.embedder_imports
+               ? 0  // the embedder's import copies nothing here
+               : (int64_t)d->dmabuf->width * d->dmabuf->height * 4;
+  return 0;
+}
+
 // The gate before any copy; charges the copy when it allows it.
-static bool AllowCopy(Impl* c, Surface* s, const ShmBuffer& shm, bool map) {
+static bool AllowCopy(Impl* c, Surface* s, int64_t bytes, bool map) {
   const Limits& limits = c->options.limits;
   const int64_t now = g_get_monotonic_time();
-  const int64_t bytes = ShmCopyCost(shm);
   ClientState* cs = s->owner;
-  for (Rate* rate :
-       {&s->copies, &s->maps, &cs->copies, &cs->maps, &cs->copy_bytes})
+  for (Rate* rate : {&s->copies, &s->maps, &cs->copies, &cs->maps,
+                     &cs->copy_bytes, &c->copy_bytes})
     Roll(*rate, now);
   // Per client too: a client that makes new surfaces doesn't start over.
   if (!Fits(s->copies, 1, limits.max_copies_per_second) ||
       !Fits(cs->copies, 1, limits.max_client_copies_per_second) ||
       !Fits(cs->copy_bytes, bytes, limits.max_copy_bytes_per_second) ||
+      !Fits(c->copy_bytes, bytes, limits.max_total_copy_bytes_per_second) ||
       (map && !Fits(s->maps, 1, limits.max_maps_per_second)) ||
       (map && !Fits(cs->maps, 1, limits.max_client_maps_per_second)))
     return false;
   s->copies.used++;
   cs->copies.used++;
   cs->copy_bytes.used += bytes;
+  c->copy_bytes.used += bytes;
   if (map) {
     s->maps.used++;
     cs->maps.used++;
@@ -99,41 +116,133 @@ static void Hold(Impl* c, Surface* s, wl_resource* buffer) {
 }
 
 // ---------------------------------------------------------------------------
+// Buffers kept for a read-back or by the embedder
+
+static void RefGone(wl_listener* listener, void*) {
+  BufferRef* ref = wl_container_of(listener, ref, listener);
+  wl_list_remove(&listener->link);
+  ref->listening = false;
+  ref->buffer = nullptr;
+}
+
+wl_resource* RefTake(BufferRef* ref) {
+  wl_resource* b = ref->buffer;
+  if (ref->listening) {
+    wl_list_remove(&ref->listener.link);
+    ref->listening = false;
+  }
+  ref->buffer = nullptr;
+  return b;
+}
+
+void RefSet(BufferRef* ref, wl_resource* buffer) {
+  RefTake(ref);
+  if (!buffer)
+    return;
+  ref->buffer = buffer;
+  ref->listener.notify = RefGone;
+  wl_resource_add_destroy_listener(buffer, &ref->listener);
+  ref->listening = true;
+}
+
+void RefRelease(BufferRef* ref) {
+  ReleaseBuffer(RefTake(ref));
+}
+
+// A new frame goes to the embedder: the dmabuf it showed is released once
+// that frame is presented (it may draw the old one until then).
+static void Retire(Surface* s) {
+  if (!s->displayed.buffer)
+    return;
+  if (s->retiring.buffer != s->displayed.buffer)
+    RefRelease(&s->retiring);
+  RefSet(&s->retiring, RefTake(&s->displayed));
+}
+
+void ForgetFrames(Surface* s) {
+  s->read_job = 0;  // its result, if it comes, is dropped
+  RefRelease(&s->reading);
+  if (s->retiring.buffer == s->displayed.buffer)
+    RefTake(&s->retiring);
+  RefRelease(&s->retiring);
+  RefRelease(&s->displayed);
+}
+
+// ---------------------------------------------------------------------------
 // Views
 
-// Copies the buffer's pixels into a frame and releases it. False (and the
-// client disconnected) if the client's memory can't supply them.
-static bool Copy(Impl* c,
-                 Surface* s,
-                 wl_resource* buffer,
-                 const ShmBuffer& shm) {
+static std::shared_ptr<Frame> NewFrame(Surface* s, const char* kind) {
   auto frame = std::make_shared<Frame>();
   frame->area = s->area;
   frame->view = s->view;
   frame->scale = s->scale;
-  frame->kind = "shm";
+  frame->kind = kind;
+  frame->committed_at = g_get_monotonic_time();
+  return frame;
+}
+
+// Gives `frame` to the embedder; the view then waits for its present.
+// `shown` is the dmabuf the embedder imports (kept until the next frame's
+// present), or null.
+static void Deliver(Impl* c,
+                    Surface* s,
+                    std::shared_ptr<Frame> frame,
+                    wl_resource* shown = nullptr) {
+  Retire(s);
+  RefSet(&s->displayed, shown);
+  s->awaiting_present = true;
+  s->awaiting_since = g_get_monotonic_time();
+  if (Callable(c) && c->cb.frame)
+    c->cb.frame(c->cb.data, std::move(frame));  // may present it at once
+}
+
+// Copies the shared-memory buffer's pixels into a frame and releases it.
+// False (and the client disconnected) if its memory can't supply them.
+static bool CopyShm(Impl* c,
+                    Surface* s,
+                    wl_resource* buffer,
+                    const ShmBuffer& shm) {
+  auto frame = NewFrame(s, "shm");
   frame->width = shm.width;
   frame->height = shm.height;
-  frame->committed_at = g_get_monotonic_time();
   if (!ReadShmPixels(shm, &frame->pixels)) {
     KillClient(s->owner, "a buffer outside its pool's memory");
     return false;
   }
   frame->has_pixels = true;
   ReleaseBuffer(buffer);  // copied: the client may reuse it now
-  s->awaiting_present = true;
-  s->awaiting_since = g_get_monotonic_time();
-  if (Callable(c) && c->cb.frame)
-    c->cb.frame(c->cb.data, frame);  // may present it at once
+  Deliver(c, s, std::move(frame));
   return true;
 }
 
-// Maps the view (if it isn't) and copies `buffer` now; the gate allowed it.
+// A dmabuf: to the embedder to import, or to the GPU worker to read back.
+static void ShowDmabuf(Impl* c,
+                       Surface* s,
+                       wl_resource* buffer,
+                       const DmabufBuffer& d) {
+  if (c->options.embedder_imports) {
+    auto frame = NewFrame(s, "dmabuf");
+    frame->width = d.dmabuf->width;
+    frame->height = d.dmabuf->height;
+    frame->dmabuf = d.dmabuf;
+    Deliver(c, s, std::move(frame), buffer);
+    return;
+  }
+  // Waits as if its frame weren't presented, so nothing newer is read back
+  // or copied meanwhile (and frame callbacks still go out after 100 ms).
+  s->read_job = c->gpu->ReadBack(d.dmabuf);
+  RefSet(&s->reading, buffer);
+  s->awaiting_present = true;
+  s->awaiting_since = g_get_monotonic_time();
+}
+
+// Maps the view (if it isn't) and shows `buffer` now; the gate allowed it.
 static void Show(Impl* c, Surface* s, wl_resource* buffer) {
   ShmBuffer* shm = ShmBufferFrom(buffer);
+  DmabufBuffer* dmabuf = shm ? nullptr : DmabufBufferFrom(buffer);
   const bool first = !s->mapped;
-  s->buf_w = shm->width;
-  s->buf_h = shm->height;
+  s->buf_w = shm ? shm->width : dmabuf->dmabuf->width;
+  s->buf_h = shm ? shm->height : dmabuf->dmabuf->height;
   if (first) {
     s->mapped = true;
     c->stack.push_back(s);
@@ -143,8 +252,12 @@ static void Show(Impl* c, Surface* s, wl_resource* buffer) {
       c->cb.view_added(c->cb.data, s->area, s->view, s->role == Role::Popup);
   }
   ReportMove(c, s);
-  if (!Copy(c, s, buffer, *shm))
-    return;
+  if (shm) {
+    if (!CopyShm(c, s, buffer, *shm))
+      return;
+  } else {
+    ShowDmabuf(c, s, buffer, *dmabuf);
+  }
   if (first) {
     UpdateKeyboardFocus(c);
     RefreshPointer(c);
@@ -152,15 +265,45 @@ static void Show(Impl* c, Surface* s, wl_resource* buffer) {
 }
 
 void ShowCommit(Impl* c, Surface* s, wl_resource* buffer) {
-  ShmBuffer* shm = ShmBufferFrom(buffer);
   if ((s->mapped && s->awaiting_present) ||
-      !AllowCopy(c, s, *shm, !s->mapped)) {
+      !AllowCopy(c, s, CopyCost(c, buffer), !s->mapped)) {
     Hold(c, s, buffer);  // the previous one (if any) is released
     return;
   }
   // Shown now: a buffer still held from before is older, never shown after.
   DropHeld(s);
   Show(c, s, buffer);
+}
+
+// Read-backs done: each becomes its view's frame, if the view still waits
+// for that job (not unmapped, destroyed or its client gone meanwhile).
+void ReadBacksDone(Impl* c) {
+  if (!c->gpu)
+    return;
+  for (ReadBackResult& r : c->gpu->TakeResults()) {
+    Surface* s = nullptr;
+    for (Surface* candidate : c->surfaces)
+      if (candidate->read_job == r.job)
+        s = candidate;
+    if (!s || !Alive(s))
+      continue;
+    s->read_job = 0;
+    wl_resource* buffer = RefTake(&s->reading);
+    if (!r.ok) {
+      OC_LOG("read-back of a %dx%d GPU buffer failed: %s", r.width, r.height,
+             r.error.c_str());
+      KillClient(s->owner, "a GPU buffer that can't be read back");
+      continue;
+    }
+    auto frame = NewFrame(s, "dmabuf");
+    frame->width = r.width;
+    frame->height = r.height;
+    frame->pixels = std::move(r.pixels);
+    frame->has_pixels = true;
+    ReleaseBuffer(buffer);  // read: the client may reuse it now
+    Deliver(c, s, std::move(frame));
+  }
+  Flush(c);
 }
 
 // ---------------------------------------------------------------------------
@@ -178,7 +321,7 @@ void CursorCommit(Impl* c, Surface* s, wl_resource* buffer) {
     ReleaseBuffer(buffer);
     return;
   }
-  if (!AllowCopy(c, s, *shm, false)) {
+  if (!AllowCopy(c, s, ShmCopyCost(*shm), false)) {
     Hold(c, s, buffer);
     return;
   }
@@ -194,14 +337,13 @@ void CursorCommit(Impl* c, Surface* s, wl_resource* buffer) {
 static void FlushHeld(Impl* c, Surface* s) {
   if (!s->held || (s->mapped && s->awaiting_present))
     return;
-  ShmBuffer* shm = ShmBufferFrom(s->held);
   const bool cursor = s->role == Role::Cursor;
-  if (!AllowCopy(c, s, *shm, !cursor && !s->mapped))
+  if (!AllowCopy(c, s, CopyCost(c, s->held), !cursor && !s->mapped))
     return;
   wl_resource* buffer = s->held;
   StopHolding(s);
   if (cursor) {
-    ApplyCursor(c, s, shm);
+    ApplyCursor(c, s, ShmBufferFrom(buffer));
     ReleaseBuffer(buffer);
   } else {
     Show(c, s, buffer);
@@ -268,6 +410,13 @@ void ViewPresented(Impl* c, int64_t area, uint32_t view) {
   for (Surface* s : c->surfaces) {
     if (s->view != view || s->area != area || s->role == Role::None)
       continue;
+    // The frame before the one presented: the embedder no longer draws it.
+    if (s->retiring.buffer != s->displayed.buffer)
+      RefRelease(&s->retiring);
+    else
+      RefTake(&s->retiring);
+    if (s->read_job)
+      return;  // its next frame isn't given yet: nothing to present
     s->awaiting_present = false;
     // Frame callbacks go out on the next tick; a buffer held meanwhile is
     // copied now, if the limits allow (or on a later tick).

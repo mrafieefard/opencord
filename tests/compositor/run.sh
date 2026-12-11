@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The plugin page compositor's tests (Linux plugin pages plan, Task 1).
+# The plugin page compositor's tests (Linux plugin pages plan, Tasks 1-2).
 # Builds app/packages/opencord_web_area/linux/compositor on its own with
 # its tests (AddressSanitizer and UBSan on) and runs each test in its own
 # process.
@@ -11,6 +11,9 @@
 # a private D-Bus session with WAYLAND_DISPLAY and DISPLAY unset, and every
 # client gets its connection as WAYLAND_SOCKET, a WAYLAND_DISPLAY path that
 # doesn't exist and an empty XDG_RUNTIME_DIR. Nothing opens on the desktop.
+#
+# The GPU tests need a render node (/dev/dri/renderD*); where there is none
+# (CI) they print "SKIP: <reason>" and pass.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -32,6 +35,8 @@ else
 fi
 
 export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:abort_on_error=1}"
+# GPU drivers' own leaks (NVIDIA's EGL) only; see lsan.supp.
+export LSAN_OPTIONS="${LSAN_OPTIONS:-suppressions=$here/lsan.supp:print_suppressions=0}"
 export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}"
 
 failed=()

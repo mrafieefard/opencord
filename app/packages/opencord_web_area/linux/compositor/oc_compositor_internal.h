@@ -3,6 +3,8 @@
 //   oc_xdg_shell.cc   xdg-shell, areas, popup placement
 //   oc_frames.cc      copies to the embedder, held buffers, pacing
 //   oc_shm.cc         our own wl_shm (pools capped, pixels read with pread)
+//   oc_dmabuf.cc      zwp_linux_dmabuf_v1: GPU buffers, checked
+//   oc_gpu.cc         the render node, its formats, the read-back worker
 //   oc_seat.cc        seat, input, keymap, clipboard, text input
 #pragma once
 
@@ -17,6 +19,7 @@
 #include <vector>
 
 #include "oc_compositor.h"
+#include "oc_gpu.h"
 
 #define OC_LOG(...) g_message("[compositor] " __VA_ARGS__)
 
@@ -43,6 +46,18 @@ struct Rate {
 
 enum class Role { None, Toplevel, Popup, Cursor, Subsurface };
 
+// A client's buffer the compositor keeps (being read back, or shown by the
+// embedder), forgotten if the client destroys it. Standard layout, for
+// wl_container_of.
+struct BufferRef {
+  wl_resource* buffer = nullptr;
+  wl_listener listener;
+  bool listening = false;
+};
+void RefSet(BufferRef* ref, wl_resource* buffer);  // forgets the old one
+wl_resource* RefTake(BufferRef* ref);              // forgets it, returns it
+void RefRelease(BufferRef* ref);                   // releases it, forgets it
+
 struct ClientState {
   Impl* c = nullptr;
   int id = 0;
@@ -53,7 +68,8 @@ struct ClientState {
   bool removed_by_host = false;
   int surfaces = 0, popups = 0, objects = 0;
   int pools = 0;      // live Pools (each holds the client's fd)
-  int buffers = 0;    // live wl_buffers
+  int buffers = 0;    // live wl_buffers (shared memory and dmabuf)
+  int dmabuf_fds = 0;  // held by its dmabuf buffers and unused params
   Rate copy_bytes;    // cost of the copies this second (ShmCopyCost)
   Rate copies, maps;  // of all its surfaces, this second
   // A vector, not a set: ClientState must stay standard-layout for
@@ -110,8 +126,18 @@ struct Surface {
   wl_resource* held = nullptr;
   wl_listener held_listener;
   bool held_listening = false;
+  // A frame was given to the embedder and not presented yet, or a buffer is
+  // being read back (read_job): nothing newer is copied or read back.
   bool awaiting_present = false;
   int64_t awaiting_since = 0;
+  // The read-back in flight (0: none) and its buffer, released when it is
+  // done. Cleared on unmap: a result for a job no surface waits for is
+  // dropped, so a view mapped again never gets an old frame.
+  uint64_t read_job = 0;
+  BufferRef reading;
+  // dmabufs the embedder imports: the one it shows, and the one it showed
+  // before, released once the frame after it is presented.
+  BufferRef displayed, retiring;
   // Kept across unmaps: they pace a surface mapped again and again.
   Rate copies, maps;
   // popups
@@ -183,6 +209,15 @@ struct Compositor::Impl {
   // Bumped whenever offers are made: only the newest ones may be read.
   uint64_t offer_serial = 0;
   std::vector<Transfer*> transfers;
+
+  // GPU buffers (oc_dmabuf.cc): null when zwp_linux_dmabuf_v1 isn't offered,
+  // and `gpu_why` says why.
+  std::unique_ptr<Gpu> gpu;
+  std::string gpu_why;
+  GSource* gpu_source = nullptr;  // read-back results (Gpu::wake_fd)
+  int format_table_fd = -1;       // sealed memfd of GpuFormat entries
+  size_t format_table_size = 0;
+  Rate copy_bytes;  // every client's copies this second
 };
 
 // oc_compositor.cc
@@ -222,13 +257,18 @@ Surface* TopGrabPopup(Impl* c, int64_t area);
 void RetryBindings(Impl* c, int64_t area);
 
 // oc_frames.cc
-// Shows the role's newly committed `buffer` (one of ours): maps the view if
-// needed and copies it, or holds it until the present or the limits allow.
+// Shows the role's newly committed `buffer` (shared memory or dmabuf): maps
+// the view if needed and copies it (or gives it to the embedder, or reads it
+// back), or holds it until the present or the limits allow.
 void ShowCommit(Impl* c, Surface* s, wl_resource* buffer);
 void CursorCommit(Impl* c, Surface* s, wl_resource* buffer);  // cursor role
 void DropHeld(Surface* s);  // releases the held buffer, if any
 void EnsureTick(Impl* c);
 void ViewPresented(Impl* c, int64_t area, uint32_t view);
+// Read-backs done (Gpu::wake_fd readable): their frames, on this context.
+void ReadBacksDone(Impl* c);
+// Releases what the view keeps: the read-back in flight, the dmabufs shown.
+void ForgetFrames(Surface* s);
 
 // oc_shm.cc
 struct ShmBuffer {
@@ -246,6 +286,18 @@ int64_t ShmCopyCost(const ShmBuffer& b);
 // RGBA, width*4 a row; reads width*4 bytes a row, whatever the stride.
 // False if the client's file can't supply them.
 bool ReadShmPixels(const ShmBuffer& b, std::vector<uint8_t>* rgba);
+
+// oc_dmabuf.cc
+struct DmabufBuffer {
+  std::shared_ptr<Dmabuf> dmabuf;
+  ClientState* owner = nullptr;
+  int fds = 0;  // counted in owner->dmabuf_fds
+};
+// Offers zwp_linux_dmabuf_v1 if Options allow and the render node works;
+// otherwise sets c->gpu_why.
+void CreateDmabufGlobal(Impl* c);
+void FreeDmabuf(Impl* c);                             // after the clients
+DmabufBuffer* DmabufBufferFrom(wl_resource* buffer);  // null if not ours
 
 // oc_seat.cc
 void CreateSeatGlobals(Impl* c);

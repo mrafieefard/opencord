@@ -1,0 +1,555 @@
+// GPU buffers: the render node, the dmabuf formats offered on it, and the
+// read-back worker. Started from the trial's spike_gpu.cc, with these
+// differences:
+// - the read-back is asynchronous: jobs go to the worker, results come back
+//   through an eventfd that the compositor watches on its main context;
+// - the client's buffer is sampled as an external texture and drawn into
+//   our own RGBA texture, then read: drivers that can't attach an imported
+//   dmabuf to a framebuffer (NVIDIA) or can only sample it still work, and
+//   so does a buffer made on another GPU (where the driver can import it);
+// - shutdown waits for the job in progress (2 s at most) and frees EGL and
+//   GBM; the worker never touches anything but GpuShared and its Dmabufs.
+#include "oc_gpu.h"
+
+#include <drm_fourcc.h>
+#include <epoxy/egl.h>
+#include <epoxy/gl.h>
+#include <fcntl.h>
+#include <gbm.h>
+#include <glib.h>
+#include <sys/eventfd.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <xf86drm.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
+
+#include "oc_compositor.h"  // Dmabuf
+
+#ifndef EGL_DRM_RENDER_NODE_FILE_EXT
+#define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
+#endif
+
+namespace oc {
+
+namespace {
+
+constexpr auto kStopWait = std::chrono::seconds(2);
+
+const uint32_t kFormats[] = {DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888,
+                             DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888};
+
+// EGL extension entry points, looked up by hand: epoxy resolves extensions
+// against a current display, and these are called where there is none.
+template <typename T>
+T Proc(const char* name) {
+  return reinterpret_cast<T>(eglGetProcAddress(name));
+}
+
+std::string RenderNodeOfDevice(dev_t dev) {
+  drmDevicePtr device = nullptr;
+  if (drmGetDeviceFromDevId(dev, 0, &device) != 0)
+    return "";
+  std::string node;
+  if (device->available_nodes & (1 << DRM_NODE_RENDER))
+    node = device->nodes[DRM_NODE_RENDER];
+  drmFreeDevice(&device);
+  return node;
+}
+
+bool HasExtension(const char* list, const char* name) {
+  if (!list)
+    return false;
+  const size_t n = strlen(name);
+  for (const char* p = list; (p = strstr(p, name)); p += n)
+    if ((p == list || p[-1] == ' ') && (p[n] == ' ' || p[n] == '\0'))
+      return true;
+  return false;
+}
+
+}  // namespace
+
+std::string render_node_of_egl_display(void* egl_display) {
+  auto display = static_cast<EGLDisplay>(egl_display);
+  if (display == EGL_NO_DISPLAY)
+    return "";
+  const char* client = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+  if (!HasExtension(client, "EGL_EXT_device_query") &&
+      !HasExtension(client, "EGL_EXT_device_base"))
+    return "";
+  auto query_display =
+      Proc<PFNEGLQUERYDISPLAYATTRIBEXTPROC>("eglQueryDisplayAttribEXT");
+  auto query_device =
+      Proc<PFNEGLQUERYDEVICESTRINGEXTPROC>("eglQueryDeviceStringEXT");
+  EGLAttrib device = 0;
+  if (!query_display || !query_device ||
+      !query_display(display, EGL_DEVICE_EXT, &device) || !device)
+    return "";
+  auto egl_device = reinterpret_cast<EGLDeviceEXT>(device);
+  const char* extensions = query_device(egl_device, EGL_EXTENSIONS);
+  if (HasExtension(extensions, "EGL_EXT_device_drm_render_node")) {
+    const char* node =
+        query_device(egl_device, EGL_DRM_RENDER_NODE_FILE_EXT);
+    if (node && *node)
+      return node;
+  }
+  // The primary node (/dev/dri/cardN), and the render node of that device.
+  if (HasExtension(extensions, "EGL_EXT_device_drm")) {
+    const char* card = query_device(egl_device, EGL_DRM_DEVICE_FILE_EXT);
+    struct stat st;
+    if (card && stat(card, &st) == 0 && S_ISCHR(st.st_mode))
+      return RenderNodeOfDevice(st.st_rdev);
+  }
+  return "";
+}
+
+std::vector<std::string> render_nodes() {
+  std::vector<std::string> out;
+  drmDevicePtr devices[16];
+  int n = drmGetDevices2(0, devices, 16);
+  for (int i = 0; i < n; i++)
+    if (devices[i]->available_nodes & (1 << DRM_NODE_RENDER))
+      out.push_back(devices[i]->nodes[DRM_NODE_RENDER]);
+  if (n > 0)
+    drmFreeDevices(devices, n);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// The worker's state
+
+struct Job {
+  uint64_t id = 0;
+  std::shared_ptr<const Dmabuf> buffer;
+};
+
+struct GpuShared {
+  int drm_fd = -1;
+  gbm_device* gbm = nullptr;
+  EGLDisplay display = EGL_NO_DISPLAY;
+  EGLContext context = EGL_NO_CONTEXT;
+  int wake_fd = -1;  // eventfd: results wait
+
+  std::mutex lock;
+  std::condition_variable wake;  // a job, quit, or the worker's state
+  std::deque<Job> jobs;
+  std::vector<ReadBackResult> results;
+  bool quit = false;
+  bool started = false;  // the worker set its context up (or failed to)
+  bool start_ok = false;
+  std::string start_error, renderer;
+  bool exited = false;
+
+  // The worker's GL objects (only it touches them).
+  GLuint program = 0, target = 0, framebuffer = 0;
+  GLint sampler = -1;
+  int target_w = 0, target_h = 0;
+  GLint max_size = 0;
+
+  ~GpuShared() {
+    if (display != EGL_NO_DISPLAY) {
+      if (context != EGL_NO_CONTEXT)
+        eglDestroyContext(display, context);
+      eglTerminate(display);
+    }
+    if (gbm)
+      gbm_device_destroy(gbm);
+    if (drm_fd >= 0)
+      close(drm_fd);
+    if (wake_fd >= 0)
+      close(wake_fd);
+  }
+};
+
+namespace {
+
+const char kVertex[] =
+    "attribute vec2 p;\n"
+    "varying vec2 t;\n"
+    "void main() { t = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }\n";
+const char kFragment[] =
+    "#extension GL_OES_EGL_image_external : require\n"
+    "precision mediump float;\n"
+    "varying vec2 t;\n"
+    "uniform samplerExternalOES s;\n"
+    "void main() { gl_FragColor = texture2D(s, t); }\n";
+
+GLuint Compile(GLenum kind, const char* text, std::string* error) {
+  GLuint shader = glCreateShader(kind);
+  glShaderSource(shader, 1, &text, nullptr);
+  glCompileShader(shader);
+  GLint ok = 0;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+  if (!ok) {
+    char log[256] = "";
+    glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+    *error = std::string("shader: ") + log;
+    glDeleteShader(shader);
+    return 0;
+  }
+  return shader;
+}
+
+bool SetUpGl(GpuShared* g, std::string* error) {
+  if (!eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                      g->context)) {
+    *error = "eglMakeCurrent failed";
+    return false;
+  }
+  const char* renderer = (const char*)glGetString(GL_RENDERER);
+  g->renderer = renderer ? renderer : "?";
+  if (!epoxy_has_gl_extension("GL_OES_EGL_image_external")) {
+    *error = "no GL_OES_EGL_image_external";
+    return false;
+  }
+  GLuint vs = Compile(GL_VERTEX_SHADER, kVertex, error);
+  GLuint fs = vs ? Compile(GL_FRAGMENT_SHADER, kFragment, error) : 0;
+  if (!fs) {
+    if (vs)
+      glDeleteShader(vs);
+    return false;
+  }
+  g->program = glCreateProgram();
+  glAttachShader(g->program, vs);
+  glAttachShader(g->program, fs);
+  glBindAttribLocation(g->program, 0, "p");
+  glLinkProgram(g->program);
+  glDeleteShader(vs);
+  glDeleteShader(fs);
+  GLint linked = 0;
+  glGetProgramiv(g->program, GL_LINK_STATUS, &linked);
+  if (!linked) {
+    *error = "the read-back program didn't link";
+    return false;
+  }
+  g->sampler = glGetUniformLocation(g->program, "s");
+  GLint dims[2] = {0, 0};
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &g->max_size);
+  glGetIntegerv(GL_MAX_VIEWPORT_DIMS, dims);
+  g->max_size = std::min({g->max_size, dims[0], dims[1]});
+  glGenTextures(1, &g->target);
+  glGenFramebuffers(1, &g->framebuffer);
+  return true;
+}
+
+void TearDownGl(GpuShared* g) {
+  if (g->program)
+    glDeleteProgram(g->program);
+  if (g->target)
+    glDeleteTextures(1, &g->target);
+  if (g->framebuffer)
+    glDeleteFramebuffers(1, &g->framebuffer);
+  eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  eglReleaseThread();
+}
+
+EGLImage Import(GpuShared* g, const Dmabuf& b, std::string* error) {
+  static const EGLAttrib kFd[] = {
+      EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE1_FD_EXT,
+      EGL_DMA_BUF_PLANE2_FD_EXT, EGL_DMA_BUF_PLANE3_FD_EXT};
+  static const EGLAttrib kOffset[] = {
+      EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGL_DMA_BUF_PLANE1_OFFSET_EXT,
+      EGL_DMA_BUF_PLANE2_OFFSET_EXT, EGL_DMA_BUF_PLANE3_OFFSET_EXT};
+  static const EGLAttrib kPitch[] = {
+      EGL_DMA_BUF_PLANE0_PITCH_EXT, EGL_DMA_BUF_PLANE1_PITCH_EXT,
+      EGL_DMA_BUF_PLANE2_PITCH_EXT, EGL_DMA_BUF_PLANE3_PITCH_EXT};
+  static const EGLAttrib kLo[] = {
+      EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT,
+      EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT};
+  static const EGLAttrib kHi[] = {
+      EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT,
+      EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT};
+  std::vector<EGLAttrib> a = {EGL_WIDTH, b.width, EGL_HEIGHT, b.height,
+                              EGL_LINUX_DRM_FOURCC_EXT, (EGLAttrib)b.format};
+  for (int i = 0; i < b.n_planes && i < 4; i++) {
+    a.insert(a.end(), {kFd[i], b.fds[i], kOffset[i], (EGLAttrib)b.offsets[i],
+                       kPitch[i], (EGLAttrib)b.strides[i], kLo[i],
+                       (EGLAttrib)(b.modifier & 0xffffffff), kHi[i],
+                       (EGLAttrib)(b.modifier >> 32)});
+  }
+  a.push_back(EGL_NONE);
+  EGLImage image = eglCreateImage(g->display, EGL_NO_CONTEXT,
+                                  EGL_LINUX_DMA_BUF_EXT, nullptr, a.data());
+  if (image == EGL_NO_IMAGE) {
+    char text[64];
+    snprintf(text, sizeof(text), "eglCreateImage error 0x%x", eglGetError());
+    *error = text;
+  }
+  return image;
+}
+
+// Draws the client's buffer into our RGBA texture and reads it.
+bool ReadBackNow(GpuShared* g, const Dmabuf& b, ReadBackResult* r) {
+  r->width = b.width;
+  r->height = b.height;
+  if (b.width <= 0 || b.height <= 0 || b.width > g->max_size ||
+      b.height > g->max_size) {
+    r->error = "larger than the GPU's textures";
+    return false;
+  }
+  EGLImage image = Import(g, b, &r->error);
+  if (image == EGL_NO_IMAGE)
+    return false;
+  while (glGetError() != GL_NO_ERROR) {
+  }
+  GLuint source = 0;
+  glGenTextures(1, &source);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, source);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glEGLImageTargetTexture2DOES(GL_TEXTURE_EXTERNAL_OES, image);
+  bool ok = glGetError() == GL_NO_ERROR;
+  if (!ok)
+    r->error = "the driver can't sample the buffer";
+  if (ok && (g->target_w != b.width || g->target_h != b.height)) {
+    glBindTexture(GL_TEXTURE_2D, g->target);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, b.width, b.height, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, nullptr);
+    glBindFramebuffer(GL_FRAMEBUFFER, g->framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, g->target, 0);
+    g->target_w = b.width;
+    g->target_h = b.height;
+  }
+  if (ok) {
+    glBindFramebuffer(GL_FRAMEBUFFER, g->framebuffer);
+    ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (!ok) {
+      r->error = "no framebuffer of that size";
+      g->target_w = g->target_h = 0;
+    }
+  }
+  if (ok) {
+    // The quad's bottom (t = 0) is the buffer's first row, drawn into GL's
+    // row 0, which glReadPixels returns first: top row first.
+    static const float kQuad[] = {-1, -1, 1, -1, -1, 1, 1, 1};
+    glViewport(0, 0, b.width, b.height);
+    glUseProgram(g->program);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, source);
+    glUniform1i(g->sampler, 0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, kQuad);
+    glEnableVertexAttribArray(0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    r->pixels.resize((size_t)b.width * b.height * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, b.width, b.height, GL_RGBA, GL_UNSIGNED_BYTE,
+                 r->pixels.data());
+    ok = glGetError() == GL_NO_ERROR;
+    if (!ok)
+      r->error = "glReadPixels failed";
+  }
+  if (ok && (b.format == DRM_FORMAT_XRGB8888 ||
+             b.format == DRM_FORMAT_XBGR8888)) {
+    for (size_t i = 3; i < r->pixels.size(); i += 4)
+      r->pixels[i] = 255;  // the X byte is undefined
+  }
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+  glDeleteTextures(1, &source);
+  eglDestroyImage(g->display, image);
+  if (!ok)
+    r->pixels.clear();
+  return ok;
+}
+
+void Worker(std::shared_ptr<GpuShared> g) {
+  std::string error;
+  const bool ok = SetUpGl(g.get(), &error);
+  {
+    std::lock_guard<std::mutex> hold(g->lock);
+    g->started = true;
+    g->start_ok = ok;
+    g->start_error = error;
+  }
+  g->wake.notify_all();
+  while (ok) {
+    Job job;
+    {
+      std::unique_lock<std::mutex> hold(g->lock);
+      g->wake.wait(hold, [&] { return g->quit || !g->jobs.empty(); });
+      if (g->quit)
+        break;
+      job = std::move(g->jobs.front());
+      g->jobs.pop_front();
+    }
+    ReadBackResult r;
+    r.job = job.id;
+    r.ok = ReadBackNow(g.get(), *job.buffer, &r);
+    job.buffer.reset();  // its files may close here
+    {
+      std::lock_guard<std::mutex> hold(g->lock);
+      g->results.push_back(std::move(r));
+    }
+    const uint64_t one = 1;
+    if (write(g->wake_fd, &one, sizeof(one)) < 0 && errno != EAGAIN)
+      g_warning("[compositor] read-back wake-up failed: %s", strerror(errno));
+  }
+  TearDownGl(g.get());
+  {
+    std::lock_guard<std::mutex> hold(g->lock);
+    g->jobs.clear();
+    g->exited = true;
+  }
+  g->wake.notify_all();
+}
+
+// The formats offered: our four with every modifier the driver samples
+// (those it samples only as external textures if `external`).
+std::vector<GpuFormat> QueryFormats(GpuShared* g, bool external) {
+  std::vector<GpuFormat> out;
+  auto query = Proc<PFNEGLQUERYDMABUFMODIFIERSEXTPROC>(
+      "eglQueryDmaBufModifiersEXT");
+  if (!query)
+    return out;
+  for (uint32_t format : kFormats) {
+    EGLint n = 0;
+    if (!query(g->display, format, 0, nullptr, nullptr, &n) || n <= 0)
+      continue;
+    std::vector<EGLuint64KHR> modifiers(n);
+    std::vector<EGLBoolean> only_external(n);
+    if (!query(g->display, format, n, modifiers.data(), only_external.data(),
+               &n))
+      continue;
+    for (int i = 0; i < n; i++) {
+      if (only_external[i] && !external)
+        continue;  // the embedder may import it into a 2D texture
+      const int planes =
+          gbm_device_get_format_modifier_plane_count(g->gbm, format,
+                                                     modifiers[i]);
+      if (planes < 1 || planes > 4)
+        continue;
+      out.push_back({format, modifiers[i], planes});
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Gpu
+
+std::unique_ptr<Gpu> Gpu::Open(const std::string& node,
+                               bool external,
+                               std::string* error) {
+  auto g = std::make_shared<GpuShared>();
+  struct stat st;
+  g->drm_fd = open(node.c_str(), O_RDWR | O_CLOEXEC);
+  if (g->drm_fd < 0 || fstat(g->drm_fd, &st) != 0 || !S_ISCHR(st.st_mode)) {
+    *error = "can't open " + node + ": " + strerror(errno);
+    return nullptr;
+  }
+  if (drmGetNodeTypeFromFd(g->drm_fd) != DRM_NODE_RENDER) {
+    *error = node + " isn't a render node";
+    return nullptr;
+  }
+  g->gbm = gbm_create_device(g->drm_fd);
+  if (!g->gbm) {
+    *error = "no GBM on " + node;
+    return nullptr;
+  }
+  auto get_display =
+      Proc<PFNEGLGETPLATFORMDISPLAYEXTPROC>("eglGetPlatformDisplayEXT");
+  g->display = get_display
+                   ? get_display(EGL_PLATFORM_GBM_KHR, g->gbm, nullptr)
+                   : EGL_NO_DISPLAY;
+  if (g->display == EGL_NO_DISPLAY ||
+      !eglInitialize(g->display, nullptr, nullptr)) {
+    g->display = EGL_NO_DISPLAY;
+    *error = "no EGL on GBM on " + node;
+    return nullptr;
+  }
+  const char* extensions = eglQueryString(g->display, EGL_EXTENSIONS);
+  if (!HasExtension(extensions, "EGL_EXT_image_dma_buf_import_modifiers") ||
+      !HasExtension(extensions, "EGL_KHR_no_config_context") ||
+      !HasExtension(extensions, "EGL_KHR_surfaceless_context")) {
+    *error = "EGL on " + node + " can't import dmabufs without a surface";
+    return nullptr;
+  }
+  eglBindAPI(EGL_OPENGL_ES_API);
+  const EGLint attributes[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+  g->context = eglCreateContext(g->display, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT,
+                                attributes);
+  if (g->context == EGL_NO_CONTEXT) {
+    *error = "no GLES context on " + node;
+    return nullptr;
+  }
+  std::vector<GpuFormat> formats = QueryFormats(g.get(), external);
+  if (formats.empty()) {
+    *error = "no dmabuf formats to offer on " + node;
+    return nullptr;
+  }
+  g->wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+  if (g->wake_fd < 0) {
+    *error = std::string("eventfd: ") + strerror(errno);
+    return nullptr;
+  }
+
+  std::unique_ptr<Gpu> gpu(new Gpu());
+  gpu->shared_ = g;
+  gpu->device_ = st.st_rdev;
+  gpu->node_ = node;
+  gpu->formats_ = std::move(formats);
+  std::thread(Worker, g).detach();  // joined by waiting for `exited`
+  std::unique_lock<std::mutex> hold(g->lock);
+  g->wake.wait(hold, [&] { return g->started; });
+  if (!g->start_ok) {
+    *error = "the read-back context on " + node + ": " + g->start_error;
+    hold.unlock();
+    return nullptr;  // ~Gpu waits for the worker to exit
+  }
+  gpu->renderer_ = g->renderer;
+  return gpu;
+}
+
+Gpu::~Gpu() {
+  std::shared_ptr<GpuShared> g = shared_;
+  std::unique_lock<std::mutex> hold(g->lock);
+  g->quit = true;
+  g->wake.notify_all();
+  if (!g->wake.wait_for(hold, kStopWait, [&] { return g->exited; }))
+    g_warning("[compositor] the read-back worker is still busy; it is left "
+              "to finish alone");
+  // Whoever drops the last reference (we, or a worker still busy) frees
+  // EGL, GBM and the files.
+}
+
+const GpuFormat* Gpu::Find(uint32_t format, uint64_t modifier) const {
+  for (const GpuFormat& f : formats_)
+    if (f.format == format && f.modifier == modifier)
+      return &f;
+  return nullptr;
+}
+
+uint64_t Gpu::ReadBack(std::shared_ptr<const Dmabuf> buffer) {
+  const uint64_t id = next_job_++;
+  {
+    std::lock_guard<std::mutex> hold(shared_->lock);
+    shared_->jobs.push_back({id, std::move(buffer)});
+  }
+  shared_->wake.notify_all();
+  return id;
+}
+
+int Gpu::wake_fd() const {
+  return shared_->wake_fd;
+}
+
+std::vector<ReadBackResult> Gpu::TakeResults() {
+  uint64_t count;
+  while (read(shared_->wake_fd, &count, sizeof(count)) > 0) {
+  }
+  std::vector<ReadBackResult> out;
+  std::lock_guard<std::mutex> hold(shared_->lock);
+  out.swap(shared_->results);
+  return out;
+}
+
+}  // namespace oc
