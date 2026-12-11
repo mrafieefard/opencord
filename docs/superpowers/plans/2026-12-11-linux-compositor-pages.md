@@ -102,10 +102,11 @@ class Compositor {
   void keyboard_focus(int64_t area, bool focused);        void key(uint32_t evdev, bool pressed);
   void set_keymap(const char* xkb_text);                  void set_host_selection(const char* text_or_null);
   void view_presented(int64_t area, uint32_t view);       void dismiss_popups(int64_t area);
+  void expect_area(int client_id, int64_t area);          // a client may bind only areas expected for it (and sized with set_size)
 };
 ```
 
-A toplevel belongs to the area in its `app_id` (`opencord-area-<n>`); one without a valid one is sent `close` and never reported. Several toplevels per client. A client over a limit, or in protocol error, is disconnected (`client_gone`), never the compositor.
+A toplevel belongs to the area in its `app_id` (`opencord-area-<n>`) if the host called `expect_area` for that client and area and sized it; any other claim, or none, is sent `close` and never reported. Several toplevels per client. A client over a limit, or in protocol error, is disconnected (`client_gone`), never the compositor.
 
 - [ ] **Step 1: Tests (RED)** in `compositor_test.cc` (a test client is the trial's helper; the trial's driver becomes the test harness):
   - `a_toplevel_gets_its_size_and_delivers_frames`: `set_size(7, 400, 300, 1)`; the client's first frames arrive for area 7 at 400×300.
@@ -160,7 +161,7 @@ void remote_engine_free(RemoteEngine*);              // stops every helper (SIGT
 // A helper that dies: every page of it gets events->process_gone; the next create starts a new one.
 ```
 
-The helper: GTK on Wayland only; `dlopen`s `--library`; for each `create` message makes a `GtkWindow` (no decoration, `app_id` `opencord-area-<n>`) with a `GtkOverlay`, passes it to the library's `create`, and forwards the library's events. Developer tools are forced off. It reads its control fd (`--control-fd`).
+The remote engine calls `expect_area(client, area)` before it tells the helper to create that page. The helper: GTK on Wayland only; `dlopen`s `--library`; for each `create` message makes a `GtkWindow` (no decoration, `app_id` `opencord-area-<n>`) with a `GtkOverlay`, passes it to the library's `create`, and forwards the library's events. Developer tools are forced off. It reads its control fd (`--control-fd`).
 
 - [ ] **Step 1: Tests (RED)** in `compositor_test.cc` with the real library and a page served from a local file:
   - `a_page_made_through_the_remote_engine_loads_and_draws`: `loaded` arrives, frames arrive for the area.
@@ -199,7 +200,7 @@ final class WebAreaPopup { const WebAreaPopup(this.textureId, this.rect); final 
 
 Channel: `insideStatus` → `{available, reason}` (reasons exactly as in "Decisions"); `create` gains `'inside': true` only when `drawInsideFlutter` and the status (asked once, kept) says available; a texture page's reply is `{'surface': 'texture', 'textureId': id}`, a floating one's is as today. Event `popups` `{area, popups: [{textureId, x, y, width, height}]}`.
 
-Plugin: the compositor is created on the first `inside` create, with the render node from Flutter's EGL display. **The choice is per plugin and sticky:** the first page of a storage directory picks a kind, and the plugin's other pages follow it until the last closes; a helper that fails before `create` is answered makes that plugin's pages floating, and the log says why (once per run: `GPU frames` or `read-back frames: <why>`). `setFrame` → `set_size` at the view's scale and moves the texture; `pointer` → `pointer_*`; `dispose` ends the page and, at the last page, the helper. A hidden page's frames are acknowledged at once and its texture keeps the last frame. After `dispose` nothing calls the helper for that page.
+Plugin: the compositor is created on the first `inside` create, with the render node from Flutter's EGL display. **The choice is per plugin and sticky:** the first page of a storage directory picks a kind, and the plugin's other pages follow it until the last closes; a helper that fails before `create` is answered makes that plugin's pages floating, and the log says why (once per run: `GPU frames` or `read-back frames: <why>`). `setFrame` → `set_size` at the view's scale and moves the texture; `pointer` → `pointer_*`; `dispose` ends the page and, at the last page, the helper. The plugin raises the process's soft file-descriptor limit to its hard limit when it makes the compositor (the compositor caps each client's descriptors, but the app has others to open). A hidden page's frames are acknowledged at once and its texture keeps the last frame. After `dispose` nothing calls the helper for that page.
 
 - [ ] **Step 1: Package tests (RED):**
   - `create_says_nothing_about_inside_when_the_switch_is_off` (no `insideStatus` call, no `inside` key).
