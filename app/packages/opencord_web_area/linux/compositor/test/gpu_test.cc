@@ -150,9 +150,8 @@ bool the_render_node_is_found_from_an_egl_display() {
 }
 
 bool dmabuf_frames_arrive_on_the_render_node() {
-  // Mutation: the feedback's main device is the first render node, not the
-  // one given, so the client is told another device (with two GPUs); or
-  // dmabuf buffers are refused, so no dmabuf frame arrives.
+  // Mutation: the feedback's main device is a render node other than the
+  // one given (with two GPUs), so the client is told the wrong device.
   const std::string node = DrawingNode();
   if (node.empty())
     return Skip("no render node (/dev/dri/renderD*)");
