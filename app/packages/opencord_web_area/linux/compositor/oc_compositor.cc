@@ -1048,6 +1048,8 @@ static void SurfaceCommit(wl_client*, wl_resource* r) {
     Defer(s, buffer);  // the previous one (if any) is released
     return;
   }
+  // Shown now: a buffer still held from before is older, never shown after.
+  DropDeferred(s);
   if (first) {
     s->buf_w = shm->width;
     s->buf_h = shm->height;

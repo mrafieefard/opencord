@@ -584,6 +584,26 @@ bool a_client_that_commits_without_waiting_is_paced_by_the_embedder() {
   return true;
 }
 
+bool a_held_buffer_never_replaces_a_newer_frame() {
+  // Mutation: the direct present keeps the held buffer, so B (held while A
+  // waited) arrives after C when C is presented.
+  Harness h;
+  h.auto_present = false;
+  h.c->set_size(98, 64, 64, 1);
+  Proc* p = h.Spawn(OC_HOSTILE_CLIENT, {"stale"});
+  CHECK(p, "no client");
+  CHECK(h.WaitFor([&] { return Harness::Saw(p, {"COMMITTED"}); }, kEventMs),
+        "the client didn't commit A, B and C");
+  h.Pump(200);
+  CHECK(h.frames[98] == 2, "%d frames before C was presented, not 2 (A, C)",
+        h.frames[98]);
+  h.c->view_presented(98, h.last_view[98]);
+  h.Pump(200);
+  CHECK(h.frames[98] == 2, "%d frames after C was presented: B came after C",
+        h.frames[98]);
+  return true;
+}
+
 bool more_clients_than_the_limit_are_refused() {
   // Mutation: add_client ignores max_clients, so the fourth is accepted.
   oc::Limits limits;
@@ -633,6 +653,7 @@ const Test kTests[] = {
     TEST(typing_reaches_the_focused_field),
     TEST(a_client_that_sends_garbage_is_dropped_and_the_compositor_goes_on),
     TEST(a_client_that_commits_without_waiting_is_paced_by_the_embedder),
+    TEST(a_held_buffer_never_replaces_a_newer_frame),
     TEST(more_clients_than_the_limit_are_refused),
 };
 

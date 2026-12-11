@@ -5,6 +5,8 @@
 // MODE: surfaces popups big-buffer big-pool destroyed-object bad-version
 //       destroy-mid-commit close-mid-request garbage object-flood
 //       flood (legal: a page in area 99 commits 300 frames without waiting)
+//       stale (legal: area 98 commits A, then B with a frame callback, waits
+//              for it, then commits C)
 //
 // Exit 0 once the compositor has dropped the connection, killed by SIGALRM
 // if it never does (20 s), 64 on bad usage. Requests the library can't express
@@ -58,6 +60,13 @@ static void xs_configure(void* data, struct xdg_surface* s, uint32_t serial) {
   last_configure = serial;
 }
 static const struct xdg_surface_listener xs_listener = {xs_configure};
+
+static int callback_done;
+static void frame_done(void* data, struct wl_callback* cb, uint32_t time) {
+  callback_done = 1;
+  wl_callback_destroy(cb);
+}
+static const struct wl_callback_listener frame_listener = {frame_done};
 
 static void raw_write(struct wl_display* display,
                       const void* bytes,
@@ -168,6 +177,27 @@ static void misbehave(struct wl_display* display, const char* mode) {
       wl_display_flush(display);
     }
     printf("FLOODED\n");
+    fflush(stdout);
+  } else if (strcmp(mode, "stale") == 0) {
+    struct wl_surface* s;
+    make_toplevel(display, &s, "opencord-area-98");
+    struct wl_shm_pool* pool = make_pool(64 * 64 * 4 * 3);
+    struct wl_buffer* b[3];
+    for (int i = 0; i < 3; i++)
+      b[i] = wl_shm_pool_create_buffer(pool, i * 64 * 64 * 4, 64, 64, 256,
+                                       WL_SHM_FORMAT_ARGB8888);
+    wl_surface_attach(s, b[0], 0, 0);  // A
+    wl_surface_commit(s);
+    wl_display_roundtrip(display);
+    wl_callback_add_listener(wl_surface_frame(s), &frame_listener, NULL);
+    wl_surface_attach(s, b[1], 0, 0);  // B, while A isn't presented
+    wl_surface_commit(s);
+    while (!callback_done && wl_display_dispatch(display) >= 0) {
+    }
+    wl_surface_attach(s, b[2], 0, 0);  // C
+    wl_surface_commit(s);
+    wl_display_roundtrip(display);
+    printf("COMMITTED\n");
     fflush(stdout);
   } else if (strcmp(mode, "close-mid-request") == 0) {
     // wl_display.get_registry claims 24 bytes; only 12 arrive.
