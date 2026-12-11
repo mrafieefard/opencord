@@ -174,7 +174,8 @@ static void SetKeyboardFocus(Impl* c, Surface* s, bool full = true) {
     for (wl_resource* k : s->owner->keyboards)
       wl_keyboard_send_enter(k, serial, s->resource, &keys);
     wl_array_release(&keys);
-    SendModifiers(c, s);
+    if (full)
+      SendModifiers(c, s);  // not a Ctrl held while working elsewhere
     for (wl_resource* t : s->owner->text_inputs)
       zwp_text_input_v3_send_enter(t, s->resource);
   }

@@ -299,41 +299,56 @@ static Surface* Live(wl_resource* r) {
 }
 
 // toplevel
+// Binds the toplevel to the area its app_id asked for, if the host sized it,
+// expects this client there, and no other page holds it. Tried at
+// set_app_id, when set_size or expect_area names the area, and at the first
+// buffer, so the order of the three doesn't matter. Never creates an Area:
+// a client could make entries for any number it likes.
+static bool TryBind(Impl* c, Surface* s) {
+  if (s->bound)
+    return true;
+  if (!s->wants_area || s->mapped || s->rejected || s->role != Role::Toplevel ||
+      !s->role_resource)
+    return false;
+  const int64_t area = s->wanted_area;
+  auto it = c->areas.find(area);
+  const std::vector<int64_t>& expected = s->owner->expected_areas;
+  if (it == c->areas.end() || !it->second.sized ||
+      std::find(expected.begin(), expected.end(), area) == expected.end())
+    return false;
+  Area& a = it->second;
+  if (a.toplevel && a.toplevel != s)
+    return false;
+  a.toplevel = s;
+  s->area = area;
+  s->bound = true;
+  if (s->initial_commit)
+    SendConfigure(c, s);  // now with the area's size
+  return true;
+}
+
+void RetryBindings(Impl* c, int64_t area) {
+  for (Surface* s : c->surfaces)
+    if (s->role == Role::Toplevel && !s->bound && s->wants_area &&
+        s->wanted_area == area && Alive(s) && TryBind(c, s))
+      return;  // one page an area
+}
+
 static void TlSetParent(wl_client*, wl_resource*, wl_resource*) {}
 static void TlSetTitle(wl_client*, wl_resource*, const char*) {}
 static void TlSetAppId(wl_client*, wl_resource* r, const char* app_id) {
   Surface* s = Live(r);
   if (!s)
     return;
-  Impl* c = s->c;
-  // Decided before the first buffer: a toplevel bound to an area keeps it.
+  // A toplevel bound to an area keeps it.
   if (s->bound || s->mapped || s->rejected)
     return;
   int64_t area;
   if (!ParseArea(app_id, &area))
     return;
-  // Only an area the host sized and expects this client in (never create
-  // one here: a client could make entries for any number it likes).
-  auto it = c->areas.find(area);
-  if (it == c->areas.end() || !it->second.sized ||
-      std::find(s->owner->expected_areas.begin(),
-                s->owner->expected_areas.end(),
-                area) == s->owner->expected_areas.end()) {
-    OC_LOG("client %d: area %" PRId64 " isn't expected for it", s->owner->id,
-           area);
-    return;
-  }
-  Area& a = it->second;
-  if (a.toplevel && a.toplevel != s) {
-    OC_LOG("client %d: area %" PRId64 " already has a page", s->owner->id,
-           area);
-    return;
-  }
-  a.toplevel = s;
-  s->area = area;
-  s->bound = true;
-  if (s->initial_commit)
-    SendConfigure(c, s);  // now with the area's size
+  s->wants_area = true;
+  s->wanted_area = area;
+  TryBind(s->c, s);  // or later, when the host sizes and expects it
 }
 static void TlShowMenu(wl_client*,
                        wl_resource*,
@@ -395,6 +410,7 @@ static void RoleDestroyed(wl_resource* r) {
   s->initial_commit = s->configured = s->rejected = s->grab = false;
   s->dismissed = s->escape_sent = false;
   s->parent = nullptr;
+  s->wants_area = false;
   s->buf_w = s->buf_h = 0;
 }
 
@@ -436,6 +452,7 @@ static void XsGetToplevel(wl_client* client, wl_resource* r, uint32_t id) {
   s->role = Role::Toplevel;
   s->role_resource = t;
   s->initial_commit = s->configured = s->has_geometry = s->rejected = false;
+  s->wants_area = false;
   s->view = s->c->next_view++;
 }
 
@@ -567,8 +584,11 @@ static void BindWm(wl_client* client,
 bool Admit(Impl* c, Surface* s) {
   if (s->rejected)
     return false;
-  if (s->role == Role::Toplevel && !s->bound) {
-    OC_LOG("client %d: a toplevel without a free area, closed", s->owner->id);
+  if (s->role == Role::Toplevel && !TryBind(c, s)) {
+    OC_LOG(
+        "client %d: a toplevel without a sized, expected, free area, "
+        "closed",
+        s->owner->id);
     xdg_toplevel_send_close(s->role_resource);
     s->rejected = true;
     return false;

@@ -8,8 +8,18 @@
 // socket file). Each page is a toplevel of a helper, tied to a web area by
 // its app_id `opencord-area-<n>`. A toplevel binds to an area only if the
 // host sized it (`set_size`) and expects that client there (`expect_area`),
-// and no other page holds it; any other toplevel is sent `close` and never
-// reported.
+// and no other page holds it. The order of set_app_id, set_size and
+// expect_area doesn't matter, but both host calls must have come by the
+// toplevel's first buffer: a toplevel still unbound then is sent `close`
+// and never reported.
+//
+// Frames: the embedder calls view_presented(area, view) for every frame it
+// was given, shown or dropped. Until it does, nothing newer of that view is
+// copied (the newest buffer is held); a view never presented stays frozen.
+// Frame callbacks go to the client either way (after a present, or 100 ms).
+//
+// Focus: call dismiss_popups(area) before moving keyboard focus away from
+// that area.
 //
 // Every rectangle reported is in the area's logical pixels; the embedder
 // clips every view to [0,w]×[0,h] of its area. A popup's reported geometry
@@ -45,7 +55,12 @@ struct Limits {
   // when the second is over (nothing is dropped, no client is cut off).
   int max_copies_per_second = 240;  // of one surface (a view or a cursor)
   int max_maps_per_second = 10;     // one surface mapped again after unmap
-  int64_t max_copy_bytes_per_second = int64_t{1} << 30;  // per client
+  // All of one client's surfaces, so new surfaces don't start over.
+  int max_client_copies_per_second = 960;
+  int max_client_maps_per_second = 20;
+  // Per client. A copy costs the bytes it reads; rows far apart in the
+  // client's memory cost at least 4 KiB each (one read a row).
+  int64_t max_copy_bytes_per_second = int64_t{1} << 30;
   int max_clients = 16;
 };
 
@@ -108,8 +123,8 @@ struct Callbacks {
                      ViewRect buffer,
                      ViewRect geometry) = nullptr;
   void (*view_removed)(void* data, int64_t area, uint32_t view) = nullptr;
-  // New content. The embedder calls view_presented() once it has shown (or
-  // dropped) it, so the client gets its frame callback.
+  // New content. The embedder must call view_presented() once it has shown
+  // or dropped it: nothing newer of the view is copied until then.
   void (*frame)(void* data, std::shared_ptr<Frame> frame) = nullptr;
   // The cursor over `area`: an RGBA image, or hidden (width 0).
   void (*cursor)(void* data,
@@ -149,8 +164,9 @@ class Compositor {
   // it and hands it over as WAYLAND_SOCKET), or -1 (over max_clients, or the
   // socketpair failed). `*client_id` names it in remove_client/client_gone.
   int add_client(int* client_id);
-  // `client_id` may show a page in `area` (call it before the helper makes
-  // the page). Pages in areas not expected for their client are refused.
+  // `client_id` may show a page in `area`. Call it, and set_size(area), by
+  // the page's first buffer (before or after its app_id); pages in areas not
+  // expected for their client, or never sized, are refused.
   void expect_area(int client_id, int64_t area);
   // Disconnects it, on idle (it is safe inside a callback); its views are
   // then reported removed. It no longer counts against max_clients.
@@ -175,6 +191,8 @@ class Compositor {
   // Host clipboard text offered to the focused page (null = empty).
   void set_host_selection(const char* text_or_null);
 
+  // The embedder showed or dropped the latest frame of the view. Required
+  // for every frame: until it comes, nothing newer of the view is copied.
   void view_presented(int64_t area, uint32_t view);
   // Closes every popup of the area (the host clicked outside it). Call it
   // before moving keyboard focus away from that area: a popup holding a

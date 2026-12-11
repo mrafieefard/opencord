@@ -24,6 +24,13 @@
 //                 keyboard leaves) from the old offer
 //   grab-dismiss  a grab popup that ignores Escape; reports what it got
 //   popup-reuse   a grab popup, dismissed, made again on the same surface
+//   resurface     60 times: a new wl_surface and toplevel in AREA, shown,
+//                 then destroyed
+//   retoplevel    60 times: a new toplevel on the same wl_surface, shown,
+//                 then destroyed
+//   tall-stride   300 commits of a 1x16384 buffer, 4096 bytes a row
+//   claim-wait    a toplevel in AREA that waits (2 s at most) for a sized
+//                 configure before its first buffer; prints CLOSED or SHOWN
 //   wild-popup    a popup that ignores the size it was given, then keeps
 //                 drawing after its parent unmaps
 //
@@ -110,11 +117,14 @@ static void xs_configure(void* data, struct xdg_surface* s, uint32_t serial) {
 static const struct xdg_surface_listener xs_listener = {xs_configure};
 
 static int closed;
+static int configured_w;  // the latest toplevel configure's width
 static void tl_configure(void* d,
                          struct xdg_toplevel* t,
                          int32_t w,
                          int32_t h,
-                         struct wl_array* states) {}
+                         struct wl_array* states) {
+  configured_w = w;
+}
 static void tl_close(void* d, struct xdg_toplevel* t) {
   closed = 1;
 }
@@ -145,7 +155,7 @@ static void frame_done(void* data, struct wl_callback* cb, uint32_t time) {
 }
 static const struct wl_callback_listener frame_listener = {frame_done};
 
-static int enters, enter_keys, left;
+static int enters, enter_keys, left, held_mods;
 static void kb_keymap(void* d,
                       struct wl_keyboard* k,
                       uint32_t format,
@@ -179,7 +189,10 @@ static void kb_modifiers(void* d,
                          uint32_t a,
                          uint32_t b,
                          uint32_t c,
-                         uint32_t group) {}
+                         uint32_t group) {
+  if (a)
+    held_mods++;  // modifiers sent while one is held
+}
 static void kb_repeat(void* d, struct wl_keyboard* k, int32_t r, int32_t de) {}
 static const struct wl_keyboard_listener kb_listener = {
     .keymap = kb_keymap,
@@ -738,14 +751,15 @@ static void grab_dismiss(struct wl_display* display, const char* area) {
   struct wl_surface* popup_surface = wl_compositor_create_surface(compositor);
   make_popup(display, popup_surface, page, 10, 10, 50, 50, 1, NULL);
   wl_display_roundtrip(display);
-  enters = enter_keys = offers = 0;
+  enters = enter_keys = offers = held_mods = 0;
   say("READY");
   // Escape is ignored, as a hostile page would.
   while (!popup_done)
     if (wl_display_dispatch(display) < 0)
       return;
   wl_display_roundtrip(display);
-  say("ENTERS %d KEYS %d OFFERS %d", enters, enter_keys, offers);
+  say("ENTERS %d KEYS %d OFFERS %d MODS %d", enters, enter_keys, offers,
+      held_mods);
 }
 
 static void popup_reuse(struct wl_display* display, const char* area) {
@@ -770,6 +784,85 @@ static void popup_reuse(struct wl_display* display, const char* area) {
     xdg_surface_destroy(xs);
     wl_display_roundtrip(display);
   }
+}
+
+// A page made from nothing, shown with `buffer`, then destroyed: `fresh`
+// makes a new wl_surface each time, else only a new role on `*surface`.
+static void page_cycle(struct wl_display* display,
+                       const char* area,
+                       struct wl_buffer* buffer,
+                       struct wl_surface** surface,
+                       int fresh) {
+  char app_id[64];
+  snprintf(app_id, sizeof(app_id), "opencord-area-%s", area);
+  if (fresh || !*surface)
+    *surface = wl_compositor_create_surface(compositor);
+  struct xdg_surface* xs = xdg_wm_base_get_xdg_surface(wm, *surface);
+  xdg_surface_add_listener(xs, &xs_listener, NULL);
+  struct xdg_toplevel* top = xdg_surface_get_toplevel(xs);
+  xdg_toplevel_set_app_id(top, app_id);
+  wl_surface_commit(*surface);
+  wl_display_roundtrip(display);
+  xdg_surface_ack_configure(xs, last_configure);
+  wl_surface_attach(*surface, buffer, 0, 0);
+  wl_surface_commit(*surface);
+  wl_display_roundtrip(display);
+  if (!fresh) {
+    wl_surface_attach(*surface, NULL, 0, 0);
+    wl_surface_commit(*surface);
+  }
+  xdg_toplevel_destroy(top);
+  xdg_surface_destroy(xs);
+  if (fresh)
+    wl_surface_destroy(*surface);
+  wl_display_roundtrip(display);
+}
+
+static void recreate(struct wl_display* display, const char* area, int fresh) {
+  struct wl_buffer* buffer = make_buffer(1, 1, 5);
+  struct wl_surface* surface = NULL;
+  for (int i = 0; i < 60; i++)
+    page_cycle(display, area, buffer, &surface, fresh);
+  say("RECREATED");
+}
+
+static void tall_stride(struct wl_display* display, const char* area) {
+  struct wl_surface* s;
+  char app_id[64];
+  snprintf(app_id, sizeof(app_id), "opencord-area-%s", area);
+  make_toplevel(display, &s, app_id);
+  const int h = MAX_BUFFER_SIDE, stride = 4096;
+  struct wl_shm_pool* pool = make_pool((int64_t)stride * h);
+  struct wl_buffer* b[2] = {
+      wl_shm_pool_create_buffer(pool, 0, 1, h, stride, WL_SHM_FORMAT_ARGB8888),
+      wl_shm_pool_create_buffer(pool, 4, 1, h, stride, WL_SHM_FORMAT_ARGB8888)};
+  wl_shm_pool_destroy(pool);
+  for (int i = 0; i < 300; i++) {
+    wl_surface_attach(s, b[i % 2], 0, 0);
+    wl_surface_commit(s);
+    wl_display_flush(display);
+  }
+  wl_display_roundtrip(display);
+  say("FLOODED");
+}
+
+static void claim_wait(struct wl_display* display, const char* area) {
+  struct wl_surface* s;
+  char app_id[64];
+  snprintf(app_id, sizeof(app_id), "opencord-area-%s", area);
+  struct xdg_surface* xs = make_toplevel(display, &s, app_id);
+  say("WAITING");
+  for (int i = 0; i < 200 && configured_w <= 0 && !closed; i++) {
+    if (wl_display_roundtrip(display) < 0)
+      return;
+    usleep(10000);
+  }
+  xdg_surface_ack_configure(xs, last_configure);
+  wl_surface_attach(s, make_buffer(64, 64, 0x80), 0, 0);
+  wl_surface_commit(s);
+  wl_display_roundtrip(display);
+  wl_display_roundtrip(display);
+  say(closed ? "CLOSED" : "SHOWN");
 }
 
 static void wild_popup(struct wl_display* display, const char* area) {
@@ -834,6 +927,14 @@ static int legal(struct wl_display* display,
     grab_dismiss(display, area);
   else if (strcmp(mode, "popup-reuse") == 0)
     popup_reuse(display, area);
+  else if (strcmp(mode, "resurface") == 0)
+    recreate(display, area, 1);
+  else if (strcmp(mode, "retoplevel") == 0)
+    recreate(display, area, 0);
+  else if (strcmp(mode, "tall-stride") == 0)
+    tall_stride(display, area);
+  else if (strcmp(mode, "claim-wait") == 0)
+    claim_wait(display, area);
   else if (strcmp(mode, "wild-popup") == 0)
     wild_popup(display, area);
   else

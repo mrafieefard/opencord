@@ -52,9 +52,10 @@ struct ClientState {
   bool gone = false;
   bool removed_by_host = false;
   int surfaces = 0, popups = 0, objects = 0;
-  int pools = 0;    // live Pools (each holds the client's fd)
-  int buffers = 0;  // live wl_buffers
-  Rate copy_bytes;  // pixels copied this second
+  int pools = 0;      // live Pools (each holds the client's fd)
+  int buffers = 0;    // live wl_buffers
+  Rate copy_bytes;    // cost of the copies this second (ShmCopyCost)
+  Rate copies, maps;  // of all its surfaces, this second
   // A vector, not a set: ClientState must stay standard-layout for
   // wl_container_of.
   std::vector<int64_t> expected_areas;
@@ -80,7 +81,10 @@ struct Surface {
   uint32_t view = 0;
   // The area: a toplevel's from its app_id, a popup's from its parent.
   int64_t area = -1;
-  bool bound = false;     // holds `area`
+  bool bound = false;  // holds `area`
+  // The area its app_id asked for, bound once the host sized and expects it.
+  bool wants_area = false;
+  int64_t wanted_area = 0;
   bool rejected = false;  // never (again) reported: no area, or popup_done
   bool mapped = false;
   bool configured = false;      // the client acked a configure
@@ -214,6 +218,8 @@ void Unbind(Impl* c, Surface* s);
 bool Admit(Impl* c, Surface* s);      // a toplevel's first buffer: has an area?
 void PopupDone(Impl* c, Surface* s);  // closes it; never reported again
 Surface* TopGrabPopup(Impl* c, int64_t area);
+// set_size or expect_area named `area`: a toplevel waiting for it binds now.
+void RetryBindings(Impl* c, int64_t area);
 
 // oc_frames.cc
 // Shows the role's newly committed `buffer` (one of ours): maps the view if
@@ -234,6 +240,9 @@ struct ShmBuffer {
 };
 void CreateShmGlobal(Impl* c);
 ShmBuffer* ShmBufferFrom(wl_resource* buffer);  // null if not ours
+// What a copy of `b` costs, in bytes: those it reads, and at least 4 KiB a
+// row for rows read one by one.
+int64_t ShmCopyCost(const ShmBuffer& b);
 // RGBA, width*4 a row; reads width*4 bytes a row, whatever the stride.
 // False if the client's file can't supply them.
 bool ReadShmPixels(const ShmBuffer& b, std::vector<uint8_t>* rgba);

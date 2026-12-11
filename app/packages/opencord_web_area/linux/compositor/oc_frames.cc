@@ -6,11 +6,12 @@
 //   it replaces released. Frame callbacks are released after 100 ms even if
 //   nothing is presented (the client isn't stalled), but that doesn't allow a
 //   copy.
-// - Every copy passes one gate: copies per surface per second, bytes per
-//   client per second, and maps per surface per second (Limits). Past them
-//   the buffer is held, and the 16 ms tick copies it when the second is over.
-//   Nothing is dropped and no client is cut off for it.
-// - Reads cost pixels, never strides (ReadShmPixels).
+// - Every copy passes one gate: copies and maps per surface and per client
+//   per second, and their cost in bytes per client per second (Limits). Past
+//   them the buffer is held, and the 16 ms tick copies it when the second is
+//   over. Nothing is dropped and no client is cut off for it.
+// - Reads cost pixels, never strides (ReadShmPixels); rows read one by one
+//   are charged at least 4 KiB each (ShmCopyCost).
 #include <algorithm>
 
 #include "oc_compositor_internal.h"
@@ -37,18 +38,25 @@ static bool Fits(const Rate& rate, int64_t cost, int64_t cap) {
 static bool AllowCopy(Impl* c, Surface* s, const ShmBuffer& shm, bool map) {
   const Limits& limits = c->options.limits;
   const int64_t now = g_get_monotonic_time();
-  const int64_t bytes = (int64_t)shm.width * shm.height * 4;
-  Roll(s->copies, now);
-  Roll(s->maps, now);
-  Roll(s->owner->copy_bytes, now);
+  const int64_t bytes = ShmCopyCost(shm);
+  ClientState* cs = s->owner;
+  for (Rate* rate :
+       {&s->copies, &s->maps, &cs->copies, &cs->maps, &cs->copy_bytes})
+    Roll(*rate, now);
+  // Per client too: a client that makes new surfaces doesn't start over.
   if (!Fits(s->copies, 1, limits.max_copies_per_second) ||
-      !Fits(s->owner->copy_bytes, bytes, limits.max_copy_bytes_per_second) ||
-      (map && !Fits(s->maps, 1, limits.max_maps_per_second)))
+      !Fits(cs->copies, 1, limits.max_client_copies_per_second) ||
+      !Fits(cs->copy_bytes, bytes, limits.max_copy_bytes_per_second) ||
+      (map && !Fits(s->maps, 1, limits.max_maps_per_second)) ||
+      (map && !Fits(cs->maps, 1, limits.max_client_maps_per_second)))
     return false;
   s->copies.used++;
-  s->owner->copy_bytes.used += bytes;
-  if (map)
+  cs->copies.used++;
+  cs->copy_bytes.used += bytes;
+  if (map) {
     s->maps.used++;
+    cs->maps.used++;
+  }
   return true;
 }
 

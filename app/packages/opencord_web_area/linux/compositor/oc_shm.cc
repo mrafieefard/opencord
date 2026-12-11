@@ -4,7 +4,9 @@
 // - the pool's file is never mapped: pixels are copied with pread(), so a
 //   client that shrinks its file can't raise SIGBUS in the app;
 // - only memory files (memfd, tmpfs) are taken, so a read never blocks;
-// - a read costs pixels: width*4 bytes a row, whatever the stride;
+// - a read costs pixels: width*4 bytes a row, whatever the stride (rows
+//   close together in one read; rows far apart one by one, each charged at
+//   least 4 KiB against the copy budget);
 // - a client's pools (each holds its fd open in the app) and buffers are
 //   counted against Limits::max_pools and max_buffers.
 #include <linux/magic.h>
@@ -12,7 +14,9 @@
 #include <sys/vfs.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
+#include <cstring>
 #include <utility>
 
 #include "oc_compositor_internal.h"
@@ -67,6 +71,26 @@ static bool ReadAt(const ShmBuffer& b,
   return true;
 }
 
+// A row read on its own costs a syscall and a page touched: charged as at
+// least this many bytes, so the copy budget bounds rows too.
+constexpr int64_t kRowCost = 4096;
+
+static int64_t Span(const ShmBuffer& b) {
+  return (int64_t)b.stride * (b.height - 1) + (int64_t)b.width * 4;
+}
+
+// Rows close enough to read in one go: the bytes between them are at most
+// as many as the pixels.
+static bool ReadAsOne(const ShmBuffer& b) {
+  return Span(b) <= 2 * (int64_t)b.width * 4 * b.height;
+}
+
+int64_t ShmCopyCost(const ShmBuffer& b) {
+  if (ReadAsOne(b))
+    return Span(b);
+  return (int64_t)b.height * std::max<int64_t>((int64_t)b.width * 4, kRowCost);
+}
+
 bool ReadShmPixels(const ShmBuffer& b, std::vector<uint8_t>* rgba) {
   const size_t row = (size_t)b.width * 4;
   rgba->resize(row * b.height);
@@ -74,7 +98,13 @@ bool ReadShmPixels(const ShmBuffer& b, std::vector<uint8_t>* rgba) {
   if ((size_t)b.stride == row) {  // one read
     if (!ReadAt(b, out, row * b.height, b.offset))
       return false;
-  } else {  // a read a row (at most max_buffer_side of them)
+  } else if (ReadAsOne(b)) {  // one read, then the rows packed
+    std::vector<uint8_t> span(Span(b));
+    if (!ReadAt(b, span.data(), span.size(), b.offset))
+      return false;
+    for (int y = 0; y < b.height; y++)
+      memcpy(out + (size_t)y * row, span.data() + (size_t)y * b.stride, row);
+  } else {  // a read a row (at most max_buffer_side; charged by ShmCopyCost)
     for (int y = 0; y < b.height; y++)
       if (!ReadAt(b, out + (size_t)y * row, row,
                   b.offset + (int64_t)y * b.stride))

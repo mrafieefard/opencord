@@ -958,14 +958,19 @@ bool a_dismiss_in_an_unfocused_area_gives_no_keys_or_clipboard() {
   h.c->keyboard_focus(91, true);  // the user is elsewhere
   Proc* p = h.Hostile("grab-dismiss", 92);
   CHECK(p && h.WaitSaw(p, {"READY"}), "the popup wasn't shown");
+  h.c->key(KEY_LEFTCTRL, true);
   h.c->key(KEY_A, true);
   h.c->dismiss_popups(92);
   bool done = h.WaitSaw(p, {"ENTERS"}, 5000);
   h.c->key(KEY_A, false);
+  h.c->key(KEY_LEFTCTRL, false);
   CHECK(done, "the popup was never closed");
   CHECK(Harness::Saw(p, {"KEYS 0"}), "the dismissed page saw a held key");
   CHECK(Harness::Saw(p, {"OFFERS 0"}),
         "the dismissed page was offered the clipboard");
+  // (Round 3) Mutation: the quiet enter still sends modifiers, so the page
+  // sees the Ctrl the user holds elsewhere.
+  CHECK(Harness::Saw(p, {"MODS 0"}), "the dismissed page saw a held modifier");
   return true;
 }
 
@@ -1011,6 +1016,85 @@ bool a_popup_is_reported_inside_the_area_whatever_it_draws() {
   return true;
 }
 
+bool a_page_made_again_and_again_is_paced() {
+  // Mutation: maps are paced only per surface, so a client that makes a new
+  // wl_surface for each page is mapped every time (61 view_added).
+  for (const char* mode : {"resurface", "retoplevel"}) {
+    Harness h;  // 10 maps a second per surface, 20 per client
+    h.c->set_size(88, 64, 64, 1);
+    Proc* p = h.Hostile(mode, 88);
+    CHECK(p, "%s: no client", mode);
+    gint64 start = g_get_monotonic_time();
+    CHECK(h.WaitSaw(p, {"RECREATED"}), "%s: the client didn't finish", mode);
+    h.Pump(100);
+    int seconds = (int)((g_get_monotonic_time() - start) / 1000000) + 1;
+    printf("TEST %s: %d maps in %d s\n", mode, h.added_count[88], seconds);
+    CHECK(h.added_count[88] <= 20 * seconds,
+          "%s: %d maps in %d s, with 20 a second allowed per client", mode,
+          h.added_count[88], seconds);
+  }
+  return true;
+}
+
+bool a_tall_narrow_buffer_is_charged_for_its_rows() {
+  // Mutation: a copy is charged width*height*4 bytes only, so the 1x16384
+  // buffer (64 KiB of pixels on 16384 rows 4096 bytes apart) is copied up to
+  // 240 times a second within a 16 MiB budget.
+  oc::Limits limits;
+  limits.max_copy_bytes_per_second = 16 << 20;
+  Harness h(limits);
+  h.c->set_size(87, 64, 64, 1);
+  Proc* p = h.Hostile("tall-stride", 87);
+  CHECK(p, "no client");
+  h.ResetStall();
+  CHECK(h.WaitSaw(p, {"FLOODED"}), "the client didn't flood");
+  h.Pump(200);
+  printf("TEST tall buffer: %d copies, main loop blocked %lld ms at most\n",
+         h.frames[87], (long long)(h.max_gap_us / 1000));
+  CHECK(h.frames[87] >= 1 && h.frames[87] <= 2,
+        "%d copies of 16384 scattered rows in the first second, with 16 MiB "
+        "allowed",
+        h.frames[87]);
+  CHECK(h.max_gap_us < 1000000, "the main loop was blocked for %lld ms",
+        (long long)(h.max_gap_us / 1000));
+  return true;
+}
+
+bool a_page_binds_whatever_the_order_of_set_size_and_expect_area() {
+  // Mutation: the area is decided only at set_app_id, so a page whose area
+  // is expected and sized after that is closed.
+  Harness h;
+  Proc* late = h.Spawn(OC_HOSTILE_CLIENT, {"claim-wait", "86"}, {});
+  Proc* reverse = h.Spawn(OC_HOSTILE_CLIENT, {"claim-wait", "85"}, {});
+  Proc* never = h.Spawn(OC_HOSTILE_CLIENT, {"claim-wait", "84"}, {});
+  CHECK(late && reverse && never, "no clients");
+  for (Proc* p : {late, reverse, never})
+    CHECK(h.WaitSaw(p, {"WAITING"}), "client %d didn't make its toplevel",
+          p->client_id);
+  h.Pump(100);  // their set_app_id has been handled
+  h.c->expect_area(late->client_id, 86);
+  h.c->set_size(86, 64, 64, 1);
+  h.c->set_size(85, 64, 64, 1);
+  h.c->expect_area(reverse->client_id, 85);
+  h.c->set_size(84, 64, 64, 1);  // never expected for anyone
+  for (Proc* p : {late, reverse, never})
+    CHECK(h.WaitFor(
+              [&] {
+                return Harness::Saw(p, {"CLOSED"}) ||
+                       Harness::Saw(p, {"SHOWN"});
+              },
+              kEventMs),
+          "client %d didn't finish", p->client_id);
+  CHECK(Harness::Saw(late, {"SHOWN"}),
+        "expect_area then set_size after set_app_id: the page was closed");
+  CHECK(Harness::Saw(reverse, {"SHOWN"}),
+        "set_size then expect_area after set_app_id: the page was closed");
+  CHECK(Harness::Saw(never, {"CLOSED"}),
+        "a page in an area never expected for it was shown");
+  CHECK(h.Toplevels(84) == 0, "area 84 has a page");
+  return true;
+}
+
 struct Test {
   const char* name;
   bool (*run)();
@@ -1040,6 +1124,9 @@ const Test kTests[] = {
     TEST(a_dismiss_in_an_unfocused_area_gives_no_keys_or_clipboard),
     TEST(a_popup_made_again_on_the_same_surface_can_be_dismissed),
     TEST(a_popup_is_reported_inside_the_area_whatever_it_draws),
+    TEST(a_page_made_again_and_again_is_paced),
+    TEST(a_tall_narrow_buffer_is_charged_for_its_rows),
+    TEST(a_page_binds_whatever_the_order_of_set_size_and_expect_area),
 };
 
 }  // namespace

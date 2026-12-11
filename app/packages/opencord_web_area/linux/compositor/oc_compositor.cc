@@ -728,6 +728,8 @@ void Compositor::expect_area(int client_id, int64_t area) {
   std::vector<int64_t>& areas = it->second->expected_areas;
   if (std::find(areas.begin(), areas.end(), area) == areas.end())
     areas.push_back(area);
+  RetryBindings(c, area);  // its page may have asked for it already
+  Flush(c);
 }
 
 void Compositor::set_size(int64_t area, int w, int h, int scale) {
@@ -741,6 +743,13 @@ void Compositor::set_size(int64_t area, int w, int h, int scale) {
   // One output for every area: the latest scale (one window, one scale).
   c->output_scale = a.scale;
   UpdateOutputs(c);
+  if (!a.toplevel) {
+    RetryBindings(c, area);  // a page that asked for it, configured if bound
+    if (a.toplevel) {
+      Flush(c);
+      return;
+    }
+  }
   if (before.sized && before.w == a.w && before.h == a.h) {
     Flush(c);
     return;
