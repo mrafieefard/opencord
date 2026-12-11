@@ -336,11 +336,13 @@ jobs:
       # libsecret is for flutter_secure_storage's Linux plugin; WebKitGTK
       # for plugin pages (loaded only when one opens), xdotool types and
       # clicks into them in the Xvfb integration tests, and ImageMagick
-      # reads the pixels at their corners.
+      # reads the pixels at their corners. libwayland, its scanner and
+      # xkbcommon build the plugin pages' compositor; its tests run in a
+      # private D-Bus session.
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y $RUST_LINUX_DEPS cmake ninja-build libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev libwebkit2gtk-4.1-dev libgstreamer1.0-dev gstreamer1.0-plugins-good patchelf xvfb xdotool x11-xserver-utils imagemagick
+          sudo apt-get install -y $RUST_LINUX_DEPS cmake ninja-build libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev libwebkit2gtk-4.1-dev libgstreamer1.0-dev gstreamer1.0-plugins-good patchelf xvfb xdotool x11-xserver-utils imagemagick libwayland-dev libwayland-bin libxkbcommon-dev dbus
 
       - name: Cache FFmpeg
         id: ffmpeg-cache
@@ -428,6 +430,16 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test
+
+      # The plugin pages' Wayland compositor (app/packages/opencord_web_area/
+      # linux/compositor), on its own: its clients connect only to it, so
+      # no display is needed. Built with AddressSanitizer and UBSan;
+      # AddressSanitizer fails at start with the kernel's higher address
+      # randomness, so it is set back to 28 bits.
+      - name: Test the plugin page compositor
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          tests/compositor/run.sh
 
       # The phone's plugin area module (mobile/flutter_module).
       - name: Analyze and test the phone's Flutter module

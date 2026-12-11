@@ -1,0 +1,962 @@
+// The compositor's seat: pointer, keyboard, keymap, cursor, the clipboard
+// (wl_data_device, selection only) and text-input-v3 (advertised; the
+// embedder is told about focused fields).
+//
+// Input goes only to the client that owns the surface it is for: one page's
+// helper never sees another's pointer, keys or clipboard.
+#include <fcntl.h>
+#include <glib-unix.h>
+#include <linux/input-event-codes.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstring>
+
+#include "oc_compositor_internal.h"
+#include "text-input-unstable-v3-server-protocol.h"
+#include "xdg-shell-server-protocol.h"
+
+namespace oc {
+
+// ---------------------------------------------------------------------------
+// Clipboard pipes: never block the app's main loop, never outlive it.
+
+struct Transfer {
+  Impl* c = nullptr;
+  int fd = -1;
+  bool writing = false;  // to the page (it pastes), or from it (it copied)
+  std::string data;      // to write, or read so far
+  size_t done = 0;
+  GSource* watch = nullptr;
+  GSource* timeout = nullptr;
+};
+
+static void EndTransfer(Transfer* t) {
+  Impl* c = t->c;
+  c->transfers.erase(std::remove(c->transfers.begin(), c->transfers.end(), t),
+                     c->transfers.end());
+  for (GSource** source : {&t->watch, &t->timeout})
+    if (*source) {
+      g_source_destroy(*source);
+      g_source_unref(*source);
+    }
+  if (t->fd >= 0)
+    close(t->fd);
+  delete t;
+}
+
+static gboolean TransferReady(gint fd, GIOCondition, gpointer data) {
+  auto* t = static_cast<Transfer*>(data);
+  if (t->writing) {
+    while (t->done < t->data.size()) {
+      ssize_t n = write(fd, t->data.data() + t->done, t->data.size() - t->done);
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n < 0 && errno == EAGAIN)
+        return G_SOURCE_CONTINUE;
+      if (n <= 0)
+        break;
+      t->done += n;
+    }
+    EndTransfer(t);
+    return G_SOURCE_REMOVE;
+  }
+  char buf[16384];
+  ssize_t n = read(fd, buf, sizeof(buf));
+  if (n < 0 && (errno == EINTR || errno == EAGAIN))
+    return G_SOURCE_CONTINUE;
+  if (n > 0) {
+    if (t->data.size() + n > kMaxSelectionBytes) {
+      OC_LOG("a page copied more than %zu bytes: dropped", kMaxSelectionBytes);
+      EndTransfer(t);
+      return G_SOURCE_REMOVE;
+    }
+    t->data.append(buf, n);
+    return G_SOURCE_CONTINUE;
+  }
+  Impl* c = t->c;
+  std::string text = std::move(t->data);
+  EndTransfer(t);
+  if (g_utf8_validate(text.data(), text.size(), nullptr) && Callable(c) &&
+      c->cb.selection_text)
+    c->cb.selection_text(c->cb.data, text.c_str());
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean TransferTimeout(gpointer data) {
+  auto* t = static_cast<Transfer*>(data);
+  OC_LOG("a clipboard transfer took too long: dropped");
+  g_source_unref(t->timeout);
+  t->timeout = nullptr;
+  EndTransfer(t);
+  return G_SOURCE_REMOVE;
+}
+
+// Takes `fd`, closing it in every case.
+static void StartTransfer(Impl* c, int fd, bool writing, std::string data) {
+  if ((int)c->transfers.size() >= kMaxTransfers) {
+    close(fd);
+    return;
+  }
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+    close(fd);
+    return;
+  }
+  auto* t = new Transfer();
+  t->c = c;
+  t->fd = fd;
+  t->writing = writing;
+  t->data = std::move(data);
+  t->watch = g_unix_fd_source_new(
+      fd, writing ? (GIOCondition)(G_IO_OUT | G_IO_ERR | G_IO_HUP)
+                  : (GIOCondition)(G_IO_IN | G_IO_ERR | G_IO_HUP));
+  g_source_set_callback(t->watch, (GSourceFunc)(void*)TransferReady, t,
+                        nullptr);
+  g_source_attach(t->watch, c->context);
+  t->timeout = g_timeout_source_new_seconds(5);
+  g_source_set_callback(t->timeout, TransferTimeout, t, nullptr);
+  g_source_attach(t->timeout, c->context);
+  c->transfers.push_back(t);
+}
+
+// ---------------------------------------------------------------------------
+// Focus
+
+static void SendModifiers(Impl* c, Surface* s) {
+  uint32_t serial = wl_display_next_serial(c->display);
+  for (wl_resource* k : s->owner->keyboards)
+    wl_keyboard_send_modifiers(
+        k, serial,
+        xkb_state_serialize_mods(c->xkb_state_, XKB_STATE_MODS_DEPRESSED),
+        xkb_state_serialize_mods(c->xkb_state_, XKB_STATE_MODS_LATCHED),
+        xkb_state_serialize_mods(c->xkb_state_, XKB_STATE_MODS_LOCKED),
+        xkb_state_serialize_layout(c->xkb_state_, XKB_STATE_LAYOUT_EFFECTIVE));
+}
+
+static void SendSelectionOffer(Impl* c, ClientState* cs);
+
+static bool TextFieldOpen(ClientState* cs);
+
+static void SetKeyboardFocus(Impl* c, Surface* s) {
+  if (c->keyboard_focus == s)
+    return;
+  uint32_t serial = wl_display_next_serial(c->display);
+  bool field_closed = false;
+  int64_t old_area = 0;
+  if (Surface* old = c->keyboard_focus) {
+    field_closed = TextFieldOpen(old->owner);
+    old_area = old->area;
+    for (wl_resource* k : old->owner->keyboards)
+      wl_keyboard_send_leave(k, serial, old->resource);
+    for (wl_resource* t : old->owner->text_inputs)
+      zwp_text_input_v3_send_leave(t, old->resource);
+  }
+  c->keyboard_focus = s;
+  if (s) {
+    SendSelectionOffer(c, s->owner);  // the selection goes before enter
+    wl_array keys;
+    wl_array_init(&keys);
+    for (uint32_t key : c->keys_down) {
+      void* slot = wl_array_add(&keys, sizeof(uint32_t));
+      if (slot)
+        *static_cast<uint32_t*>(slot) = key;
+    }
+    for (wl_resource* k : s->owner->keyboards)
+      wl_keyboard_send_enter(k, serial, s->resource, &keys);
+    wl_array_release(&keys);
+    SendModifiers(c, s);
+    for (wl_resource* t : s->owner->text_inputs)
+      zwp_text_input_v3_send_enter(t, s->resource);
+  }
+  Flush(c);
+  // Last: the embedder may call back in.
+  if (field_closed && Callable(c) && c->cb.text_input)
+    c->cb.text_input(c->cb.data, old_area, false, 0, 0, 0, 0);
+}
+
+static Surface* AreaToplevel(Impl* c, int64_t area) {
+  auto it = c->areas.find(area);
+  if (it == c->areas.end())
+    return nullptr;
+  Surface* s = it->second.toplevel;
+  return s && s->mapped ? s : nullptr;
+}
+
+void UpdateKeyboardFocus(Impl* c) {
+  if (c->dying)
+    return;
+  if (!c->has_focus_area) {
+    SetKeyboardFocus(c, nullptr);
+    return;
+  }
+  Surface* popup = TopGrabPopup(c, c->focus_area);
+  SetKeyboardFocus(c, popup ? popup : AreaToplevel(c, c->focus_area));
+}
+
+static Surface* HitTest(Impl* c,
+                        int64_t area,
+                        double x,
+                        double y,
+                        double* sx,
+                        double* sy) {
+  for (auto it = c->stack.rbegin(); it != c->stack.rend(); ++it) {
+    Surface* s = *it;
+    if (s->area != area)
+      continue;
+    int ox, oy;
+    BufferOrigin(s, &ox, &oy);
+    double lx = x - ox, ly = y - oy;
+    if (lx >= 0 && ly >= 0 && lx < LogicalW(s) && ly < LogicalH(s)) {
+      *sx = lx;
+      *sy = ly;
+      return s;
+    }
+  }
+  return nullptr;
+}
+
+static void PointerFrame(Surface* s) {
+  for (wl_resource* p : s->owner->pointers)
+    if (wl_resource_get_version(p) >= WL_POINTER_FRAME_SINCE_VERSION)
+      wl_pointer_send_frame(p);
+}
+
+static void SetPointerFocus(Impl* c, Surface* s, double sx, double sy) {
+  if (c->pointer_focus == s)
+    return;
+  uint32_t serial = wl_display_next_serial(c->display);
+  if (Surface* old = c->pointer_focus) {
+    for (wl_resource* p : old->owner->pointers)
+      wl_pointer_send_leave(p, serial, old->resource);
+    PointerFrame(old);
+  }
+  c->pointer_focus = s;
+  if (s) {
+    for (wl_resource* p : s->owner->pointers)
+      wl_pointer_send_enter(p, serial, s->resource, wl_fixed_from_double(sx),
+                            wl_fixed_from_double(sy));
+    PointerFrame(s);
+  }
+}
+
+static void Motion(Impl* c) {
+  double sx = 0, sy = 0;
+  Surface* s;
+  if (c->buttons_down && c->pointer_focus) {  // implicit grab
+    s = c->pointer_focus;
+    int ox, oy;
+    BufferOrigin(s, &ox, &oy);
+    sx = c->px - ox;
+    sy = c->py - oy;
+  } else if (c->pointer_in) {
+    s = HitTest(c, c->pointer_area, c->px, c->py, &sx, &sy);
+  } else {
+    s = nullptr;
+  }
+  if (s != c->pointer_focus) {
+    SetPointerFocus(c, s, sx, sy);
+  } else if (s) {
+    for (wl_resource* p : s->owner->pointers)
+      wl_pointer_send_motion(p, NowMs(), wl_fixed_from_double(sx),
+                             wl_fixed_from_double(sy));
+    PointerFrame(s);
+  }
+  Flush(c);
+}
+
+void RefreshPointer(Impl* c) {
+  if (c->dying)
+    return;
+  Motion(c);
+}
+
+void ForgetSurface(Impl* c, Surface* s) {
+  if (c->pointer_focus == s)
+    c->pointer_focus = nullptr;
+  if (c->keyboard_focus == s) {
+    c->keyboard_focus = nullptr;
+    if (TextFieldOpen(s->owner) && Callable(c) && c->cb.text_input)
+      c->cb.text_input(c->cb.data, s->area, false, 0, 0, 0, 0);
+  }
+  if (c->cursor_surface == s)
+    c->cursor_surface = nullptr;
+}
+
+// popup_done for the popups sent Escape that are still there.
+static gboolean FinishDismiss(gpointer data) {
+  auto* c = static_cast<Impl*>(data);
+  g_source_unref(c->dismiss_source);
+  c->dismiss_source = nullptr;
+  for (Surface* s : c->surfaces)
+    if (s->escape_sent && s->role_resource) {
+      s->escape_sent = false;
+      xdg_popup_send_popup_done(s->role_resource);
+    }
+  Flush(c);
+  return G_SOURCE_REMOVE;
+}
+
+// Closes the area's popups, newest first. A popup that holds a grab is
+// first sent Escape, as a person would close it: WebKitGTK's <select> keeps
+// its GTK grab when it is only told popup_done, and the helper's pages then
+// lose every click. GDK hides a popup on popup_done before its queued keys
+// are handled, so popup_done follows later, for clients that ignore Escape.
+void DismissPopups(Impl* c, int64_t area) {
+  std::vector<Surface*> popups;
+  for (auto it = c->surfaces.rbegin(); it != c->surfaces.rend(); ++it) {
+    Surface* s = *it;
+    if (s->role == Role::Popup && s->role_resource && s->area == area &&
+        !s->rejected && !s->dismissed)
+      popups.push_back(s);
+  }
+  for (Surface* s : popups) {
+    s->dismissed = true;
+    if (!s->grab || !s->mapped || s->owner->keyboards.empty()) {
+      xdg_popup_send_popup_done(s->role_resource);
+      continue;
+    }
+    SetKeyboardFocus(c, s);
+    for (bool pressed : {true, false}) {
+      uint32_t serial = wl_display_next_serial(c->display);
+      for (wl_resource* k : s->owner->keyboards)
+        wl_keyboard_send_key(k, serial, NowMs(), KEY_ESC,
+                             pressed ? WL_KEYBOARD_KEY_STATE_PRESSED
+                                     : WL_KEYBOARD_KEY_STATE_RELEASED);
+    }
+    s->escape_sent = true;
+    if (!c->dismiss_source && !c->dying) {
+      c->dismiss_source = g_timeout_source_new(200);
+      g_source_set_callback(c->dismiss_source, FinishDismiss, c, nullptr);
+      g_source_attach(c->dismiss_source, c->context);
+    }
+  }
+  UpdateKeyboardFocus(c);
+  Flush(c);
+}
+
+// ---------------------------------------------------------------------------
+// Input from the host
+
+void Compositor::pointer_motion(int64_t area, double x, double y) {
+  Impl* c = impl_.get();
+  if (!std::isfinite(x) || !std::isfinite(y))
+    return;
+  c->pointer_area = area;
+  c->pointer_in = true;
+  c->px = x;
+  c->py = y;
+  Motion(c);
+}
+
+void Compositor::pointer_leave(int64_t area) {
+  Impl* c = impl_.get();
+  if (c->pointer_area != area || c->buttons_down)
+    return;
+  c->pointer_in = false;
+  SetPointerFocus(c, nullptr, 0, 0);
+  Flush(c);
+}
+
+void Compositor::pointer_button(int64_t area, uint32_t button, bool pressed) {
+  Impl* c = impl_.get();
+  Surface* focus = c->pointer_focus;
+  if (pressed && (!focus || focus->area != area) && TopGrabPopup(c, area)) {
+    // Pressed outside the page's surfaces while a popup holds the grab.
+    DismissPopups(c, area);
+    return;
+  }
+  if (!focus)
+    return;
+  if (pressed && c->has_focus_area)
+    UpdateKeyboardFocus(c);
+  if (focus != c->pointer_focus)
+    return;  // the focus update unmapped it
+  uint32_t serial = wl_display_next_serial(c->display);
+  c->buttons_down = std::max(0, c->buttons_down + (pressed ? 1 : -1));
+  for (wl_resource* p : focus->owner->pointers)
+    wl_pointer_send_button(p, serial, NowMs(), button,
+                           pressed ? WL_POINTER_BUTTON_STATE_PRESSED
+                                   : WL_POINTER_BUTTON_STATE_RELEASED);
+  PointerFrame(focus);
+  Flush(c);
+  if (!pressed && !c->buttons_down)
+    Motion(c);
+}
+
+// A wheel: logical pixels, positive down/right. Sent as a wheel with
+// discrete steps (one per 10 px, at least one), as a mouse wheel sends.
+void Compositor::pointer_axis(int64_t area, double dx, double dy) {
+  Impl* c = impl_.get();
+  Surface* s = c->pointer_focus;
+  if (!s || s->area != area || !std::isfinite(dx) || !std::isfinite(dy))
+    return;
+  auto steps = [](double d) -> int {
+    if (d == 0)
+      return 0;
+    int n = (int)std::lround(std::fabs(d) / 10.0);
+    n = std::max(1, std::min(n, 100));
+    return d > 0 ? n : -n;
+  };
+  for (wl_resource* p : s->owner->pointers) {
+    bool v5 = wl_resource_get_version(p) >= 5;
+    if (v5)
+      wl_pointer_send_axis_source(p, WL_POINTER_AXIS_SOURCE_WHEEL);
+    for (auto [axis, d] :
+         {std::make_pair(WL_POINTER_AXIS_VERTICAL_SCROLL, dy),
+          std::make_pair(WL_POINTER_AXIS_HORIZONTAL_SCROLL, dx)}) {
+      if (d == 0)
+        continue;
+      if (v5)
+        wl_pointer_send_axis_discrete(p, axis, steps(d));
+      wl_pointer_send_axis(p, NowMs(), axis, wl_fixed_from_double(d));
+    }
+  }
+  PointerFrame(s);
+  Flush(c);
+}
+
+void Compositor::keyboard_focus(int64_t area, bool focused) {
+  Impl* c = impl_.get();
+  if (focused) {
+    c->focus_area = area;
+    c->has_focus_area = true;
+  } else if (c->has_focus_area && c->focus_area == area) {
+    c->has_focus_area = false;
+  }
+  UpdateKeyboardFocus(c);
+}
+
+void Compositor::key(uint32_t evdev, bool pressed) {
+  Impl* c = impl_.get();
+  if (evdev > 0xffff)
+    return;
+  if (pressed)
+    c->keys_down.insert(evdev);
+  else
+    c->keys_down.erase(evdev);
+  xkb_state_update_key(c->xkb_state_, evdev + 8,
+                       pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
+  Surface* s = c->keyboard_focus;
+  if (!s)
+    return;
+  uint32_t serial = wl_display_next_serial(c->display);
+  for (wl_resource* k : s->owner->keyboards)
+    wl_keyboard_send_key(k, serial, NowMs(), evdev,
+                         pressed ? WL_KEYBOARD_KEY_STATE_PRESSED
+                                 : WL_KEYBOARD_KEY_STATE_RELEASED);
+  SendModifiers(c, s);
+  Flush(c);
+}
+
+// ---------------------------------------------------------------------------
+// Keymap
+
+static bool UseKeymap(Impl* c, xkb_keymap* keymap) {
+  char* text = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
+  if (!text)
+    return false;
+  size_t size = strlen(text) + 1;
+  int fd = memfd_create("oc-keymap", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  bool ok = fd >= 0 && write(fd, text, size) == (ssize_t)size;
+  free(text);
+  if (!ok) {
+    if (fd >= 0)
+      close(fd);
+    return false;
+  }
+  // Clients map it: they must not be able to change it for the others.
+  fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE);
+  if (c->keymap_fd >= 0)
+    close(c->keymap_fd);
+  if (c->xkb_state_)
+    xkb_state_unref(c->xkb_state_);
+  if (c->keymap)
+    xkb_keymap_unref(c->keymap);
+  c->keymap = keymap;
+  c->xkb_state_ = xkb_state_new(keymap);
+  c->keymap_fd = fd;
+  c->keymap_size = size;
+  c->keys_down.clear();
+  return c->xkb_state_ != nullptr;
+}
+
+bool InitKeymap(Impl* c) {
+  c->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+  if (!c->xkb)
+    return false;
+  xkb_rule_names names = {"evdev", "pc105", "us", "", ""};
+  xkb_keymap* keymap =
+      xkb_keymap_new_from_names(c->xkb, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+  if (!keymap)
+    return false;
+  if (!UseKeymap(c, keymap)) {
+    xkb_keymap_unref(keymap);
+    return false;
+  }
+  return true;
+}
+
+void Compositor::set_keymap(const char* xkb_text) {
+  Impl* c = impl_.get();
+  if (!xkb_text || strlen(xkb_text) > (1 << 20))
+    return;
+  xkb_keymap* keymap = xkb_keymap_new_from_string(
+      c->xkb, xkb_text, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+  if (!keymap) {
+    OC_LOG("the host's keymap didn't compile: kept the current one");
+    return;
+  }
+  if (!UseKeymap(c, keymap)) {
+    xkb_keymap_unref(keymap);
+    return;
+  }
+  for (auto& [id, cs] : c->clients)
+    for (wl_resource* k : cs->keyboards)
+      wl_keyboard_send_keymap(k, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, c->keymap_fd,
+                              c->keymap_size);
+  if (c->keyboard_focus)
+    SendModifiers(c, c->keyboard_focus);
+  Flush(c);
+}
+
+// ---------------------------------------------------------------------------
+// Data device (selection only). The host's clipboard is offered only to the
+// page with the keyboard; only that page may set the selection.
+
+struct Offer {
+  Impl* c;
+  std::string text;
+};
+
+static void OfferAccept(wl_client*, wl_resource*, uint32_t, const char*) {}
+static void OfferReceive(wl_client*, wl_resource* r, const char*, int32_t fd) {
+  auto* offer = static_cast<Offer*>(wl_resource_get_user_data(r));
+  StartTransfer(offer->c, fd, true, offer->text);
+}
+static void OfferFinish(wl_client*, wl_resource*) {}
+static void OfferSetActions(wl_client*, wl_resource*, uint32_t, uint32_t) {}
+static const struct wl_data_offer_interface kOfferImpl = {
+    OfferAccept, OfferReceive, ResourceDestroy, OfferFinish, OfferSetActions};
+
+static void SendSelectionOffer(Impl* c, ClientState* cs) {
+  for (wl_resource* d : cs->data_devices) {
+    if (!c->has_host_selection) {
+      wl_data_device_send_selection(d, nullptr);
+      continue;
+    }
+    wl_resource* offer = wl_resource_create(
+        cs->client, &wl_data_offer_interface, wl_resource_get_version(d), 0);
+    if (!offer) {
+      wl_client_post_no_memory(cs->client);
+      return;
+    }
+    wl_resource_set_implementation(
+        offer, &kOfferImpl, new Offer{c, c->host_selection},
+        [](wl_resource* res) {
+          delete static_cast<Offer*>(wl_resource_get_user_data(res));
+        });
+    wl_data_device_send_data_offer(d, offer);
+    for (const char* mime : {"text/plain;charset=utf-8", "text/plain",
+                             "UTF8_STRING", "TEXT", "STRING"})
+      wl_data_offer_send_offer(offer, mime);
+    wl_data_device_send_selection(d, offer);
+  }
+}
+
+void Compositor::set_host_selection(const char* text) {
+  Impl* c = impl_.get();
+  // The host owns the selection now: the page's source is replaced.
+  if (c->client_selection) {
+    wl_data_source_send_cancelled(c->client_selection);
+    c->client_selection = nullptr;
+  }
+  size_t size = text ? strnlen(text, kMaxSelectionBytes + 1) : 0;
+  c->has_host_selection = text && size <= kMaxSelectionBytes;
+  c->host_selection = c->has_host_selection ? std::string(text, size) : "";
+  if (c->keyboard_focus)
+    SendSelectionOffer(c, c->keyboard_focus->owner);
+  Flush(c);
+}
+
+struct Source {
+  Impl* c;
+  std::vector<std::string> mimes;
+};
+
+static void SourceOffer(wl_client*, wl_resource* r, const char* mime) {
+  auto* source = static_cast<Source*>(wl_resource_get_user_data(r));
+  if (source->mimes.size() < kMaxMimeTypes)
+    source->mimes.push_back(mime);
+}
+static void SourceSetActions(wl_client*, wl_resource*, uint32_t) {}
+static const struct wl_data_source_interface kSourceImpl = {
+    SourceOffer, ResourceDestroy, SourceSetActions};
+
+static void DeviceStartDrag(wl_client*,
+                            wl_resource*,
+                            wl_resource*,
+                            wl_resource*,
+                            wl_resource*,
+                            uint32_t) {
+  // Drag and drop is not part of this version.
+}
+static void DeviceSetSelection(wl_client*,
+                               wl_resource* r,
+                               wl_resource* source,
+                               uint32_t) {
+  ClientState* cs = ClientOfResource(r);
+  Impl* c = cs->c;
+  if (!c->keyboard_focus || c->keyboard_focus->owner != cs) {
+    // A page without the keyboard doesn't get to change the clipboard.
+    if (source)
+      wl_data_source_send_cancelled(source);
+    return;
+  }
+  if (c->client_selection && c->client_selection != source)
+    wl_data_source_send_cancelled(c->client_selection);
+  c->client_selection = source;
+  if (!source)
+    return;
+  auto* data = static_cast<Source*>(wl_resource_get_user_data(source));
+  for (const char* want :
+       {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"}) {
+    if (std::find(data->mimes.begin(), data->mimes.end(), want) ==
+        data->mimes.end())
+      continue;
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) != 0)
+      return;
+    wl_data_source_send_send(source, want, fds[1]);
+    close(fds[1]);
+    StartTransfer(c, fds[0], false, std::string());
+    return;
+  }
+}
+static const struct wl_data_device_interface kDeviceImpl = {
+    DeviceStartDrag, DeviceSetSelection, ResourceDestroy};
+
+static void ManagerCreateSource(wl_client* client,
+                                wl_resource* r,
+                                uint32_t id) {
+  ClientState* cs = ClientOfResource(r);
+  wl_resource* s = wl_resource_create(client, &wl_data_source_interface,
+                                      wl_resource_get_version(r), id);
+  if (!s) {
+    wl_client_post_no_memory(client);
+    return;
+  }
+  wl_resource_set_implementation(
+      s, &kSourceImpl, new Source{cs->c, {}}, [](wl_resource* res) {
+        auto* d = static_cast<Source*>(wl_resource_get_user_data(res));
+        if (d->c->client_selection == res)
+          d->c->client_selection = nullptr;
+        delete d;
+      });
+}
+static void DeviceUnlink(wl_resource* r) {
+  RemoveFrom(ClientOfResource(r)->data_devices, r);
+}
+static void ManagerGetDevice(wl_client* client,
+                             wl_resource* r,
+                             uint32_t id,
+                             wl_resource*) {
+  ClientState* cs = ClientOfResource(r);
+  wl_resource* d = wl_resource_create(client, &wl_data_device_interface,
+                                      wl_resource_get_version(r), id);
+  if (!d) {
+    wl_client_post_no_memory(client);
+    return;
+  }
+  wl_resource_set_implementation(d, &kDeviceImpl, cs, DeviceUnlink);
+  cs->data_devices.push_back(d);
+}
+static const struct wl_data_device_manager_interface kManagerImpl = {
+    ManagerCreateSource, ManagerGetDevice};
+
+// ---------------------------------------------------------------------------
+// Seat, pointer, keyboard, cursor
+
+static ClientState* Lookup(Impl* c, wl_client* client) {
+  for (auto& [id, cs] : c->clients)
+    if (cs->client == client)
+      return cs;
+  return nullptr;
+}
+
+static wl_resource* Bind(wl_client* client,
+                         void* data,
+                         const wl_interface* interface,
+                         uint32_t version,
+                         uint32_t id,
+                         const void* impl) {
+  ClientState* cs = Lookup(static_cast<Impl*>(data), client);
+  if (!cs) {
+    wl_client_post_implementation_error(client, "unknown client");
+    return nullptr;
+  }
+  wl_resource* r = wl_resource_create(client, interface, version, id);
+  if (!r) {
+    wl_client_post_no_memory(client);
+    return nullptr;
+  }
+  wl_resource_set_implementation(r, impl, cs, nullptr);
+  return r;
+}
+
+void SetCursorRole(wl_resource* pointer, Surface* s, int hot_x, int hot_y) {
+  s->role = Role::Cursor;
+  s->hot_x = hot_x;
+  s->hot_y = hot_y;
+  s->c->cursor_surface = s;
+}
+
+static void PointerSetCursor(wl_client*,
+                             wl_resource* r,
+                             uint32_t,
+                             wl_resource* surface,
+                             int32_t hx,
+                             int32_t hy) {
+  ClientState* cs = ClientOfResource(r);
+  Impl* c = cs->c;
+  Surface* focus = c->pointer_focus;
+  // Only the page under the pointer sets its cursor.
+  if (!focus || focus->owner != cs)
+    return;
+  if (!surface) {
+    c->cursor_surface = nullptr;
+    if (Callable(c) && c->cb.cursor)
+      c->cb.cursor(c->cb.data, focus->area, nullptr, 0, 0, 0, 0, 1);
+    return;
+  }
+  auto* s = static_cast<Surface*>(wl_resource_get_user_data(surface));
+  if ((s->role != Role::None && s->role != Role::Cursor) || s->xdg_surface) {
+    wl_resource_post_error(r, WL_POINTER_ERROR_ROLE,
+                           "the surface has another role");
+    return;
+  }
+  if (std::abs(hx) > kMaxCoordinate || std::abs(hy) > kMaxCoordinate)
+    return;
+  SetCursorRole(r, s, hx, hy);
+}
+
+void CursorCommit(Impl* c, Surface* s, wl_resource* buffer) {
+  Surface* focus = c->pointer_focus;
+  if (c->cursor_surface != s || !focus || focus->owner != s->owner)
+    return;
+  if (!Callable(c) || !c->cb.cursor)
+    return;
+  ShmBuffer* shm = ShmBufferFrom(buffer);
+  if (!buffer) {
+    c->cb.cursor(c->cb.data, focus->area, nullptr, 0, 0, 0, 0, 1);
+    return;
+  }
+  if (!shm || (int64_t)shm->width * shm->height > kMaxCursorPixels)
+    return;
+  std::vector<uint8_t> rgba;
+  if (!ReadShmPixels(*shm, &rgba)) {
+    KillClient(s->owner, "a cursor outside its pool's memory");
+    return;
+  }
+  c->cb.cursor(c->cb.data, focus->area, rgba.data(), shm->width, shm->height,
+               s->hot_x, s->hot_y, s->scale);
+}
+
+static const struct wl_pointer_interface kPointerImpl = {PointerSetCursor,
+                                                         ResourceDestroy};
+static const struct wl_keyboard_interface kKeyboardImpl = {ResourceDestroy};
+
+static void PointerUnlink(wl_resource* r) {
+  RemoveFrom(ClientOfResource(r)->pointers, r);
+}
+static void KeyboardUnlink(wl_resource* r) {
+  RemoveFrom(ClientOfResource(r)->keyboards, r);
+}
+
+static void SeatGetPointer(wl_client* client, wl_resource* r, uint32_t id) {
+  ClientState* cs = ClientOfResource(r);
+  wl_resource* p = wl_resource_create(client, &wl_pointer_interface,
+                                      wl_resource_get_version(r), id);
+  if (!p) {
+    wl_client_post_no_memory(client);
+    return;
+  }
+  wl_resource_set_implementation(p, &kPointerImpl, cs, PointerUnlink);
+  cs->pointers.push_back(p);
+}
+static void SeatGetKeyboard(wl_client* client, wl_resource* r, uint32_t id) {
+  ClientState* cs = ClientOfResource(r);
+  Impl* c = cs->c;
+  wl_resource* k = wl_resource_create(client, &wl_keyboard_interface,
+                                      wl_resource_get_version(r), id);
+  if (!k) {
+    wl_client_post_no_memory(client);
+    return;
+  }
+  wl_resource_set_implementation(k, &kKeyboardImpl, cs, KeyboardUnlink);
+  cs->keyboards.push_back(k);
+  wl_keyboard_send_keymap(k, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, c->keymap_fd,
+                          c->keymap_size);
+  // Key repeat comes from the host's own repeated presses: none here.
+  if (wl_resource_get_version(k) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
+    wl_keyboard_send_repeat_info(k, 0, 0);
+}
+static void SeatGetTouch(wl_client*, wl_resource* r, uint32_t) {
+  wl_resource_post_error(r, WL_SEAT_ERROR_MISSING_CAPABILITY, "no touch");
+}
+static const struct wl_seat_interface kSeatImpl = {
+    SeatGetPointer, SeatGetKeyboard, SeatGetTouch, ResourceDestroy};
+
+static void BindSeat(wl_client* client,
+                     void* data,
+                     uint32_t version,
+                     uint32_t id) {
+  wl_resource* r =
+      Bind(client, data, &wl_seat_interface, version, id, &kSeatImpl);
+  if (!r)
+    return;
+  wl_seat_send_capabilities(
+      r, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+  if (version >= WL_SEAT_NAME_SINCE_VERSION)
+    wl_seat_send_name(r, "seat0");
+}
+
+static void BindDataManager(wl_client* client,
+                            void* data,
+                            uint32_t version,
+                            uint32_t id) {
+  Bind(client, data, &wl_data_device_manager_interface, version, id,
+       &kManagerImpl);
+}
+
+// ---------------------------------------------------------------------------
+// Text input v3: the embedder learns where the focused page's field is.
+
+struct TextInput {
+  ClientState* cs;
+  bool enabled = false, pending_enabled = false;
+  int x = 0, y = 0, w = 0, h = 0;
+};
+
+static TextInput* Ti(wl_resource* r) {
+  return static_cast<TextInput*>(wl_resource_get_user_data(r));
+}
+static void TiEnable(wl_client*, wl_resource* r) {
+  Ti(r)->pending_enabled = true;
+}
+static void TiDisable(wl_client*, wl_resource* r) {
+  Ti(r)->pending_enabled = false;
+}
+static void TiSurrounding(wl_client*,
+                          wl_resource*,
+                          const char*,
+                          int32_t,
+                          int32_t) {}
+static void TiChangeCause(wl_client*, wl_resource*, uint32_t) {}
+static void TiContentType(wl_client*, wl_resource*, uint32_t, uint32_t) {}
+static void TiCursorRect(wl_client*,
+                         wl_resource* r,
+                         int32_t x,
+                         int32_t y,
+                         int32_t w,
+                         int32_t h) {
+  if (std::abs(x) > kMaxCoordinate || std::abs(y) > kMaxCoordinate || w < 0 ||
+      h < 0 || w > kMaxCoordinate || h > kMaxCoordinate)
+    return;
+  TextInput* t = Ti(r);
+  t->x = x;
+  t->y = y;
+  t->w = w;
+  t->h = h;
+}
+static void TiCommit(wl_client*, wl_resource* r) {
+  TextInput* t = Ti(r);
+  Impl* c = t->cs->c;
+  bool was = t->enabled;
+  t->enabled = t->pending_enabled;
+  Surface* focus = c->keyboard_focus;
+  if (!focus || focus->owner != t->cs || !Callable(c) || !c->cb.text_input)
+    return;
+  if (t->enabled) {
+    int ox, oy;
+    BufferOrigin(focus, &ox, &oy);
+    c->cb.text_input(c->cb.data, focus->area, true, ox + t->x, oy + t->y, t->w,
+                     t->h);
+  } else if (was) {
+    c->cb.text_input(c->cb.data, focus->area, false, 0, 0, 0, 0);
+  }
+}
+static bool TextFieldOpen(ClientState* cs) {
+  for (wl_resource* r : cs->text_inputs)
+    if (Ti(r)->enabled)
+      return true;
+  return false;
+}
+
+static const struct zwp_text_input_v3_interface kTiImpl = {
+    ResourceDestroy, TiEnable,      TiDisable,    TiSurrounding,
+    TiChangeCause,   TiContentType, TiCursorRect, TiCommit};
+
+static void TimGetTextInput(wl_client* client,
+                            wl_resource* r,
+                            uint32_t id,
+                            wl_resource*) {
+  ClientState* cs = ClientOfResource(r);
+  wl_resource* t = wl_resource_create(client, &zwp_text_input_v3_interface,
+                                      wl_resource_get_version(r), id);
+  if (!t) {
+    wl_client_post_no_memory(client);
+    return;
+  }
+  wl_resource_set_implementation(t, &kTiImpl, new TextInput{cs},
+                                 [](wl_resource* res) {
+                                   TextInput* ti = Ti(res);
+                                   RemoveFrom(ti->cs->text_inputs, res);
+                                   delete ti;
+                                 });
+  cs->text_inputs.push_back(t);
+  Surface* focus = cs->c->keyboard_focus;
+  if (focus && focus->owner == cs)
+    zwp_text_input_v3_send_enter(t, focus->resource);
+}
+static const struct zwp_text_input_manager_v3_interface kTimImpl = {
+    ResourceDestroy, TimGetTextInput};
+static void BindTextInput(wl_client* client,
+                          void* data,
+                          uint32_t version,
+                          uint32_t id) {
+  Bind(client, data, &zwp_text_input_manager_v3_interface, version, id,
+       &kTimImpl);
+}
+
+// ---------------------------------------------------------------------------
+
+void CreateSeatGlobals(Impl* c) {
+  wl_global_create(c->display, &wl_seat_interface, 5, c, BindSeat);
+  wl_global_create(c->display, &wl_data_device_manager_interface, 3, c,
+                   BindDataManager);
+  wl_global_create(c->display, &zwp_text_input_manager_v3_interface, 1, c,
+                   BindTextInput);
+}
+
+void FreeSeat(Impl* c) {
+  while (!c->transfers.empty())
+    EndTransfer(c->transfers.back());
+  if (c->keymap_fd >= 0)
+    close(c->keymap_fd);
+  c->keymap_fd = -1;
+  if (c->xkb_state_)
+    xkb_state_unref(c->xkb_state_);
+  if (c->keymap)
+    xkb_keymap_unref(c->keymap);
+  if (c->xkb)
+    xkb_context_unref(c->xkb);
+  c->xkb_state_ = nullptr;
+  c->keymap = nullptr;
+  c->xkb = nullptr;
+}
+
+}  // namespace oc

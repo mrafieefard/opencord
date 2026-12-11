@@ -17,6 +17,11 @@ target_include_directories(${PLUGIN_NAME} INTERFACE
 target_link_libraries(${PLUGIN_NAME} PRIVATE flutter PkgConfig::GTK
   ${CMAKE_DL_LIBS})
 
+# The Wayland compositor for plugin pages drawn inside the app (Linux
+# compositor pages plan), a static library; not linked into the plugin yet.
+# Its tests: tests/compositor/run.sh (-DOC_BUILD_COMPOSITOR_TESTS=ON).
+add_subdirectory(compositor)
+
 # The WebKitGTK library, beside the plugin in the bundle's lib/.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WEBKIT IMPORTED_TARGET webkit2gtk-4.1)
