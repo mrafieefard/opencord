@@ -23,8 +23,10 @@ distribution, and a throwaway trial (§8) showed this way working, Ubuntu 24.04 
 - A switch, **User settings → Windows & behavior → Plugin pages → "Draw plugin pages inside Opencord (experimental)"**,
   on Linux only, **off by default**.
 - On, on a Wayland session: a plugin page is drawn inside Opencord's window. Menus, popovers, dialogs and toasts draw
-  over the live page.
-- Off, on X11, or if the helper can't start: today's floating page, and the log and the settings row say why.
+  over the live page, and its sound plays.
+- Off, on X11, or if the helper can't start: today's floating page, and the log and the settings row say why. On X11 the
+  row says "Not available on X11 sessions yet."
+- A plugin's pages behave as one: sharing storage, cookies and sound as they do today.
 - The page keeps today's content policy and sandbox, written once.
 
 **Not goals:** X11 sessions (they keep today's floating page; see §9); input methods; dropping files on a page;
@@ -37,7 +39,7 @@ content policy or sandbox with it on; the app going down because the helper or t
 
 | | How | For | Against |
 |---|---|---|---|
-| **A (chosen)** | WebKitGTK in a helper process, drawn into a texture through our own small Wayland compositor | Every distribution; the page rules already exist; a helper crash stays outside the app; fallback is per page | We write and own a compositor; one more process per page |
+| **A (chosen)** | WebKitGTK in a helper process, drawn into a texture through our own small Wayland compositor | Every distribution; the page rules already exist; a helper crash stays outside the app; fallback is per plugin | We write and own a compositor; one more process per plugin |
 | B | WPE WebKit in a second library | Frames come without a compositor | Only distributions that package WPE 2.54 or newer (not Ubuntu, not Debian stable); needs a separate CI build. Dropped by the owner |
 | C | Today's floating page, swapped for a picture when covered | Nothing to build | The page stops while covered |
 | D | Chromium through CEF | Draws into a texture on every system | Ships Chromium: a download of roughly 100 MB or more, and its security releases. Not pursued |
@@ -49,7 +51,7 @@ Gecko (Firefox's engine) is not offered for building into desktop applications.
 ### 4.1 Parts
 
 ```
-Opencord                                          Helper (one per page)
+Opencord                                          Helper (one per plugin)
 ┌────────────────────────────────┐   pictures   ┌──────────────────────┐
 │ Flutter window                  │◄─────────────│ GTK window           │
 │  └ the page: a Texture          │   input      │  └ WebKitGTK page    │
@@ -63,11 +65,18 @@ Opencord                                          Helper (one per page)
   `wl_subcompositor`, `wl_shm`, `wl_output`, `wl_seat`, `wl_data_device_manager`, `xdg_wm_base` (with popups and
   positioners), `zwp_linux_dmabuf_v1` v4 with feedback, `zwp_text_input_manager_v3` (advertised, not bridged). The helper's
   one toplevel is configured fullscreen at the page's size, so GTK draws no frame.
-- **Helper.** A small program in the bundle (`lib/opencord_web_area/opencord_web_helper`). It starts GTK on Wayland
-  only, loads the existing page library (`libopencord_web_area_webkit.so`) with `dlopen`, and gives it its toplevel as
-  the "overlay". The page rules, the plugin scheme, bridge, refusals, dialogs, notes and media extension are therefore
-  **the same code**, not a copy. A missing WebKitGTK is a reason, as today. It is started fail-closed: no `DISPLAY`,
-  `WAYLAND_DISPLAY` pointing nowhere, an empty private `XDG_RUNTIME_DIR`, and it exits if GDK isn't on Wayland.
+- **Helper.** A small program in the bundle (`lib/opencord_web_area/opencord_web_helper`), **one per plugin** (per storage
+  directory): today's page library keeps one WebKit context, with its cookies and storage, per directory, and two
+  WebKit processes on one directory would corrupt it. Each of the plugin's pages is one toplevel window of that helper,
+  so the compositor handles several toplevels per connection. The helper starts GTK on Wayland only, loads the existing
+  page library (`libopencord_web_area_webkit.so`) with `dlopen`, and gives each page's toplevel to it as the "overlay".
+  The page rules, the plugin scheme, bridge, refusals, dialogs, notes and media extension are therefore **the same
+  code**, not a copy. A missing WebKitGTK is a reason, as today.
+- **The helper's environment is today's page process's environment, minus the real desktop's display.** It keeps the
+  user's `XDG_RUNTIME_DIR` and session bus, so the sound server and portals work as they do now. `WAYLAND_SOCKET` carries
+  the private connection, which libwayland uses before anything else; `WAYLAND_DISPLAY` is set to an absolute path that
+  doesn't exist, so nothing is found in `XDG_RUNTIME_DIR`; `DISPLAY` is unset; `GDK_BACKEND=wayland`, and the helper
+  exits if GDK isn't on Wayland. Sound is a current feature (the media extension), so it is tested.
 - **Control channel.** A second `socketpair` carrying the page library's calls and events (create, post, reload, take
   note, answer fetch, dialog and file answers, load and navigation events, bridge messages, errors). Messages are
   length-framed and bounded. The app treats everything from the helper as untrusted.
@@ -80,20 +89,23 @@ Opencord                                          Helper (one per page)
 ### 4.2 Choosing and falling back
 
 - Dart asks the plugin once whether this session can do it (Wayland host, helper present, `libwayland-server` usable)
-  and shows the answer in the settings row.
-- **The choice is per page, made at `create`.** With the switch on and the answer yes, the plugin starts a helper. If the
-  helper can't start, doesn't connect, or fails before its first frame, that page is created floating, in the same run,
-  and the log says why. A helper that dies later puts the page in its error state, as a crashed page is today (and
-  hints at the switch).
-- Because the helper is a separate process, the app never loads WebKit types for such a page. Turning the switch on or
-  off applies to pages opened afterwards; there is no restart.
+  and shows the answer in the settings row. An environment variable, `OC_WEB_FORCE_COMPOSITOR=1`, makes the answer yes on
+  X11, for tests under Xvfb only; it is not documented to users.
+- **The choice is per plugin, made when its first page opens, and holds until its last page closes.** With the switch
+  on and the answer yes, the plugin starts a helper. If the helper can't start, doesn't connect, or fails before its
+  first frame, that plugin's pages are created floating, in the same run, and the log says why. They can't be split
+  between the two kinds, because both would use one storage directory. A helper that dies later puts its pages in
+  their error state, as a crashed page is today (and hints at the switch); the next page opened starts a new helper.
+- Because the helper is a separate process, the app never loads WebKit types for such a plugin. Turning the switch on or
+  off applies to plugins opened afterwards; there is no restart.
 
 ### 4.3 Input and focus
 
 - Pointer, wheel and touch events go through the existing `pointer` channel calls and become `wl_pointer` events.
 - **Keys:** while a texture page has Flutter's focus, keys on the GTK window go to the page, except the shortcuts the app
-  registers with `setShortcuts`, which are reported as today. The host's keymap is sent to the helper, not a fixed US
-  one, and key repeat comes from one place only (the helper's GTK).
+  registers with `setShortcuts`, which are reported as today. Nothing else leaves the page: Tab and Escape belong to
+  the page, as in today's floating page, and the way out is a click elsewhere or an app shortcut. The host's keymap is
+  sent to the helper, not a fixed US one, and key repeat comes from one place only (the helper's GTK).
 - **Focus** belongs to Flutter: the page's own `FocusNode` takes it on a press, gives it up when a text field is
   focused or the page is covered or non-interactive, and tells the helper (`wl_keyboard.leave`, held keys released).
 - **Cursor:** the page's cursor image becomes a Flutter cursor for its region.
@@ -125,10 +137,15 @@ Linux bundle like the existing library. At run time it needs only what the exist
   compositor doesn't care about the host), with the texture surface asserted so a silent fallback fails them.
 - A **hostile-client test** for §4.4, and a helper that is killed mid-page (the page shows its error state; the app
   goes on).
+- The canary's sound test (`audio_and_video_play_from_the_plugins_own_address`) runs against the helper, and two pages of
+  one plugin are shown to share one helper and one storage directory.
+- Under Xvfb the tests set `OC_WEB_FORCE_COMPOSITOR=1`; CI has no Wayland host.
 - Mutation proofs, as the earlier plans: the content policy in the helper must be shown to guard (allow every
   navigation and see a test fail).
 - A live check with members at 15–25 ms and up to 150 ms, switch off and on. The owner's real Wayland desktop, with GPU
   frames and a real keyboard layout, is checked by hand (a script from the trial exists).
+- **Frame read-back is measured, not tuned:** processor use and frame rate with GPU import and with read-back, recorded
+  in the ledger. There is no target; "experimental" covers the result.
 
 ## 6. Known limits of the first version
 
@@ -137,7 +154,7 @@ Said in the switch's subtitle, in plain words:
 - no dropping files on a page, or dragging out of one;
 - pages may look soft at 125% and 150% display scale (GTK 3 draws at whole scales only);
 - a page's popups use the system's GTK look, not Opencord's;
-- uses more memory (one helper per page) and, without a usable GPU path, more processor.
+- uses more memory (one helper per plugin) and, without a usable GPU path, more processor.
 
 Not explored: screen readers (the page's accessibility tree belongs to the helper).
 
@@ -148,8 +165,12 @@ Not explored: screen readers (the page's accessibility tree belongs to the helpe
 3. The page library's behaviour through the control channel, with the canary and smoke tests passing.
 4. The hostile-client test, CI, docs and the live check.
 
-From the dropped WPE work (`feat/linux-wpe`, local): the switch row, the engine status and `blur` calls and the fix for a
-page closed while its view is made can be taken as they are; the engine loader and the WPE library are not needed.
+The work builds on PR #68's branch (`feat/plugin-pages`), which has the texture surface and the kept pages. **The first
+commit imports the trial's sources** (compositor, GPU helper, helper, headless driver, test page) into the plugin as
+the starting point, and its `FINDINGS.md` into `docs/`: the trial lives only on this machine and the plan must not
+depend on it. From the dropped WPE work (`feat/linux-wpe`, local, commits `d5797704` and `a546fc05`) the switch row,
+the engine status and `blur` calls and the fix for a page closed while its view is made are redone from those diffs;
+the engine loader and the WPE library are not needed.
 
 ## 8. The trial
 
@@ -167,7 +188,6 @@ code is a starting point.
   dependency. Smithay gives data-device, drag and drop, text input and popup grabs, and memory safety, at the price of a
   larger dependency and a Rust-to-C++ hand-off for textures. The plan should keep hand-written for this version and
   say when to revisit (drag and drop or input methods).
-- **One helper per page or one per plugin.** One per page is simplest and isolates a crash; share if memory measures badly.
 - **X11 sessions.** The trial showed the compositor works there too, with frames read back or imported directly when
   linear. This version keeps today's floating page on X11; the cost of reading back every frame was not measured.
 - **Explicit sync.** The trial used implicit sync, on short runs; NVIDIA's explicit sync protocol should be looked at
