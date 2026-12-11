@@ -1,6 +1,6 @@
 # Linux: plugin pages drawn inside Opencord through a private Wayland compositor (experimental)
 
-Date: 2026-12-11. Status: draft for the owner's approval.
+Date: 2026-12-11. Status: approved by the owner 2026-12-11. Plan: `../plans/2026-12-11-linux-compositor-pages.md`.
 
 Replaces `2026-12-10-linux-wpe-experimental-design.md`, which the owner dropped on 2026-12-11. Builds on PR #68
 (`2026-12-09-plugin-pages-smooth-and-kept-design.md`): a texture page is the way Windows already draws one.
