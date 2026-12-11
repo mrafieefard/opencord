@@ -16,6 +16,7 @@ import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_springs.dart';
 import 'package:opencord/ui/widgets/oc_float.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 
 /// The float, as the rail is wide (design: "The square").
 const _floatSize = OcFloats.rail;
@@ -300,13 +301,15 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
         child: FractionalTranslation(
           translation: const Offset(0, -0.5),
           child: IgnorePointer(
-            child: FadeTransition(
-              key: UpdateSquare.popoverKey,
-              opacity: _popOpacity,
-              child: ScaleTransition(
-                scale: _popScale,
-                alignment: Alignment.centerLeft,
-                child: const RailPopover(id: 'update'),
+            child: WebAreaCover(
+              child: FadeTransition(
+                key: UpdateSquare.popoverKey,
+                opacity: _popOpacity,
+                child: ScaleTransition(
+                  scale: _popScale,
+                  alignment: Alignment.centerLeft,
+                  child: const RailPopover(id: 'update'),
+                ),
               ),
             ),
           ),

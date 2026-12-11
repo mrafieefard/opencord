@@ -11,6 +11,7 @@ import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/settings/server/plugins/plugin_config_fields.dart';
+import 'package:opencord/features/settings/server/plugins/plugin_screen_warning.dart';
 import 'package:opencord/features/settings/server/plugins/plugins_page.dart';
 import 'package:opencord/features/settings/server/plugins/review_dialog.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
@@ -770,6 +771,30 @@ void main() {
     expect(find.text('Open Dialog'), findsOneWidget);
   });
 
+  // Fails if an admin installs a plugin with a screen without being told
+  // what it can reach, or is told it about a plugin with none.
+  testWidgets('review_says_what_a_screen_can_do', (tester) async {
+    for (final hasScreen in [true, false]) {
+      final review = _screenReview(hasScreen: hasScreen);
+      await tester.pumpWidget(
+        _wrap(
+          ReviewDialog(
+            key: ValueKey(hasScreen),
+            serverKey: _devKey,
+            review: review,
+          ),
+          repository: _FakePluginsRepository(initialReviews: [review]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(PluginScreenWarning.message),
+        hasScreen ? findsOne : findsNothing,
+      );
+    }
+  });
+
   testWidgets('an_untouched_choice_sends_what_it_shows', (tester) async {
     final plugin = _samplePlugin().copyWith(
       configFields: const [
@@ -1171,6 +1196,34 @@ void main() {
       );
     });
 
+    for (final (width, size) in [('', 800.0), ('narrow_', 540.0)]) {
+      testWidgets('review dialog screen warning ${width}in $name', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(size, 1100);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        final review = _screenReview(hasScreen: true);
+        final repo = _FakePluginsRepository(initialReviews: [review]);
+
+        await tester.pumpWidget(
+          _wrap(
+            ReviewDialog(serverKey: _devKey, review: review),
+            repository: repo,
+            colors: colors,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await expectLater(
+          find.byType(ReviewDialog),
+          matchesGoldenFile(
+            'goldens/review_dialog_screen_warning_$width$name.png',
+          ),
+        );
+      });
+    }
+
     testWidgets('review dialog narrow in $name', (tester) async {
       tester.view.physicalSize = const Size(540, 1000);
       tester.view.devicePixelRatio = 1.0;
@@ -1200,4 +1253,14 @@ void main() {
       );
     });
   }
+}
+
+/// An install of a plugin with, or without, a screen.
+PluginReview _screenReview({required bool hasScreen}) {
+  final base = _sampleReview(reviewId: 'rev-web');
+  return PluginReview(
+    reviewId: base.reviewId,
+    plugin: base.plugin.copyWith(hasScreen: hasScreen),
+    expiresAt: base.expiresAt,
+  );
 }

@@ -266,7 +266,7 @@ packages:
     source: hosted
     version: "0.9.5+1"
   file_selector_platform_interface:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: file_selector_platform_interface
       sha256: "35e0bd61ebcdb91a3505813b055b09b79dfdc7d0aee9c09a7ba59ae4bb13dc85"
@@ -636,13 +636,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "9.5.0"
-  opencord_blocks:
-    dependency: "direct main"
-    description:
-      path: "packages/opencord_blocks"
-      relative: true
-    source: path
-    version: "0.0.1"
   opencord_core:
     dependency: "direct main"
     description:
@@ -654,6 +647,13 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/opencord_plugin_host"
+      relative: true
+    source: path
+    version: "0.0.1"
+  opencord_web_area:
+    dependency: "direct main"
+    description:
+      path: "packages/opencord_web_area"
       relative: true
     source: path
     version: "0.0.1"

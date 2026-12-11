@@ -59,27 +59,32 @@ pub struct ClientFile {
     pub size: u64,
 }
 
-/// Every file under `client/` and `assets/` of one installed version,
-/// worked out once per version: a plugin started again on the same folder
-/// keeps its running copy's.
+/// Every file a view of one installed version may load, worked out once
+/// per version: a plugin started again on the same folder keeps its
+/// running copy's. For an api 1 plugin, `client/` and `assets/`; for a web
+/// app (api 2), `web/` and `assets/`.
 #[derive(Debug)]
 pub struct ClientFiles {
     /// The version's folder, `data/plugins/<id>/v<ms>`.
     folder: PathBuf,
     files: BTreeMap<String, ClientFile>,
-    /// The manifest's `api` and `client` entry.
+    /// The manifest's `api`, and its `client` entry or `web.entry`.
     api: u32,
     entry: Option<String>,
 }
 
 impl ClientFiles {
-    /// Hashes every `client/` and `assets/` file of `package`, which is
-    /// written out in `folder`. Reads every byte: run it off the async
-    /// threads.
+    /// Hashes every file a view may load of `package`, which is written
+    /// out in `folder`. Reads every byte: run it off the async threads.
     pub fn of(package: &Package, manifest: &Manifest, folder: PathBuf) -> ClientFiles {
+        let (folder_of_views, entry) = match &manifest.web {
+            Some(web) => ("web/", Some(web.entry.clone())),
+            None if manifest.api >= 2 => ("web/", None),
+            None => ("client/", manifest.client.clone()),
+        };
         let files = package
             .paths()
-            .filter(|path| path.starts_with("client/") || path.starts_with("assets/"))
+            .filter(|path| path.starts_with(folder_of_views) || path.starts_with("assets/"))
             .filter_map(|path| {
                 let bytes = package.get(path)?;
                 let file = ClientFile {
@@ -93,7 +98,7 @@ impl ClientFiles {
             folder,
             files,
             api: manifest.api,
-            entry: manifest.client.clone(),
+            entry,
         }
     }
 
@@ -106,7 +111,8 @@ impl ClientFiles {
         self.api
     }
 
-    /// The manifest's `client` entry, like `client/main.luau`.
+    /// The manifest's `client` entry, like `client/main.luau`, or its
+    /// `web.entry`, like `web/index.html`.
     pub fn entry(&self) -> Option<&str> {
         self.entry.as_deref()
     }
@@ -291,9 +297,11 @@ pub(super) struct AssetQuery {
     v: Option<String>,
 }
 
-/// `GET /plugins/{id}/assets/{*path}`: a file under `client/` or `assets/`
-/// of the installed version, tagged with its SHA-256; immutable when `v`
-/// is that SHA-256.
+/// `GET /plugins/{id}/assets/{*path}`: a file a view of the installed
+/// version may load ([`ClientFiles`]), tagged with its SHA-256; immutable
+/// when `v` is that SHA-256. A `web/` page is sent as plain data like any
+/// other unlisted type: the core serves it to the web view with its own
+/// type, and it never runs on the server's origin.
 pub(super) async fn get_asset(
     State(state): State<Arc<AppState>>,
     UrlPath((id, path)): UrlPath<(String, String)>,

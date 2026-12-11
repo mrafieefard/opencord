@@ -116,3 +116,11 @@ Future<ActivitySession> startPaint(WidgetTester tester, MockApp app) async {
   await tester.pump();
   return session;
 }
+
+/// Loads every page the app has open, as the native web view would once
+/// its page is ready (a page loaded already only hears it again).
+void loadPages(MockApp app) {
+  for (final MapEntry(key: area, value: page) in app.webAreas.areas.entries) {
+    if (!page.disposed) app.webAreas.load(area);
+  }
+}

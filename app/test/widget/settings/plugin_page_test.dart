@@ -9,6 +9,7 @@ import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/settings/server/plugins/plugin_page.dart';
+import 'package:opencord/features/settings/server/plugins/plugin_screen_warning.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
@@ -424,6 +425,33 @@ void main() {
     expect(repo.lastSavedPermissions, contains('send_messages'));
   });
 
+  // Fails if an admin isn't told what a plugin's screens can reach, or is
+  // told it about a plugin that has none.
+  for (final (name, hasScreen) in [
+    ('the_plugin_page_says_what_a_screen_can_do', true),
+    ('the_plugin_page_says_nothing_of_screens_without_one', false),
+  ]) {
+    testWidgets(name, (tester) async {
+      final plugin = _samplePlugin().copyWith(hasScreen: hasScreen);
+      await tester.pumpWidget(
+        _wrap(
+          PluginPage(
+            serverKey: _devKey,
+            pluginId: plugin.id,
+            initialTab: PluginPageTab.permissions,
+          ),
+          repository: _FakePluginPageRepository(plugin: plugin),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(PluginScreenWarning.message),
+        hasScreen ? findsOne : findsNothing,
+      );
+    });
+  }
+
   testWidgets('a_kept_secret_is_sent_empty', (tester) async {
     final plugin = _samplePlugin();
     final repo = _FakePluginPageRepository(plugin: plugin);
@@ -697,6 +725,39 @@ void main() {
         matchesGoldenFile('goldens/plugin_page_overview_$name.png'),
       );
     });
+
+    for (final (width, size) in [('', 1000.0), ('narrow_', 540.0)]) {
+      testWidgets('plugin page screen warning ${width}in $name', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(size, 900);
+        tester.view.devicePixelRatio = 1.0;
+        // Both, or the next golden draws at this test's pixel ratio.
+        addTearDown(tester.view.reset);
+        final plugin = _samplePlugin().copyWith(hasScreen: true);
+        final repo = _FakePluginPageRepository(plugin: plugin);
+
+        await tester.pumpWidget(
+          _wrap(
+            PluginPage(
+              serverKey: _devKey,
+              pluginId: plugin.id,
+              initialTab: PluginPageTab.permissions,
+            ),
+            repository: repo,
+            colors: colors,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await expectLater(
+          find.byType(PluginPage),
+          matchesGoldenFile(
+            'goldens/plugin_page_screen_warning_$width$name.png',
+          ),
+        );
+      });
+    }
 
     testWidgets('plugin page settings in $name', (tester) async {
       final plugin = _samplePlugin();

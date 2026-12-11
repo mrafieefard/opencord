@@ -39,6 +39,8 @@
 #                    others' mute and deafen, in Unix milliseconds
 #   --until FILE     the bots stop (and report) once FILE exists, before
 #                    --seconds
+#   --claim-out FILE the owner's claim token goes here, for the app, and no
+#                    bot takes it
 #
 # Build first:  cargo build --release -p opencord-server -p opencord-voicebot
 set -euo pipefail
@@ -46,7 +48,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 seconds=40 song="" stagger=0 rejoin="" bin="$root/target/release" keep=0
 members=() outages=() spike="" dir="" port=7710 net=0 tone_base=300
-extra_tones=() ready="" timeline=0 until=""
+extra_tones=() ready="" timeline=0 until="" claim_out=""
 while (($#)); do
   case $1 in
     --seconds) seconds=$2; shift 2 ;;
@@ -65,7 +67,8 @@ while (($#)); do
     --ready) ready=$(realpath -m "$2"); shift 2 ;;
     --timeline) timeline=1; shift ;;
     --until) until=$(realpath -m "$2"); shift 2 ;;
-    -h|--help) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --claim-out) claim_out=$(realpath -m "$2"); shift 2 ;;
+    -h|--help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) members+=("$1"); shift ;;
   esac
 done
@@ -86,6 +89,7 @@ if [[ -z ${LAB_INSIDE:-} ]]; then
   [[ -n $ready ]] && args+=(--ready "$ready")
   ((timeline)) && args+=(--timeline)
   [[ -n $until ]] && args+=(--until "$until")
+  [[ -n $claim_out ]] && args+=(--claim-out "$claim_out")
   exec unshare -rnm --propagation private "$0" "${args[@]}" "${members[@]}"
 fi
 
@@ -172,6 +176,7 @@ done
 claim=$(grep -o 'claim_token=[A-Za-z0-9_-]*' "$lab/server.log" | head -1 | cut -d= -f2)
 [[ -n $claim ]] || { echo "the server did not start:"; cat "$lab/server.log"; exit 1; }
 invite=$("$bin/opencord-server" -c "$lab/srv/opencord.toml" invite create 2>/dev/null | tail -1)
+[[ -n $claim_out ]] && echo "$claim" >"$claim_out"
 [[ -n $ready ]] && echo "$invite" >"$ready"
 
 echo "server $address:$port; members:"
@@ -202,7 +207,7 @@ bots=()
 for member in "${members[@]}"; do
   IFS=: read -r name _ <<<"$member"
   extra=()
-  if ((n == 0)); then
+  if ((n == 0)) && [[ -z $claim_out ]]; then
     server="$address:$port" extra+=(--claim "$claim")
     [[ -n $song ]] && extra+=(--play-song "$song")
   else

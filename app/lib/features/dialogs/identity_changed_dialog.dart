@@ -61,14 +61,14 @@ class IdentityChangedDialog extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.oc;
     // Reached again: what was in the way is gone, and so is the question.
-    ref.listen(
-      serverProvider(serverKey).select((s) => s.connection.failure),
-      (_, failure) {
-        if (failure != FailureReason.fingerprintChanged && context.mounted) {
-          Navigator.maybePop(context);
-        }
-      },
-    );
+    ref.listen(serverProvider(serverKey).select((s) => s.connection.failure), (
+      _,
+      failure,
+    ) {
+      if (failure != FailureReason.fingerprintChanged && context.mounted) {
+        Navigator.maybePop(context);
+      }
+    });
     Widget fingerprint(String label, String? hex) => Padding(
       padding: const EdgeInsets.only(top: OcSpace.s16),
       child: Column(

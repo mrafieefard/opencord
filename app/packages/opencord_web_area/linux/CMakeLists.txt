@@ -1,0 +1,64 @@
+cmake_minimum_required(VERSION 3.10)
+set(PROJECT_NAME "opencord_web_area")
+project(${PROJECT_NAME} LANGUAGES CXX)
+
+cmake_policy(VERSION 3.10...3.24)
+
+# The Flutter plugin: GTK only. It loads the WebKitGTK library below at
+# run time, so the app starts where WebKitGTK isn't installed (web apps
+# plan Task 5).
+set(PLUGIN_NAME "${PROJECT_NAME}_plugin")
+add_library(${PLUGIN_NAME} SHARED "opencord_web_area_plugin.cc")
+apply_standard_settings(${PLUGIN_NAME})
+set_target_properties(${PLUGIN_NAME} PROPERTIES CXX_VISIBILITY_PRESET hidden)
+target_compile_definitions(${PLUGIN_NAME} PRIVATE FLUTTER_PLUGIN_IMPL)
+target_include_directories(${PLUGIN_NAME} INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(${PLUGIN_NAME} PRIVATE flutter PkgConfig::GTK
+  ${CMAKE_DL_LIBS})
+
+# The WebKitGTK library, beside the plugin in the bundle's lib/.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(WEBKIT IMPORTED_TARGET webkit2gtk-4.1)
+if(WEBKIT_FOUND)
+  set(WEBKIT_LIBRARY "${PROJECT_NAME}_webkit")
+  add_library(${WEBKIT_LIBRARY} SHARED "webkit/oc_webkit.cc")
+  apply_standard_settings(${WEBKIT_LIBRARY})
+  set_target_properties(${WEBKIT_LIBRARY} PROPERTIES
+    CXX_VISIBILITY_PRESET hidden)
+  # The 4.1 API's message results are deprecated in later WebKitGTK.
+  target_compile_options(${WEBKIT_LIBRARY} PRIVATE
+    -Wno-deprecated-declarations)
+  target_link_libraries(${WEBKIT_LIBRARY} PRIVATE PkgConfig::WEBKIT
+    PkgConfig::GTK)
+  set(opencord_web_area_bundled_libraries
+    "$<TARGET_FILE:${WEBKIT_LIBRARY}>" PARENT_SCOPE)
+
+  # The web process extension that lets media elements play a plugin's
+  # files. WebKit loads every library in the directory it is given, so it
+  # has one of its own under the bundle's lib/.
+  pkg_check_modules(MEDIA_EXTENSION IMPORTED_TARGET
+    webkit2gtk-web-extension-4.1 gstreamer-1.0)
+  if(MEDIA_EXTENSION_FOUND)
+    set(MEDIA_LIBRARY "${PROJECT_NAME}_media")
+    add_library(${MEDIA_LIBRARY} MODULE "media/oc_media.cc")
+    apply_standard_settings(${MEDIA_LIBRARY})
+    set_target_properties(${MEDIA_LIBRARY} PROPERTIES
+      CXX_VISIBILITY_PRESET hidden)
+    target_compile_options(${MEDIA_LIBRARY} PRIVATE
+      -Wno-deprecated-declarations)
+    target_link_libraries(${MEDIA_LIBRARY} PRIVATE
+      PkgConfig::MEDIA_EXTENSION)
+    # The plugin loads it from here, so it's built before the app is.
+    add_dependencies(${PLUGIN_NAME} ${MEDIA_LIBRARY})
+    install(TARGETS ${MEDIA_LIBRARY}
+      LIBRARY DESTINATION "lib/opencord_web_extensions" COMPONENT Runtime)
+  else()
+    message(WARNING
+      "gstreamer-1.0 wasn't found: plugin pages can't play their own media")
+  endif()
+else()
+  message(WARNING
+    "webkit2gtk-4.1 wasn't found: plugin pages will say WebKitGTK is missing")
+  set(opencord_web_area_bundled_libraries "" PARENT_SCOPE)
+endif()

@@ -15,13 +15,15 @@ import 'package:opencord/ui/widgets/confirm_dialog.dart';
 import 'package:opencord/ui/widgets/ellipsis_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
-import 'package:opencord/ui/widgets/oc_icon_button.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/toast.dart';
 
 /// An activity session's tile on the call's stage (plugins M3, §15.2–§15.4).
-/// Not opened, it says what runs and offers Open; opened, a bar over the
-/// plugin's own screen; in focus mode's strip, only its icon and name.
+/// Not opened, it says what runs and offers Open, which shows it large.
+/// Opened, it is the plugin's own screen and nothing else: large, the screen
+/// takes its own presses, and the channel's header goes back to the grid or
+/// closes it; in the grid it is a live preview, and a press anywhere makes it
+/// large. In focus mode's strip, only its icon and name.
 class ActivityTile extends ConsumerWidget {
   const ActivityTile({
     super.key,
@@ -44,10 +46,11 @@ class ActivityTile extends ConsumerWidget {
   /// Focuses the tile, or returns to the grid when it is [focused].
   final VoidCallback onFocus;
 
-  static const double _barHeight = 28;
-
-  void _open(WidgetRef ref) =>
-      ref.read(openActivitiesProvider.notifier).open(session.id);
+  /// Opens it and shows it large, where it can be used.
+  void _open(WidgetRef ref) {
+    ref.read(openActivitiesProvider.notifier).open(session.id);
+    if (!focused) onFocus();
+  }
 
   void _close(WidgetRef ref) =>
       ref.read(openActivitiesProvider.notifier).close(session.id);
@@ -121,22 +124,31 @@ class ActivityTile extends ConsumerWidget {
         ),
       );
     }
-    // Opened: the plugin's screen takes its own presses; the secondary
-    // press anywhere on the tile still opens the menu.
-    return GestureDetector(
-      onSecondaryTapUp: (details) => menu(details.globalPosition),
-      child: _Frame(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _Bar(tile: this, height: _barHeight, onClose: () => _close(ref)),
-            // Its modals cover only this part (§12.5).
-            Expanded(
-              child: ClipRect(
-                child: PluginArea(place: ActivityPlace(serverKey, session)),
-              ),
-            ),
-          ],
+    // Opened. One tree for both sizes, so the plugin area keeps its state
+    // between them. In the grid the page takes no press: it lands here, as
+    // does the secondary press anywhere on the tile.
+    return Hoverable(
+      onTap: focused ? null : onFocus,
+      onSecondaryTap: menu,
+      cursor: focused ? SystemMouseCursors.basic : SystemMouseCursors.click,
+      button: !focused,
+      semanticLabel: focused ? null : '${session.name}, activity',
+      // A ring would put a widget around the page's area; the frame's
+      // border shows the keyboard focus instead.
+      showFocusRing: false,
+      builder: (context, state) => _Frame(
+        highlighted: !focused && state.focused,
+        child: ClipRect(
+          child: PluginArea(
+            place: ActivityPlace(serverKey, session),
+            // Focused, the tile is the activity's large view: a page that
+            // fills the screen moves there.
+            large: focused,
+            onEnterLarge: focused ? null : onFocus,
+            // Inside the frame's border.
+            topRadius: OcRadius.tile - 1,
+            bottomRadius: OcRadius.tile - 1,
+          ),
         ),
       ),
     );
@@ -162,9 +174,12 @@ class ActivityTile extends ConsumerWidget {
 /// A tile's frame, as a person's: the surface, a 1 px border, the tile's
 /// radius, and what it holds clipped to it.
 class _Frame extends StatelessWidget {
-  const _Frame({required this.child});
+  const _Frame({required this.child, this.highlighted = false});
 
   final Widget child;
+
+  /// With the keyboard focus on it.
+  final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
@@ -174,10 +189,14 @@ class _Frame extends StatelessWidget {
       decoration: BoxDecoration(
         color: colors.surface,
         borderRadius: BorderRadius.circular(OcRadius.tile),
-        border: Border.all(color: colors.border),
+        border: Border.all(color: highlighted ? colors.text : colors.border),
       ),
-      // The tile's frame scales on the way; this comes back after.
-      child: FlipBoxContents(child: child),
+      // The tile's frame scales on the way; this comes back after. Clipped
+      // inside the border: a square fill would paint over its curve.
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(OcRadius.tile - 1),
+        child: FlipBoxContents(child: child),
+      ),
     );
   }
 }
@@ -275,96 +294,6 @@ class _NotOpened extends StatelessWidget {
       },
     );
   }
-}
-
-/// Opened: across the top, the icon, the name, Make large or Back to grid,
-/// and Close. Narrower than [_wordsFrom], the two buttons are icons with
-/// the same names as tooltips, so the bar never overflows.
-class _Bar extends StatelessWidget {
-  const _Bar({required this.tile, required this.height, required this.onClose});
-
-  final ActivityTile tile;
-  final double height;
-  final VoidCallback onClose;
-
-  /// The widest the bar gets with the words: padding, the icon, a little
-  /// of the name, Back to grid and Close.
-  static const double _wordsFrom = 200;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.oc;
-    final session = tile.session;
-    final focusLabel = tile.focused ? 'Back to grid' : 'Make large';
-    return Container(
-      height: height,
-      padding: const EdgeInsets.only(left: OcSpace.s8, right: OcSpace.s2),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: colors.border)),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final words = constraints.maxWidth >= _wordsFrom;
-          return Row(
-            children: [
-              PluginActivityIcon(
-                serverKey: tile.serverKey,
-                pluginId: session.pluginId,
-                icon: session.icon,
-                size: 16,
-                radius: 4,
-              ),
-              const SizedBox(width: OcSpace.s6),
-              Expanded(
-                child: EllipsisText(
-                  session.name,
-                  style: OcText.small.copyWith(
-                    color: colors.text,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              if (words) ...[
-                _BarButton(label: focusLabel, onPressed: tile.onFocus),
-                _BarButton(label: 'Close', onPressed: onClose),
-              ] else ...[
-                OcIconButton(
-                  icon: tile.focused
-                      ? OcIcons.closeFullscreen
-                      : OcIcons.openInFull,
-                  tooltip: focusLabel,
-                  size: OcIconButtonSize.bar,
-                  onPressed: tile.onFocus,
-                ),
-                OcIconButton(
-                  icon: OcIcons.close,
-                  tooltip: 'Close',
-                  size: OcIconButtonSize.bar,
-                  onPressed: onClose,
-                ),
-              ],
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _BarButton extends StatelessWidget {
-  const _BarButton({required this.label, required this.onPressed});
-
-  final String label;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => OcButton.ghost(
-    label: label,
-    dense: true,
-    height: 22,
-    padding: const EdgeInsets.symmetric(horizontal: OcSpace.s6),
-    onPressed: onPressed,
-  );
 }
 
 /// In focus mode's strip: the icon and the name.

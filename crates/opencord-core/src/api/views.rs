@@ -1,16 +1,20 @@
-//! Plugin views for the Flutter app (plugins milestone 2 plan, Task 15):
-//! the channels plugins draw, their batches and inputs, and the files
-//! their renderer reads.
+//! Plugin views for the Flutter app (web apps plan Task 4): opening a
+//! plugin's web app, the agreement to its websites, answering its page,
+//! and the messages between the page and the server script.
 
 use flutter_rust_bridge::frb;
 
 use super::client::{client, on_runtime, runtime};
-use super::types::{ActivitySession, Channel, CoreError, ViewOutput};
+use super::types::{
+    ActivitySession, AgreementState, Channel, CoreError, PickedFile, PluginSetting, UploadedFile,
+    ViewOpen, ViewOutput, WebAppResponse, WebStorage,
+};
 use crate::frb_generated::StreamSink;
 
-/// Every plugin view's batches, as JSON in the wire format. Opening it
-/// again replaces the earlier stream; nothing is kept while none is open.
-/// A view's first batches can come before `view_open` returns its id.
+/// Every plugin view's messages for the app: `{"t":"event",…}` for the
+/// page, `{"t":"state",…}` for the app. Opening it again replaces the
+/// earlier stream; nothing is kept while none is open. A view's first
+/// messages can come before `view_open` returns its id.
 pub fn view_output_stream(sink: StreamSink<ViewOutput>) -> Result<(), CoreError> {
     let client = client()?;
     let runtime = runtime()?;
@@ -33,20 +37,11 @@ pub fn set_plugin_features(features: Vec<String>) -> Result<(), CoreError> {
     client()?.set_plugin_features(features)
 }
 
-/// Opens the plugin channel `channel_id`; the core's id for the view,
-/// kept when it opens again on a new session. `context_json` is the
-/// renderer's first `context` input, without `kind`.
-pub async fn view_open(
-    server_key: String,
-    channel_id: i64,
-    context_json: String,
-) -> Result<String, CoreError> {
-    on_runtime(move |client| async move {
-        client
-            .view_open(&server_key, channel_id, &context_json)
-            .await
-    })
-    .await
+/// Opens the plugin channel `channel_id`, or says why it can't open here.
+/// No `OpenView` is sent before this device agreed to the plugin's
+/// websites.
+pub async fn view_open(server_key: String, channel_id: i64) -> Result<ViewOpen, CoreError> {
+    on_runtime(move |client| async move { client.view_open(&server_key, channel_id).await }).await
 }
 
 /// Opens the activity session `session_id`, running in the call
@@ -57,17 +52,10 @@ pub async fn view_open_activity(
     session_id: i64,
     channel_id: i64,
     activity_key: String,
-    context_json: String,
-) -> Result<String, CoreError> {
+) -> Result<ViewOpen, CoreError> {
     on_runtime(move |client| async move {
         client
-            .view_open_activity(
-                &server_key,
-                session_id,
-                channel_id,
-                &activity_key,
-                &context_json,
-            )
+            .view_open_activity(&server_key, session_id, channel_id, &activity_key)
             .await
     })
     .await
@@ -96,7 +84,8 @@ pub async fn end_activity(server_key: String, session_id: i64) -> Result<(), Cor
         .await
 }
 
-/// An input from the view's renderer, as JSON in the wire format.
+/// A message from the view's page, as the bridge wrote it: only `send`
+/// and `error` are the core's; anything else is refused.
 #[frb(sync)]
 pub fn view_input(view_id: String, json: String) -> Result<(), CoreError> {
     client()?.view_input(&view_id, &json);
@@ -108,6 +97,88 @@ pub fn view_input(view_id: String, json: String) -> Result<(), CoreError> {
 pub fn view_close(view_id: String) -> Result<(), CoreError> {
     client()?.view_close(&view_id);
     Ok(())
+}
+
+/// Answers what the view's page asked for (`opencord-plugin://<host>/…`):
+/// a package file or a picked file as a file to stream, Opencord's media as
+/// bytes, each with the content policy; 404 for anything else. An unknown
+/// view is an error.
+pub async fn web_app_fetch(view_id: String, url: String) -> Result<WebAppResponse, CoreError> {
+    on_runtime(move |client| async move { client.web_app_fetch(&view_id, &url).await }).await
+}
+
+/// The bridge script for the view's page, with the app's start settings
+/// (`{"theme": {"mode", "vars"}, "fileInputs": "engine"|"bridge"}`).
+#[frb(sync)]
+pub fn web_app_init_script(view_id: String, start_json: String) -> Result<String, CoreError> {
+    client()?.web_app_init_script(&view_id, &start_json)
+}
+
+/// Hands the view's page a file the viewer picked: served to that page,
+/// and forgotten after 10 minutes or when the view closes.
+pub fn web_app_pick(view_id: String, path: String) -> Result<PickedFile, CoreError> {
+    client()?.web_app_pick(&view_id, &path)
+}
+
+/// Whether this device agreed to the plugin's websites, for starting an
+/// activity.
+pub async fn web_app_agreement(
+    server_key: String,
+    plugin_id: String,
+) -> Result<AgreementState, CoreError> {
+    on_runtime(move |client| async move { client.web_app_agreement(&server_key, &plugin_id).await })
+        .await
+}
+
+/// Agrees to the plugin's screen, as the viewer was told of it.
+pub fn web_app_agree(server_key: String, plugin_id: String) -> Result<(), CoreError> {
+    client()?.web_app_agree(&server_key, &plugin_id)
+}
+
+/// Every plugin this device agreed to, or turned dialogs off for.
+pub fn web_app_plugin_settings() -> Result<Vec<PluginSetting>, CoreError> {
+    client()?.web_app_plugin_settings()
+}
+
+/// Forgets the agreement to a plugin's websites; its dialog setting stays.
+pub fn web_app_forget(server_key: String, plugin_id: String) -> Result<(), CoreError> {
+    client()?.web_app_forget(&server_key, &plugin_id)
+}
+
+pub fn web_app_set_dialogs_allowed(
+    server_key: String,
+    plugin_id: String,
+    allowed: bool,
+) -> Result<(), CoreError> {
+    client()?.web_app_set_dialogs_allowed(&server_key, &plugin_id, allowed)
+}
+
+/// The plugin storages this device has opened.
+pub fn web_app_storages() -> Result<Vec<WebStorage>, CoreError> {
+    client()?.web_app_storages()
+}
+
+/// Forgets a storage's record and its pages' notes, once the app has
+/// emptied it.
+pub fn web_app_forget_storage(storage_id: String) -> Result<(), CoreError> {
+    client()?.web_app_forget_storage(&storage_id)
+}
+
+/// Keeps a note of the open web view's page for `place`, its channel as
+/// `channel:<id>` (at most 3 MB); the place's older note goes.
+pub fn web_app_save_note(view_id: String, place: String, note: String) -> Result<(), CoreError> {
+    client()?.web_app_save_note(&view_id, &place, &note)
+}
+
+/// The note kept for `place`, the open web view's channel, if it was made
+/// with the same web files in the last 30 days; one that wasn't is deleted.
+pub fn web_app_load_note(view_id: String, place: String) -> Result<Option<String>, CoreError> {
+    client()?.web_app_load_note(&view_id, &place)
+}
+
+/// Deletes the note kept for `place` in the storage `storage_id` (Reload).
+pub fn web_app_drop_note(storage_id: String, place: String) -> Result<(), CoreError> {
+    client()?.web_app_drop_note(&storage_id, &place)
 }
 
 /// The cached file of a plugin's asset under `assets/`. An empty `sha256`
@@ -143,11 +214,11 @@ pub async fn plugin_image_file(
     .await
 }
 
-/// Uploads the file a view's picker (block `node_id`) chose; the picker
-/// hears `upload` or `upload_error` through the view. Fails only for a
-/// view that isn't open.
-pub async fn view_upload(view_id: String, node_id: u64, path: String) -> Result<(), CoreError> {
-    on_runtime(move |client| async move { client.view_upload(&view_id, node_id, path).await }).await
+/// Uploads the file at `path` for the view's page; the server script hears
+/// `file_uploaded`. A temporary file under `<data>/plugins/uploads/` is
+/// deleted afterwards.
+pub async fn view_upload(view_id: String, path: String) -> Result<UploadedFile, CoreError> {
+    on_runtime(move |client| async move { client.view_upload(&view_id, path).await }).await
 }
 
 /// A channel of the type `type_key` a plugin running on the server

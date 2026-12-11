@@ -949,6 +949,7 @@ pub fn plugin(p: proto::Plugin) -> Plugin {
         memory_bytes: p.memory_bytes,
         database_bytes: p.database_bytes,
         files_bytes: p.files_bytes,
+        has_screen: p.has_screen,
     }
 }
 
