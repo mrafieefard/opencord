@@ -109,21 +109,43 @@ if(OC_BUILD_COMPOSITOR_TESTS)
   # The library's test switches (OC_TEST_* in oc_gpu.cc); never in the app.
   target_compile_definitions(oc_compositor PRIVATE OC_COMPOSITOR_TESTING)
 
-  add_executable(oc_compositor_test test/compositor_test.cc test/gpu_test.cc)
+  # The remote engine's tests (Task 3): the control channel and the engine
+  # in the test binary, the real helper and the real page library beside it.
+  set(OC_LINUX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
+  add_subdirectory("${OC_LINUX_DIR}/control" control)
+  add_subdirectory("${OC_LINUX_DIR}/remote" remote)
+  add_subdirectory("${OC_LINUX_DIR}/helper" helper)
+  add_library(oc_test_webkit SHARED "${OC_LINUX_DIR}/webkit/oc_webkit.cc")
+  target_compile_options(oc_test_webkit PRIVATE -Wno-deprecated-declarations)
+  set_target_properties(oc_test_webkit PROPERTIES CXX_VISIBILITY_PRESET hidden)
+  target_link_libraries(oc_test_webkit PRIVATE PkgConfig::OC_TEST_CLIENT_DEPS)
+  # A helper whose web content has taken it over: plain C, no GTK.
+  add_executable(oc_hostile_helper test/hostile_helper.c)
+  target_compile_options(oc_hostile_helper PRIVATE -Wall -Werror)
+
+  add_executable(oc_compositor_test test/compositor_test.cc test/gpu_test.cc
+    test/remote_test.cc)
   target_compile_options(oc_compositor_test PRIVATE -Wall -Werror)
   target_compile_definitions(oc_compositor_test PRIVATE
     "OC_TEST_CLIENT=\"$<TARGET_FILE:oc_compositor_test_client>\""
     "OC_HOSTILE_CLIENT=\"$<TARGET_FILE:oc_compositor_hostile_client>\""
     "OC_GPU_CLIENT=\"$<TARGET_FILE:oc_compositor_gpu_client>\""
+    "OC_WEB_HELPER=\"$<TARGET_FILE:opencord_web_helper>\""
+    "OC_WEB_LIBRARY=\"$<TARGET_FILE:oc_test_webkit>\""
+    "OC_HOSTILE_HELPER=\"$<TARGET_FILE:oc_hostile_helper>\""
     "OC_TEST_PAGE=\"${CMAKE_CURRENT_SOURCE_DIR}/test/page.html\"")
-  target_link_libraries(oc_compositor_test PRIVATE oc_compositor)
+  target_link_libraries(oc_compositor_test PRIVATE oc_compositor
+    oc_remote_engine)
   add_dependencies(oc_compositor_test oc_compositor_test_client
-    oc_compositor_hostile_client oc_compositor_gpu_client)
+    oc_compositor_hostile_client oc_compositor_gpu_client opencord_web_helper
+    oc_test_webkit oc_hostile_helper)
 
   if(OC_COMPOSITOR_SANITIZE)
     set(OC_SANITIZE -fsanitize=address,undefined -fno-omit-frame-pointer
       -fno-sanitize-recover=undefined)
     target_compile_options(oc_compositor PRIVATE ${OC_SANITIZE})
+    target_compile_options(oc_control PRIVATE ${OC_SANITIZE})
+    target_compile_options(oc_remote_engine PRIVATE ${OC_SANITIZE})
     target_compile_options(oc_compositor_test PRIVATE ${OC_SANITIZE})
     target_link_libraries(oc_compositor_test PRIVATE ${OC_SANITIZE})
   endif()

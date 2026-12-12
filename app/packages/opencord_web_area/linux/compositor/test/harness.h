@@ -409,6 +409,8 @@ struct Test {
 
 // gpu_test.cc
 const std::vector<Test>& GpuTests();
+// remote_test.cc
+const std::vector<Test>& RemoteTests();
 // Loads every render node's GBM and EGL drivers and keeps every library
 // then loaded from being unloaded, so LeakSanitizer can name each frame of
 // a driver's leak (an unloaded one is only "<unknown module>").

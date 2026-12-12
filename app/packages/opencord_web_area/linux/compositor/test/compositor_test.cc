@@ -787,6 +787,8 @@ int main(int argc, char** argv) {
   std::vector<Test> tests(std::begin(kTests), std::end(kTests));
   for (const Test& t : GpuTests())
     tests.push_back(t);
+  for (const Test& t : RemoteTests())
+    tests.push_back(t);
   setvbuf(stdout, nullptr, _IOLBF, 0);
   if (argc == 2 && strcmp(argv[1], "--list") == 0) {
     for (auto& t : tests)

@@ -21,6 +21,17 @@ target_link_libraries(${PLUGIN_NAME} PRIVATE flutter PkgConfig::GTK
 # compositor pages plan), a static library; not linked into the plugin yet.
 # Its tests: tests/compositor/run.sh (-DOC_BUILD_COMPOSITOR_TESTS=ON).
 add_subdirectory(compositor)
+if(OC_COMPOSITOR_FOUND)
+  # The control channel and the remote engine (static, not linked into the
+  # plugin yet), and the page helper, installed in the bundle as
+  # lib/opencord_web_area/opencord_web_helper.
+  add_subdirectory(control)
+  add_subdirectory(remote)
+  add_subdirectory(helper)
+  add_dependencies(${PLUGIN_NAME} opencord_web_helper)
+  install(TARGETS opencord_web_helper
+    RUNTIME DESTINATION "lib/opencord_web_area" COMPONENT Runtime)
+endif()
 
 # The WebKitGTK library, beside the plugin in the bundle's lib/.
 find_package(PkgConfig REQUIRED)
