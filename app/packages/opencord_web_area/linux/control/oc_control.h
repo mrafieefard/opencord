@@ -143,6 +143,9 @@ class Channel {
   // ends, on idle).
   bool Send(const Json& message);
   bool open() const { return fd_ >= 0 && !closed_; }
+  // Ends the channel now, with no callback: nothing is read or sent after,
+  // and the fd is closed. Safe inside one of its own handlers.
+  void Shutdown();
   size_t queued() const { return queued_; }
 
  private:

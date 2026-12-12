@@ -66,7 +66,11 @@ struct Page {
 struct Helper {
   RemoteEngine* engine = nullptr;  // null once detached (dead or stopping)
   std::string dir;
+  // Null until spawned: a helper waits while the directory's last one is
+  // still closing. Until then it holds the child's ends of its connections.
   GSubprocess* process = nullptr;
+  int wayland_fd = -1;
+  int child_control_fd = -1;
   std::unique_ptr<Channel> channel;
   int client_id = 0;
   std::map<int64_t, Page*> pages;
@@ -85,6 +89,8 @@ struct RemoteEngine {
   std::string library_path;
   RemoteEngineHooks hooks;
   std::map<std::string, Helper*> helpers;  // attached, by storage dir
+  // Detached, not yet reaped: a new helper on their directory waits.
+  std::multimap<std::string, Helper*> closing;
   std::map<int64_t, Page*> pages;          // every page, by area
   uint64_t next_id = 0;
   uint64_t next_serial = 0;
@@ -96,8 +102,11 @@ RemoteEngine* g_engine = nullptr;
 
 // --- Helper processes ----------------------------------------------------------
 
+// The channel goes quiet at once (its handlers point at a helper that may
+// be freed before the idle runs) and is deleted outside its own dispatch.
 void DeleteChannelLater(std::unique_ptr<Channel> channel) {
   if (!channel) return;
+  channel->Shutdown();
   g_idle_add(
       [](gpointer data) -> gboolean {
         delete static_cast<Channel*>(data);
@@ -124,6 +133,15 @@ void Detach(Helper* hp) {
   if (it != engine->helpers.end() && it->second == hp) engine->helpers.erase(it);
   hp->engine = nullptr;
   DeleteChannelLater(std::move(hp->channel));
+  if (hp->process != nullptr && !hp->exited) engine->closing.insert({hp->dir, hp});
+}
+
+// A helper that never ran: nothing to reap, so it goes at once.
+void FreeUnspawned(Helper* hp) {
+  if (hp->wayland_fd >= 0) close(hp->wayland_fd);
+  if (hp->child_control_fd >= 0) close(hp->child_control_fd);
+  DeleteChannelLater(std::move(hp->channel));
+  delete hp;
 }
 
 // The helper died or broke a rule: it is killed and its pages are told.
@@ -132,7 +150,7 @@ void Die(Helper* hp, const std::string& why) {
   if (engine == nullptr) return;
   g_warning("opencord page helper for %s: %s", hp->dir.c_str(), why.c_str());
   Detach(hp);
-  if (!hp->exited) g_subprocess_force_exit(hp->process);
+  if (hp->process != nullptr && !hp->exited) g_subprocess_force_exit(hp->process);
   engine->compositor->remove_client(hp->client_id);
   std::vector<std::pair<int64_t, uint64_t>> told;
   for (auto& [area, page] : hp->pages) {
@@ -154,12 +172,19 @@ void Die(Helper* hp, const std::string& why) {
     Page* page = found->second;
     page->events->process_gone(page->ctx, area);
   }
+  if (hp->process == nullptr) FreeUnspawned(hp);
 }
 
 // The last page closed (or the engine ends): SIGTERM, SIGKILL in 2 s.
 void Stop(Helper* hp) {
   if (hp->engine == nullptr) return;
+  RemoteEngine* engine = hp->engine;
   Detach(hp);
+  if (hp->process == nullptr) {
+    engine->compositor->remove_client(hp->client_id);
+    FreeUnspawned(hp);
+    return;
+  }
   if (hp->exited) return;
   g_subprocess_send_signal(hp->process, SIGTERM);
   hp->kill_timer = g_timeout_add(
@@ -171,6 +196,31 @@ void Stop(Helper* hp) {
         return G_SOURCE_REMOVE;
       },
       hp);
+}
+
+void OnHelperMessage(void* data, const Json& m);
+void OnHelperClosed(void* data, const std::string& why);
+bool Spawn(RemoteEngine* engine, Helper* hp, std::string* why);
+
+// `gone` has been reaped: it leaves `closing`, and a helper waiting for the
+// last one closing on `dir` starts.
+void StartWaiting(const std::string& dir, Helper* gone) {
+  RemoteEngine* engine = g_engine;
+  if (engine == nullptr) return;
+  auto range = engine->closing.equal_range(dir);
+  for (auto it = range.first; it != range.second; ++it) {
+    if (it->second == gone) {
+      engine->closing.erase(it);
+      break;
+    }
+  }
+  if (engine->closing.count(dir) != 0) return;
+  auto found = engine->helpers.find(dir);
+  if (found == engine->helpers.end() || found->second->process != nullptr)
+    return;
+  Helper* waiting = found->second;
+  std::string why;
+  if (!Spawn(engine, waiting, &why)) Die(waiting, why);
 }
 
 void OnExited(GObject*, GAsyncResult* result, gpointer data) {
@@ -191,6 +241,7 @@ void OnExited(GObject*, GAsyncResult* result, gpointer data) {
   if (hp->kill_timer != 0) g_source_remove(hp->kill_timer);
   g_object_unref(hp->process);
   DeleteChannelLater(std::move(hp->channel));
+  StartWaiting(hp->dir, hp);
   delete hp;
 }
 
@@ -359,6 +410,47 @@ void ChildSetup(gpointer) {
   prctl(PR_SET_PDEATHSIG, SIGKILL);
 }
 
+// Starts the helper's process; false with `*why`. Its two fds go to the
+// child either way.
+bool Spawn(RemoteEngine* engine, Helper* hp, std::string* why) {
+  GSubprocessLauncher* launcher =
+      g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
+  // The app's environment minus the desktop's display (XDG_RUNTIME_DIR and
+  // the session bus are kept, for sound and portals).
+  gchar** env = g_get_environ();
+  env = g_environ_setenv(env, "WAYLAND_SOCKET", "3", TRUE);
+  env = g_environ_setenv(env, "WAYLAND_DISPLAY", kNoDisplay, TRUE);
+  env = g_environ_setenv(env, "GDK_BACKEND", "wayland", TRUE);
+  env = g_environ_unsetenv(env, "DISPLAY");
+  env = g_environ_unsetenv(env, "WEBKIT_INSPECTOR_SERVER");
+  env = g_environ_unsetenv(env, "WEBKIT_INSPECTOR_HTTP_SERVER");
+  g_subprocess_launcher_set_environ(launcher, env);
+  g_strfreev(env);
+  // Only these two reach it: every other fd of the app is closed in it.
+  g_subprocess_launcher_take_fd(launcher, hp->wayland_fd, 3);
+  g_subprocess_launcher_take_fd(launcher, hp->child_control_fd, 4);
+  hp->wayland_fd = hp->child_control_fd = -1;
+  g_subprocess_launcher_set_child_setup(launcher, ChildSetup, nullptr, nullptr);
+  const char* argv[] = {engine->helper_path.c_str(), "--control-fd", "4",
+                        "--library", engine->library_path.c_str(), nullptr};
+  GError* error = nullptr;
+  GSubprocess* process = g_subprocess_launcher_spawnv(launcher, argv, &error);
+  g_object_unref(launcher);  // closes its copies of the two fds
+  if (process == nullptr) {
+    *why = "can't start the page helper " + engine->helper_path + ": " +
+           (error ? error->message : "?");
+    if (error) g_error_free(error);
+    return false;
+  }
+  hp->process = process;
+  g_subprocess_wait_async(process, nullptr, OnExited, hp);
+  return true;
+}
+
+// A helper for `dir`, attached. Its process starts now, or, while the
+// directory's last helper is still closing, once that one has exited: two
+// WebKit processes on one directory would corrupt it. Messages for it wait
+// in its channel meanwhile.
 Helper* StartHelper(RemoteEngine* engine, const std::string& dir,
                     std::string* why) {
   int client_id = 0;
@@ -374,47 +466,22 @@ Helper* StartHelper(RemoteEngine* engine, const std::string& dir,
     *why = std::string("no control channel: ") + g_strerror(errno);
     return nullptr;
   }
-  GSubprocessLauncher* launcher =
-      g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
-  // The app's environment minus the desktop's display (XDG_RUNTIME_DIR and
-  // the session bus are kept, for sound and portals).
-  gchar** env = g_get_environ();
-  env = g_environ_setenv(env, "WAYLAND_SOCKET", "3", TRUE);
-  env = g_environ_setenv(env, "WAYLAND_DISPLAY", kNoDisplay, TRUE);
-  env = g_environ_setenv(env, "GDK_BACKEND", "wayland", TRUE);
-  env = g_environ_unsetenv(env, "DISPLAY");
-  env = g_environ_unsetenv(env, "WEBKIT_INSPECTOR_SERVER");
-  env = g_environ_unsetenv(env, "WEBKIT_INSPECTOR_HTTP_SERVER");
-  g_subprocess_launcher_set_environ(launcher, env);
-  g_strfreev(env);
-  // Only these two reach it: every other fd of the app is closed in it.
-  g_subprocess_launcher_take_fd(launcher, wayland, 3);
-  g_subprocess_launcher_take_fd(launcher, control[1], 4);
-  g_subprocess_launcher_set_child_setup(launcher, ChildSetup, nullptr, nullptr);
-  const char* argv[] = {engine->helper_path.c_str(), "--control-fd", "4",
-                        "--library", engine->library_path.c_str(), nullptr};
-  GError* error = nullptr;
-  GSubprocess* process = g_subprocess_launcher_spawnv(launcher, argv, &error);
-  g_object_unref(launcher);  // closes its copies of the two fds
-  if (process == nullptr) {
-    *why = "can't start the page helper " + engine->helper_path + ": " +
-           (error ? error->message : "?");
-    if (error) g_error_free(error);
-    close(control[0]);
-    engine->compositor->remove_client(client_id);
-    return nullptr;
-  }
   auto* hp = new Helper();
   hp->engine = engine;
   hp->dir = dir;
-  hp->process = process;
   hp->client_id = client_id;
+  hp->wayland_fd = wayland;
+  hp->child_control_fd = control[1];
   Channel::Handlers handlers;
   handlers.data = hp;
   handlers.message = OnHelperMessage;
   handlers.closed = OnHelperClosed;
   hp->channel = std::make_unique<Channel>(control[0], handlers);
-  g_subprocess_wait_async(process, nullptr, OnExited, hp);
+  if (engine->closing.count(dir) == 0 && !Spawn(engine, hp, why)) {
+    engine->compositor->remove_client(client_id);
+    FreeUnspawned(hp);
+    return nullptr;
+  }
   engine->helpers[dir] = hp;
   return hp;
 }

@@ -25,7 +25,9 @@
 // (SIGKILL) and every page of it gets events->process_gone; calls on those
 // pages do nothing (snapshot and take_note answer at once, with nothing),
 // and the next create for that directory starts a new helper. The last
-// page's destroy stops its helper: SIGTERM, then SIGKILL after 2 s.
+// page's destroy stops its helper: SIGTERM, then SIGKILL after 2 s. A new
+// helper for a directory whose last one hasn't exited yet starts only once
+// it has (its pages' calls wait in the channel): never two at once.
 //
 // Everything runs on the GLib main context that was the thread's default
 // when remote_engine_new was called. The helper's environment is the app's,

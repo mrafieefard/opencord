@@ -557,6 +557,33 @@ bool a_helper_cant_speak_for_another_helpers_page() {
   return true;
 }
 
+bool a_plugin_reopened_while_its_helper_closes_waits_for_it() {
+  // Mutation: the next helper is spawned at once, not when the closing one
+  // has exited, so two helpers run on plugin-a's directory together.
+  Remote r;
+  CHECK(r.api, "no engine");
+  std::string error;
+  CHECK(r.Open(62, "plugin-a", &error), "create failed: %s", error.c_str());
+  CHECK(r.Loaded(62), "the first page didn't load");
+  auto first = Children(OC_WEB_HELPER);
+  CHECK(first.size() == 1, "%zu helpers", first.size());
+  r.Close(62);  // its helper is told to stop (SIGTERM)
+  CHECK(r.Open(63, "plugin-a", &error), "create failed: %s", error.c_str());
+  // Nothing has been pumped: the closing helper is at least a zombie still.
+  auto now = Children(OC_WEB_HELPER);
+  CHECK(now.size() == 1 && now[0] == first[0],
+        "%zu helpers on one directory while the first one closes", now.size());
+  CHECK(r.h.WaitFor([&] { return r.rec.created[63] == 1; }, kStartMs),
+        "the waiting page was never made");
+  CHECK(r.Loaded(63), "the waiting page didn't load");
+  auto after = Children(OC_WEB_HELPER);
+  CHECK(after.size() == 1 && after[0] != first[0],
+        "the page isn't in a new helper (%zu)", after.size());
+  CHECK(r.h.WaitFor([&] { return r.h.frames[63] >= 2; }, kStartMs),
+        "the waiting page doesn't draw");
+  return true;
+}
+
 const std::vector<Test> kRemoteTests = {
     TEST(a_page_made_through_the_remote_engine_loads_and_draws),
     TEST(a_fetch_is_answered_through_the_channel),
@@ -568,6 +595,7 @@ const std::vector<Test> kRemoteTests = {
     TEST(a_helper_message_over_the_size_is_dropped_and_the_helper_ended),
     TEST(a_helper_that_breaks_the_rules_is_ended),
     TEST(a_helper_cant_speak_for_another_helpers_page),
+    TEST(a_plugin_reopened_while_its_helper_closes_waits_for_it),
 };
 
 }  // namespace

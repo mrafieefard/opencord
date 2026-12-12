@@ -586,6 +586,28 @@ void Channel::Fail(const std::string& why) {
   if (handlers_.closed != nullptr) handlers_.closed(handlers_.data, why);
 }
 
+void Channel::Shutdown() {
+  if (closed_) return;
+  closed_ = true;
+  if (read_source_ != 0) {
+    g_source_remove(read_source_);
+    read_source_ = 0;
+  }
+  WatchWrites(false);
+  if (fail_source_ != 0) {
+    g_source_remove(fail_source_);
+    fail_source_ = 0;
+  }
+  out_.clear();
+  queued_ = 0;
+  in_.clear();
+  message_.clear();
+  if (fd_ >= 0) {
+    close(fd_);
+    fd_ = -1;
+  }
+}
+
 void Channel::FailLater(const std::string& why) {
   if (closed_ || fail_source_ != 0) return;
   fail_why_ = why;
@@ -757,7 +779,8 @@ bool Channel::TakeFrames() {
       break;
     }
   }
-  if (!alive.expired()) {
+  // A handler may have ended the channel, which empties `in_`.
+  if (!alive.expired() && !closed_) {
     in_.erase(0, at);
     if (in_.capacity() > 2 * (limits_.max_frame + 4) &&
         in_.size() < limits_.max_frame)
