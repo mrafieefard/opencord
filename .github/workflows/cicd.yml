@@ -432,6 +432,20 @@ jobs:
           flutter analyze
           flutter test
 
+      # For the compositor's tests (they run real pages in the helper) and
+      # the integration tests further down.
+      # WebKit starts each page in a bubblewrap sandbox, which needs a user
+      # namespace; when bwrap can't make one WebKit aborts the whole app
+      # (the web area tests then end with "No tests were found"). Ubuntu's
+      # AppArmor may refuse them to unconfined programs: this prints whether
+      # bwrap works, then allows them on this runner only.
+      - name: Let WebKit's sandbox start
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          bwrap --unshare-user --ro-bind / / true && echo "bwrap works" || echo "bwrap fails"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --unshare-user --ro-bind / / true
+
       # The plugin pages' Wayland compositor (app/packages/opencord_web_area/
       # linux/compositor), on its own: its clients connect only to it, so
       # no display is needed. Built with AddressSanitizer and UBSan;
@@ -511,18 +525,6 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 30
-
-      # WebKit starts each page in a bubblewrap sandbox, which needs a user
-      # namespace; when bwrap can't make one WebKit aborts the whole app
-      # (the web area tests then end with "No tests were found"). Ubuntu's
-      # AppArmor may refuse them to unconfined programs: this prints whether
-      # bwrap works, then allows them on this runner only.
-      - name: Let WebKit's sandbox start
-        run: |
-          sysctl kernel.apparmor_restrict_unprivileged_userns || true
-          bwrap --unshare-user --ro-bind / / true && echo "bwrap works" || echo "bwrap fails"
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          bwrap --unshare-user --ro-bind / / true
 
       # One file per run: on desktop, flutter test can start only the first
       # file's app ("The log reader stopped unexpectedly"); the rest fail.
