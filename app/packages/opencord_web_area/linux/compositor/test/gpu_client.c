@@ -38,6 +38,14 @@
 //   surface-inflight  commits one and destroys its surface at once
 //   exit-inflight     commits one and exits at once
 //   import-fail       a linear buffer given with a tiled modifier it offers
+//   unmap-inflight    6 rounds of: commit a 64x32 buffer, unmap the page
+//                     (a null attach) 20 ms later, once its read-back has
+//                     begun, wait 250 ms, map it again; so each read-back's
+//                     result comes after its unmap (with the read-backs
+//                     slowed by OC_TEST_READBACK_DELAY_MS)
+//   unmap-importfail  the same with import-fail's buffers
+//   unmap-burst       20 rounds unmapped at once, with no wait, then
+//                     "BURST DONE"
 //
 // Exit 0 once the compositor drops the connection (or at once, for globals
 // and feedback), 3 if the GPU or the dmabuf global is missing, 64 on bad
@@ -458,6 +466,84 @@ static void add(struct zwp_linux_buffer_params_v1* p,
                                  mod & 0xffffffff);
 }
 
+// The tiled modifier import-fail gives its linear buffer, or
+// DRM_FORMAT_MOD_INVALID if none is offered.
+static uint64_t mismatched_tiling(void) {
+  const uint64_t one_plane[] = {I915_FORMAT_MOD_X_TILED,
+                                I915_FORMAT_MOD_Y_TILED,
+                                I915_FORMAT_MOD_4_TILED};
+  uint64_t tiled = DRM_FORMAT_MOD_INVALID;
+  for (int k = 2; k >= 0; k--)
+    if (offered(DRM_FORMAT_ARGB8888, one_plane[k]))
+      tiled = one_plane[k];
+  return tiled;
+}
+
+// A 64x32 buffer: linear and filled, or (`import_fail`) one the driver
+// won't import, as import-fail makes.
+static struct wl_buffer* small_buffer(struct wl_display* display,
+                                      int import_fail) {
+  if (!import_fail) {
+    struct gbm_bo* bo = make_bo(64, 32, 0);
+    fill(bo, 64, 32);
+    return wrap(display, bo, 1);
+  }
+  uint32_t stride;
+  int64_t size;
+  const uint64_t tiled = mismatched_tiling();
+  int fd = plane_fd(&stride, &size);
+  struct zwp_linux_buffer_params_v1* p =
+      zwp_linux_dmabuf_v1_create_params(dmabuf);
+  zwp_linux_buffer_params_v1_add(p, fd, 0, 0, stride, tiled >> 32,
+                                 tiled & 0xffffffff);
+  close(fd);
+  struct wl_buffer* b = zwp_linux_buffer_params_v1_create_immed(
+      p, 64, 32, DRM_FORMAT_ARGB8888, 0);
+  zwp_linux_buffer_params_v1_destroy(p);
+  return b;
+}
+
+// Commits a buffer and unmaps the page `settle_ms` later, `rounds` times;
+// between rounds waits `wait_ms` and maps it again (an empty commit, a
+// configure).
+static void unmap_inflight(struct wl_display* display,
+                           const char* area,
+                           int import_fail,
+                           int rounds,
+                           int settle_ms,
+                           int wait_ms) {
+  if (import_fail && mismatched_tiling() == DRM_FORMAT_MOD_INVALID) {
+    say("NO TILED MODIFIER");
+    return;
+  }
+  struct wl_surface* s = make_page(display, area);
+  for (int i = 1; i <= rounds; i++) {
+    struct wl_buffer* b = small_buffer(display, import_fail);
+    wl_surface_attach(s, b, 0, 0);
+    wl_surface_commit(s);
+    if (settle_ms > 0) {
+      if (wl_display_roundtrip(display) < 0)
+        disconnected(display);
+      usleep(settle_ms * 1000);
+    }
+    wl_surface_attach(s, NULL, 0, 0);
+    wl_surface_commit(s);
+    if (wl_display_roundtrip(display) < 0)
+      disconnected(display);
+    say("ROUND %d", i);
+    for (int t = 0; t < wait_ms; t += 10) {
+      usleep(10000);
+      if (wl_display_roundtrip(display) < 0)
+        disconnected(display);
+    }
+    wl_surface_commit(s);  // mapped again from scratch
+    if (wl_display_roundtrip(display) < 0)
+      disconnected(display);
+    xdg_surface_ack_configure(page_xs, last_configure);
+  }
+  say("ROUNDS DONE");
+}
+
 static int hostile(struct wl_display* display,
                    const char* mode,
                    const char* area) {
@@ -506,6 +592,17 @@ static int hostile(struct wl_display* display,
       wl_display_flush(display);
     }
     say("FLOODED");
+    return 1;
+  } else if (strcmp(mode, "unmap-inflight") == 0 ||
+             strcmp(mode, "unmap-importfail") == 0) {
+    zwp_linux_buffer_params_v1_destroy(p);
+    unmap_inflight(display, area, strcmp(mode, "unmap-importfail") == 0, 6,
+                   20, 250);
+    return 1;
+  } else if (strcmp(mode, "unmap-burst") == 0) {
+    zwp_linux_buffer_params_v1_destroy(p);
+    unmap_inflight(display, area, 0, 20, 0, 0);
+    say("BURST DONE");
     return 1;
   } else if (strcmp(mode, "import-fail") == 0) {
     // A tiled modifier it offers, on a linear buffer whose stride doesn't

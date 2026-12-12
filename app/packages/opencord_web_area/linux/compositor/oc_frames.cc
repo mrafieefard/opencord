@@ -160,7 +160,11 @@ static void Retire(Surface* s) {
 }
 
 void ForgetFrames(Surface* s) {
-  s->read_job = 0;  // its result, if it comes, is dropped
+  // Not started: never done. Started: its result still counts against the
+  // client (ReadBacksDone), but no frame is made of it.
+  if (s->read_job && s->c->gpu)
+    s->c->gpu->Cancel(s->read_job);
+  s->read_job = 0;
   RefRelease(&s->reading);
   if (s->retiring.buffer == s->displayed.buffer)
     RefTake(&s->retiring);
@@ -230,7 +234,7 @@ static void ShowDmabuf(Impl* c,
   }
   // Waits as if its frame weren't presented, so nothing newer is read back
   // or copied meanwhile (and frame callbacks still go out after 100 ms).
-  s->read_job = c->gpu->ReadBack(d.dmabuf);
+  s->read_job = c->gpu->ReadBack(d.dmabuf, s->owner->id);
   RefSet(&s->reading, buffer);
   s->awaiting_present = true;
   s->awaiting_since = g_get_monotonic_time();
@@ -275,34 +279,56 @@ void ShowCommit(Impl* c, Surface* s, wl_resource* buffer) {
   Show(c, s, buffer);
 }
 
-// Read-backs done: each becomes its view's frame, if the view still waits
-// for that job (not unmapped, destroyed or its client gone meanwhile).
+// What a read-back says about its client, whatever became of the surface
+// (unmapped, remapped or destroyed meanwhile: all the client's to choose):
+// a buffer the GPU can't read, or a reset the driver blames on it, drops
+// the client; other resets are counted, and a client meeting
+// max_gpu_resets_in_a_row of them goes (each one disturbs the whole
+// machine); a read-back that works starts the count again. True if the
+// client was dropped.
+static bool AnswerFor(Impl* c, const ReadBackResult& r) {
+  auto it = c->clients.find(r.client);
+  ClientState* cs = it == c->clients.end() ? nullptr : it->second;
+  if (!r.ok)
+    OC_LOG("read-back of a %dx%d GPU buffer failed: %s", r.width, r.height,
+           r.error.c_str());
+  if (!cs || cs->gone || !cs->client)
+    return true;
+  if (r.ok) {
+    cs->gpu_resets = 0;
+    return false;
+  }
+  if (r.buffer_fault) {
+    KillClient(cs, "a GPU buffer that can't be read back");
+    return true;
+  }
+  if (r.reset &&
+      ++cs->gpu_resets >= c->options.limits.max_gpu_resets_in_a_row) {
+    KillClient(cs, "its GPU buffers' read-backs keep resetting the GPU");
+    return true;
+  }
+  return false;
+}
+
+// Read-backs done: first answered for by their client (AnswerFor); then
+// each becomes its view's frame, if the view still waits for that job.
 void ReadBacksDone(Impl* c) {
   if (!c->gpu)
     return;
   for (ReadBackResult& r : c->gpu->TakeResults()) {
+    if (AnswerFor(c, r)) {
+      c->gpu->CancelClient(r.client);  // dropped: nothing more of it is read
+      continue;
+    }
     Surface* s = nullptr;
     for (Surface* candidate : c->surfaces)
       if (candidate->read_job == r.job)
         s = candidate;
     if (!s || !Alive(s))
-      continue;
+      continue;  // forgotten: its buffer was released then
     s->read_job = 0;
     wl_resource* buffer = RefTake(&s->reading);
     if (!r.ok) {
-      OC_LOG("read-back of a %dx%d GPU buffer failed: %s", r.width, r.height,
-             r.error.c_str());
-      if (r.buffer_fault) {
-        KillClient(s->owner, "a GPU buffer that can't be read back");
-        continue;
-      }
-      // A reset not blamed on it: counted, and a client whose read-backs
-      // keep meeting resets goes (each one disturbs the whole machine).
-      if (r.reset &&
-          ++s->owner->gpu_resets >= c->options.limits.max_gpu_resets_in_a_row) {
-        KillClient(s->owner, "its GPU buffers' read-backs keep resetting the GPU");
-        continue;
-      }
       // Ours or the GPU's (a reset, a failed read), not the client's: its
       // frame is dropped and the view takes the next one. Nothing was given
       // to present, and the frame before was presented when this began.
@@ -311,7 +337,6 @@ void ReadBacksDone(Impl* c) {
       EnsureTick(c);  // its frame callbacks, and a buffer held meanwhile
       continue;
     }
-    s->owner->gpu_resets = 0;
     auto frame = NewFrame(s, "dmabuf");
     frame->width = r.width;
     frame->height = r.height;

@@ -39,6 +39,7 @@ struct GpuFormat {
 // One read-back done: pixels are RGBA8, top row first, width*4 a row.
 struct ReadBackResult {
   uint64_t job = 0;
+  int client = 0;  // whose buffer it was (ReadBack's `client`)
   bool ok = false;
   std::string error;  // why it failed
   // The failure is the buffer's (the driver won't import or sample it): its
@@ -86,9 +87,14 @@ class Gpu {
   // The read-back context learns of GPU resets (and is then made again).
   bool sees_resets() const { return sees_resets_; }
 
-  // Queues `buffer` to be read back; its result comes from TakeResults()
-  // once wake_fd() is readable. Returns the job's id (never 0).
-  uint64_t ReadBack(std::shared_ptr<const Dmabuf> buffer);
+  // Queues `buffer`, of client `client`, to be read back; its result comes
+  // from TakeResults() once wake_fd() is readable. Returns the job's id
+  // (never 0).
+  uint64_t ReadBack(std::shared_ptr<const Dmabuf> buffer, int client);
+  // Takes job `job`, or every job of `client`, out of the queue if not
+  // started yet (no result comes for them); a started one goes on.
+  void Cancel(uint64_t job);
+  void CancelClient(int client);
   // Readable while results wait; TakeResults() drains it.
   int wake_fd() const;
   std::vector<ReadBackResult> TakeResults();

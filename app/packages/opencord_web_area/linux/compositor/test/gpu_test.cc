@@ -694,6 +694,72 @@ bool the_read_back_context_is_made_again_after_failing_to() {
   return true;
 }
 
+bool a_client_that_unmaps_before_its_result_still_answers_for_it() {
+  // Mutation: ReadBacksDone looks for the surface first and skips a result
+  // its surface forgot (unmapped meanwhile), so neither the blame nor the
+  // reset count reaches the client.
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  // Each result comes 150 ms after its job starts; the client unmaps at
+  // once and maps again 250 ms later.
+  TestSwitch slow("OC_TEST_READBACK_DELAY_MS", "150");
+  const struct {
+    const char* mode;
+    const char* plan;
+  } cases[] = {{"unmap-inflight", "guilty"},
+               {"unmap-inflight", "innocent,unknown,innocent"},
+               {"unmap-importfail", "ok"}};
+  for (auto& k : cases) {
+    printf("TEST unmapped before the result: %s, %s\n", k.mode, k.plan);
+    TestSwitch fail("OC_TEST_READBACK_FAIL", k.plan);
+    Harness h(GpuOptions(node, false));
+    Proc* p = GpuPage(h, k.mode, 77, 64, 32);
+    CHECK(p, "%s: no client", k.mode);
+    CHECK(h.WaitFor(
+              [&] {
+                return h.Gone(p->client_id) ||
+                       Harness::Saw(p, {"ROUNDS DONE"}) ||
+                       Harness::Saw(p, {"NO TILED"});
+              },
+              10000),
+          "%s, %s: the client didn't get anywhere", k.mode, k.plan);
+    if (Harness::Saw(p, {"NO TILED"}))
+      return Skip("no tiled modifier offered to make an import fail");
+    CHECK(h.Gone(p->client_id), "%s, %s: the client wasn't dropped", k.mode,
+          k.plan);
+    CHECK(h.frames[77] == 0, "%s: %d frames", k.mode, h.frames[77]);
+  }
+  return true;
+}
+
+bool a_read_back_forgotten_before_it_starts_is_never_done() {
+  // Mutation: Unmap leaves the forgotten read-back in the worker's queue,
+  // so 20 commits unmapped at once keep the worker busy 20 x 200 ms, and
+  // another page's first frame waits for all of them.
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  TestSwitch slow("OC_TEST_READBACK_DELAY_MS", "200");
+  Harness h(GpuOptions(node, false));
+  Proc* burst = GpuPage(h, "unmap-burst", 78, 64, 32);
+  CHECK(burst && h.WaitSaw(burst, {"BURST DONE"}), "the burst didn't end");
+  const gint64 start = g_get_monotonic_time();
+  Proc* p = GpuPage(h, "page", 79, 64, 32);
+  CHECK(p, "no client");
+  CHECK(h.WaitFor([&] { return h.frames[79] >= 1; }, 10000),
+        "the page got no frame");
+  const gint64 waited_ms = (g_get_monotonic_time() - start) / 1000;
+  printf("TEST the page's first frame came %lld ms after the burst\n",
+         (long long)waited_ms);
+  CHECK(waited_ms < 1500,
+        "the page's first frame waited %lld ms: the unmapped commits were "
+        "read back",
+        (long long)waited_ms);
+  CHECK(!h.Gone(burst->client_id), "the burst's client was dropped");
+  return true;
+}
+
 }  // namespace
 
 void KeepGpuDriversLoaded() {
@@ -752,6 +818,8 @@ const std::vector<Test>& GpuTests() {
       TEST(a_client_whose_frames_keep_resetting_the_gpu_is_dropped),
       TEST(an_innocent_reset_while_an_import_fails_keeps_the_client),
       TEST(the_read_back_context_is_made_again_after_failing_to),
+      TEST(a_client_that_unmaps_before_its_result_still_answers_for_it),
+      TEST(a_read_back_forgotten_before_it_starts_is_never_done),
   };
   return tests;
 }

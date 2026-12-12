@@ -570,6 +570,8 @@ static void ClientDestroyed(wl_listener* listener, void*) {
   // Its resources are destroyed after this, one by one: nothing may give
   // focus, offers or events to its surfaces meanwhile (Alive() is false).
   cs->gone = true;
+  if (c->gpu)
+    c->gpu->CancelClient(cs->id);  // its read-backs not started yet
   ForgetClient(c, cs);
   cs->client = nullptr;
   c->clients.erase(cs->id);

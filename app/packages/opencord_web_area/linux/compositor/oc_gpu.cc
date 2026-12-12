@@ -131,6 +131,7 @@ std::vector<std::string> render_nodes() {
 
 struct Job {
   uint64_t id = 0;
+  int client = 0;
   std::shared_ptr<const Dmabuf> buffer;
 };
 
@@ -166,9 +167,10 @@ struct GpuShared {
   std::chrono::steady_clock::time_point retry_at;
   std::chrono::milliseconds retry_wait{0};
 
-  // Test builds' switches (OC_COMPOSITOR_TESTING; tests/compositor):
-  // OC_TEST_READBACK_DELAY_MS, OC_TEST_READBACK_FAIL=worker|reset and
-  // OC_TEST_GPU_MAX_SIZE, OC_TEST_RECREATE_FAIL, read when the GPU opens.
+  // Test builds' switches (OC_COMPOSITOR_TESTING; tests/compositor), read
+  // when the GPU opens: OC_TEST_READBACK_DELAY_MS (each read-back waits so
+  // long first), OC_TEST_READBACK_FAIL (below), OC_TEST_GPU_MAX_SIZE (caps
+  // max_size) and OC_TEST_RECREATE_FAIL (below).
   int test_delay_ms = 0;
   // OC_TEST_READBACK_FAIL: comma-separated, a word for each read-back from
   // the first ("ok", "worker", or a reset: "guilty", "innocent",
@@ -514,6 +516,7 @@ void Worker(std::shared_ptr<GpuShared> g) {
     }
     ReadBackResult r;
     r.job = job.id;
+    r.client = job.client;
     std::string fake;  // a test switch's word for this read-back
     if (!g->test_plan.empty()) {
       fake = g->test_plan.front();
@@ -706,14 +709,30 @@ const GpuFormat* Gpu::Find(uint32_t format, uint64_t modifier) const {
   return nullptr;
 }
 
-uint64_t Gpu::ReadBack(std::shared_ptr<const Dmabuf> buffer) {
+uint64_t Gpu::ReadBack(std::shared_ptr<const Dmabuf> buffer, int client) {
   const uint64_t id = next_job_++;
   {
     std::lock_guard<std::mutex> hold(shared_->lock);
-    shared_->jobs.push_back({id, std::move(buffer)});
+    shared_->jobs.push_back({id, client, std::move(buffer)});
   }
   shared_->wake.notify_all();
   return id;
+}
+
+void Gpu::Cancel(uint64_t job) {
+  std::lock_guard<std::mutex> hold(shared_->lock);
+  auto& jobs = shared_->jobs;
+  jobs.erase(std::remove_if(jobs.begin(), jobs.end(),
+                            [&](const Job& j) { return j.id == job; }),
+             jobs.end());
+}
+
+void Gpu::CancelClient(int client) {
+  std::lock_guard<std::mutex> hold(shared_->lock);
+  auto& jobs = shared_->jobs;
+  jobs.erase(std::remove_if(jobs.begin(), jobs.end(),
+                            [&](const Job& j) { return j.client == client; }),
+             jobs.end());
 }
 
 int Gpu::wake_fd() const {
