@@ -26,6 +26,13 @@ import 'ranges.dart';
 /// `navigationBlocked`, `focus`,
 /// `shortcut`. `create` fails with `webkit_missing` (Linux) or
 /// `webview2_missing` (Windows) when the system's web view isn't there.
+///
+/// Linux only: `insideStatus` (answered `{available, reason}`), asked once
+/// and kept; `create`'s `inside: true`, sent only when [drawInsideFlutter]
+/// is on and the status says yes (answered `{surface: texture, textureId}`
+/// when the page is drawn inside, or as today when it fell back to a
+/// floating view); and the native → Dart `popups`
+/// (`{area, popups: [{textureId, x, y, width, height}]}`).
 class ChannelWebAreaPlatform extends WebAreaPlatform {
   ChannelWebAreaPlatform({
     required this.storageRoot,
@@ -38,6 +45,37 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
   final String storageRoot;
   final MethodChannel channel;
   final _hosts = <int, WebAreaHost>{};
+
+  /// Whether pages are drawn inside Flutter where the system can (the
+  /// app's switch, set at start). Off, `create` is sent as it always was.
+  bool drawInsideFlutter = false;
+
+  /// [insideStatus]' one question, kept for the run.
+  Future<WebAreaInsideStatus>? _status;
+
+  @override
+  Future<WebAreaInsideStatus> insideStatus() => _status ??= _askStatus();
+
+  Future<WebAreaInsideStatus> _askStatus() async {
+    try {
+      final reply = await channel.invokeMethod<Object?>('insideStatus');
+      if (reply case {
+        'available': final bool available,
+        'reason': final String? reason,
+      }) {
+        return WebAreaInsideStatus(available: available, reason: reason);
+      }
+      return const WebAreaInsideStatus(
+        available: false,
+        reason: "an answer in a form this app can't read.",
+      );
+    } on PlatformException catch (error) {
+      return WebAreaInsideStatus(available: false, reason: error.message);
+    } on MissingPluginException {
+      // No native part that can (Windows, macOS).
+      return const WebAreaInsideStatus(available: false);
+    }
+  }
 
   static Map<String, Object> _shortcut(SingleActivator activator) => {
     'key': activator.trigger.keyId,
@@ -55,6 +93,7 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
     WebAreaHost host,
   ) async {
     _hosts[area] = host;
+    final inside = drawInsideFlutter && (await insideStatus()).available;
     try {
       final made = await channel.invokeMethod<Object?>('create', {
         'area': area,
@@ -69,6 +108,7 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
         'restoreUrl': ?config.restore?.url,
         'restoreScrollX': ?config.restore?.scrollX,
         'restoreScrollY': ?config.restore?.scrollY,
+        if (inside) 'inside': true,
       });
       return surfaceOf(made);
     } on PlatformException catch (error) {
@@ -328,6 +368,28 @@ return await new Promise((resolve) => {
     {'storageId': storageId, 'storageRoot': storageRoot},
   );
 
+  /// The `popups` event's list; an entry in another form is left out.
+  static List<WebAreaPopup> _popupsOf(Object? list) => [
+    if (list is List)
+      for (final entry in list)
+        if (entry case {
+          'textureId': final int id,
+          'x': final num x,
+          'y': final num y,
+          'width': final num width,
+          'height': final num height,
+        })
+          WebAreaPopup(
+            id,
+            Rect.fromLTWH(
+              x.toDouble(),
+              y.toDouble(),
+              width.toDouble(),
+              height.toDouble(),
+            ),
+          ),
+  ];
+
   Future<Object?> _handle(MethodCall call) async {
     final arguments = (call.arguments as Map<Object?, Object?>?) ?? const {};
     // A native line for the app's log, from any area or none (why a page
@@ -394,6 +456,8 @@ return await new Promise((resolve) => {
         host.shortcut((arguments['index'] as num?)?.toInt() ?? -1);
       case 'cursor':
         host.cursor(text('name'));
+      case 'popups':
+        host.popups(_popupsOf(arguments['popups']));
       default:
         throw MissingPluginException(call.method);
     }

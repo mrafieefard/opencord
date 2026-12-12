@@ -447,9 +447,31 @@ int Refuse(const char* why) {
 
 }  // namespace
 
+// `--check-library PATH`: whether the page library loads (WebKitGTK is
+// installed and the library matches), without opening any display. Exit 0,
+// or 3 with the reason on stdout. The app asks this to fill its settings
+// row without loading WebKit into itself.
+int CheckLibrary(const char* library) {
+  void* handle = dlopen(library, RTLD_LAZY | RTLD_LOCAL);
+  if (handle == nullptr) {
+    const char* why = dlerror();
+    printf("%s\n", why ? why : "can't load the page library");
+    return 3;
+  }
+  auto fn = reinterpret_cast<OcWebApiFn>(dlsym(handle, "oc_web_api"));
+  const OcWebApi* api = fn != nullptr ? fn() : nullptr;
+  if (api == nullptr || api->version != OC_WEB_ABI_VERSION) {
+    printf("the WebKitGTK library doesn't match this helper\n");
+    return 3;
+  }
+  return 0;
+}
+
 int main(int argc, char** argv) {
   // Gone with the app, if it dies before it can stop us.
   prctl(PR_SET_PDEATHSIG, SIGKILL);
+  if (argc == 3 && strcmp(argv[1], "--check-library") == 0)
+    return CheckLibrary(argv[2]);
   int control = -1;
   const char* library = nullptr;
   for (int i = 1; i + 1 < argc; i += 2) {

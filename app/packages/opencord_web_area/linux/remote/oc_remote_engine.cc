@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <set>
 #include <memory>
@@ -228,11 +229,16 @@ void StartWaiting(const std::string& dir, Helper* gone) {
   }
   if (engine->closing.count(dir) != 0) return;
   auto found = engine->helpers.find(dir);
-  if (found == engine->helpers.end() || found->second->process != nullptr)
-    return;
-  Helper* waiting = found->second;
-  std::string why;
-  if (!Spawn(engine, waiting, &why)) Die(waiting, why);
+  if (found != engine->helpers.end() && found->second->process == nullptr) {
+    Helper* waiting = found->second;
+    std::string why;
+    if (!Spawn(engine, waiting, &why)) Die(waiting, why);
+  }
+  // Nothing runs on the directory any more (a late spawn that failed
+  // included): an in-app view may be made on it now.
+  if (engine->closing.count(dir) == 0 && engine->helpers.count(dir) == 0 &&
+      engine->hooks.released)
+    engine->hooks.released(engine->hooks.data, dir.c_str());
 }
 
 void OnExited(GObject*, GAsyncResult* result, gpointer data) {
@@ -797,6 +803,26 @@ const OcWebApi* remote_engine_api(RemoteEngine* engine) {
 void remote_engine_set_hooks(RemoteEngine* engine,
                              const RemoteEngineHooks& hooks) {
   if (engine != nullptr) engine->hooks = hooks;
+}
+
+bool remote_engine_dir_busy(RemoteEngine* engine,
+                            const std::string& storage_dir) {
+  if (engine == nullptr) return false;
+  return engine->helpers.count(storage_dir) != 0 ||
+         engine->closing.count(storage_dir) != 0;
+}
+
+std::vector<int> remote_engine_helper_pids(RemoteEngine* engine) {
+  std::vector<int> pids;
+  if (engine == nullptr) return pids;
+  auto add = [&](Helper* hp) {
+    if (hp->process == nullptr || hp->exited) return;
+    const char* id = g_subprocess_get_identifier(hp->process);
+    if (id != nullptr) pids.push_back(atoi(id));
+  };
+  for (auto& [dir, hp] : engine->helpers) add(hp);
+  for (auto& [dir, hp] : engine->closing) add(hp);
+  return pids;
 }
 
 void remote_engine_free(RemoteEngine* engine) {

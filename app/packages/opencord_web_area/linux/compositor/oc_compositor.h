@@ -35,6 +35,10 @@
 // No GTK or Flutter types. Everything runs on the GLib main context that was
 // the thread's default when `create` was called; call it only from there.
 // Callbacks may call back into the compositor, but must not destroy it.
+// Callbacks must not iterate the GLib main context (no nested main loop, no
+// synchronous call that pumps it): a flush runs from a high-priority idle
+// source, so iterating could destroy the client whose request libwayland is
+// still handling.
 #pragma once
 
 #include <stdint.h>
@@ -200,6 +204,12 @@ class Compositor {
 
   // Whether zwp_linux_dmabuf_v1 is offered; if not, `*why` says why.
   bool gpu_buffers(std::string* why) const;
+
+  // The embedder can't import dmabufs after all (Options::embedder_imports
+  // was set, and an import failed): from now on they are read back to
+  // pixels. A frame already given stays the embedder's to present. One way
+  // only; does nothing without embedder imports.
+  void stop_embedder_imports();
 
   // Configures that area's toplevel fullscreen at w×h (logical) and keeps
   // its popups inside [0,w]×[0,h].

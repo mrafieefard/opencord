@@ -143,6 +143,16 @@ class _Files implements WebAreaFiles {
   }
 }
 
+/// `--dart-define=WEB_AREA_ENGINE=compositor`: pages are asked to be drawn
+/// inside Flutter (Linux: through the app's compositor; run with
+/// `OC_WEB_FORCE_COMPOSITOR=1` under Xvfb), and the texture tests assert
+/// they are, so a silent fall back to a floating view fails them.
+const _inside = String.fromEnvironment('WEB_AREA_ENGINE') == 'compositor';
+
+/// Whether this run draws pages into Flutter textures: Windows always, and
+/// Linux with the compositor.
+final _textures = Platform.isWindows || (Platform.isLinux && _inside);
+
 const _host =
     '<!doctype html><html><head><script src="app.js"></script>'
     '</head><body></body></html>';
@@ -157,7 +167,8 @@ void _freshPlatform() {
       // The engine may still hold its files for a moment.
     }
   });
-  WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: root.path);
+  WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: root.path)
+    ..drawInsideFlutter = _inside;
 }
 
 WebAreaController _controller(
@@ -957,11 +968,14 @@ void main() {
     },
   );
 
-  // Task 11. Fails if Windows doesn't draw the page into a Flutter texture:
-  // the area falls back to a window (the log says why), the area doesn't
-  // draw the texture the page is captured into, or the captured frames never
-  // show the page (none, the wrong size, or one colour).
-  testWidgets('a_page_draws_into_its_texture', skip: !Platform.isWindows, (
+  // Task 11 (Windows), and Linux compositor pages Task 4 (mutation: answer
+  // `create` before the helper made the page, without its texture → the
+  // surface is floating). Fails if the page isn't drawn into a Flutter
+  // texture: the area falls back to a window or floating view (the log
+  // says why), the area doesn't draw the texture the page is captured
+  // into, or the captured frames never show the page (none, the wrong
+  // size, or one colour).
+  testWidgets('a_page_draws_into_its_texture', skip: !_textures, (
     tester,
   ) async {
     final logged = _logInto();
@@ -977,14 +991,16 @@ void main() {
     await controller.dispose();
   });
 
-  // Task 11 ruling 1. Fails if a page in a texture away from the window's
-  // corner (where the app's pages are, right of the sidebars) gets presses
-  // at the wrong place (input not taken as page-relative), or is drawn
-  // shifted by its place in the window (WebView2 drawing the content at the
-  // bounds' origin inside its visual).
+  // Task 11 ruling 1 (Windows), and Linux compositor pages Task 4
+  // (mutation: send the pointer's position in window coordinates, not the
+  // page's → the press lands 150, 80 off). Fails if a page in a texture
+  // away from the window's corner (where the app's pages are, right of the
+  // sidebars) gets presses at the wrong place (input not taken as
+  // page-relative), or is drawn shifted by its place in the window
+  // (WebView2 drawing the content at the bounds' origin inside its visual).
   testWidgets(
     'a_page_away_from_the_corner_takes_presses_and_draws_in_place',
-    skip: !Platform.isWindows,
+    skip: !_textures,
     (tester) async {
       final logged = _logInto();
       final controller = _controller(

@@ -254,6 +254,37 @@ abstract interface class WebAreaHost {
   /// The pointer over a [WebAreaTexture]'s page changed: a name of
   /// [webAreaCursors].
   void cursor(String name);
+
+  /// The popups (a `<select>` list, the context menu) open over a
+  /// [WebAreaTexture]'s page, bottom first; empty when none is.
+  void popups(List<WebAreaPopup> popups);
+}
+
+/// A popup drawn over a [WebAreaTexture]'s page: its own texture, at
+/// [rect] in the page's logical pixels (it may reach past the page, which
+/// clips it).
+final class WebAreaPopup {
+  const WebAreaPopup(this.textureId, this.rect);
+  final int textureId;
+  final Rect rect;
+
+  @override
+  bool operator ==(Object other) =>
+      other is WebAreaPopup &&
+      other.textureId == textureId &&
+      other.rect == rect;
+
+  @override
+  int get hashCode => Object.hash(textureId, rect);
+}
+
+/// Whether pages can be drawn inside Flutter here (Linux: through the
+/// app's own compositor), and why not when they can't: [reason] is a
+/// sentence for the settings row.
+final class WebAreaInsideStatus {
+  const WebAreaInsideStatus({required this.available, this.reason});
+  final bool available;
+  final String? reason;
 }
 
 /// What sent a [WebAreaPointer].
@@ -418,4 +449,9 @@ abstract class WebAreaPlatform {
   Future<void> dispose(int area);
   Future<int?> sizeOf(String storageId);
   Future<void> clear(String storageId);
+
+  /// Whether this system can draw pages inside Flutter. Where it has no
+  /// way to, it can't.
+  Future<WebAreaInsideStatus> insideStatus() async =>
+      const WebAreaInsideStatus(available: false);
 }

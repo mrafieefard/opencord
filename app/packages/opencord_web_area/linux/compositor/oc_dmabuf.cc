@@ -435,4 +435,15 @@ bool Compositor::gpu_buffers(std::string* why) const {
   return c->gpu != nullptr;
 }
 
+void Compositor::stop_embedder_imports() {
+  Impl* c = impl_.get();
+  if (!c->options.embedder_imports)
+    return;
+  // The formats offered are those the embedder could sample, a subset of
+  // what the read-back samples (Gpu::Open with `external` false), so every
+  // buffer made for them can be read back.
+  c->options.embedder_imports = false;
+  OC_LOG("dmabufs are read back from now on: the embedder can't import them");
+}
+
 }  // namespace oc

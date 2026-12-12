@@ -497,6 +497,177 @@ void main() {
     expect(controller.availability.value, WebAreaAvailability.webview2Missing);
     await controller.dispose();
   });
+
+  /// Answers `insideStatus` with [status] (or fails with [error]), counting
+  /// the questions; the rest as [setUp] does.
+  List<MethodCall> answerStatus({Object? status, Object? error}) {
+    final asked = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      sent.add(call);
+      if (call.method != 'insideStatus') return null;
+      asked.add(call);
+      if (error != null) throw error;
+      return status;
+    });
+    return asked;
+  }
+
+  // Mutation: drop the `drawInsideFlutter` check in `create` → it asks for
+  // the status and sends `inside`. With the switch off, today's argument
+  // map must go to the native part unchanged.
+  test('create_says_nothing_about_inside_when_the_switch_is_off', () async {
+    final asked = answerStatus(status: {'available': true, 'reason': null});
+    final controller = WebAreaController(
+      config(),
+      platform: ChannelWebAreaPlatform(storageRoot: '/d'),
+    );
+    await pumpEventQueue();
+    expect(asked, isEmpty);
+    final create = sent.singleWhere((call) => call.method == 'create');
+    expect((create.arguments as Map).containsKey('inside'), isFalse);
+    await controller.dispose();
+  });
+
+  // Mutation: drop the `available` check → `inside` goes with a status
+  // that says no; or drop the `??=` that keeps the status → it is asked on
+  // each `create`.
+  test('create_asks_for_inside_only_when_it_is_usable', () async {
+    var asked = answerStatus(status: {'available': true, 'reason': null});
+    final usable = ChannelWebAreaPlatform(storageRoot: '/d')
+      ..drawInsideFlutter = true;
+    final first = WebAreaController(config(), platform: usable);
+    final second = WebAreaController(config(), platform: usable);
+    await pumpEventQueue();
+    expect(asked, hasLength(1));
+    final creates = sent.where((call) => call.method == 'create').toList();
+    expect(creates, hasLength(2));
+    for (final create in creates) {
+      expect((create.arguments as Map)['inside'], isTrue);
+    }
+    expect((await usable.insideStatus()).available, isTrue);
+    expect(asked, hasLength(1));
+    await first.dispose();
+    await second.dispose();
+
+    sent.clear();
+    const why = "X11 sessions aren't supported yet.";
+    asked = answerStatus(status: {'available': false, 'reason': why});
+    final unusable = ChannelWebAreaPlatform(storageRoot: '/d')
+      ..drawInsideFlutter = true;
+    final third = WebAreaController(config(), platform: unusable);
+    await pumpEventQueue();
+    expect(asked, hasLength(1));
+    final create = sent.singleWhere((call) => call.method == 'create');
+    expect((create.arguments as Map).containsKey('inside'), isFalse);
+    expect(third.availability.value, WebAreaAvailability.ready);
+    final status = await unusable.insideStatus();
+    expect(status.available, isFalse);
+    expect(status.reason, why);
+    await third.dispose();
+  });
+
+  // Mutation: let the exception out of `insideStatus` → a native part
+  // that can't answer it (Windows, macOS) keeps the page from opening. The
+  // page must open as today, and the status say no.
+  test('a_status_nobody_answers_opens_the_page_as_today', () async {
+    answerStatus(error: MissingPluginException('insideStatus'));
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d')
+      ..drawInsideFlutter = true;
+    final controller = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+    final create = sent.singleWhere((call) => call.method == 'create');
+    expect((create.arguments as Map).containsKey('inside'), isFalse);
+    expect(controller.availability.value, WebAreaAvailability.ready);
+    expect((await platform.insideStatus()).available, isFalse);
+    await controller.dispose();
+  });
+
+  // Mutation: drop the platform dispose in `_create`'s disposed branch → a
+  // page closed while its first `create` waits for the status keeps the
+  // native view that is then made: it must be ended.
+  test('a_page_closed_while_its_status_is_asked_leaves_no_view', () async {
+    final status = Completer<Object?>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      sent.add(call);
+      if (call.method == 'insideStatus') return status.future;
+      return null;
+    });
+    final controller = WebAreaController(
+      config(),
+      platform: ChannelWebAreaPlatform(storageRoot: '/d')
+        ..drawInsideFlutter = true,
+    );
+    await pumpEventQueue();
+    final closed = controller.dispose();
+    status.complete({'available': true, 'reason': null});
+    await closed;
+    final methods = sent.map((call) => call.method).toList();
+    expect(methods, ['insideStatus', 'create', 'dispose']);
+    expect(sent.last.arguments, {'area': controller.area});
+  });
+
+  // Mutation: drop the `popups` case in the channel's handler (or the
+  // controller's `popups` value) → a texture page's `<select>` list, drawn
+  // by the compositor as its own texture, never reaches the widget.
+  testWidgets('a_texture_pages_popups_reach_the_widget', (tester) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      sent.add(call);
+      return call.method == 'create'
+          ? {'surface': 'texture', 'textureId': 7}
+          : null;
+    });
+    final controller = WebAreaController(
+      config(),
+      platform: ChannelWebAreaPlatform(storageRoot: '/d'),
+    );
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 200,
+            height: 100,
+            child: WebArea(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(controller.surface.value, isA<WebAreaTexture>());
+    await tester.runAsync(
+      () => fromNative('popups', {
+        'area': controller.area,
+        'popups': [
+          {'textureId': 9, 'x': 10, 'y': 20, 'width': 80, 'height': 60},
+        ],
+      }),
+    );
+    await tester.pump();
+    expect(controller.popups.value.single.textureId, 9);
+    expect(
+      controller.popups.value.single.rect,
+      const Rect.fromLTWH(10, 20, 80, 60),
+    );
+    final popup = find.byWidgetPredicate(
+      (w) => w is Texture && w.textureId == 9,
+    );
+    expect(popup, findsOneWidget);
+    expect(tester.getRect(popup), const Rect.fromLTWH(10, 20, 80, 60));
+    expect(
+      find.byWidgetPredicate((w) => w is Texture && w.textureId == 7),
+      findsOneWidget,
+    );
+
+    // Closed: the list goes.
+    await tester.runAsync(
+      () => fromNative('popups', {'area': controller.area, 'popups': []}),
+    );
+    await tester.pump();
+    expect(popup, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(controller.dispose);
+  });
 }
 
 class _FileOnly implements WebAreaFiles {

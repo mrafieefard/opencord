@@ -71,6 +71,15 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   /// What [create] answers.
   WebAreaSurface surface = const WebAreaFloating();
 
+  /// What [insideStatus] answers. (Not `insideStatus` itself: that name is
+  /// the method's.)
+  WebAreaInsideStatus insideAnswer = const WebAreaInsideStatus(
+    available: false,
+  );
+
+  @override
+  Future<WebAreaInsideStatus> insideStatus() async => insideAnswer;
+
   @override
   Future<WebAreaSurface> create(
     int area,
@@ -230,6 +239,10 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   }
 
   // As the page ---------------------------------------------------------
+
+  /// The compositor shows these popups over a texture page.
+  void showPopups(int area, List<WebAreaPopup> popups) =>
+      _area(area).host.popups(popups);
 
   /// The page sends a bridge message.
   void deliver(int area, String json, {int? sincePressMs}) =>

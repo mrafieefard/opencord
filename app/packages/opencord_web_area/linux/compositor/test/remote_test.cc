@@ -49,8 +49,15 @@ struct Recorder {
   std::map<int64_t, OcWeb*> webs;
   std::map<int64_t, int> loaded, gone, created;
   std::map<int64_t, std::vector<std::string>> messages, fetches, failed;
+  // `released` hooks by storage dir, and how many helper processes of
+  // `watch` still existed (reaped or not) when each came.
+  std::map<std::string, int> released;
+  std::map<std::string, size_t> alive_at_release;
+  std::string watch;
   bool serve = true;  // answer fetches from the test's files
 };
+
+std::vector<pid_t> Children(const std::string& program);
 
 Recorder* Rec(void* ctx) { return static_cast<Recorder*>(ctx); }
 
@@ -247,6 +254,13 @@ class Remote {
       hooks.failed = [](void* d, int64_t area, const char* why) {
         printf("TEST failed %lld: %s\n", (long long)area, why);
         Rec(d)->failed[area].push_back(why);
+      };
+      hooks.released = [](void* d, const char* dir) {
+        printf("TEST released %s\n", dir);
+        Recorder* r = Rec(d);
+        r->released[dir]++;
+        r->alive_at_release[dir] =
+            r->watch.empty() ? 0 : Children(r->watch).size();
       };
       remote_engine_set_hooks(engine, hooks);
     }
@@ -647,6 +661,80 @@ bool a_plugin_reopened_while_its_helper_closes_waits_for_it() {
         "the page isn't in a new helper (%zu)", after.size());
   CHECK(r.h.WaitFor([&] { return r.h.frames[63] >= 2; }, kStartMs),
         "the waiting page doesn't draw");
+  return true;
+}
+
+bool a_directory_is_released_only_once_its_helper_has_exited() {
+  // Mutation: no `released` from StartWaiting → the plugin never learns
+  // that its floating fallback may open WebKit on the directory.
+  {
+    Remote r;
+    CHECK(r.api, "no engine");
+    r.rec.watch = OC_WEB_HELPER;
+    std::string error;
+    CHECK(r.Open(64, "plugin-a", &error), "create failed: %s", error.c_str());
+    CHECK(r.Loaded(64), "the page didn't load");
+    const std::string dir = r.Dir("plugin-a");
+    CHECK(remote_engine_dir_busy(r.engine, dir), "a running helper isn't busy");
+    auto running = Children(OC_WEB_HELPER);
+    auto pids = remote_engine_helper_pids(r.engine);
+    CHECK(running.size() == 1 && pids.size() == 1 && pids[0] == running[0],
+          "the engine names %zu helpers, %zu run", pids.size(), running.size());
+    r.Close(64);  // SIGTERM: closing, not reaped
+    CHECK(remote_engine_dir_busy(r.engine, dir), "a closing helper isn't busy");
+    CHECK(r.rec.released[dir] == 0, "released before the helper exited");
+    CHECK(remote_engine_helper_pids(r.engine).size() == 1,
+          "a closing helper isn't named");
+    CHECK(r.h.WaitFor([&] { return r.rec.released[dir] == 1; }, 5000),
+          "the directory was never released");
+    CHECK(r.rec.alive_at_release[dir] == 0,
+          "released while %zu helper processes existed",
+          r.rec.alive_at_release[dir]);
+    CHECK(!remote_engine_dir_busy(r.engine, dir), "still busy once released");
+  }
+  // A helper ended for breaking the rules: failed, then released once the
+  // killed process is reaped.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  r.rec.watch = OC_HOSTILE_HELPER;
+  CHECK(Hostile(r, "garbage", 65, "plugin-b"), "no page");
+  const std::string dir = r.Dir("plugin-b");
+  CHECK(r.h.WaitFor([&] { return !r.rec.failed[65].empty(); }, kEventMs),
+        "the hostile helper wasn't ended");
+  CHECK(r.h.WaitFor([&] { return r.rec.released[dir] == 1; }, 5000),
+        "the hostile helper's directory was never released");
+  CHECK(r.rec.alive_at_release[dir] == 0,
+        "released while %zu hostile helpers existed",
+        r.rec.alive_at_release[dir]);
+  return true;
+}
+
+bool the_helper_says_whether_the_page_library_loads() {
+  // Mutation: drop the `--check-library` branch in the helper's main → it
+  // prints its usage and exits 64 for both, so the app can't tell a
+  // missing WebKitGTK from a working one.
+  auto run = [](const char* library, int* status) {
+    const char* argv[] = {OC_WEB_HELPER, "--check-library", library, nullptr};
+    gchar* out = nullptr;
+    GError* error = nullptr;
+    g_spawn_sync(nullptr, const_cast<char**>(argv), nullptr,
+                 G_SPAWN_STDERR_TO_DEV_NULL, nullptr, nullptr, &out, nullptr,
+                 status, &error);
+    if (error) g_error_free(error);
+    std::string text = out ? out : "";
+    g_free(out);
+    return text;
+  };
+  int status = -1;
+  std::string said = run(OC_WEB_LIBRARY, &status);
+  CHECK(g_spawn_check_wait_status(status, nullptr),
+        "the real library doesn't load: %d, %s", status, said.c_str());
+  said = run("/nonexistent/libopencord_web_area_webkit.so", &status);
+  CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 3,
+        "a missing library isn't exit 3 (%d)", status);
+  CHECK(said.find("/nonexistent/libopencord_web_area_webkit.so") !=
+            std::string::npos,
+        "the reason doesn't name the library: %s", said.c_str());
   return true;
 }
 
@@ -1084,6 +1172,8 @@ const std::vector<Test> kRemoteTests = {
     TEST(a_helper_that_breaks_the_rules_is_ended),
     TEST(a_helper_cant_speak_for_another_helpers_page),
     TEST(a_plugin_reopened_while_its_helper_closes_waits_for_it),
+    TEST(a_directory_is_released_only_once_its_helper_has_exited),
+    TEST(the_helper_says_whether_the_page_library_loads),
     TEST(the_helpers_control_socket_reaches_no_web_process),
     TEST(a_helper_flooding_its_own_page_leaves_idle_work_running),
     TEST(a_helper_flooding_pages_it_doesnt_have_is_ended),

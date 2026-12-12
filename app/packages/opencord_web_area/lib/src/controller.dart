@@ -143,6 +143,10 @@ class WebAreaController {
   ValueListenable<WebAreaAvailability> get availability => _availability;
   WebAreaPlatform get platform => _platform;
 
+  /// The popups open over a [WebAreaTexture]'s page, bottom first.
+  ValueListenable<List<WebAreaPopup>> get popups => _popups;
+  final _popups = ValueNotifier<List<WebAreaPopup>>(const []);
+
   /// The pointer the page asks for over a [WebAreaTexture].
   ValueListenable<MouseCursor> get cursor => _cursor;
   final _cursor = ValueNotifier<MouseCursor>(SystemMouseCursors.basic);
@@ -180,7 +184,17 @@ class WebAreaController {
         _shortcuts,
         _Host(this),
       );
-      if (_disposed) return;
+      if (_disposed) {
+        // Closed while the view was being made (a `create` that waited for
+        // the status of drawing inside Flutter, say): [dispose] saw it not
+        // ready, so the view is ended here, before [dispose] goes on.
+        try {
+          await _platform.dispose(area);
+        } on PlatformException catch (error) {
+          _log('dispose', error);
+        }
+        return;
+      }
       _surface.value = surface;
       _availability.value = WebAreaAvailability.ready;
     } on WebAreaUnavailable catch (error) {
@@ -360,6 +374,7 @@ class WebAreaController {
     _availability.dispose();
     _surface.dispose();
     _cursor.dispose();
+    _popups.dispose();
     if (wasReady) await _platform.dispose(area);
   }
 
@@ -458,6 +473,12 @@ class _Host implements WebAreaHost {
     if (index >= 0 && index < controller._shortcuts.length) {
       controller._emit(WebAreaShortcut(index));
     }
+  }
+
+  @override
+  void popups(List<WebAreaPopup> popups) {
+    if (controller._disposed) return;
+    controller._popups.value = List.unmodifiable(popups);
   }
 
   @override

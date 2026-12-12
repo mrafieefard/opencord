@@ -357,7 +357,25 @@ class _WebAreaState extends State<WebArea> {
   /// A texture's page, with the pointer events that land on it sent to the
   /// page; a passive one, or one covered by a popup there, gets none.
   Widget _texture(int textureId) {
-    final page = Texture(textureId: textureId);
+    // The page and the popups open over it (Linux: a `<select>` list, the
+    // context menu, each its own texture), in one clipped stack: a popup
+    // never draws past the page, and presses on it go to the page's input.
+    final page = ValueListenableBuilder<List<WebAreaPopup>>(
+      valueListenable: widget.controller.popups,
+      builder: (context, popups, _) => ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Texture(textureId: textureId),
+            for (final popup in popups)
+              Positioned.fromRect(
+                rect: popup.rect,
+                child: Texture(textureId: popup.textureId),
+              ),
+          ],
+        ),
+      ),
+    );
     if (!widget.interactive) return IgnorePointer(child: page);
     // The app's drop target gets every file dropped on the window: those on
     // the page are the page's, unless something covers it.

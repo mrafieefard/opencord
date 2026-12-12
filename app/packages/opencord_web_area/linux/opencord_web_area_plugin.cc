@@ -3,11 +3,13 @@
 // which is loaded on the first `create` and never linked, so the app
 // starts without WebKitGTK and its areas report `webkit_missing`.
 //
-// `areas` (area id → view) loses an entry on `dispose`, and with the
+// `areas` (area id → page) loses an entry on `dispose`, and with the
 // plugin. Native → Dart calls for an area that's gone are dropped, and so
-// are Dart's answers for one.
+// are Dart's answers for one. Each page is driven through its own table:
+// the in-app library's (a floating view) or the helpers' (a page drawn
+// inside Flutter, plugin_inside.cc), so every handler below serves both.
 
-#include "include/opencord_web_area/opencord_web_area_plugin.h"
+#include "plugin_internal.h"
 
 #include <dlfcn.h>
 #include <malloc.h>
@@ -29,13 +31,6 @@ constexpr const char* kChannel = "opencord/web_area";
 constexpr const char* kLibrary = "libopencord_web_area_webkit.so";
 
 }  // namespace
-
-struct _OpencordWebAreaPlugin {
-  GObject parent_instance;
-  FlPluginRegistrar* registrar;
-  FlMethodChannel* channel;
-  std::map<int64_t, OcWeb*>* areas;
-};
 
 G_DEFINE_TYPE(OpencordWebAreaPlugin, opencord_web_area_plugin, g_object_get_type())
 
@@ -96,6 +91,18 @@ const OcWebApi* api(std::string* why) {
   return table;
 }
 
+}  // namespace
+
+std::string library_dir() {
+  Dl_info info;
+  if (dladdr(reinterpret_cast<void*>(&library_dir), &info) != 0 &&
+      info.dli_fname != nullptr) {
+    g_autofree gchar* dir = g_path_get_dirname(info.dli_fname);
+    return dir;
+  }
+  return ".";
+}
+
 FlValue* lookup(FlValue* map, const char* key) {
   if (map == nullptr || fl_value_get_type(map) != FL_VALUE_TYPE_MAP) {
     return nullptr;
@@ -103,7 +110,7 @@ FlValue* lookup(FlValue* map, const char* key) {
   return fl_value_lookup_string(map, key);
 }
 
-int64_t int_of(FlValue* map, const char* key, int64_t otherwise = 0) {
+int64_t int_of(FlValue* map, const char* key, int64_t otherwise) {
   FlValue* value = lookup(map, key);
   if (value == nullptr) return otherwise;
   switch (fl_value_get_type(value)) {
@@ -158,7 +165,6 @@ std::vector<OcWebShortcut> shortcuts_of(FlValue* map) {
   return list;
 }
 
-// `<storageRoot>/<storageId>`, or empty when the id could leave the root.
 std::string storage_dir(FlValue* args) {
   const char* root = string_of(args, "storageRoot");
   const char* id = string_of(args, "storageId");
@@ -170,6 +176,8 @@ std::string storage_dir(FlValue* args) {
   g_autofree gchar* dir = g_build_filename(root, id, nullptr);
   return dir;
 }
+
+namespace {
 
 int64_t folder_size(const char* path) {
   struct stat info;
@@ -213,10 +221,19 @@ OpencordWebAreaPlugin* plugin_of(void* ctx) {
   return OPENCORD_WEB_AREA_PLUGIN(ctx);
 }
 
-OcWeb* web_for(OpencordWebAreaPlugin* self, int64_t area) {
+}  // namespace
+
+Area* live_area(OpencordWebAreaPlugin* self, int64_t area) {
+  if (self->areas == nullptr) return nullptr;
   auto found = self->areas->find(area);
-  return found == self->areas->end() ? nullptr : found->second;
+  if (found == self->areas->end()) return nullptr;
+  Area& a = found->second;
+  const bool live =
+      a.state == AreaState::kFloating || a.state == AreaState::kTexture;
+  return live && a.web != nullptr ? &a : nullptr;
 }
+
+namespace {
 
 FlValue* area_map(int64_t area) {
   FlValue* map = fl_value_new_map();
@@ -231,11 +248,22 @@ void set_press(FlValue* map, int64_t since_press_ms) {
                                : fl_value_new_int(since_press_ms));
 }
 
+}  // namespace
+
 void tell(OpencordWebAreaPlugin* self, const char* method, FlValue* args) {
   fl_method_channel_invoke_method(self->channel, method, args, nullptr,
                                   nullptr, nullptr);
   fl_value_unref(args);
 }
+
+void tell_log(OpencordWebAreaPlugin* self, const std::string& line) {
+  g_message("opencord web area: %s", line.c_str());
+  FlValue* args = fl_value_new_map();
+  fl_value_set_string_take(args, "message", fl_value_new_string(line.c_str()));
+  tell(self, "log", args);
+}
+
+namespace {
 
 // A call whose answer goes back to the view.
 struct Asked {
@@ -270,9 +298,10 @@ void on_fetch(void* ctx, int64_t area, uint64_t id, const char* url,
       [](GObject* source, GAsyncResult* result, gpointer data) {
         auto* asked = static_cast<Asked*>(data);
         g_autoptr(FlValue) answer = answer_of(source, result);
-        OcWeb* web = web_for(asked->self, asked->area);
-        if (web != nullptr) {
-          const OcWebApi* table = api(nullptr);
+        Area* live = live_area(asked->self, asked->area);
+        if (live != nullptr) {
+          OcWeb* web = live->web;
+          const OcWebApi* table = live->table;
           if (answer == nullptr ||
               fl_value_get_type(answer) != FL_VALUE_TYPE_MAP) {
             table->answer_fetch(web, asked->id, -1, nullptr, nullptr, 0,
@@ -372,9 +401,9 @@ void on_dialog(void* ctx, int64_t area, uint64_t id, const char* kind,
       [](GObject* source, GAsyncResult* result, gpointer data) {
         auto* asked = static_cast<Asked*>(data);
         g_autoptr(FlValue) answer = answer_of(source, result);
-        OcWeb* web = web_for(asked->self, asked->area);
-        if (web != nullptr) {
-          api(nullptr)->answer_dialog(web, asked->id,
+        Area* live = live_area(asked->self, asked->area);
+        if (live != nullptr) {
+          live->table->answer_dialog(live->web, asked->id,
                                       bool_of(answer, "ok") ? 1 : 0,
                                       string_of(answer, "text"));
         }
@@ -400,8 +429,8 @@ void on_choose_files(void* ctx, int64_t area, uint64_t id,
       [](GObject* source, GAsyncResult* result, gpointer data) {
         auto* asked = static_cast<Asked*>(data);
         g_autoptr(FlValue) answer = answer_of(source, result);
-        OcWeb* web = web_for(asked->self, asked->area);
-        if (web != nullptr) {
+        Area* live = live_area(asked->self, asked->area);
+        if (live != nullptr) {
           std::vector<const char*> paths;
           FlValue* given = lookup(answer, "paths");
           if (given != nullptr &&
@@ -413,7 +442,7 @@ void on_choose_files(void* ctx, int64_t area, uint64_t id,
               }
             }
           }
-          api(nullptr)->answer_files(web, asked->id, paths.data(),
+          live->table->answer_files(live->web, asked->id, paths.data(),
                                      static_cast<int>(paths.size()));
         }
         delete asked;
@@ -434,11 +463,15 @@ void on_shortcut(void* ctx, int64_t area, int index) {
   tell(plugin_of(ctx), "shortcut", args);
 }
 
+}  // namespace
+
 const OcWebEvents kEvents = {
     on_fetch,   on_loaded,     on_load_failed,  on_process_gone,
     on_navigation_blocked,     on_open_link,    on_message,
     on_dialog,  on_choose_files, on_focus,      on_shortcut,
 };
+
+namespace {
 
 // --- Dart → native -------------------------------------------------------------
 
@@ -449,6 +482,8 @@ GtkWidget* overlay_of(OpencordWebAreaPlugin* self) {
   return GTK_IS_OVERLAY(parent) ? parent : nullptr;
 }
 
+}  // namespace
+
 void respond_error(FlMethodCall* call, const char* code, const char* message) {
   // Why a page can't open shows in the app's log; a call for an area that
   // has just gone is routine.
@@ -458,34 +493,26 @@ void respond_error(FlMethodCall* call, const char* code, const char* message) {
   fl_method_call_respond_error(call, code, message, nullptr, nullptr);
 }
 
-void respond_ok(FlMethodCall* call, FlValue* value = nullptr) {
+void respond_ok(FlMethodCall* call, FlValue* value) {
   g_autoptr(FlValue) owned = value != nullptr ? value : fl_value_new_null();
   fl_method_call_respond_success(call, owned, nullptr);
 }
 
-void create_area(OpencordWebAreaPlugin* self, FlMethodCall* call,
-                 FlValue* args) {
-  int64_t area = int_of(args, "area", -1);
+void make_floating(OpencordWebAreaPlugin* self, int64_t area) {
+  Area& a = (*self->areas)[area];
+  FlMethodCall* call = a.answer;
+  FlValue* args = a.args;
   std::string why;
   const OcWebApi* table = api(&why);
   if (table == nullptr) {
     respond_error(call, "webkit_missing", why.c_str());
-    return;
-  }
-  if (self->areas->count(area) != 0) {
-    respond_error(call, "failed", "that area exists");
+    forget_area(self, area);
     return;
   }
   GtkWidget* overlay = overlay_of(self);
-  std::string dir = storage_dir(args);
-  const char* origin = string_of(args, "origin");
-  const char* entry = string_of(args, "entryUrl");
-  const char* script = string_of(args, "initScript");
-  if (overlay == nullptr || dir.empty() || origin == nullptr ||
-      entry == nullptr || script == nullptr) {
-    respond_error(call, "failed",
-                  overlay == nullptr ? "the window has no overlay"
-                                     : "missing arguments");
+  if (overlay == nullptr) {
+    respond_error(call, "failed", "the window has no overlay");
+    forget_area(self, area);
     return;
   }
   // A note to load the page from: WebKit's session state, as noted.
@@ -494,21 +521,43 @@ void create_area(OpencordWebAreaPlugin* self, FlMethodCall* call,
       state != nullptr && fl_value_get_type(state) == FL_VALUE_TYPE_UINT8_LIST;
   char* error = nullptr;
   OcWeb* web = table->create(
-      overlay, area, dir.c_str(), origin, entry, script,
+      overlay, area, a.dir.c_str(), string_of(args, "origin"),
+      string_of(args, "entryUrl"), string_of(args, "initScript"),
       bool_of(args, "devTools") ? 1 : 0,
       restoring ? fl_value_get_uint8_list(state) : nullptr,
       restoring ? fl_value_get_length(state) : 0, &kEvents, self, &error);
   if (web == nullptr) {
     respond_error(call, "failed", error != nullptr ? error : "no view");
     g_free(error);
+    forget_area(self, area);
     return;
   }
-  (*self->areas)[area] = web;
+  a.state = AreaState::kFloating;
+  a.web = web;
+  a.table = table;
   std::vector<OcWebShortcut> shortcuts = shortcuts_of(args);
   table->set_shortcuts(web, shortcuts.data(),
                        static_cast<int>(shortcuts.size()));
   respond_ok(call);
+  g_clear_object(&a.answer);
+  g_clear_pointer(&a.args, fl_value_unref);
 }
+
+void end_area(OpencordWebAreaPlugin* self, int64_t area) {
+  auto found = self->areas->find(area);
+  if (found == self->areas->end()) return;
+  Area& a = found->second;
+  if (a.web != nullptr && a.table != nullptr) a.table->destroy(a.web);
+  a.web = nullptr;
+  if ((a.state == AreaState::kTexture || a.state == AreaState::kMaking) &&
+      self->pages != nullptr)
+    self->pages->remove_page(area);
+  // A page still being made: its `create` is answered now.
+  if (a.answer != nullptr) respond_error(a.answer, "failed", "closed");
+  forget_area(self, area);
+}
+
+namespace {
 
 void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   auto* self = OPENCORD_WEB_AREA_PLUGIN(data);
@@ -516,6 +565,10 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   FlValue* args = fl_method_call_get_args(call);
   if (strcmp(method, "create") == 0) {
     create_area(self, call, args);
+    return;
+  }
+  if (strcmp(method, "insideStatus") == 0) {
+    inside_status(self, call);
     return;
   }
   if (strcmp(method, "storageSize") == 0) {
@@ -537,20 +590,20 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     respond_ok(call);
     return;
   }
-  OcWeb* web = web_for(self, int_of(args, "area", -1));
-  const OcWebApi* table = api(nullptr);
+  const int64_t area = int_of(args, "area", -1);
   if (strcmp(method, "dispose") == 0) {
-    if (web != nullptr) {
-      self->areas->erase(int_of(args, "area", -1));
-      table->destroy(web);
-    }
+    end_area(self, area);
     respond_ok(call);
     return;
   }
-  if (web == nullptr || table == nullptr) {
+  Area* live = live_area(self, area);
+  if (live == nullptr) {
     respond_error(call, "no_area", method);
     return;
   }
+  OcWeb* web = live->web;
+  const OcWebApi* table = live->table;
+  const bool texture = live->state == AreaState::kTexture;
   if (strcmp(method, "setFrame") == 0) {
     // The clip is optional: without it the whole frame shows.
     double x = double_of(args, "x"), y = double_of(args, "y");
@@ -558,6 +611,10 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     FlValue* clip_width = lookup(args, "clipWidth");
     bool clipped = clip_width != nullptr &&
                    fl_value_get_type(clip_width) != FL_VALUE_TYPE_NULL;
+    // A page inside Flutter is sized in its compositor first: the helper
+    // shows it at this set_frame.
+    if (texture)
+      self->pages->place(area, width, height, bool_of(args, "visible"));
     table->set_frame(web, x, y, width, height,
                      clipped ? double_of(args, "clipX") : x,
                      clipped ? double_of(args, "clipY") : y,
@@ -567,6 +624,16 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
                      double_of(args, "topRadius"),
                      double_of(args, "bottomRadius"),
                      bool_of(args, "interactive") ? 1 : 0);
+    respond_ok(call);
+  } else if (strcmp(method, "pointer") == 0) {
+    // Only a texture's page gets the app's pointer events.
+    if (texture) {
+      const char* phase = string_of(args, "phase");
+      self->pages->pointer(area, phase != nullptr ? phase : "",
+                           double_of(args, "x"), double_of(args, "y"),
+                           int_of(args, "buttons"), double_of(args, "dx"),
+                           double_of(args, "dy"));
+    }
     respond_ok(call);
   } else if (strcmp(method, "post") == 0) {
     const char* json = string_of(args, "json");
@@ -584,6 +651,19 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
                          static_cast<int>(shortcuts.size()));
     respond_ok(call);
   } else if (strcmp(method, "snapshot") == 0) {
+    // A texture's page: the last frame it drew, as it was drawn.
+    std::vector<uint8_t> bgra;
+    int width = 0, height = 0;
+    if (texture && self->pages->snapshot(area, &bgra, &width, &height)) {
+      FlValue* picture = fl_value_new_map();
+      fl_value_set_string_take(picture, "bgra",
+                               fl_value_new_uint8_list(bgra.data(), bgra.size()));
+      fl_value_set_string_take(picture, "width", fl_value_new_int(width));
+      fl_value_set_string_take(picture, "height", fl_value_new_int(height));
+      fl_value_set_string_take(picture, "stride", fl_value_new_int(width * 4));
+      respond_ok(call, picture);
+      return;
+    }
     g_object_ref(call);
     table->snapshot(
         web,
@@ -647,12 +727,19 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
 static void opencord_web_area_plugin_dispose(GObject* object) {
   auto* self = OPENCORD_WEB_AREA_PLUGIN(object);
   if (self->areas != nullptr) {
-    const OcWebApi* table = api(nullptr);
-    for (auto& [area, web] : *self->areas) {
-      if (table != nullptr) table->destroy(web);
-    }
+    std::vector<int64_t> areas;
+    for (auto& [area, a] : *self->areas) areas.push_back(area);
+    for (int64_t area : areas) end_area(self, area);
+    delete self->pages;  // stops its helpers, then its compositor
+    self->pages = nullptr;
     delete self->areas;
     self->areas = nullptr;
+    delete self->plugins;
+    delete self->pages_why;
+    delete self->status_reason;
+    for (FlMethodCall* call : *self->status_waiting) g_object_unref(call);
+    delete self->status_waiting;
+    self->status_waiting = nullptr;
   }
   g_clear_object(&self->channel);
   g_clear_object(&self->registrar);
@@ -665,7 +752,17 @@ static void opencord_web_area_plugin_class_init(
 }
 
 static void opencord_web_area_plugin_init(OpencordWebAreaPlugin* self) {
-  self->areas = new std::map<int64_t, OcWeb*>();
+  self->areas = new std::map<int64_t, Area>();
+  self->plugins = new std::map<std::string, PluginPages>();
+  self->pages = nullptr;
+  self->pages_tried = false;
+  self->pages_why = new std::string();
+  self->settle_queued = false;
+  self->status_known = false;
+  self->status_asking = false;
+  self->status_available = false;
+  self->status_reason = new std::string();
+  self->status_waiting = new std::vector<FlMethodCall*>();
 }
 
 void opencord_web_area_plugin_register_with_registrar(

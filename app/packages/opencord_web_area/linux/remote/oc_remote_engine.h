@@ -38,6 +38,7 @@
 #include <stdint.h>
 
 #include <string>
+#include <vector>
 
 #include "oc_compositor.h"
 #include "oc_web_abi.h"
@@ -52,6 +53,11 @@ struct RemoteEngineHooks {
   // The page of `area` won't be made or is gone with its helper: why. Comes
   // just before events->process_gone (not for a page already destroyed).
   void (*failed)(void* data, int64_t area, const char* why) = nullptr;
+  // No helper runs on `storage_dir` any more: the last one has exited (or
+  // never started) and none is attached. Until then an in-app WebKit view
+  // must not be made on it (two WebKit processes on one directory would
+  // corrupt it). Not called for a helper stopped by remote_engine_free.
+  void (*released)(void* data, const char* storage_dir) = nullptr;
 };
 
 // One engine at a time (the table's functions have no engine argument):
@@ -63,6 +69,13 @@ RemoteEngine* remote_engine_new(oc::Compositor* compositor,
 const OcWebApi* remote_engine_api(RemoteEngine* engine);
 void remote_engine_set_hooks(RemoteEngine* engine,
                              const RemoteEngineHooks& hooks);
+// Whether a helper is attached to `storage_dir`, or one of its old ones
+// hasn't been reaped yet (hooks.released comes once neither is so).
+bool remote_engine_dir_busy(RemoteEngine* engine,
+                            const std::string& storage_dir);
+// The process ids of every helper that runs and hasn't been reaped:
+// attached or closing (for an embedder that waits for them at quit).
+std::vector<int> remote_engine_helper_pids(RemoteEngine* engine);
 // Stops every helper (SIGTERM, then SIGKILL 2 s later for one still
 // running, reaped on this main context; never waits) and frees the engine.
 // Pages still open get no more events (snapshots and notes they wait for

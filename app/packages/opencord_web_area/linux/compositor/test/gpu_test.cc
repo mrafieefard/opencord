@@ -762,6 +762,38 @@ bool a_read_back_forgotten_before_it_starts_is_never_done() {
 
 }  // namespace
 
+bool an_embedder_that_stops_importing_gets_pixels() {
+  // Mutation: stop_embedder_imports() does nothing → the frames after it
+  // still come as dmabufs to import, without pixels.
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  Harness h(GpuOptions(node, true));
+  CHECK(h.c->gpu_buffers(nullptr), "no GPU buffers on %s", node.c_str());
+  h.auto_present = false;
+  Proc* p = GpuPage(h, "page", 66, 64, 32);
+  CHECK(p && h.WaitFor([&] { return h.frames[66] >= 1; }, kStartMs),
+        "the GBM page sent no frame");
+  CHECK(h.seen[66].dmabuf && !h.seen[66].has_pixels,
+        "the first frame isn't a dmabuf to import");
+  // The embedder's import failed: it drops the frame, presents it, and
+  // asks for pixels from now on.
+  h.c->stop_embedder_imports();
+  h.c->view_presented(66, h.last_view[66]);
+  h.auto_present = true;
+  CHECK(h.WaitSaw(p, {"COMMITTED 5"}), "the GBM page didn't commit");
+  h.Pump(200);
+  const FrameSeen& seen = h.seen[66];
+  CHECK(h.frames[66] >= 2, "%d frames", h.frames[66]);
+  CHECK(seen.kind == "dmabuf" && seen.has_pixels && !seen.dmabuf,
+        "the last frame is %s, pixels %d, dmabuf %d", seen.kind.c_str(),
+        seen.has_pixels, seen.dmabuf);
+  CHECK(SameRgba(seen.first, 30, 20, 10, 255),
+        "the frame read back starts %d,%d,%d,%d", seen.first[0], seen.first[1],
+        seen.first[2], seen.first[3]);
+  return true;
+}
+
 void KeepGpuDriversLoaded() {
   struct Open {
     int fd = -1;
@@ -820,6 +852,7 @@ const std::vector<Test>& GpuTests() {
       TEST(the_read_back_context_is_made_again_after_failing_to),
       TEST(a_client_that_unmaps_before_its_result_still_answers_for_it),
       TEST(a_read_back_forgotten_before_it_starts_is_never_done),
+      TEST(an_embedder_that_stops_importing_gets_pixels),
   };
   return tests;
 }
