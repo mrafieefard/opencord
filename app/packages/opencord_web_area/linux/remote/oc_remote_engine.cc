@@ -288,7 +288,7 @@ bool PageMessage(Helper* hp, Page* page, const std::string& name,
   // Created exactly once, before anything else about the page.
   bool answer = name == "created" || name == "create_failed";
   if (answer == page->created) {
-    *why = "a " + name + " out of order";
+    *why = "a " + ShortWhy(name) + " out of order";
     return false;
   }
   if (name == "created") {
@@ -421,7 +421,7 @@ void OnHelperMessage(void* data, const Json& m) {
   }
   int64_t area = 0;
   if (!GetInt(m, "area", INT64_MIN, INT64_MAX, &area)) {
-    Die(hp, "a bad " + *name);
+    Die(hp, "a bad " + ShortWhy(*name));
     return;
   }
   // Only its own pages: a page that is gone, or another helper's, is
@@ -439,7 +439,7 @@ void OnHelperMessage(void* data, const Json& m) {
     return;
   }
   std::string copy = *name;
-  std::string why = "a bad " + copy;
+  std::string why = "a bad " + ShortWhy(copy);
   if (!PageMessage(hp, found->second, copy, m, &why)) Die(hp, why);
 }
 
@@ -630,7 +630,7 @@ void Post(OcWeb* web, const char* json) {
   Json m = Call("post", page);
   m.set("json", Json::String(json));
   if (!SendTo(page, m) && page->helper)
-    g_warning("opencord page helper: a post too big to send was dropped");
+    g_warning("opencord page helper: a post with no room to send was dropped");
 }
 
 void Reload(OcWeb* web) { SendTo(PageOf(web), Call("reload", PageOf(web))); }
@@ -686,10 +686,16 @@ void AnswerFetch(OcWeb* web, uint64_t id, int status, const char* const* names,
                  size_t length, const char* file_path, int64_t file_offset,
                  int64_t file_length) {
   Page* page = PageOf(web);
-  if (page->helper == nullptr) return;
+  if (page->helper == nullptr || !page->helper->channel) return;
   // Bigger than the app answers whole (webAreaWholeFileBytes): refused,
   // as the in-process page refuses it.
   bool too_big = file_path == nullptr && body != nullptr && length > kMaxFetchBody;
+  // No room in the helper's queue (other big answers wait): this request
+  // fails, as a network error would, and the helper and its pages go on.
+  // Checked before the body is made base64 for nothing.
+  if (!too_big && file_path == nullptr && body != nullptr &&
+      length / 3 * 4 + 64 * 1024 > page->helper->channel->room())
+    too_big = true;
   Json m = Call("answer_fetch", page);
   m.set("id", Json::Int(static_cast<int64_t>(id)));
   m.set("status", Json::Int(status));

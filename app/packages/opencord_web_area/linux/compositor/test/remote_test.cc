@@ -7,6 +7,7 @@
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include <fstream>
 #include <set>
@@ -15,6 +16,8 @@
 #include "harness.h"
 #include "oc_control.h"
 #include "oc_remote_engine.h"
+
+using oc::control::Json;
 
 namespace octest {
 namespace {
@@ -67,6 +70,12 @@ void Serve(Recorder* r, int64_t area, uint64_t id, const std::string& url) {
     r->api->answer_fetch(web, id, 200, names, values, 2,
                          reinterpret_cast<const uint8_t*>(big.data()),
                          big.size(), nullptr, -1, 0);
+    return;
+  }
+  if (path == "mid.bin") {
+    std::vector<uint8_t> body(size_t{20} << 20, 'm');
+    r->api->answer_fetch(web, id, 200, nullptr, nullptr, 0, body.data(),
+                         body.size(), nullptr, -1, 0);
     return;
   }
   if (path == "cap.bin" || path == "over.bin") {
@@ -721,8 +730,8 @@ bool a_helper_flooding_pages_it_doesnt_have_is_ended() {
 }
 
 bool a_helper_that_stops_reading_is_ended() {
-  // Mutation: the write queue's cap (kMaxQueue) unlimited, so the app
-  // queues everything for a helper that never reads.
+  // Mutation: the channel never checks that its peer still reads (no
+  // stall timer), so a helper that never reads lives on.
   Remote r(OC_HOSTILE_HELPER);
   CHECK(r.api, "no engine");
   OcWeb* web = Hostile(r, "deaf", 70, "plugin-a");
@@ -736,12 +745,15 @@ bool a_helper_that_stops_reading_is_ended() {
     r.api->post(web, big.c_str());
     r.h.Pump(5);
   }
-  r.h.WaitFor([&] { return r.rec.gone[70] == 1; }, 2000);
-  printf("TEST %d posts of 1 MiB, main loop blocked %lld ms at most\n", posts,
-         (long long)(r.h.max_gap_us / 1000));
+  gint64 posted = g_get_monotonic_time();
+  r.h.WaitFor([&] { return r.rec.gone[70] == 1; },
+              oc::control::kStallMs + 5000);
+  gint64 took = (g_get_monotonic_time() - posted) / 1000;
+  printf("TEST %d posts of 1 MiB, ended %lld ms later, main loop blocked "
+         "%lld ms at most\n",
+         posts, (long long)took, (long long)(r.h.max_gap_us / 1000));
   CHECK(r.rec.gone[70] == 1, "a helper that never reads wasn't ended (%d MiB)",
         posts);
-  CHECK(posts < 160, "it took %d MiB to end it", posts);
   CHECK(r.h.max_gap_us < 1000000, "the main loop was blocked %lld ms",
         (long long)(r.h.max_gap_us / 1000));
   return true;
@@ -912,6 +924,152 @@ bool a_fetch_body_over_the_cap_is_never_sent_to_the_helper() {
   return true;
 }
 
+bool a_channel_holds_what_its_peer_cant_take_yet_within_a_bound() {
+  // Mutation: a send over the queue's cap ends the channel (as before),
+  // so a burst of legitimate big messages kills it.
+  int fds[2];
+  CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) == 0,
+        "no socketpair");
+  struct State {
+    bool closed = false;
+    std::string why;
+  } state;
+  oc::control::Channel::Handlers handlers;
+  handlers.data = &state;
+  handlers.closed = [](void* d, const std::string& why) {
+    static_cast<State*>(d)->closed = true;
+    static_cast<State*>(d)->why = why;
+  };
+  oc::control::ChannelLimits limits;
+  limits.max_send_message = oc::control::kMaxAppMessage;
+  limits.stall_ms = 1000;
+  auto channel = std::make_unique<oc::control::Channel>(fds[0], handlers, limits);
+  Json big = Json::Object();
+  big.set("name", Json::String("post"));
+  big.set("json", Json::String(std::string(size_t{8} << 20, 'b')));
+  int taken = 0, refused = 0;
+  for (int i = 0; i < 80; i++) (channel->Send(big) ? taken : refused)++;
+  printf("TEST %d of 8 MiB queued, %d refused, %zu MiB waiting\n", taken,
+         refused, channel->queued() >> 20);
+  CHECK(!state.closed, "a full queue ended the channel: %s", state.why.c_str());
+  CHECK(taken >= 40, "only %d of 8 MiB queued", taken);
+  CHECK(refused > 0, "nothing was refused: the queue has no cap");
+  CHECK(channel->queued() <= oc::control::kMaxQueue,
+        "%zu MiB waiting", channel->queued() >> 20);
+  // Small messages (an answer saying "refused") still go, within a bound.
+  Json small = Json::Object();
+  small.set("name", Json::String("answer"));
+  small.set("json", Json::String(std::string(32 << 10, 's')));
+  int smalls = 0;
+  while (smalls < 100000 && channel->Send(small)) smalls++;
+  printf("TEST then %d small ones, %zu MiB waiting\n", smalls,
+         channel->queued() >> 20);
+  CHECK(channel->queued() > oc::control::kMaxQueue,
+        "small messages weren't let past the cap (%d)", smalls);
+  CHECK(channel->queued() <= oc::control::kMaxQueue + oc::control::kSmallReserve,
+        "small messages have no bound (%zu MiB)", channel->queued() >> 20);
+  CHECK(!state.closed, "a full queue ended the channel: %s", state.why.c_str());
+  // A peer that reads, slowly: what was queued keeps it alive.
+  char buf[1 << 16];
+  gint64 until = g_get_monotonic_time() + 1500 * 1000;
+  while (g_get_monotonic_time() < until && !state.closed) {
+    for (int i = 0; i < 16; i++) (void)!recv(fds[1], buf, sizeof(buf), MSG_DONTWAIT);
+    g_main_context_iteration(nullptr, FALSE);
+    g_usleep(2000);
+  }
+  CHECK(!state.closed, "a peer reading slowly was taken for one that stopped");
+  // A peer that stops reading: ended once nothing moves for stall_ms.
+  until = g_get_monotonic_time() + 3000 * 1000;
+  while (g_get_monotonic_time() < until && !state.closed) {
+    g_main_context_iteration(nullptr, FALSE);
+    g_usleep(2000);
+  }
+  CHECK(state.closed && state.why.find("without taking any") != std::string::npos,
+        "a peer that stopped reading wasn't left for it (%s)", state.why.c_str());
+  channel.reset();
+  close(fds[1]);
+  return true;
+}
+
+bool big_fetch_answers_at_once_all_reach_a_slow_helper() {
+  // Mutation: the queue's cap back at 128 MiB, ending the channel: two
+  // answers at the cap and six of 20 MiB kill the helper.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  CHECK(Hostile(r, "fetch-many", 79, "plugin-a"), "no page");
+  auto answered = [&](int want, int* ok) {
+    int n = 0;
+    *ok = 0;
+    for (auto& m : r.rec.messages[79]) {
+      unsigned long long id = 0, bytes = 0;
+      long long status = 0;
+      if (sscanf(m.c_str(), "answered %llu status %lld bytes %llu", &id,
+                 &status, &bytes) != 3)
+        continue;
+      n++;
+      size_t body = id <= 2 ? oc::control::kMaxFetchBody : size_t{20} << 20;
+      if (status == 200 && bytes >= body / 3 * 4) (*ok)++;
+    }
+    return n >= want;
+  };
+  int ok = 0;
+  r.h.WaitFor([&] { return answered(8, &ok) || r.rec.gone[79] != 0; }, 60000);
+  printf("TEST %d of 8 answers arrived whole\n", ok);
+  CHECK(r.rec.gone[79] == 0, "the helper was ended: %s",
+        r.rec.failed[79].empty() ? "?" : r.rec.failed[79][0].c_str());
+  CHECK(ok == 8, "%d of 8 answers arrived whole", ok);
+  return true;
+}
+
+bool fetch_answers_past_the_bound_fail_alone() {
+  // Mutation: a send over the queue's cap ends the channel, so six answers
+  // at the cap (512 MiB as base64) kill the helper and its pages.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  CHECK(Hostile(r, "fetch-six-cap", 80, "plugin-a"), "no page");
+  int whole = 0, refused = 0, n = 0;
+  r.h.WaitFor(
+      [&] {
+        whole = refused = n = 0;
+        for (auto& m : r.rec.messages[80]) {
+          unsigned long long id = 0, bytes = 0;
+          long long status = 0;
+          if (sscanf(m.c_str(), "answered %llu status %lld bytes %llu", &id,
+                     &status, &bytes) != 3)
+            continue;
+          n++;
+          if (status == 200 && bytes >= oc::control::kMaxFetchBody / 3 * 4)
+            whole++;
+          if (status == -1) refused++;
+        }
+        return n == 6 || r.rec.gone[80] != 0;
+      },
+      60000);
+  printf("TEST six answers at the cap: %d whole, %d refused\n", whole, refused);
+  CHECK(r.rec.gone[80] == 0, "the helper was ended: %s",
+        r.rec.failed[80].empty() ? "?" : r.rec.failed[80][0].c_str());
+  CHECK(n == 6 && whole + refused == 6, "%d answers (%d whole, %d refused)", n,
+        whole, refused);
+  CHECK(whole >= 4, "only %d whole", whole);
+  return true;
+}
+
+bool a_helpers_message_name_is_cut_short() {
+  // Mutation: the name a helper gives a bad message reaches the log and
+  // the failure whole (900000 bytes).
+  for (const char* mode : {"long-name", "long-name-no-area"}) {
+    Remote r(OC_HOSTILE_HELPER);
+    CHECK(r.api, "no engine");
+    CHECK(Hostile(r, mode, 81, "plugin-a"), "%s: no page", mode);
+    CHECK(r.h.WaitFor([&] { return r.rec.gone[81] == 1; }, kEventMs),
+          "%s: the page wasn't ended", mode);
+    CHECK(!r.rec.failed[81].empty() && r.rec.failed[81][0].size() <= 512,
+          "%s: the failure is %zu bytes", mode,
+          r.rec.failed[81].empty() ? 0 : r.rec.failed[81][0].size());
+  }
+  return true;
+}
+
 const std::vector<Test> kRemoteTests = {
     TEST(a_page_made_through_the_remote_engine_loads_and_draws),
     TEST(a_fetch_is_answered_through_the_channel),
@@ -934,6 +1092,10 @@ const std::vector<Test> kRemoteTests = {
     TEST(a_helpers_reason_is_cut_short),
     TEST(a_fetch_body_at_the_cap_arrives_and_one_over_is_refused),
     TEST(a_fetch_body_over_the_cap_is_never_sent_to_the_helper),
+    TEST(a_channel_holds_what_its_peer_cant_take_yet_within_a_bound),
+    TEST(big_fetch_answers_at_once_all_reach_a_slow_helper),
+    TEST(fetch_answers_past_the_bound_fail_alone),
+    TEST(a_helpers_message_name_is_cut_short),
 };
 
 }  // namespace

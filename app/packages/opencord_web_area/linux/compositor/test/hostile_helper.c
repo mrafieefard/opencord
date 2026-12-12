@@ -29,6 +29,11 @@
 //   fetch-cap        fetches cap.bin and over.bin; for each answer, a
 //                    message "answered <id> status <s> bytes <n>" (n: the
 //                    answer's size on the channel, every piece)
+//   fetch-many       the same for 2 cap.bin and 6 mid.bin (20 MiB)
+//   fetch-six-cap    the same for 6 cap.bin
+//                    (the fetch modes read slowly: 5 ms a frame)
+//   long-name        a message for its page named with 900000 bytes
+//   long-name-no-area  the same, with no area
 //
 // usage: oc_hostile_helper --control-fd N --library PATH
 #include <dirent.h>
@@ -126,14 +131,46 @@ static void report_environment(long long area) {
         area, text);
 }
 
+static void fetch(long long area, int id, const char* path) {
+  char buf[512];
+  snprintf(buf, sizeof(buf),
+           "{\"name\":\"fetch\",\"area\":%lld,\"id\":%d,\"url\":"
+           "\"opencord-plugin://test/%s\",\"range\":null,\"media\":false}",
+           area, id, path);
+  send_text(buf);
+}
+
+static void long_name(long long area, int with_area) {
+  size_t n = 900000;
+  char* body = malloc(n + 128);
+  size_t at = (size_t)sprintf(body, "{\"name\":\"");
+  memset(body + at, 'n', n);
+  at += n;
+  if (with_area)
+    at += (size_t)sprintf(body + at, "\",\"area\":%lld}", area);
+  else
+    at += (size_t)sprintf(body + at, "\"}");
+  send_frame(body, at, 0);
+  free(body);
+}
+
 static void misbehave(const char* mode, long long area) {
   if (strcmp(mode, "fetch-cap") == 0) {
-    sendf("{\"name\":\"fetch\",\"area\":%lld,\"id\":1,\"url\":"
-          "\"opencord-plugin://test/cap.bin\",\"range\":null,\"media\":false%s}",
-          area, NULL);
-    sendf("{\"name\":\"fetch\",\"area\":%lld,\"id\":2,\"url\":"
-          "\"opencord-plugin://test/over.bin\",\"range\":null,\"media\":false%s}",
-          area, NULL);
+    fetch(area, 1, "cap.bin");
+    fetch(area, 2, "over.bin");
+    return;
+  }
+  if (strcmp(mode, "fetch-many") == 0) {
+    for (int i = 1; i <= 2; i++) fetch(area, i, "cap.bin");
+    for (int i = 3; i <= 8; i++) fetch(area, i, "mid.bin");
+    return;
+  }
+  if (strcmp(mode, "fetch-six-cap") == 0) {
+    for (int i = 1; i <= 6; i++) fetch(area, i, "cap.bin");
+    return;
+  }
+  if (strcmp(mode, "long-name") == 0 || strcmp(mode, "long-name-no-area") == 0) {
+    long_name(area, strcmp(mode, "long-name") == 0);
     return;
   }
   if (strcmp(mode, "polite") == 0) {
@@ -236,7 +273,7 @@ int main(int argc, char** argv) {
                          strcmp(mode, "long-why") == 0;
   send_text("{\"name\":\"ready\"}");
   int done = 0;
-  const int fetch_cap = strcmp(mode, "fetch-cap") == 0;
+  const int fetch_cap = strncmp(mode, "fetch-", 6) == 0;
   long long answer_id = 0, answer_status = 0, answer_area = 0;
   size_t answer_bytes = 0;
   int in_answer = 0;
@@ -254,6 +291,7 @@ int main(int argc, char** argv) {
     if (!body || !read_all(body, length)) return 0;
     body[length] = 0;
     int more = (header & 0x80000000u) != 0;
+    if (fetch_cap) usleep(5000);  // a helper that reads slowly
     if (fetch_cap && (in_answer || strstr(body, "\"name\":\"answer_fetch\""))) {
       if (!in_answer) {
         const char* id = strstr(body, "\"id\":");

@@ -37,7 +37,12 @@ namespace control {
 
 constexpr size_t kMaxFrame = size_t{1} << 20;     // one frame's body
 constexpr size_t kMaxMessage = size_t{64} << 20;  // one message, all pieces
-constexpr size_t kMaxQueue = size_t{128} << 20;   // bytes waiting to be sent
+// Bytes waiting to be sent: four fetch answers at kMaxFetchBody. Past it a
+// big message is refused (the channel goes on), and a small one (an
+// answer saying "refused", a frame) still goes, within kSmallReserve more.
+constexpr size_t kMaxQueue = size_t{384} << 20;
+constexpr size_t kSmallMessage = size_t{64} << 10;
+constexpr size_t kSmallReserve = size_t{16} << 20;
 // Bytes fields, before base64. A fetch body from the app: the biggest
 // answer the app gives a page whole (webAreaWholeFileBytes in
 // lib/src/ranges.dart), so the helper's reader takes messages of
@@ -46,6 +51,8 @@ constexpr size_t kMaxQueue = size_t{128} << 20;   // bytes waiting to be sent
 constexpr size_t kMaxFetchBody = size_t{64} << 20;
 constexpr size_t kMaxAppMessage = size_t{96} << 20;
 constexpr size_t kMaxReplyBytes = size_t{40} << 20;
+// No bytes written for this long while some wait: the peer stopped reading.
+constexpr guint kStallMs = 15000;
 constexpr int kMaxDepth = 16;                     // nested arrays and objects
 constexpr size_t kMaxValues = 65536;              // values in one message
 // Read in one wake-up, so a peer that floods can't hold the loop.
@@ -131,6 +138,7 @@ struct ChannelLimits {
   size_t max_message = kMaxMessage;       // one message read
   size_t max_send_message = kMaxMessage;  // one message sent
   size_t max_queue = kMaxQueue;
+  guint stall_ms = kStallMs;
 };
 
 class Channel {
@@ -154,20 +162,26 @@ class Channel {
   Channel& operator=(const Channel&) = delete;
 
   // Queues a message; larger than one frame, it goes in pieces. False once
-  // closed, or when the queue would grow past its cap (the channel then
-  // ends, on idle).
+  // closed, or when the queue has no room for it (the channel goes on: the
+  // caller answers some other way). A peer that takes nothing for
+  // stall_ms while bytes wait ends the channel, on idle.
   bool Send(const Json& message);
   bool open() const { return fd_ >= 0 && !closed_; }
   // Ends the channel now, with no callback: nothing is read or sent after,
   // and the fd is closed. Safe inside one of its own handlers.
   void Shutdown();
   size_t queued() const { return queued_; }
+  // Bytes a message bigger than kSmallMessage may take now.
+  size_t room() const {
+    return queued_ < limits_.max_queue ? limits_.max_queue - queued_ : 0;
+  }
 
  private:
   static gboolean OnReadable(gint fd, GIOCondition condition, gpointer data);
   static gboolean OnWritable(gint fd, GIOCondition condition, gpointer data);
   static gboolean OnFailLater(gpointer data);
   static gboolean OnDrain(gpointer data);
+  static gboolean OnStallCheck(gpointer data);
   // Handles waiting frames, at most kMessagesPerDispatch, and schedules the
   // rest; ends the channel once the peer has closed and nothing whole is
   // left. False if the channel ended or went.
@@ -190,6 +204,8 @@ class Channel {
   guint write_source_ = 0;
   guint fail_source_ = 0;
   guint drain_source_ = 0;
+  guint stall_source_ = 0;
+  gint64 last_progress_ = 0;  // when bytes last went out (or began waiting)
   std::string fail_why_;
   bool eof_ = false;     // the peer closed; frames may still wait in `in_`
   std::string eof_why_;

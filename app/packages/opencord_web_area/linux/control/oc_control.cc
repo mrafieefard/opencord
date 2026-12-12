@@ -3,6 +3,8 @@
 
 #include "oc_control.h"
 
+#include <algorithm>
+
 #include <errno.h>
 #include <fcntl.h>
 #include <glib-unix.h>
@@ -100,7 +102,19 @@ void EncodeString(const std::string& raw, std::string* out) {
     text = &valid;
   }
   out->push_back('"');
-  for (unsigned char ch : *text) {
+  out->reserve(out->size() + text->size() + 2);
+  const char* p = text->data();
+  const char* end = p + text->size();
+  while (p < end) {
+    // A run that needs no escaping goes in one append (base64 is all one).
+    const char* run = p;
+    while (run < end && static_cast<unsigned char>(*run) >= 0x20 &&
+           *run != '"' && *run != '\\')
+      ++run;
+    out->append(p, static_cast<size_t>(run - p));
+    p = run;
+    if (p == end) break;
+    unsigned char ch = static_cast<unsigned char>(*p++);
     switch (ch) {
       case '"':
         out->append("\\\"");
@@ -564,6 +578,7 @@ Channel::~Channel() {
   if (write_source_ != 0) g_source_remove(write_source_);
   if (fail_source_ != 0) g_source_remove(fail_source_);
   if (drain_source_ != 0) g_source_remove(drain_source_);
+  if (stall_source_ != 0) g_source_remove(stall_source_);
   if (fd_ >= 0) close(fd_);
 }
 
@@ -641,11 +656,10 @@ bool Channel::Send(const Json& message) {
   size_t pieces = body.empty() ? 1 : (body.size() + limits_.max_frame - 1) /
                                          limits_.max_frame;
   size_t size = body.size() + pieces * 4;
-  if (queued_ + size > limits_.max_queue) {
-    FailLater("the other side stopped reading (" +
-              std::to_string(queued_ >> 20) + " MiB waiting)");
+  if (queued_ + size > limits_.max_queue &&
+      (size > kSmallMessage ||
+       queued_ + size > limits_.max_queue + kSmallReserve))
     return false;
-  }
   std::string framed;
   framed.reserve(size);
   size_t at = 0;
@@ -683,6 +697,7 @@ void Channel::Flush() {
     }
     out_offset_ += static_cast<size_t>(n);
     queued_ -= static_cast<size_t>(n);
+    if (n > 0) last_progress_ = g_get_monotonic_time();
     if (out_offset_ == front.size()) {
       out_.pop_front();
       out_offset_ = 0;
@@ -696,10 +711,33 @@ void Channel::WatchWrites(bool on) {
     write_source_ = g_unix_fd_add(
         fd_, static_cast<GIOCondition>(G_IO_OUT | G_IO_HUP | G_IO_ERR),
         OnWritable, this);
-  } else if (!on && write_source_ != 0) {
-    g_source_remove(write_source_);
-    write_source_ = 0;
+    // Bytes begin waiting: the peer has stall_ms to take some.
+    last_progress_ = g_get_monotonic_time();
+    if (stall_source_ == 0)
+      stall_source_ = g_timeout_add(std::max(limits_.stall_ms / 4, 50u),
+                                    OnStallCheck, this);
+  } else if (!on) {
+    if (write_source_ != 0) {
+      g_source_remove(write_source_);
+      write_source_ = 0;
+    }
+    if (stall_source_ != 0) {
+      g_source_remove(stall_source_);
+      stall_source_ = 0;
+    }
   }
+}
+
+gboolean Channel::OnStallCheck(gpointer data) {
+  auto* self = static_cast<Channel*>(data);
+  gint64 idle = g_get_monotonic_time() - self->last_progress_;
+  if (self->out_.empty() || idle < gint64{self->limits_.stall_ms} * 1000)
+    return G_SOURCE_CONTINUE;
+  self->stall_source_ = 0;
+  self->FailLater("the other side stopped reading (" +
+                  std::to_string(self->queued_ >> 20) + " MiB waiting, " +
+                  std::to_string(idle / 1000) + " ms without taking any)");
+  return G_SOURCE_REMOVE;
 }
 
 gboolean Channel::OnWritable(gint, GIOCondition, gpointer data) {
