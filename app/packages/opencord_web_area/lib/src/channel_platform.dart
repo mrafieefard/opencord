@@ -32,7 +32,9 @@ import 'ranges.dart';
 /// is on and the status says yes (answered `{surface: texture, textureId}`
 /// when the page is drawn inside, or as today when it fell back to a
 /// floating view); and the native → Dart `popups`
-/// (`{area, popups: [{textureId, x, y, width, height}]}`).
+/// (`{area, popups: [{textureId, x, y, width, height}]}`), and `surface`
+/// (`{area, surface: floating}`: a page drawn inside whose helper failed
+/// before it drew, made again as a floating view).
 class ChannelWebAreaPlatform extends WebAreaPlatform {
   ChannelWebAreaPlatform({
     required this.storageRoot,
@@ -458,6 +460,8 @@ return await new Promise((resolve) => {
         host.cursor(text('name'));
       case 'popups':
         host.popups(_popupsOf(arguments['popups']));
+      case 'surface':
+        host.surface(surfaceOf(arguments));
       default:
         throw MissingPluginException(call.method);
     }

@@ -482,6 +482,14 @@ class _Host implements WebAreaHost {
   }
 
   @override
+  void surface(WebAreaSurface surface) {
+    if (controller._disposed) return;
+    // A texture's popups went with it.
+    controller._popups.value = const [];
+    controller._surface.value = surface;
+  }
+
+  @override
   void cursor(String name) {
     if (controller._disposed) return;
     controller._cursor.value = webAreaCursors[name] ?? SystemMouseCursors.basic;

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -334,6 +335,9 @@ List<String> _logInto() {
   return logged;
 }
 
+/// What [_placed] draws: the area, as Flutter composites it.
+final _areaKey = GlobalKey();
+
 /// A 200×100 area at [at] from the window's top left.
 Widget _placed(WebAreaController controller, EdgeInsets at) => Directionality(
   textDirection: TextDirection.ltr,
@@ -344,7 +348,10 @@ Widget _placed(WebAreaController controller, EdgeInsets at) => Directionality(
       child: SizedBox(
         width: 200,
         height: 100,
-        child: WebArea(controller: controller),
+        child: RepaintBoundary(
+          key: _areaKey,
+          child: WebArea(controller: controller),
+        ),
       ),
     ),
   ),
@@ -360,42 +367,72 @@ void _expectTexture(WebAreaController controller, List<String> logged) {
   );
 }
 
-/// Waits until the last captured frame, read back, is the page: its size,
-/// red at (50, 50) and white at (150, 50).
+/// What Flutter drew of [_placed]'s area, in device pixels (RGBA, its
+/// width and height): the texture as composited, not the page's own copy of
+/// its frame. Null before the area is laid out.
+Future<(Uint8List, int, int)?> _drawn(WidgetTester tester) async {
+  final box = _areaKey.currentContext?.findRenderObject();
+  if (box is! RenderRepaintBoundary || box.debugNeedsPaint) return null;
+  final ratio = tester.view.devicePixelRatio;
+  return tester.runAsync(() async {
+    final image = await box.toImage(pixelRatio: ratio);
+    final data = await image.toByteData();
+    final drawn = (data!.buffer.asUint8List(), image.width, image.height);
+    image.dispose();
+    return drawn;
+  });
+}
+
+/// Waits until the page is red at (50, 50) and white at (150, 50), at the
+/// area's size: in the last captured frame, read back, and (Linux) in what
+/// Flutter drew of the texture, so a frame that never reaches the texture,
+/// or reaches it in the wrong channel order or size, fails.
 Future<void> _expectRedCorner(
   WidgetTester tester,
   WebAreaController controller,
   List<String> logged,
 ) async {
   final ratio = tester.view.devicePixelRatio;
-  List<int> at(ByteData rgba, int width, double x, double y) {
+  final size = ((200 * ratio).round(), (100 * ratio).round());
+  List<int> at(Uint8List rgba, int width, double x, double y) {
     final offset = ((y * ratio).round() * width + (x * ratio).round()) * 4;
-    return rgba.buffer.asUint8List(offset, 4);
+    return rgba.sublist(offset, offset + 4);
   }
 
+  bool page(Uint8List rgba, int width) =>
+      listEquals(at(rgba, width, 50, 50), [255, 0, 0, 255]) &&
+      listEquals(at(rgba, width, 150, 50), [255, 255, 255, 255]);
+
   final end = DateTime.now().add(const Duration(seconds: 30));
+  var last = 'no frame captured';
   while (true) {
     final picture = await tester.runAsync(controller.snapshot);
+    var captured = false;
     if (picture != null) {
       final rgba = (await tester.runAsync(picture.toByteData))!;
-      final size = (picture.width, picture.height);
-      final red = at(rgba, picture.width, 50, 50);
-      final white = at(rgba, picture.width, 150, 50);
+      final bytes = rgba.buffer.asUint8List();
+      final got = (picture.width, picture.height);
+      captured = got == size && page(bytes, picture.width);
+      last =
+          'the frame is $got at a device pixel ratio of $ratio, red part '
+          '${at(bytes, picture.width, 50, 50)}, white part '
+          '${at(bytes, picture.width, 150, 50)}';
       picture.dispose();
-      if (size == ((200 * ratio).round(), (100 * ratio).round()) &&
-          listEquals(red, [255, 0, 0, 255]) &&
-          listEquals(white, [255, 255, 255, 255])) {
-        return;
-      }
-      if (DateTime.now().isAfter(end)) {
-        fail(
-          'the frame is $size at a device pixel ratio of $ratio, '
-          'red part $red, white part $white',
-        );
-      }
-    } else if (DateTime.now().isAfter(end)) {
-      fail('no frame captured; log: ${logged.join('\n')}');
     }
+    var drawn = !Platform.isLinux;
+    if (captured && !drawn) {
+      final shown = await _drawn(tester);
+      if (shown != null) {
+        final (rgba, width, height) = shown;
+        drawn = (width, height) == size && page(rgba, width);
+        last =
+            'Flutter drew $width×$height at a device pixel ratio of $ratio, '
+            'red part ${at(rgba, width, 50, 50)}, white part '
+            '${at(rgba, width, 150, 50)}';
+      }
+    }
+    if (captured && drawn) return;
+    if (DateTime.now().isAfter(end)) fail('$last; log: ${logged.join('\n')}');
     await tester.pump(const Duration(milliseconds: 100));
   }
 }

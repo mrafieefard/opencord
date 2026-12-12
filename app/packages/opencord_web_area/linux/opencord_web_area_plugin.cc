@@ -500,19 +500,16 @@ void respond_ok(FlMethodCall* call, FlValue* value) {
 
 void make_floating(OpencordWebAreaPlugin* self, int64_t area) {
   Area& a = (*self->areas)[area];
-  FlMethodCall* call = a.answer;
   FlValue* args = a.args;
   std::string why;
   const OcWebApi* table = api(&why);
   if (table == nullptr) {
-    respond_error(call, "webkit_missing", why.c_str());
-    forget_area(self, area);
+    fail_area(self, area, "webkit_missing", why.c_str());
     return;
   }
   GtkWidget* overlay = overlay_of(self);
   if (overlay == nullptr) {
-    respond_error(call, "failed", "the window has no overlay");
-    forget_area(self, area);
+    fail_area(self, area, "failed", "the window has no overlay");
     return;
   }
   // A note to load the page from: WebKit's session state, as noted.
@@ -527,9 +524,8 @@ void make_floating(OpencordWebAreaPlugin* self, int64_t area) {
       restoring ? fl_value_get_uint8_list(state) : nullptr,
       restoring ? fl_value_get_length(state) : 0, &kEvents, self, &error);
   if (web == nullptr) {
-    respond_error(call, "failed", error != nullptr ? error : "no view");
+    fail_area(self, area, "failed", error != nullptr ? error : "no view");
     g_free(error);
-    forget_area(self, area);
     return;
   }
   a.state = AreaState::kFloating;
@@ -538,8 +534,16 @@ void make_floating(OpencordWebAreaPlugin* self, int64_t area) {
   std::vector<OcWebShortcut> shortcuts = shortcuts_of(args);
   table->set_shortcuts(web, shortcuts.data(),
                        static_cast<int>(shortcuts.size()));
-  respond_ok(call);
-  g_clear_object(&a.answer);
+  if (a.answer != nullptr) {
+    respond_ok(a.answer);
+    g_clear_object(&a.answer);
+  } else {
+    // Answered as a texture before: Dart places it as a floating view now.
+    FlValue* surface = area_map(area);
+    fl_value_set_string_take(surface, "surface",
+                             fl_value_new_string("floating"));
+    tell(self, "surface", surface);
+  }
   g_clear_pointer(&a.args, fl_value_unref);
 }
 
@@ -735,6 +739,7 @@ static void opencord_web_area_plugin_dispose(GObject* object) {
     delete self->areas;
     self->areas = nullptr;
     delete self->plugins;
+    delete self->fell_back;
     delete self->pages_why;
     delete self->status_reason;
     for (FlMethodCall* call : *self->status_waiting) g_object_unref(call);
@@ -754,6 +759,7 @@ static void opencord_web_area_plugin_class_init(
 static void opencord_web_area_plugin_init(OpencordWebAreaPlugin* self) {
   self->areas = new std::map<int64_t, Area>();
   self->plugins = new std::map<std::string, PluginPages>();
+  self->fell_back = new std::set<std::string>();
   self->pages = nullptr;
   self->pages_tried = false;
   self->pages_why = new std::string();

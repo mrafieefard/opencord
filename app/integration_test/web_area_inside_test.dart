@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -17,6 +18,12 @@ import 'package:opencord_web_area/opencord_web_area.dart';
 //     the pages drawn inside (the `inside` group);
 //   the same and OC_WEB_HELPER_PATH=/nonexistent
 //     a_plugin_whose_helper_cant_start_gets_floating_pages;
+//   the same with OC_WEB_HELPER_PATH=<build>/compositor-tests/oc_hostile_helper
+//   and OC_HOSTILE_MODE=exit-after-created
+//     a_helper_that_dies_before_drawing_brings_its_page_back_floating;
+//   ... and OC_HOSTILE_MODE=trap-after-created, and again with
+//   trap-before-created (ASAN_OPTIONS=detect_leaks=0 for that helper)
+//     a_helper_whose_sandbox_cant_start_shows_why;
 //   neither variable (Xvfb is X11)
 //     without_the_variable_x11_gets_floating_pages.
 //
@@ -27,6 +34,9 @@ import 'package:opencord_web_area/opencord_web_area.dart';
 const _inside = String.fromEnvironment('WEB_AREA_ENGINE') == 'compositor';
 final _forced = Platform.environment['OC_WEB_FORCE_COMPOSITOR'] == '1';
 final _noHelper = Platform.environment['OC_WEB_HELPER_PATH'] != null;
+// The compositor tests' hostile helper (OC_WEB_HELPER_PATH) and how it
+// dies (hostile_helper.c).
+final _hostile = Platform.environment['OC_HOSTILE_MODE'];
 
 /// The pages drawn inside run: the define, the variable, a real helper.
 final _drawnInside = Platform.isLinux && _inside && _forced && !_noHelper;
@@ -76,17 +86,36 @@ class _Files implements WebAreaFiles {
   }
 }
 
-/// A page whose colour changes every frame it draws; any message from the
-/// app makes it report its scale, width and scroll position.
+/// A page whose colour changes every frame it draws, with a 40×20 strip at
+/// its top left of black and white columns one device pixel wide each
+/// (black first); any message from the app makes it report its scale,
+/// width and scroll position.
 const _animated = {
   '/index.html':
       '<!doctype html><html><head><meta charset="utf-8">'
       '<style>html,body{margin:0;height:100%}</style>'
       '<script src="app.js"></script></head><body></body></html>',
   '/app.js': '''
-    var n = 0;
+    var n = 0, strip = null, stripRatio = 0;
+    function drawStrip() {
+      if (!strip) {
+        strip = document.createElement('canvas');
+        strip.style.cssText =
+            'position:fixed;left:0;top:0;width:40px;height:20px';
+        document.body.appendChild(strip);
+      }
+      stripRatio = devicePixelRatio;
+      strip.width = 40 * stripRatio;
+      strip.height = 20 * stripRatio;
+      var g = strip.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, strip.width, strip.height);
+      g.fillStyle = '#000';
+      for (var x = 0; x < strip.width; x += 2) g.fillRect(x, 0, 1, strip.height);
+    }
     function tick() {
       n++;
+      if (stripRatio !== devicePixelRatio) drawStrip();
       document.body.style.background =
           'rgb(' + (n * 7 % 256) + ',' + (n * 13 % 256) + ',' + (n * 3 % 256) + ')';
       requestAnimationFrame(tick);
@@ -183,6 +212,10 @@ List<Map<String, Object?>> _heard(WebAreaController controller) {
   return heard;
 }
 
+/// What [_placed] draws: the area, as Flutter composites it (the menu is
+/// outside it).
+final _areaKey = GlobalKey();
+
 /// A 400×300 area at (100, 60), maybe with a Flutter "menu" over its right
 /// half, maybe hidden.
 Widget _placed(
@@ -198,7 +231,10 @@ Widget _placed(
         top: 60,
         width: 400,
         height: 300,
-        child: WebArea(controller: controller, covered: menu, hidden: hidden),
+        child: RepaintBoundary(
+          key: _areaKey,
+          child: WebArea(controller: controller, covered: menu, hidden: hidden),
+        ),
       ),
       if (menu)
         const Positioned(
@@ -244,17 +280,32 @@ void _expectTexture(WebAreaController controller, List<String> logged) {
   );
 }
 
-/// The page's last frame drawn, as bytes (the texture page's own pixels).
-Future<Uint8List?> _frame(WidgetTester tester, WebAreaController c) async {
-  final picture = await tester.runAsync(c.snapshot);
-  if (picture == null) return null;
-  final bytes = await tester.runAsync(picture.toByteData);
-  picture.dispose();
-  return bytes?.buffer.asUint8List();
+/// What Flutter drew of [_placed]'s area, in device pixels (RGBA, its
+/// width and height): the textures as composited, not the page's own copy
+/// of its frame. Null before the area is laid out.
+Future<(Uint8List, int, int)?> _drawn(WidgetTester tester) async {
+  final box = _areaKey.currentContext?.findRenderObject();
+  if (box is! RenderRepaintBoundary || box.debugNeedsPaint) return null;
+  final ratio = tester.view.devicePixelRatio;
+  return tester.runAsync(() async {
+    final image = await box.toImage(pixelRatio: ratio);
+    final data = await image.toByteData();
+    final drawn = (data!.buffer.asUint8List(), image.width, image.height);
+    image.dispose();
+    return drawn;
+  });
 }
 
-/// Two frames a second apart differ: the page goes on drawing, and its
-/// frames reach the texture.
+/// What Flutter drew of the area, once it shows something of the page (not
+/// all transparent).
+Future<Uint8List?> _frame(WidgetTester tester, WebAreaController c) async {
+  final drawn = await _drawn(tester);
+  if (drawn == null || drawn.$1.every((byte) => byte == 0)) return null;
+  return drawn.$1;
+}
+
+/// Two pictures of what Flutter drew, a second apart, differ: the page
+/// goes on drawing, and its frames reach the texture.
 Future<void> _expectMoving(
   WidgetTester tester,
   WebAreaController controller,
@@ -275,6 +326,41 @@ Future<void> _expectMoving(
     isFalse,
     reason: 'the frames a second apart are the same: the page stopped',
   );
+}
+
+/// Why what Flutter drew isn't `_animated`'s strip, pixel for pixel, at
+/// [ratio]: null when its columns alternate black and white one device
+/// pixel each.
+String? _stripWrong((Uint8List, int, int) drawn, double ratio) {
+  final (rgba, width, height) = drawn;
+  if ((width, height) != ((400 * ratio).round(), (300 * ratio).round())) {
+    return 'Flutter drew $width×$height at a device pixel ratio of $ratio';
+  }
+  final y = (10 * ratio).round();
+  final columns = <int>[];
+  for (var x = 0; x < (40 * ratio).round(); x++) {
+    columns.add(rgba[(y * width + x) * 4]);
+  }
+  for (var x = 0; x < columns.length; x++) {
+    final sharp = x.isEven ? columns[x] < 40 : columns[x] > 215;
+    if (!sharp) return 'the strip\'s columns are $columns';
+  }
+  return null;
+}
+
+/// The page helper this app started (its child), by process id.
+Future<int> _helperPid() async {
+  final found = await Process.run('pgrep', [
+    '-P',
+    '$pid',
+    '-f',
+    'opencord_web_helper',
+  ]);
+  final pids = (found.stdout as String).trim().split('\n');
+  if (found.exitCode != 0 || pids.length != 1) {
+    fail('the helpers of $pid: ${found.stdout}');
+  }
+  return int.parse(pids.single);
 }
 
 Map<String, Object?> _report(List<Map<String, Object?>> heard) =>
@@ -335,7 +421,11 @@ void main() {
                 top: 60,
                 width: 400,
                 height: 300,
-                child: WebArea(controller: controller),
+                // As [_placed] has it: the page's widget isn't made again.
+                child: RepaintBoundary(
+                  key: _areaKey,
+                  child: WebArea(controller: controller),
+                ),
               ),
               Positioned(
                 left: 600,
@@ -487,8 +577,10 @@ void main() {
     });
 
     // Mutation: set_size at scale 1 whatever the view's (GDK_SCALE=2) → the
-    // page's devicePixelRatio is 1, and it looks soft. Fails if the page
-    // isn't laid out at the area's logical size and the screen's scale.
+    // page's devicePixelRatio is 1, and it looks soft; or populate uploads
+    // the frame at half its size → the strip is stretched. Fails if the page
+    // isn't laid out at the area's logical size and the screen's scale, or
+    // if what Flutter draws of it isn't that frame, pixel for pixel.
     // Run again with GDK_SCALE=2.
     testWidgets('a_texture_page_draws_at_the_screens_scale', (tester) async {
       final logged = _platform();
@@ -517,13 +609,63 @@ void main() {
       expect(report['ratio'], ratio);
       expect(report['width'], 400);
       expect(report['height'], 300);
-      // Its frames are the area's size at that scale.
-      final picture = await tester.runAsync(controller.snapshot);
-      expect(
-        (picture!.width, picture.height),
-        ((400 * ratio).round(), (300 * ratio).round()),
+      // What Flutter draws of the texture is the page at that scale, pixel
+      // for pixel: the strip's one-pixel columns come out sharp (a frame of
+      // another size, stretched to the area, blurs or widens them).
+      final end = DateTime.now().add(const Duration(seconds: 20));
+      while (true) {
+        final drawn = await _drawn(tester);
+        final strip = drawn == null
+            ? 'nothing drawn'
+            : _stripWrong(drawn, ratio);
+        if (strip == null) break;
+        if (DateTime.now().isAfter(end)) fail(strip);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await controller.dispose();
+    });
+
+    // Mutation: on_failed taking every death for one before the first frame
+    // (`drew` ignored) → the page that drew comes back floating, and its
+    // plugin's pages float. Fails if a helper that dies (here by SIGTRAP)
+    // after its page drew doesn't leave the page stopped, as before: a
+    // `processGone`, the texture kept, nothing floating.
+    testWidgets('a_helper_that_dies_after_drawing_leaves_its_page_stopped', (
+      tester,
+    ) async {
+      final logged = _platform();
+      final controller = _controller(_id(10), _animated);
+      final heard = _heard(controller);
+      final events = <WebAreaEvent>[];
+      final listening = controller.events.listen(events.add);
+      await tester.pumpWidget(_placed(controller));
+      await _until(
+        tester,
+        'the page',
+        () => heard.any((m) => m['t'] == 'ready'),
+        logged: logged,
       );
-      picture.dispose();
+      _expectTexture(controller, logged);
+      await _expectMoving(tester, controller, logged);
+      final helper = (await tester.runAsync(_helperPid))!;
+      // No core file: the system's handler would hold the dying helper
+      // while it writes one, and fill the disk.
+      final limited = await tester.runAsync(
+        () => Process.run('prlimit', ['--core=0', '--pid', '$helper']),
+      );
+      expect(limited!.exitCode, 0, reason: '${limited.stderr}');
+      expect(Process.killPid(helper, ProcessSignal.sigtrap), isTrue);
+      await _until(
+        tester,
+        'the page to stop',
+        () => events.any((e) => e is WebAreaGone),
+        logged: logged,
+      );
+      await _pumpFor(tester, const Duration(seconds: 1));
+      expect(events.whereType<WebAreaLoadFailed>(), isEmpty);
+      expect(controller.surface.value, isA<WebAreaTexture>());
+      expect(logged.where((line) => line.contains('its pages float')), isEmpty);
+      await listening.cancel();
       await controller.dispose();
     });
   });
@@ -534,7 +676,12 @@ void main() {
   // helper can't start doesn't get today's floating page.
   testWidgets(
     'a_plugin_whose_helper_cant_start_gets_floating_pages',
-    skip: !(Platform.isLinux && _inside && _forced && _noHelper),
+    skip:
+        !(Platform.isLinux &&
+            _inside &&
+            _forced &&
+            _noHelper &&
+            _hostile == null),
     (tester) async {
       final logged = _platform();
       final status = await tester.runAsync(
@@ -596,6 +743,123 @@ void main() {
         logged: logged,
       );
       await controller.dispose();
+    },
+  );
+
+  // Mutation: on_failed handling only a page not yet made (`a->state !=
+  // AreaState::kMaking` → return, as before) → the page stays "Its page
+  // stopped"; or the plugin's fallback forgotten when its pages close
+  // (create_area not asking `fell_back`) → its next page goes to a helper
+  // again. Fails if a page whose helper dies after `created` but before its
+  // first frame doesn't come back floating by itself, with the log saying
+  // why, or if the plugin's next page in the run isn't floating from the
+  // start.
+  testWidgets(
+    'a_helper_that_dies_before_drawing_brings_its_page_back_floating',
+    skip:
+        !(Platform.isLinux &&
+            _inside &&
+            _forced &&
+            _hostile == 'exit-after-created'),
+    (tester) async {
+      final logged = _platform();
+      for (var round = 0; round < 2; round++) {
+        final controller = _controller(_id(8), _animated);
+        final heard = _heard(controller);
+        final surfaces = <WebAreaSurface>[];
+        controller.surface.addListener(
+          () => surfaces.add(controller.surface.value),
+        );
+        await tester.pumpWidget(_placed(controller));
+        await _until(
+          tester,
+          'the page, floating',
+          () => heard.any((m) => m['t'] == 'ready'),
+          logged: logged,
+        );
+        expect(controller.surface.value, isA<WebAreaFloating>());
+        if (round == 0) {
+          expect(
+            surfaces.first,
+            isA<WebAreaTexture>(),
+            reason: 'the page was first made inside Flutter',
+          );
+          expect(
+            logged.any(
+              (line) =>
+                  line.contains('its pages float') &&
+                  line.contains('exited with 7'),
+            ),
+            isTrue,
+            reason: logged.join('\n'),
+          );
+        } else {
+          expect(
+            surfaces.whereType<WebAreaTexture>(),
+            isEmpty,
+            reason: 'the plugin went to a helper again',
+          );
+        }
+        controller.post('{"t":"ping"}');
+        await _until(
+          tester,
+          'the echo',
+          () => heard.any((m) => m['t'] == 'report'),
+          logged: logged,
+        );
+        await tester.pumpWidget(const SizedBox());
+        await controller.dispose();
+      }
+    },
+  );
+
+  // Mutation: on_failed falling back on SIGTRAP too (the `signal ==
+  // SIGTRAP` branch taken out) → the page floats in the app, whose WebKit
+  // would hit the same fatal error; or its reason sent and then the
+  // engine's processGone let through → "Its page stopped" replaces it.
+  // Fails if a helper killed by SIGTRAP, before or after `created`, doesn't
+  // leave its page in its error state with the sandbox's reason (a
+  // loadFailed, no processGone), or if the plugin's next page floats.
+  testWidgets(
+    'a_helper_whose_sandbox_cant_start_shows_why',
+    skip:
+        !(Platform.isLinux &&
+            _inside &&
+            _forced &&
+            (_hostile == 'trap-after-created' ||
+                _hostile == 'trap-before-created')),
+    (tester) async {
+      const reason =
+          "the page's sandbox couldn't start (this system may block "
+          'unprivileged user namespaces).';
+      final logged = _platform();
+      for (var round = 0; round < 2; round++) {
+        final controller = _controller(_id(9), _animated);
+        final events = <WebAreaEvent>[];
+        final listening = controller.events.listen(events.add);
+        await tester.pumpWidget(_placed(controller));
+        await _until(
+          tester,
+          'the page to fail',
+          () => events.any((e) => e is WebAreaLoadFailed),
+          logged: logged,
+        );
+        expect(events.whereType<WebAreaLoadFailed>().single.message, reason);
+        await _pumpFor(tester, const Duration(seconds: 1));
+        expect(
+          events.whereType<WebAreaGone>(),
+          isEmpty,
+          reason: 'the reason was replaced by "Its page stopped"',
+        );
+        expect(controller.surface.value, isA<WebAreaTexture>());
+        expect(
+          logged.where((line) => line.contains('its pages float')),
+          isEmpty,
+        );
+        await listening.cancel();
+        await tester.pumpWidget(const SizedBox());
+        await controller.dispose();
+      }
     },
   );
 }

@@ -34,6 +34,8 @@ constexpr int64_t kMaxId = int64_t{1} << 53;
 constexpr size_t kMaxList = 1024;
 constexpr int kMaxSide = 16384;
 constexpr guint kKillAfterMs = 2000;
+// How long a helper whose channel ended is waited for to exit.
+constexpr guint kExitWaitMs = 3000;
 using oc::control::kMaxFetchBody;
 using oc::control::kMaxReplyBytes;
 // A reason the helper gives is cut to this (whole UTF-8 characters).
@@ -88,6 +90,9 @@ struct Helper {
   std::set<int64_t> closing_areas;
   int foreign_left = kMaxForeign;
   guint kill_timer = 0;
+  // Its channel ended while it ran: its exit is waited for (OnHelperClosed).
+  guint end_timer = 0;
+  std::string channel_why;
   bool exited = false;
 };
 
@@ -157,10 +162,15 @@ void FreeUnspawned(Helper* hp) {
   delete hp;
 }
 
-// The helper died or broke a rule: it is killed and its pages are told.
-void Die(Helper* hp, const std::string& why) {
+// The helper died or broke a rule: it is killed and its pages are told
+// (with the signal that ended it, 0 for none).
+void Die(Helper* hp, const std::string& why, int signal = 0) {
   RemoteEngine* engine = hp->engine;
   if (engine == nullptr) return;
+  if (hp->end_timer != 0) {
+    g_source_remove(hp->end_timer);
+    hp->end_timer = 0;
+  }
   g_warning("opencord page helper for %s: %s", hp->dir.c_str(), why.c_str());
   Detach(hp);
   if (hp->process != nullptr && !hp->exited) g_subprocess_force_exit(hp->process);
@@ -178,7 +188,7 @@ void Die(Helper* hp, const std::string& why) {
       continue;
     AnswerPending(found->second);
     if (engine->hooks.failed)
-      engine->hooks.failed(engine->hooks.data, area, why.c_str());
+      engine->hooks.failed(engine->hooks.data, area, why.c_str(), signal);
     found = engine->pages.find(area);
     if (found == engine->pages.end() || found->second->serial != serial)
       continue;
@@ -241,20 +251,31 @@ void StartWaiting(const std::string& dir, Helper* gone) {
     engine->hooks.released(engine->hooks.data, dir.c_str());
 }
 
+// How a helper ended: "the page helper exited with N" or "... on signal N".
+std::string EndedWhy(bool signaled, int value) {
+  return std::string("the page helper exited") +
+         (signaled ? " on signal " : " with ") + std::to_string(value);
+}
+
 void OnExited(GObject*, GAsyncResult* result, gpointer data) {
   auto* hp = static_cast<Helper*>(data);
   hp->exited = true;
+  if (hp->end_timer != 0) {
+    g_source_remove(hp->end_timer);
+    hp->end_timer = 0;
+  }
   GError* error = nullptr;
   g_subprocess_wait_finish(hp->process, result, &error);
   if (error) g_error_free(error);
   if (hp->engine != nullptr) {
-    std::string why = "the page helper exited";
-    if (g_subprocess_get_if_exited(hp->process))
-      why += " with " + std::to_string(g_subprocess_get_exit_status(hp->process));
-    else if (g_subprocess_get_if_signaled(hp->process))
-      why += " on signal " +
-             std::to_string(g_subprocess_get_term_sig(hp->process));
-    Die(hp, why);
+    if (g_subprocess_get_if_signaled(hp->process)) {
+      const int signal = g_subprocess_get_term_sig(hp->process);
+      Die(hp, EndedWhy(true, signal), signal);
+    } else if (g_subprocess_get_if_exited(hp->process)) {
+      Die(hp, EndedWhy(false, g_subprocess_get_exit_status(hp->process)));
+    } else {
+      Die(hp, "the page helper exited");
+    }
   }
   if (hp->kill_timer != 0) g_source_remove(hp->kill_timer);
   g_object_unref(hp->process);
@@ -309,7 +330,7 @@ bool PageMessage(Helper* hp, Page* page, const std::string& name,
     uint64_t serial = page->serial;
     AnswerPending(page);
     if (engine->hooks.failed)
-      engine->hooks.failed(engine->hooks.data, area, reason.c_str());
+      engine->hooks.failed(engine->hooks.data, area, reason.c_str(), 0);
     auto found = engine->pages.find(area);
     if (found != engine->pages.end() && found->second->serial == serial)
       ev->process_gone(ctx, area);
@@ -449,8 +470,27 @@ void OnHelperMessage(void* data, const Json& m) {
   if (!PageMessage(hp, found->second, copy, m, &why)) Die(hp, why);
 }
 
+// A helper's channel ended. One that died closed it as it went, and its
+// pages should hear how it ended (a signal, above all: a sandbox that
+// couldn't start), which comes with its exit: it is waited for, up to
+// kExitWaitMs (a crash's core dump may hold it that long), and ended then.
 void OnHelperClosed(void* data, const std::string& why) {
-  Die(static_cast<Helper*>(data), "its channel ended: " + why);
+  auto* hp = static_cast<Helper*>(data);
+  if (hp->process == nullptr || hp->exited) {
+    Die(hp, "its channel ended: " + why);
+    return;
+  }
+  if (hp->end_timer != 0) return;
+  hp->channel_why = why;
+  hp->end_timer = g_timeout_add(
+      kExitWaitMs,
+      [](gpointer data) -> gboolean {
+        auto* hp = static_cast<Helper*>(data);
+        hp->end_timer = 0;
+        Die(hp, "its channel ended: " + hp->channel_why);
+        return G_SOURCE_REMOVE;
+      },
+      hp);
 }
 
 void ChildSetup(gpointer) {

@@ -113,7 +113,21 @@ class _WebAreaState extends State<WebArea> {
   void _surfaceChanged() {
     if (!mounted) return;
     setState(() {
-      if (_floating) return;
+      if (_floating) {
+        // A page Flutter drew came back as a floating view (Linux: its
+        // helper failed before it drew): a new native view, placed afresh,
+        // and covered by a picture if something is over it.
+        _reported = null;
+        _reportedClip = null;
+        _reportedVisible = null;
+        _reportedTopRadius = null;
+        _reportedRadius = null;
+        _reportedInteractive = null;
+        _toldInteractive = null;
+        _showView = !widget.covered;
+        if (widget.covered) _coverWith();
+        return;
+      }
       _cover++;
       _holding?.cancel();
       _holding = null;

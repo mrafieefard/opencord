@@ -258,6 +258,11 @@ abstract interface class WebAreaHost {
   /// The popups (a `<select>` list, the context menu) open over a
   /// [WebAreaTexture]'s page, bottom first; empty when none is.
   void popups(List<WebAreaPopup> popups);
+
+  /// The page reaches the screen another way from now on (Linux: a page
+  /// drawn inside Flutter whose helper failed before it drew, made again
+  /// as a floating view).
+  void surface(WebAreaSurface surface);
 }
 
 /// A popup drawn over a [WebAreaTexture]'s page: its own texture, at

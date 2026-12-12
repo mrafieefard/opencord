@@ -668,6 +668,71 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(controller.dispose);
   });
+
+  // Mutation: drop the `surface` case in the channel's handler (or the
+  // WebArea's fresh setFrame for a page that came back floating, its
+  // `_reported` kept) → a page whose helper failed before it drew, made
+  // again as a floating view, stays a dead texture, or floats unplaced.
+  testWidgets('a_page_that_comes_back_floating_is_placed_again', (
+    tester,
+  ) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      sent.add(call);
+      return call.method == 'create'
+          ? {'surface': 'texture', 'textureId': 7}
+          : null;
+    });
+    final controller = WebAreaController(
+      config(),
+      platform: ChannelWebAreaPlatform(storageRoot: '/d'),
+    );
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 200,
+            height: 100,
+            child: WebArea(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(controller.surface.value, isA<WebAreaTexture>());
+    await tester.runAsync(
+      () => fromNative('popups', {
+        'area': controller.area,
+        'popups': [
+          {'textureId': 9, 'x': 10, 'y': 20, 'width': 80, 'height': 60},
+        ],
+      }),
+    );
+    await tester.pump();
+    sent.clear();
+
+    await tester.runAsync(
+      () => fromNative('surface', {
+        'area': controller.area,
+        'surface': 'floating',
+      }),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(controller.surface.value, isA<WebAreaFloating>());
+    expect(controller.popups.value, isEmpty);
+    expect(find.byType(Texture), findsNothing);
+    final frames = sent.where((c) => c.method == 'setFrame').toList();
+    expect(frames, isNotEmpty, reason: 'the floating view was never placed');
+    final last = frames.last.arguments as Map;
+    expect(last['area'], controller.area);
+    expect(last['visible'], isTrue);
+    expect((last['width'], last['height']), (200.0, 100.0));
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(controller.dispose);
+  });
 }
 
 class _FileOnly implements WebAreaFiles {

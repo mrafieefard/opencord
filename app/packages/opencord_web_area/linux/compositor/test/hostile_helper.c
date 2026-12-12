@@ -34,6 +34,12 @@
 //                    (the fetch modes read slowly: 5 ms a frame)
 //   long-name        a message for its page named with 900000 bytes
 //   long-name-no-area  the same, with no area
+//   exit-after-created  exits with 7, 200 ms after `created` (before any
+//                    frame: it draws none)
+//   trap-after-created  killed by SIGTRAP 200 ms after `created`, as
+//                    g_error() ends a process
+//                    (WebKitGTK's, when its sandbox can't start)
+//   trap-before-created  the same, on its first `create`, unanswered
 //
 // usage: oc_hostile_helper --control-fd N --library PATH
 #include <dirent.h>
@@ -43,6 +49,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -154,7 +161,25 @@ static void long_name(long long area, int with_area) {
   free(body);
 }
 
+// Ends the process as g_error() does: SIGTRAP, without a core file.
+static void trap(void) {
+  struct rlimit none = {0, 0};
+  setrlimit(RLIMIT_CORE, &none);
+  signal(SIGTRAP, SIG_DFL);
+  raise(SIGTRAP);
+  _exit(70);  // not reached
+}
+
 static void misbehave(const char* mode, long long area) {
+  // The two after `created`: a moment later, so the app has read it.
+  if (strcmp(mode, "exit-after-created") == 0) {
+    usleep(200 * 1000);
+    exit(7);
+  }
+  if (strcmp(mode, "trap-after-created") == 0) {
+    usleep(200 * 1000);
+    trap();
+  }
   if (strcmp(mode, "fetch-cap") == 0) {
     fetch(area, 1, "cap.bin");
     fetch(area, 2, "over.bin");
@@ -322,6 +347,7 @@ int main(int argc, char** argv) {
         (!done || after_close)) {
       long long area = atoll(area_at + 7);
       if (n_areas < 16) areas[n_areas++] = area;
+      if (strcmp(mode, "trap-before-created") == 0) trap();
       if (!no_created)
         sendf("{\"name\":\"created\",\"area\":%lld%s}", area, NULL);
       if (!done) misbehave(mode, area);

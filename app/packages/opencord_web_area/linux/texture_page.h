@@ -38,8 +38,11 @@ struct TexturePagesHost {
   // The helper made the page of `area`: `create` can be answered.
   void (*created)(void* data, int64_t area) = nullptr;
   // The page of `area` won't be made, or is gone with its helper (then
-  // process_gone follows, unless the page is destroyed in here).
-  void (*failed)(void* data, int64_t area, const char* why) = nullptr;
+  // process_gone follows, unless the page is destroyed in here): why, the
+  // signal that ended the helper (0: none), and whether the page had drawn
+  // (its toplevel's first frame had come).
+  void (*failed)(void* data, int64_t area, const char* why, int signal,
+                 bool drew) = nullptr;
   // No helper runs on `storage_dir` any more (see dir_busy).
   void (*released)(void* data, const char* storage_dir) = nullptr;
   // The popups over the page of `area` changed: all of them, bottom first.

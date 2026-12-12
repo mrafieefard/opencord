@@ -50,9 +50,12 @@ struct RemoteEngineHooks {
   void* data = nullptr;
   // The helper made the page of `area` (Task 4 answers `create` then).
   void (*created)(void* data, int64_t area) = nullptr;
-  // The page of `area` won't be made or is gone with its helper: why. Comes
-  // just before events->process_gone (not for a page already destroyed).
-  void (*failed)(void* data, int64_t area, const char* why) = nullptr;
+  // The page of `area` won't be made or is gone with its helper: why, and
+  // the signal that ended the helper (0 when none did: it exited, broke a
+  // rule, or the page failed alone). Comes just before events->process_gone
+  // (not for a page already destroyed).
+  void (*failed)(void* data, int64_t area, const char* why,
+                 int signal) = nullptr;
   // No helper runs on `storage_dir` any more: the last one has exited (or
   // never started) and none is attached. Until then an in-app WebKit view
   // must not be made on it (two WebKit processes on one directory would

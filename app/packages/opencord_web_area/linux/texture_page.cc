@@ -246,6 +246,7 @@ struct Page {
   bool placed = false;
   int width = 0, height = 0, scale = 0;
   int64_t buttons = 0;  // Flutter's bits held down
+  bool drew = false;    // its toplevel's first frame has come
   // The last frame of the toplevel shown, while it has pixels.
   std::shared_ptr<oc::Frame> last;
 };
@@ -491,6 +492,7 @@ void Pages::OnFrame(void* data, std::shared_ptr<oc::Frame> frame) {
   OcPageTexture* texture = nullptr;
   if (page != nullptr) {
     if (view != 0 && view == page->main_view) {
+      page->drew = true;
       texture = page->main;
     } else {
       auto found = page->popups.find(view);
@@ -739,9 +741,12 @@ bool Pages::Start(const char* helper, const char* library, std::string* why) {
     Pages* self = Of(data);
     if (self->host_.created) self->host_.created(self->host_.data, area);
   };
-  hooks.failed = [](void* data, int64_t area, const char* reason) {
+  hooks.failed = [](void* data, int64_t area, const char* reason, int signal) {
     Pages* self = Of(data);
-    if (self->host_.failed) self->host_.failed(self->host_.data, area, reason);
+    Page* page = self->Find(area);
+    const bool drew = page != nullptr && page->drew;
+    if (self->host_.failed)
+      self->host_.failed(self->host_.data, area, reason, signal, drew);
   };
   hooks.released = [](void* data, const char* dir) {
     Pages* self = Of(data);

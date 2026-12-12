@@ -5,8 +5,13 @@
 // picks a kind, `inside` asked and the compositor usable, and the plugin's
 // other pages follow it until the last one closes. Two kinds at once would
 // put two WebKit processes on one directory. A helper that fails before
-// its page is made turns that plugin's pages floating, once nothing runs on
-// the directory any more (its old helper exited), and the log says why.
+// its page drew turns that plugin's pages floating for the rest of the run,
+// once nothing runs on the directory any more (its old helper exited), and
+// the log says why; a page already answered comes back floating by itself
+// (`surface`). The exception is a helper ended by SIGTRAP (WebKit's own
+// fatal error, its sandbox most likely): the plugin stays in helpers, and
+// the page shows why (`loadFailed`). A helper that dies after its page drew
+// is as any engine's: `processGone`.
 //
 // The module (texture_page.h) is loaded on the first `inside` create, or
 // by `insideStatus`, never at start: the app starts where it can't load.
@@ -14,6 +19,7 @@
 #include <dlfcn.h>
 #include <gio/gio.h>
 #include <gtk/gtk.h>
+#include <signal.h>
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/gdkwayland.h>
 #endif
@@ -33,6 +39,11 @@ constexpr const char* kX11 = "X11 sessions aren't supported yet.";
 constexpr const char* kNotBuilt = "this build of Opencord doesn't include it.";
 constexpr const char* kNoWebKit = "WebKitGTK isn't installed.";
 constexpr const char* kNoCompositor = "the page compositor couldn't start.";
+// A helper ended by SIGTRAP: g_error(), as WebKitGTK's when it can't start
+// its sandbox (bwrap refused a user namespace).
+constexpr const char* kNoSandbox =
+    "the page's sandbox couldn't start (this system may block unprivileged "
+    "user namespaces).";
 
 std::string in_lib(const char* name) {
   g_autofree gchar* path =
@@ -200,22 +211,47 @@ void on_created(void* data, int64_t area) {
   fl_value_set_string_take(made, "textureId", fl_value_new_int(a->texture_id));
   respond_ok(a->answer, made);
   g_clear_object(&a->answer);
-  g_clear_pointer(&a->args, fl_value_unref);
+  // `args` stay: the page comes back floating if its helper fails before
+  // it draws.
 }
 
-// Before it was made, the page is taken back from the helper here (so no
-// process_gone reaches Dart) and the choice is settled from the main loop;
-// after, its error state comes with process_gone.
-void on_failed(void* data, int64_t area, const char* why) {
+std::string plugin_id(const Area& a) {
+  g_autofree gchar* id = g_path_get_basename(a.dir.c_str());
+  return id;
+}
+
+// A helper failed. Before its page drew (made or not), the page is taken
+// back from it here, so no process_gone reaches Dart: one ended by SIGTRAP
+// (g_error: WebKit's sandbox couldn't start, most likely, which in the app
+// would take the app down) shows why and its plugin stays in helpers;
+// otherwise the plugin's pages float, this one made again by settle(). A
+// page that had drawn goes as with any engine: its process_gone follows.
+void on_failed(void* data, int64_t area, const char* why, int signal,
+               bool drew) {
   auto* self = OPENCORD_WEB_AREA_PLUGIN(data);
   Area* a = find_area(self, area);
-  if (a == nullptr || a->state != AreaState::kMaking) return;
+  if (a == nullptr) return;
+  const bool making = a->state == AreaState::kMaking;
+  if (!making && (a->state != AreaState::kTexture || drew)) return;
+  const std::string reason = why != nullptr ? why : "the page helper failed";
+  if (signal == SIGTRAP) {
+    tell_log(self, "plugin " + plugin_id(*a) + ": its page helper stopped (" +
+                       reason + "): " + kNoSandbox);
+    // The page is answered, then shows its error state.
+    if (making) on_created(data, area);
+    a = find_area(self, area);
+    if (a == nullptr) return;
+  }
   a->table->destroy(a->web);
   self->pages->remove_page(area);
   a->web = nullptr;
   a->table = nullptr;
+  if (signal == SIGTRAP) {
+    fail_area(self, area, "failed", kNoSandbox);
+    return;
+  }
   a->state = AreaState::kFellBack;
-  a->why = why != nullptr ? why : "the page helper failed";
+  a->why = reason;
   settle_later(self);
 }
 
@@ -346,13 +382,13 @@ void settle(OpencordWebAreaPlugin* self) {
         others = true;
     }
     if (others) {
-      respond_error(a.answer, "failed", a.why.c_str());
-      forget_area(self, area);
+      const std::string why = a.why;
+      fail_area(self, area, "failed", why.c_str());
       continue;
     }
     (*self->plugins)[a.dir].texture = false;
-    g_autofree gchar* id = g_path_get_basename(a.dir.c_str());
-    tell_log(self, std::string("plugin ") + id +
+    self->fell_back->insert(a.dir);
+    tell_log(self, "plugin " + plugin_id(a) +
                        ": its pages float, the page helper failed: " + a.why);
     a.state = AreaState::kWaiting;
   }
@@ -386,7 +422,9 @@ void create_area(OpencordWebAreaPlugin* self, FlMethodCall* call,
   }
   PluginPages& plugin = (*self->plugins)[dir];
   if (plugin.pages == 0) {
-    plugin.texture = bool_of(args, "inside") && ensure_pages(self);
+    // A plugin whose helper failed before its page drew floats for the run.
+    plugin.texture = bool_of(args, "inside") &&
+                     self->fell_back->count(dir) == 0 && ensure_pages(self);
   }
   plugin.pages++;
   Area& a = (*self->areas)[area];
@@ -399,6 +437,21 @@ void create_area(OpencordWebAreaPlugin* self, FlMethodCall* call,
     a.state = AreaState::kWaiting;
     settle(self);
   }
+}
+
+void fail_area(OpencordWebAreaPlugin* self, int64_t area, const char* code,
+               const char* message) {
+  Area& a = (*self->areas)[area];
+  if (a.answer != nullptr) {
+    respond_error(a.answer, code, message);
+    forget_area(self, area);
+    return;
+  }
+  a.state = AreaState::kFailed;
+  FlValue* args = fl_value_new_map();
+  fl_value_set_string_take(args, "area", fl_value_new_int(area));
+  fl_value_set_string_take(args, "message", fl_value_new_string(message));
+  tell(self, "loadFailed", args);
 }
 
 void forget_area(OpencordWebAreaPlugin* self, int64_t area) {

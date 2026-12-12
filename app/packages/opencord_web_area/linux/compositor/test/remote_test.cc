@@ -49,6 +49,8 @@ struct Recorder {
   std::map<int64_t, OcWeb*> webs;
   std::map<int64_t, int> loaded, gone, created;
   std::map<int64_t, std::vector<std::string>> messages, fetches, failed;
+  // The signal that ended the helper, with each `failed` (0: none).
+  std::map<int64_t, std::vector<int>> signals;
   // `released` hooks by storage dir, and how many helper processes of
   // `watch` still existed (reaped or not) when each came.
   std::map<std::string, int> released;
@@ -251,9 +253,11 @@ class Remote {
       RemoteEngineHooks hooks;
       hooks.data = &rec;
       hooks.created = [](void* d, int64_t area) { Rec(d)->created[area]++; };
-      hooks.failed = [](void* d, int64_t area, const char* why) {
-        printf("TEST failed %lld: %s\n", (long long)area, why);
+      hooks.failed = [](void* d, int64_t area, const char* why, int signal) {
+        printf("TEST failed %lld (signal %d): %s\n", (long long)area, signal,
+               why);
         Rec(d)->failed[area].push_back(why);
+        Rec(d)->signals[area].push_back(signal);
       };
       hooks.released = [](void* d, const char* dir) {
         printf("TEST released %s\n", dir);
@@ -706,6 +710,44 @@ bool a_directory_is_released_only_once_its_helper_has_exited() {
   CHECK(r.rec.alive_at_release[dir] == 0,
         "released while %zu hostile helpers existed",
         r.rec.alive_at_release[dir]);
+  return true;
+}
+
+bool a_helper_ended_by_a_signal_says_which() {
+  // Mutation: Die's signal passed as 0 (oc_remote_engine.cc, OnExited and
+  // the channel's end) → the plugin can't tell a sandbox that couldn't
+  // start (SIGTRAP, from g_error) from any other death. Fails if `failed`
+  // doesn't carry the signal that ended the helper, before or after
+  // `created`, or carries one for a helper that exited.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  struct Case {
+    const char* mode;
+    int64_t area;
+    int signal;
+    int created;
+    const char* why;
+  } cases[] = {
+      {"trap-after-created", 91, SIGTRAP, 1, "on signal 5"},
+      {"trap-before-created", 92, SIGTRAP, 0, "on signal 5"},
+      {"exit-after-created", 93, 0, 1, "exited with 7"},
+  };
+  for (const Case& c : cases) {
+    printf("TEST mode %s\n", c.mode);
+    CHECK(Hostile(r, c.mode, c.area, c.mode), "%s: no page", c.mode);
+    CHECK(r.h.WaitFor([&] { return r.rec.gone[c.area] == 1; }, kEventMs),
+          "%s: the page wasn't ended", c.mode);
+    CHECK(r.rec.created[c.area] == c.created, "%s: %d created hooks", c.mode,
+          r.rec.created[c.area]);
+    CHECK(r.rec.signals[c.area].size() == 1 &&
+              r.rec.signals[c.area][0] == c.signal,
+          "%s: the signal is %d, not %d", c.mode,
+          r.rec.signals[c.area].empty() ? -1 : r.rec.signals[c.area][0],
+          c.signal);
+    CHECK(r.rec.failed[c.area][0].find(c.why) != std::string::npos,
+          "%s: the failure is %s", c.mode, r.rec.failed[c.area][0].c_str());
+    r.Close(c.area);
+  }
   return true;
 }
 
@@ -1174,6 +1216,7 @@ const std::vector<Test> kRemoteTests = {
     TEST(a_plugin_reopened_while_its_helper_closes_waits_for_it),
     TEST(a_directory_is_released_only_once_its_helper_has_exited),
     TEST(the_helper_says_whether_the_page_library_loads),
+    TEST(a_helper_ended_by_a_signal_says_which),
     TEST(the_helpers_control_socket_reaches_no_web_process),
     TEST(a_helper_flooding_its_own_page_leaves_idle_work_running),
     TEST(a_helper_flooding_pages_it_doesnt_have_is_ended),

@@ -7,6 +7,7 @@
 #include <gtk/gtk.h>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,8 +20,9 @@ enum class AreaState {
   kFloating,  // an in-app view floating over Flutter (today's page)
   kTexture,   // a page in a helper, drawn in a Flutter texture
   kMaking,    // asked of a helper; `create` answered once it is made
-  kFellBack,  // its helper failed before it was made: the choice decides
+  kFellBack,  // its helper failed before it drew: the choice decides
   kWaiting,   // to be made floating once no helper runs on its directory
+  kFailed,    // answered, but no page: its error state was told to Dart
 };
 
 struct Area {
@@ -29,7 +31,8 @@ struct Area {
   const OcWebApi* table = nullptr;  // the in-app library's or the helpers'
   std::string dir;
   int64_t texture_id = 0;
-  // `create`'s call and arguments, until it is answered.
+  // `create`'s call, until it is answered; its arguments, until the page
+  // floats or is forgotten (a page in a helper may come back floating).
   FlMethodCall* answer = nullptr;
   FlValue* args = nullptr;
   std::string why;  // why it fell back
@@ -48,6 +51,9 @@ struct _OpencordWebAreaPlugin {
   FlMethodChannel* channel;
   std::map<int64_t, Area>* areas;
   std::map<std::string, PluginPages>* plugins;
+  // Plugins (storage directories) whose helper failed before its page drew:
+  // their pages float for the rest of the run.
+  std::set<std::string>* fell_back;
   // Pages drawn inside Flutter: the module, made on the first `inside`
   // create (null when it couldn't be, with why).
   oc::TexturePages* pages;
@@ -84,9 +90,15 @@ std::string library_dir();
 extern const OcWebEvents kEvents;
 // The page area that is live (made, floating or in a texture), or null.
 Area* live_area(OpencordWebAreaPlugin* self, int64_t area);
-// Makes `area`'s in-app floating view from its kept `create` call and
-// answers that call; on failure the area goes.
+// Makes `area`'s in-app floating view from its kept `create` arguments, and
+// answers its `create` (or, one already answered, tells Dart its surface
+// is floating now); on failure see fail_area.
 void make_floating(OpencordWebAreaPlugin* self, int64_t area);
+// A page that won't be: its waiting `create` gets the error and the area
+// goes; one already answered keeps its area (kFailed, Dart disposes it)
+// and Dart hears `loadFailed` with `message`.
+void fail_area(OpencordWebAreaPlugin* self, int64_t area, const char* code,
+               const char* message);
 // Ends a page whatever its state, and forgets it.
 void end_area(OpencordWebAreaPlugin* self, int64_t area);
 
