@@ -172,6 +172,7 @@ struct Compositor::Impl {
   GSource* reap_source = nullptr;
   GSource* dismiss_source = nullptr;
   GSource* destroy_source = nullptr;  // runs to_destroy outside dispatch
+  GSource* flush_source = nullptr;    // sends events out (Flush)
   bool dying = false;
   bool dispatching = false;
 

@@ -35,9 +35,25 @@ uint32_t NowMs() {
   return (uint32_t)(g_get_monotonic_time() / 1000);
 }
 
+static gboolean FlushNow(gpointer data) {
+  auto* c = static_cast<Impl*>(data);
+  g_source_unref(c->flush_source);
+  c->flush_source = nullptr;
+  wl_display_flush_clients(c->display);
+  return G_SOURCE_REMOVE;
+}
+
+// Events go out from the main loop, never from inside the caller:
+// wl_display_flush_clients destroys a client whose socket is dead, and Flush
+// is called while libwayland is handling a request or tearing a client down,
+// where that destroys the client twice or under its own handler.
 void Flush(Impl* c) {
-  if (c->display)
-    wl_display_flush_clients(c->display);
+  if (c->flush_source || c->dying || !c->display)
+    return;
+  c->flush_source = g_idle_source_new();
+  g_source_set_priority(c->flush_source, G_PRIORITY_HIGH);
+  g_source_set_callback(c->flush_source, FlushNow, c, nullptr);
+  g_source_attach(c->flush_source, c->context);
 }
 
 bool Callable(Impl* c) {
@@ -668,7 +684,8 @@ Compositor::~Compositor() {
     delete cs;
   c->dead.clear();
   for (GSource** source : {&c->loop_source, &c->tick_source, &c->reap_source,
-                           &c->dismiss_source, &c->destroy_source})
+                           &c->dismiss_source, &c->destroy_source,
+                           &c->flush_source})
     if (*source) {
       g_source_destroy(*source);
       g_source_unref(*source);

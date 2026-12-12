@@ -583,6 +583,32 @@ bool cursor_copies_are_paced() {
   return true;
 }
 
+bool a_client_that_died_under_the_pointer_is_destroyed_once() {
+  // Mutation: the flush after an event runs at once, inside the call. It then
+  // destroys the dead client before pointer_motion returns, the teardown
+  // moves the pointer, and the flush inside that destroys the same client
+  // again: a double free on libwayland 1.22. The check that the view is still
+  // there pins it on any version.
+  Harness h;
+  h.c->set_size(94, 200, 200, 1);
+  Proc* p = h.Hostile("cursor-flood", 94);
+  CHECK(p && h.WaitSaw(p, {"MAPPED"}), "the page wasn't shown");
+  h.Pump(100);
+  h.c->pointer_motion(94, 50, 50);
+  CHECK(h.WaitSaw(p, {"FLOODED"}), "the pointer never entered the page");
+  h.Pump(100);
+  // Dead before the main loop runs again: the next write is what finds out.
+  g_subprocess_force_exit(p->process);
+  CHECK(g_subprocess_wait(p->process, nullptr, nullptr), "no exit");
+  h.c->pointer_motion(94, 60, 60);
+  CHECK(h.Toplevels(94) == 1, "the client was destroyed inside the call");
+  CHECK(h.WaitFor([&] { return !h.gone.empty(); }, kEventMs),
+        "the dead client was never reported gone");
+  h.Pump(100);
+  CHECK(h.gone.size() == 1, "the client was gone %zu times", h.gone.size());
+  return true;
+}
+
 bool the_clipboard_goes_only_to_the_focused_page_and_only_into_a_pipe() {
   // Mutation: OfferReceive writes to any fd, from any offer, focused or not:
   // the regular file and the old offer both get the text.
@@ -770,6 +796,7 @@ const Test kTests[] = {
     TEST(copies_are_capped_per_view_and_per_client),
     TEST(a_view_mapped_again_and_again_is_paced),
     TEST(cursor_copies_are_paced),
+    TEST(a_client_that_died_under_the_pointer_is_destroyed_once),
     TEST(the_clipboard_goes_only_to_the_focused_page_and_only_into_a_pipe),
     TEST(a_dismiss_in_an_unfocused_area_gives_no_keys_or_clipboard),
     TEST(a_popup_made_again_on_the_same_surface_can_be_dismissed),
