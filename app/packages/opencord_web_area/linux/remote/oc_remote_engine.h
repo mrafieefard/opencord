@@ -67,4 +67,8 @@ void remote_engine_set_hooks(RemoteEngine* engine,
 // running, reaped on this main context; never waits) and frees the engine.
 // Pages still open get no more events (snapshots and notes they wait for
 // are answered with nothing), and their handles are freed.
+// Never call it from inside one of the engine's callbacks (a page's events,
+// the hooks, a snapshot's or a note's done): the engine is still using what
+// it frees when the callback returns. Free it from the main loop instead,
+// e.g. from an idle source.
 void remote_engine_free(RemoteEngine* engine);

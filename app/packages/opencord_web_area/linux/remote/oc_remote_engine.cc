@@ -18,6 +18,7 @@
 
 #include <cmath>
 #include <map>
+#include <set>
 #include <memory>
 #include <vector>
 
@@ -32,9 +33,13 @@ constexpr int64_t kMaxId = int64_t{1} << 53;
 constexpr size_t kMaxList = 1024;
 constexpr int kMaxSide = 16384;
 constexpr guint kKillAfterMs = 2000;
-// Bytes the helper may send back in one reply (a snapshot, a note's state),
-// within the message cap once base64 has made them 4/3 bigger.
-constexpr size_t kMaxReplyBytes = size_t{40} << 20;
+using oc::control::kMaxFetchBody;
+using oc::control::kMaxReplyBytes;
+// A reason the helper gives is cut to this (whole UTF-8 characters).
+constexpr size_t kMaxWhy = 256;
+// Messages a helper may send for areas it has no page in and hasn't been
+// told to close: none is legitimate, a few are tolerated.
+constexpr int kMaxForeign = 16;
 // A path that doesn't exist: if WAYLAND_SOCKET were ignored, nothing in
 // XDG_RUNTIME_DIR is found.
 constexpr const char* kNoDisplay = "/nonexistent/opencord-page-helper-display";
@@ -61,6 +66,9 @@ struct Page {
   void* ctx = nullptr;
   std::map<uint64_t, Snapshot> snapshots;
   std::map<uint64_t, Note> notes;
+  // The helper answered `created`: until then only `created` or
+  // `create_failed` may come for the page, and after it neither.
+  bool created = false;
 };
 
 struct Helper {
@@ -74,6 +82,10 @@ struct Helper {
   std::unique_ptr<Channel> channel;
   int client_id = 0;
   std::map<int64_t, Page*> pages;
+  // Areas told to close whose `destroyed` hasn't come: their in-flight
+  // messages are dropped without counting.
+  std::set<int64_t> closing_areas;
+  int foreign_left = kMaxForeign;
   guint kill_timer = 0;
   bool exited = false;
 };
@@ -247,6 +259,15 @@ void OnExited(GObject*, GAsyncResult* result, gpointer data) {
 
 // --- Messages from a helper ----------------------------------------------------
 
+// A reason from the helper, at most kMaxWhy bytes (it is logged and shown).
+std::string ShortWhy(const std::string& why) {
+  if (why.size() <= kMaxWhy) return why;
+  size_t end = kMaxWhy;
+  // Back to the start of a character (the channel's strings are UTF-8).
+  while (end > 0 && (static_cast<unsigned char>(why[end]) & 0xC0) == 0x80) --end;
+  return why.substr(0, end) + "...";
+}
+
 using oc::control::GetBool;
 using oc::control::GetBytes;
 using oc::control::GetInt;
@@ -254,26 +275,35 @@ using oc::control::GetString;
 using oc::control::GetStringOrNull;
 using oc::control::GetStrings;
 
-// Handles one message of `page`'s helper; false when it breaks the rules.
+// Handles one message of `page`'s helper; false, with `*why`, when it
+// breaks the rules.
 bool PageMessage(Helper* hp, Page* page, const std::string& name,
-                 const Json& m) {
+                 const Json& m, std::string* why) {
   RemoteEngine* engine = hp->engine;
   const OcWebEvents* ev = page->events;
   void* ctx = page->ctx;
   const int64_t area = page->area;
   int64_t id = 0, press = 0;
   const std::string *a = nullptr, *b = nullptr;
+  // Created exactly once, before anything else about the page.
+  bool answer = name == "created" || name == "create_failed";
+  if (answer == page->created) {
+    *why = "a " + name + " out of order";
+    return false;
+  }
   if (name == "created") {
+    page->created = true;
     if (engine->hooks.created) engine->hooks.created(engine->hooks.data, area);
   } else if (name == "create_failed") {
     if (!GetString(m, "why", &a)) return false;
+    std::string reason = ShortWhy(*a);
     // The page won't be: it leaves the helper, which serves the others.
     hp->pages.erase(area);
     page->helper = nullptr;
     uint64_t serial = page->serial;
     AnswerPending(page);
     if (engine->hooks.failed)
-      engine->hooks.failed(engine->hooks.data, area, a->c_str());
+      engine->hooks.failed(engine->hooks.data, area, reason.c_str());
     auto found = engine->pages.find(area);
     if (found != engine->pages.end() && found->second->serial == serial)
       ev->process_gone(ctx, area);
@@ -384,8 +414,9 @@ void OnHelperMessage(void* data, const Json& m) {
   if (*name == "ready") return;
   if (*name == "failed") {
     const std::string* why = nullptr;
-    Die(hp, GetString(m, "why", &why) ? "the page helper failed: " + *why
-                                      : "the page helper failed");
+    Die(hp, GetString(m, "why", &why)
+                ? "the page helper failed: " + ShortWhy(*why)
+                : "the page helper failed");
     return;
   }
   int64_t area = 0;
@@ -396,9 +427,20 @@ void OnHelperMessage(void* data, const Json& m) {
   // Only its own pages: a page that is gone, or another helper's, is
   // nothing to it.
   auto found = hp->pages.find(area);
-  if (found == hp->pages.end()) return;
+  if (found == hp->pages.end()) {
+    auto closing = hp->closing_areas.find(area);
+    if (closing != hp->closing_areas.end()) {
+      // In flight when the page closed; `destroyed` is the last of them.
+      if (*name == "destroyed") hp->closing_areas.erase(closing);
+      return;
+    }
+    if (--hp->foreign_left < 0)
+      Die(hp, "too many messages for pages it doesn't have");
+    return;
+  }
   std::string copy = *name;
-  if (!PageMessage(hp, found->second, copy, m)) Die(hp, "a bad " + copy);
+  std::string why = "a bad " + copy;
+  if (!PageMessage(hp, found->second, copy, m, &why)) Die(hp, why);
 }
 
 void OnHelperClosed(void* data, const std::string& why) {
@@ -476,7 +518,11 @@ Helper* StartHelper(RemoteEngine* engine, const std::string& dir,
   handlers.data = hp;
   handlers.message = OnHelperMessage;
   handlers.closed = OnHelperClosed;
-  hp->channel = std::make_unique<Channel>(control[0], handlers);
+  // Fetch answers up to kMaxFetchBody go out (the helper reads messages
+  // of kMaxAppMessage); what comes back is held to kMaxMessage.
+  oc::control::ChannelLimits limits;
+  limits.max_send_message = oc::control::kMaxAppMessage;
+  hp->channel = std::make_unique<Channel>(control[0], handlers, limits);
   if (engine->closing.count(dir) == 0 && !Spawn(engine, hp, why)) {
     engine->compositor->remove_client(client_id);
     FreeUnspawned(hp);
@@ -640,6 +686,10 @@ void AnswerFetch(OcWeb* web, uint64_t id, int status, const char* const* names,
                  size_t length, const char* file_path, int64_t file_offset,
                  int64_t file_length) {
   Page* page = PageOf(web);
+  if (page->helper == nullptr) return;
+  // Bigger than the app answers whole (webAreaWholeFileBytes): refused,
+  // as the in-process page refuses it.
+  bool too_big = file_path == nullptr && body != nullptr && length > kMaxFetchBody;
   Json m = Call("answer_fetch", page);
   m.set("id", Json::Int(static_cast<int64_t>(id)));
   m.set("status", Json::Int(status));
@@ -651,14 +701,14 @@ void AnswerFetch(OcWeb* web, uint64_t id, int status, const char* const* names,
   m.set("names", std::move(n));
   m.set("values", std::move(v));
   // Exactly one of the body and the file is used (oc_web_abi.h).
-  m.set("body", file_path == nullptr
+  m.set("body", file_path == nullptr && !too_big
                     ? Json::Bytes(body ? body : reinterpret_cast<const uint8_t*>(""),
                                   body ? length : 0)
                     : Json());
   m.set("file_path", Json::StringOrNull(file_path));
   m.set("file_offset", Json::Int(file_offset));
   m.set("file_length", Json::Int(file_length));
-  if (SendTo(page, m) || page->helper == nullptr) return;
+  if (!too_big && SendTo(page, m)) return;
   // Too big for the channel: the request ends with an error.
   Json refused = Call("answer_fetch", page);
   refused.set("id", Json::Int(static_cast<int64_t>(id)));
@@ -705,6 +755,7 @@ void Destroy(OcWeb* web) {
   Helper* hp = page->helper;
   if (hp != nullptr) {
     SendTo(page, Call("destroy", page));
+    hp->closing_areas.insert(page->area);
     hp->pages.erase(page->area);
     page->helper = nullptr;
   }

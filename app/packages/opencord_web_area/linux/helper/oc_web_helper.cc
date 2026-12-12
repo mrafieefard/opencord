@@ -15,6 +15,7 @@
 // control channel ends, SIGTERM, or the parent's death signal).
 
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <gdk/gdkwayland.h>
 #include <glib-unix.h>
 #include <gtk/gtk.h>
@@ -41,7 +42,7 @@ constexpr int64_t kMaxId = int64_t{1} << 53;
 constexpr size_t kMaxList = 1024;  // shortcuts, headers, paths
 constexpr int kMaxSide = 16384;
 // Within the message cap once base64 has made it 4/3 bigger.
-constexpr size_t kMaxBytes = size_t{40} << 20;
+constexpr size_t kMaxBytes = oc::control::kMaxReplyBytes;
 
 struct Page {
   int64_t area = 0;
@@ -328,7 +329,7 @@ void AnswerFetch(Page* page, const Json& m, int64_t id) {
       !oc::control::GetStrings(m, "names", kMaxList, &names) ||
       !oc::control::GetStrings(m, "values", kMaxList, &values) ||
       names.size() != values.size() ||
-      !oc::control::GetBytes(m, "body", kMaxBytes, &body, &has_body) ||
+      !oc::control::GetBytes(m, "body", oc::control::kMaxFetchBody, &body, &has_body) ||
       !oc::control::GetStringOrNull(m, "file_path", &file) ||
       !oc::control::GetInt(m, "file_offset", INT64_MIN, INT64_MAX, &offset) ||
       !oc::control::GetInt(m, "file_length", INT64_MIN, INT64_MAX, &length)) {
@@ -403,7 +404,13 @@ void OnControl(void*, const Json& m) {
                         static_cast<int>(ptrs.size()));
     }
   } else if (*name == "destroy") {
+    int64_t area = page->area;
     DestroyPage(page);
+    // Nothing more comes for the area: the app counts what does.
+    Json destroyed = Json::Object();
+    destroyed.set("name", Json::String("destroyed"));
+    destroyed.set("area", Json::Int(area));
+    g_helper.channel->Send(destroyed);
   }
 }
 
@@ -455,6 +462,13 @@ int main(int argc, char** argv) {
     fprintf(stderr, "usage: %s --control-fd N --library PATH\n", argv[0]);
     return 64;
   }
+  // The control socket stays ours: WebKit's web and network processes,
+  // started from here, never inherit it.
+  int fd_flags = fcntl(control, F_GETFD);
+  if (fd_flags < 0 || fcntl(control, F_SETFD, fd_flags | FD_CLOEXEC) != 0) {
+    fprintf(stderr, "opencord_web_helper: --control-fd %d isn't open\n", control);
+    return 64;
+  }
   // Wayland only, and only the app's connection: never the desktop's.
   if (g_strcmp0(g_getenv("GDK_BACKEND"), "wayland") != 0)
     return Refuse("not on Wayland (GDK_BACKEND isn't wayland)");
@@ -470,7 +484,11 @@ int main(int argc, char** argv) {
   Channel::Handlers handlers;
   handlers.message = OnControl;
   handlers.closed = OnControlClosed;
-  g_helper.channel = std::make_unique<Channel>(control, handlers);
+  // The app's fetch answers are the biggest messages: kMaxFetchBody, as
+  // base64, in kMaxAppMessage.
+  oc::control::ChannelLimits limits;
+  limits.max_message = oc::control::kMaxAppMessage;
+  g_helper.channel = std::make_unique<Channel>(control, handlers, limits);
 
   void* handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
   const char* why = nullptr;

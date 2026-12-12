@@ -25,6 +25,16 @@ function tick() {
 }
 requestAnimationFrame(tick);
 
+// {fetch: <path>} from the app: the page fetches it and says what came.
+const echo = window.__opencordReceive;
+window.__opencordReceive = (m) => {
+  if (!m || !m.fetch) return echo && echo(m);
+  fetch('opencord-plugin://test/' + m.fetch)
+      .then(r => r.arrayBuffer().then(b => post({
+        t: 'fetched', path: m.fetch, status: r.status, len: b.byteLength})))
+      .catch(e => post({t: 'fetched', path: m.fetch, error: String(e)}));
+};
+
 post({t: 'page', marker: 'served-from-file', w: innerWidth, h: innerHeight});
 // A body bigger than one frame of the channel.
 fetch('opencord-plugin://test/big.txt')

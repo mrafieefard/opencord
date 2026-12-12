@@ -38,10 +38,23 @@ namespace control {
 constexpr size_t kMaxFrame = size_t{1} << 20;     // one frame's body
 constexpr size_t kMaxMessage = size_t{64} << 20;  // one message, all pieces
 constexpr size_t kMaxQueue = size_t{128} << 20;   // bytes waiting to be sent
+// Bytes fields, before base64. A fetch body from the app: the biggest
+// answer the app gives a page whole (webAreaWholeFileBytes in
+// lib/src/ranges.dart), so the helper's reader takes messages of
+// kMaxAppMessage. What the helper sends back (a snapshot, a note's state):
+// within the app's kMaxMessage once base64 has made it 4/3 bigger.
+constexpr size_t kMaxFetchBody = size_t{64} << 20;
+constexpr size_t kMaxAppMessage = size_t{96} << 20;
+constexpr size_t kMaxReplyBytes = size_t{40} << 20;
 constexpr int kMaxDepth = 16;                     // nested arrays and objects
 constexpr size_t kMaxValues = 65536;              // values in one message
 // Read in one wake-up, so a peer that floods can't hold the loop.
 constexpr size_t kReadPerWakeup = size_t{1} << 20;
+// Messages handled in one dispatch; the rest wait for the next turn of the
+// loop. Reading runs at G_PRIORITY_DEFAULT_IDLE, below GTK's redraws, so a
+// peer that floods leaves the app's own work (idle work too) running.
+constexpr size_t kMessagesPerDispatch = 64;
+constexpr int kReadPriority = G_PRIORITY_DEFAULT_IDLE;
 
 // A JSON value. Numbers keep an int64 when they were written as integers.
 class Json {
@@ -115,7 +128,8 @@ bool GetStrings(const Json& m, const char* key, size_t max,
 
 struct ChannelLimits {
   size_t max_frame = kMaxFrame;
-  size_t max_message = kMaxMessage;
+  size_t max_message = kMaxMessage;       // one message read
+  size_t max_send_message = kMaxMessage;  // one message sent
   size_t max_queue = kMaxQueue;
 };
 
@@ -131,7 +145,8 @@ class Channel {
     void (*closed)(void* data, const std::string& why) = nullptr;
   };
 
-  // Takes `fd` (a connected stream socket) and makes it non-blocking.
+  // Takes `fd` (a connected stream socket), makes it non-blocking and
+  // close-on-exec: no process this one starts inherits it.
   Channel(int fd, const Handlers& handlers,
           const ChannelLimits& limits = ChannelLimits());
   ~Channel();
@@ -152,12 +167,19 @@ class Channel {
   static gboolean OnReadable(gint fd, GIOCondition condition, gpointer data);
   static gboolean OnWritable(gint fd, GIOCondition condition, gpointer data);
   static gboolean OnFailLater(gpointer data);
+  static gboolean OnDrain(gpointer data);
+  // Handles waiting frames, at most kMessagesPerDispatch, and schedules the
+  // rest; ends the channel once the peer has closed and nothing whole is
+  // left. False if the channel ended or went.
+  bool Process();
   void Fail(const std::string& why);
   void FailLater(const std::string& why);
   void Flush();
   void WatchWrites(bool on);
-  // Handles the frames in `in_`; false if the channel ended or went.
-  bool TakeFrames();
+  enum class Took { Gone, Done, More };
+  // Handles frames in `in_`: Gone if the channel ended or went, More if it
+  // stopped at kMessagesPerDispatch.
+  Took TakeFrames();
 
   int fd_ = -1;
   Handlers handlers_;
@@ -167,7 +189,10 @@ class Channel {
   guint read_source_ = 0;
   guint write_source_ = 0;
   guint fail_source_ = 0;
+  guint drain_source_ = 0;
   std::string fail_why_;
+  bool eof_ = false;     // the peer closed; frames may still wait in `in_`
+  std::string eof_why_;
   std::string in_;       // bytes read, not yet a whole frame
   std::string message_;  // pieces of the message being put together
   std::deque<std::string> out_;

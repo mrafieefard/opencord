@@ -13,6 +13,7 @@
 #include <sstream>
 
 #include "harness.h"
+#include "oc_control.h"
 #include "oc_remote_engine.h"
 
 namespace octest {
@@ -66,6 +67,14 @@ void Serve(Recorder* r, int64_t area, uint64_t id, const std::string& url) {
     r->api->answer_fetch(web, id, 200, names, values, 2,
                          reinterpret_cast<const uint8_t*>(big.data()),
                          big.size(), nullptr, -1, 0);
+    return;
+  }
+  if (path == "cap.bin" || path == "over.bin") {
+    // At the fetch-body cap, and one byte over it.
+    size_t size = oc::control::kMaxFetchBody + (path == "over.bin" ? 1 : 0);
+    std::vector<uint8_t> body(size, 'b');
+    r->api->answer_fetch(web, id, 200, nullptr, nullptr, 0, body.data(),
+                         body.size(), nullptr, -1, 0);
     return;
   }
   if (path == "remote_page.html") {
@@ -159,6 +168,52 @@ std::vector<pid_t> Children(const std::string& program) {
   }
   g_dir_close(dir);
   return found;
+}
+
+// Every process under `root` (not itself), with its command.
+std::vector<std::pair<pid_t, std::string>> Descendants(pid_t root) {
+  std::map<pid_t, std::pair<pid_t, std::string>> all;  // pid → ppid, comm
+  GDir* dir = g_dir_open("/proc", 0, nullptr);
+  const gchar* entry;
+  while (dir && (entry = g_dir_read_name(dir))) {
+    if (!g_ascii_isdigit(entry[0])) continue;
+    std::string stat = FileText(std::string("/proc/") + entry + "/stat");
+    size_t open = stat.find('('), close = stat.rfind(')');
+    if (open == std::string::npos || close == std::string::npos) continue;
+    char state = 0;
+    int ppid = 0;
+    if (sscanf(stat.c_str() + close + 1, " %c %d", &state, &ppid) != 2)
+      continue;
+    all[atoi(entry)] = {ppid, stat.substr(open + 1, close - open - 1)};
+  }
+  if (dir) g_dir_close(dir);
+  std::vector<std::pair<pid_t, std::string>> found;
+  std::vector<pid_t> todo = {root};
+  while (!todo.empty()) {
+    pid_t parent = todo.back();
+    todo.pop_back();
+    for (auto& [pid, info] : all)
+      if (info.first == parent) {
+        found.push_back({pid, info.second});
+        todo.push_back(pid);
+      }
+  }
+  return found;
+}
+
+// fd → what it is (`socket:[123]`, a path...) for a process.
+std::map<int, std::string> Fds(pid_t pid) {
+  std::map<int, std::string> fds;
+  std::string base = "/proc/" + std::to_string(pid) + "/fd";
+  GDir* dir = g_dir_open(base.c_str(), 0, nullptr);
+  const gchar* entry;
+  while (dir && (entry = g_dir_read_name(dir))) {
+    gchar* target = g_file_read_link((base + "/" + entry).c_str(), nullptr);
+    if (target) fds[atoi(entry)] = target;
+    g_free(target);
+  }
+  if (dir) g_dir_close(dir);
+  return fds;
 }
 
 // The engine on a harness's compositor, and where its plugins keep data.
@@ -584,6 +639,279 @@ bool a_plugin_reopened_while_its_helper_closes_waits_for_it() {
   return true;
 }
 
+bool the_helpers_control_socket_reaches_no_web_process() {
+  // Mutation: the helper's control fd keeps no FD_CLOEXEC (neither the
+  // helper nor Channel sets it), so WebKit's processes inherit it.
+  Remote r;
+  CHECK(r.api, "no engine");
+  std::string error;
+  CHECK(r.Open(64, "plugin-a", &error), "create failed: %s", error.c_str());
+  CHECK(r.Loaded(64), "the page didn't load");
+  auto helpers = Children(OC_WEB_HELPER);
+  CHECK(helpers.size() == 1, "%zu helpers", helpers.size());
+  std::map<int, std::string> own = Fds(helpers[0]);
+  CHECK(own.count(3) && own.count(4), "the helper has no fd 3 or 4");
+  // The helper's own connections: the compositor's and the app's.
+  std::set<std::string> private_fds = {own[3], own[4]};
+  bool web_process = false;
+  for (auto& [pid, comm] : Descendants(helpers[0])) {
+    std::map<int, std::string> fds = Fds(pid);
+    std::string list;
+    for (auto& [fd, what] : fds) list += " " + std::to_string(fd) + "=" + what;
+    printf("TEST %d %s:%s\n", pid, comm.c_str(), list.substr(0, 600).c_str());
+    if (comm.rfind("WebKitWebProces", 0) == 0) web_process = true;
+    for (auto& [fd, what] : fds)
+      CHECK(!private_fds.count(what), "%s (%d) holds the helper's %s as fd %d",
+            comm.c_str(), pid, what.c_str(), fd);
+  }
+  CHECK(web_process, "no web process under the helper to look at");
+  return true;
+}
+
+bool a_helper_flooding_its_own_page_leaves_idle_work_running() {
+  // Mutation: the channel reads at G_PRIORITY_DEFAULT and takes every
+  // message it has in one dispatch, so idle sources never run.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  CHECK(Hostile(r, "flood", 65, "plugin-a"), "no page");
+  CHECK(r.h.WaitFor([&] { return r.rec.created[65] == 1; }, kEventMs),
+        "the helper didn't start");
+  r.h.Pump(200);  // the flood is on
+  int idles = 0;
+  guint idle = g_idle_add(
+      [](gpointer d) -> gboolean {
+        (*static_cast<int*>(d))++;
+        return G_SOURCE_CONTINUE;
+      },
+      &idles);
+  r.h.Pump(1000);
+  g_source_remove(idle);
+  printf("TEST idle ran %d times in 1 s of flooding\n", idles);
+  CHECK(idles >= 50, "an idle source ran %d times in 1 s", idles);
+  CHECK(r.rec.gone[65] == 0, "a helper sending its own page's events was ended");
+  return true;
+}
+
+bool a_helper_flooding_pages_it_doesnt_have_is_ended() {
+  // Mutation: messages for areas a helper doesn't have are dropped
+  // without being counted, so 100000 of them never end it.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  CHECK(Hostile(r, "polite", 66, "plugin-a"), "no page in area 66");
+  CHECK(Hostile(r, "foreign-flood", 67, "plugin-b"), "no page in area 67");
+  CHECK(r.h.WaitFor([&] { return r.rec.gone[67] == 1; }, kEventMs),
+        "the flooding helper wasn't ended");
+  CHECK(!r.rec.failed[67].empty() &&
+            r.rec.failed[67][0].find("doesn't have") != std::string::npos,
+        "the failure doesn't say why");
+  CHECK(r.rec.gone[66] == 0, "plugin-a's page was ended too");
+  // Closing pages is not flooding: the events in flight for a page just
+  // closed are dropped and its helper goes on with its other page.
+  CHECK(Hostile(r, "after-close", 68, "plugin-c"), "no page in area 68");
+  CHECK(Hostile(r, "after-close", 69, "plugin-c"), "no page in area 69");
+  CHECK(r.h.WaitFor([&] { return r.rec.created[69] == 1; }, kEventMs),
+        "plugin-c's second page wasn't made");
+  r.Close(68);
+  CHECK(r.h.WaitFor(
+            [&] { return SawMessage(r.rec, 69, {"after-close-done"}); },
+            kEventMs),
+        "plugin-c's helper didn't go on after a page closed");
+  CHECK(r.rec.gone[69] == 0, "closing a page ended its helper");
+  return true;
+}
+
+bool a_helper_that_stops_reading_is_ended() {
+  // Mutation: the write queue's cap (kMaxQueue) unlimited, so the app
+  // queues everything for a helper that never reads.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  OcWeb* web = Hostile(r, "deaf", 70, "plugin-a");
+  CHECK(web, "no page");
+  CHECK(r.h.WaitFor([&] { return r.rec.created[70] == 1; }, kEventMs),
+        "the helper didn't start");
+  std::string big = "\"" + std::string(1 << 20, 'p') + "\"";
+  r.h.ResetStall();
+  int posts = 0;
+  for (; posts < 200 && r.rec.gone[70] == 0; posts++) {
+    r.api->post(web, big.c_str());
+    r.h.Pump(5);
+  }
+  r.h.WaitFor([&] { return r.rec.gone[70] == 1; }, 2000);
+  printf("TEST %d posts of 1 MiB, main loop blocked %lld ms at most\n", posts,
+         (long long)(r.h.max_gap_us / 1000));
+  CHECK(r.rec.gone[70] == 1, "a helper that never reads wasn't ended (%d MiB)",
+        posts);
+  CHECK(posts < 160, "it took %d MiB to end it", posts);
+  CHECK(r.h.max_gap_us < 1000000, "the main loop was blocked %lld ms",
+        (long long)(r.h.max_gap_us / 1000));
+  return true;
+}
+
+bool a_helper_that_ignores_sigterm_is_killed_after_two_seconds() {
+  // Mutation: Stop sets no timer, so a helper that ignores SIGTERM (and
+  // the end of its channel) runs on.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  CHECK(Hostile(r, "stubborn", 71, "plugin-a"), "no page");
+  CHECK(r.h.WaitFor([&] { return r.rec.created[71] == 1; }, kEventMs),
+        "the helper didn't start");
+  r.Close(71);  // its last page: SIGTERM
+  gint64 closed = g_get_monotonic_time();
+  r.h.Pump(1500);
+  CHECK(Children(OC_HOSTILE_HELPER).size() == 1,
+        "the helper went before SIGKILL was due");
+  CHECK(r.h.WaitFor([&] { return Children(OC_HOSTILE_HELPER).empty(); }, 2500),
+        "the helper still runs %lld ms after its last page closed",
+        (long long)((g_get_monotonic_time() - closed) / 1000));
+  return true;
+}
+
+bool the_helpers_environment_is_the_apps_without_the_desktops_display() {
+  // Mutation: the engine keeps the app's DISPLAY, so the helper could
+  // reach an X server.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  // As on a real desktop: a display of each kind, and an fd of the app's
+  // that isn't close-on-exec.
+  g_setenv("DISPLAY", ":77", TRUE);
+  g_setenv("WAYLAND_DISPLAY", "wayland-77", TRUE);
+  int stray[2];
+  CHECK(pipe(stray) == 0, "no pipe");
+  OcWeb* web = Hostile(r, "env", 72, "plugin-a");
+  g_unsetenv("DISPLAY");
+  g_unsetenv("WAYLAND_DISPLAY");
+  close(stray[0]);
+  close(stray[1]);
+  CHECK(web, "no page");
+  CHECK(r.h.WaitFor([&] { return SawMessage(r.rec, 72, {"ENV|"}); }, kEventMs),
+        "the helper didn't report");
+  const std::string env = r.rec.messages[72][0];
+  auto value = [&](const std::string& name) {
+    size_t at = env.find("|" + name + "=");
+    if (at == std::string::npos) return std::string("(missing)");
+    at += name.size() + 2;
+    return env.substr(at, env.find('|', at) - at);
+  };
+  const std::string wayland = value("WAYLAND_DISPLAY");
+  CHECK(!wayland.empty() && wayland[0] == '/' &&
+            !g_file_test(wayland.c_str(), G_FILE_TEST_EXISTS),
+        "WAYLAND_DISPLAY is %s", wayland.c_str());
+  CHECK(value("DISPLAY") == "(unset)", "DISPLAY is %s",
+        value("DISPLAY").c_str());
+  CHECK(value("GDK_BACKEND") == "wayland", "GDK_BACKEND is %s",
+        value("GDK_BACKEND").c_str());
+  CHECK(value("WAYLAND_SOCKET") == "3", "WAYLAND_SOCKET is %s",
+        value("WAYLAND_SOCKET").c_str());
+  CHECK(value("XDG_RUNTIME_DIR") == g_getenv("XDG_RUNTIME_DIR"),
+        "XDG_RUNTIME_DIR is %s", value("XDG_RUNTIME_DIR").c_str());
+  const char* bus = g_getenv("DBUS_SESSION_BUS_ADDRESS");
+  CHECK(bus && value("DBUS") == bus, "the session bus is %s",
+        value("DBUS").c_str());
+  CHECK(value("FDS") == "0,1,2,3,4", "the helper's fds are %s",
+        value("FDS").c_str());
+  return true;
+}
+
+bool a_helper_out_of_order_is_ended() {
+  // Mutation: no state per page, so a second `created`, an event before
+  // `created` and a `create_failed` after it are all taken.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  struct Case {
+    const char* mode;
+    int created;  // `created` hooks it may give
+  } cases[] = {{"created-twice", 1},
+               {"event-before-created", 0},
+               {"failed-after-created", 1}};
+  int64_t area = 73;
+  for (const Case& c : cases) {
+    printf("TEST mode %s\n", c.mode);
+    CHECK(Hostile(r, c.mode, area, c.mode), "no page for %s", c.mode);
+    CHECK(r.h.WaitFor([&] { return r.rec.gone[area] == 1; }, kEventMs),
+          "%s: the page wasn't ended", c.mode);
+    CHECK(r.rec.created[area] == c.created, "%s: %d created hooks", c.mode,
+          r.rec.created[area]);
+    CHECK(r.rec.loaded[area] == 0, "%s: an event got through", c.mode);
+    CHECK(!r.rec.failed[area].empty() &&
+              r.rec.failed[area][0].find("out of order") != std::string::npos,
+          "%s: the failure is %s", c.mode,
+          r.rec.failed[area].empty() ? "none" : r.rec.failed[area][0].c_str());
+    r.Close(area);
+    area++;
+  }
+  return true;
+}
+
+bool a_helpers_reason_is_cut_short() {
+  // Mutation: the reason a helper gives is passed on whole (900000 bytes).
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  CHECK(Hostile(r, "long-why", 76, "plugin-a"), "no page");
+  CHECK(r.h.WaitFor([&] { return r.rec.gone[76] == 1; }, kEventMs),
+        "the page wasn't ended");
+  CHECK(!r.rec.failed[76].empty() && r.rec.failed[76][0].size() <= 512,
+        "the reason is %zu bytes",
+        r.rec.failed[76].empty() ? 0 : r.rec.failed[76][0].size());
+  return true;
+}
+
+bool a_fetch_body_at_the_cap_arrives_and_one_over_is_refused() {
+  // Mutation: the engine's fetch-body cap is the channel's (bodies over 48
+  // MiB don't fit base64 in 64 MiB), so a body at kMaxFetchBody fails.
+  Remote r;
+  CHECK(r.api, "no engine");
+  std::string error;
+  OcWeb* web = r.Open(77, "plugin-a", &error);
+  CHECK(web, "create failed: %s", error.c_str());
+  CHECK(r.Loaded(77), "the page didn't load");
+  r.api->post(web, "{\"fetch\":\"cap.bin\"}");
+  CHECK(r.h.WaitFor(
+            [&] { return SawMessage(r.rec, 77, {"fetched", "cap.bin"}); },
+            kStartMs),
+        "the body at the cap never arrived");
+  char len[64];
+  snprintf(len, sizeof(len), "\"len\":%zu", oc::control::kMaxFetchBody);
+  CHECK(SawMessage(r.rec, 77, {"cap.bin", "\"status\":200", len}),
+        "the body at the cap arrived wrong");
+  r.api->post(web, "{\"fetch\":\"over.bin\"}");
+  CHECK(r.h.WaitFor(
+            [&] { return SawMessage(r.rec, 77, {"fetched", "over.bin"}); },
+            kStartMs),
+        "the body over the cap got no answer");
+  CHECK(SawMessage(r.rec, 77, {"over.bin", "\"error\""}),
+        "the body over the cap wasn't refused");
+  CHECK(r.rec.gone[77] == 0, "the helper was ended");
+  return true;
+}
+
+bool a_fetch_body_over_the_cap_is_never_sent_to_the_helper() {
+  // Mutation: the engine sends a body over kMaxFetchBody (it fits the
+  // channel) and leaves refusing it to the helper.
+  Remote r(OC_HOSTILE_HELPER);
+  CHECK(r.api, "no engine");
+  CHECK(Hostile(r, "fetch-cap", 78, "plugin-a"), "no page");
+  CHECK(r.h.WaitFor([&] { return SawMessage(r.rec, 78, {"answered 2 "}); },
+                    kStartMs),
+        "the helper got no answer for the body over the cap");
+  // At the cap: the whole body, as base64 (4/3), went.
+  size_t at_cap = oc::control::kMaxFetchBody / 3 * 4;
+  bool sent = false, refused = false;
+  for (auto& m : r.rec.messages[78]) {
+    unsigned long long id = 0, bytes = 0;
+    long long status = 0;
+    if (sscanf(m.c_str(), "answered %llu status %lld bytes %llu", &id, &status,
+               &bytes) != 3)
+      continue;
+    printf("TEST %s\n", m.c_str());
+    if (id == 1) sent = status == 200 && bytes >= at_cap;
+    if (id == 2) refused = status == -1 && bytes < 4096;
+  }
+  CHECK(sent, "the body at the cap didn't go whole");
+  CHECK(refused, "the body over the cap went to the helper");
+  CHECK(r.rec.gone[78] == 0, "the helper was ended");
+  return true;
+}
+
 const std::vector<Test> kRemoteTests = {
     TEST(a_page_made_through_the_remote_engine_loads_and_draws),
     TEST(a_fetch_is_answered_through_the_channel),
@@ -596,6 +924,16 @@ const std::vector<Test> kRemoteTests = {
     TEST(a_helper_that_breaks_the_rules_is_ended),
     TEST(a_helper_cant_speak_for_another_helpers_page),
     TEST(a_plugin_reopened_while_its_helper_closes_waits_for_it),
+    TEST(the_helpers_control_socket_reaches_no_web_process),
+    TEST(a_helper_flooding_its_own_page_leaves_idle_work_running),
+    TEST(a_helper_flooding_pages_it_doesnt_have_is_ended),
+    TEST(a_helper_that_stops_reading_is_ended),
+    TEST(a_helper_that_ignores_sigterm_is_killed_after_two_seconds),
+    TEST(the_helpers_environment_is_the_apps_without_the_desktops_display),
+    TEST(a_helper_out_of_order_is_ended),
+    TEST(a_helpers_reason_is_cut_short),
+    TEST(a_fetch_body_at_the_cap_arrives_and_one_over_is_refused),
+    TEST(a_fetch_body_over_the_cap_is_never_sent_to_the_helper),
 };
 
 }  // namespace

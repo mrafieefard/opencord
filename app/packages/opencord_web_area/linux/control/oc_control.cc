@@ -551,9 +551,11 @@ Channel::Channel(int fd, const Handlers& handlers, const ChannelLimits& limits)
       alive_(std::make_shared<bool>(true)) {
   int flags = fcntl(fd_, F_GETFL);
   if (flags >= 0) fcntl(fd_, F_SETFL, flags | O_NONBLOCK);
-  read_source_ =
-      g_unix_fd_add(fd_, static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR),
-                    OnReadable, this);
+  int fd_flags = fcntl(fd_, F_GETFD);
+  if (fd_flags >= 0) fcntl(fd_, F_SETFD, fd_flags | FD_CLOEXEC);
+  read_source_ = g_unix_fd_add_full(
+      kReadPriority, fd_, static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR),
+      OnReadable, this, nullptr);
 }
 
 Channel::~Channel() {
@@ -561,6 +563,7 @@ Channel::~Channel() {
   if (read_source_ != 0) g_source_remove(read_source_);
   if (write_source_ != 0) g_source_remove(write_source_);
   if (fail_source_ != 0) g_source_remove(fail_source_);
+  if (drain_source_ != 0) g_source_remove(drain_source_);
   if (fd_ >= 0) close(fd_);
 }
 
@@ -575,6 +578,10 @@ void Channel::Fail(const std::string& why) {
   if (fail_source_ != 0) {
     g_source_remove(fail_source_);
     fail_source_ = 0;
+  }
+  if (drain_source_ != 0) {
+    g_source_remove(drain_source_);
+    drain_source_ = 0;
   }
   out_.clear();
   queued_ = 0;
@@ -597,6 +604,10 @@ void Channel::Shutdown() {
   if (fail_source_ != 0) {
     g_source_remove(fail_source_);
     fail_source_ = 0;
+  }
+  if (drain_source_ != 0) {
+    g_source_remove(drain_source_);
+    drain_source_ = 0;
   }
   out_.clear();
   queued_ = 0;
@@ -626,7 +637,7 @@ bool Channel::Send(const Json& message) {
   std::string body = Encode(message);
   // One the other side would refuse is refused here, and the channel goes
   // on: the caller answers some other way.
-  if (body.size() > limits_.max_message) return false;
+  if (body.size() > limits_.max_send_message) return false;
   size_t pieces = body.empty() ? 1 : (body.size() + limits_.max_frame - 1) /
                                          limits_.max_frame;
   size_t size = body.size() + pieces * 4;
@@ -726,21 +737,52 @@ gboolean Channel::OnReadable(gint, GIOCondition, gpointer data) {
     }
     break;
   }
-  if (!self->TakeFrames()) return G_SOURCE_REMOVE;  // ended, or gone
-  if (alive.expired()) return G_SOURCE_REMOVE;
   if (ended) {
+    self->eof_ = true;
+    self->eof_why_ =
+        error.empty() ? "the other side closed the channel" : error;
     self->read_source_ = 0;  // this source ends with the return
-    self->Fail(error.empty() ? "the other side closed the channel" : error);
+    self->Process();
     return G_SOURCE_REMOVE;
   }
+  if (!self->Process()) return G_SOURCE_REMOVE;  // ended, or gone
+  if (alive.expired()) return G_SOURCE_REMOVE;
   return G_SOURCE_CONTINUE;
 }
 
-bool Channel::TakeFrames() {
+gboolean Channel::OnDrain(gpointer data) {
+  auto* self = static_cast<Channel*>(data);
+  self->drain_source_ = 0;
+  self->Process();
+  return G_SOURCE_REMOVE;
+}
+
+bool Channel::Process() {
+  Took took = TakeFrames();
+  if (took == Took::Gone) return false;
+  if (took == Took::More) {
+    if (drain_source_ == 0)
+      drain_source_ = g_idle_add_full(kReadPriority, OnDrain, this, nullptr);
+    return true;
+  }
+  if (eof_) {
+    Fail(eof_why_);
+    return false;
+  }
+  return true;
+}
+
+Channel::Took Channel::TakeFrames() {
+  if (closed_) return Took::Gone;
   std::weak_ptr<bool> alive = alive_;
   size_t at = 0;
-  bool ok = true;
+  size_t handled = 0;
+  Took took = Took::Done;
   while (in_.size() - at >= 4) {
+    if (handled == kMessagesPerDispatch) {
+      took = Took::More;
+      break;
+    }
     const auto* h = reinterpret_cast<const unsigned char*>(in_.data() + at);
     uint32_t header = h[0] | h[1] << 8 | h[2] << 16 |
                       static_cast<uint32_t>(h[3]) << 24;
@@ -749,13 +791,13 @@ bool Channel::TakeFrames() {
     if (length > limits_.max_frame) {
       Fail("a frame of " + std::to_string(length) + " bytes, over the " +
            std::to_string(limits_.max_frame) + "-byte cap");
-      return false;
+      return Took::Gone;
     }
     if (in_.size() - at - 4 < length) break;
     if (message_.size() + length > limits_.max_message) {
       Fail("a message over the " + std::to_string(limits_.max_message >> 20) +
            " MiB cap");
-      return false;
+      return Took::Gone;
     }
     message_.append(in_, at + 4, length);
     at += 4 + length;
@@ -767,26 +809,21 @@ bool Channel::TakeFrames() {
     if (message_.capacity() > limits_.max_frame) message_.shrink_to_fit();
     if (!parsed) {
       Fail("a message that isn't allowed JSON: " + why);
-      return false;
+      return Took::Gone;
     }
     if (message.type() != Json::Type::Object) {
       Fail("a message that isn't a JSON object");
-      return false;
+      return Took::Gone;
     }
+    ++handled;
     if (handlers_.message != nullptr) handlers_.message(handlers_.data, message);
-    if (alive.expired() || closed_) {
-      ok = false;
-      break;
-    }
+    if (alive.expired() || closed_) return Took::Gone;
   }
-  // A handler may have ended the channel, which empties `in_`.
-  if (!alive.expired() && !closed_) {
-    in_.erase(0, at);
-    if (in_.capacity() > 2 * (limits_.max_frame + 4) &&
-        in_.size() < limits_.max_frame)
-      in_.shrink_to_fit();
-  }
-  return ok;
+  in_.erase(0, at);
+  if (in_.capacity() > 2 * (limits_.max_frame + 4) &&
+      in_.size() < limits_.max_frame)
+    in_.shrink_to_fit();
+  return took;
 }
 
 }  // namespace control

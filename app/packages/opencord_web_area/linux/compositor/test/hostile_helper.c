@@ -12,9 +12,28 @@
 //   many-values      a message with 70000 values in it
 //   foreign          loaded and a message for its area - 1 (not its own),
 //                    then a message "foreign-done" for its own
+//   foreign-flood    100000 focus events for its area - 1
+//   flood            focus events for its own area, as fast as it can, for
+//                    ever
+//   deaf             never reads its channel again
+//   stubborn         ignores SIGTERM and the end of its channel
+//   env              a message with its environment and open fds
+//   created-twice    created again
+//   event-before-created  loaded, with no created first
+//   failed-after-created  create_failed after created
+//   long-why         create_failed with a reason of 900000 bytes
+//   after-close      makes every page it is asked for; when one is
+//                    destroyed, 200 focus events for it (in flight, as a
+//                    page closing has), then a message "after-close-done"
+//                    for another
+//   fetch-cap        fetches cap.bin and over.bin; for each answer, a
+//                    message "answered <id> status <s> bytes <n>" (n: the
+//                    answer's size on the channel, every piece)
 //
 // usage: oc_hostile_helper --control-fd N --library PATH
+#include <dirent.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,7 +64,7 @@ static void send_text(const char* text) {
 }
 
 static void sendf(const char* format, long long area, const char* extra) {
-  char buf[512];
+  char buf[8192];
   snprintf(buf, sizeof(buf), format, area, extra ? extra : "");
   send_text(buf);
 }
@@ -63,7 +82,60 @@ static int read_all(void* into, size_t length) {
   return 1;
 }
 
+// `value` without the characters JSON would need escaped.
+static void add(char* out, size_t size, const char* name, const char* value) {
+  size_t at = strlen(out);
+  snprintf(out + at, size - at, "|%s=%s", name, value ? value : "(unset)");
+  for (char* c = out + at; *c; c++)
+    if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) *c = '_';
+}
+
+static void report_environment(long long area) {
+  char text[4096] = "ENV";
+  add(text, sizeof(text), "WAYLAND_DISPLAY", getenv("WAYLAND_DISPLAY"));
+  add(text, sizeof(text), "DISPLAY", getenv("DISPLAY"));
+  add(text, sizeof(text), "GDK_BACKEND", getenv("GDK_BACKEND"));
+  add(text, sizeof(text), "XDG_RUNTIME_DIR", getenv("XDG_RUNTIME_DIR"));
+  add(text, sizeof(text), "DBUS", getenv("DBUS_SESSION_BUS_ADDRESS"));
+  add(text, sizeof(text), "WAYLAND_SOCKET", getenv("WAYLAND_SOCKET"));
+  char fds[1024] = "";
+  DIR* dir = opendir("/proc/self/fd");
+  int listed = dirfd(dir);
+  int seen[256], n = 0;
+  struct dirent* e;
+  while ((e = readdir(dir)) && n < 256) {
+    if (e->d_name[0] == '.') continue;
+    int fd = atoi(e->d_name);
+    if (fd != listed) seen[n++] = fd;
+  }
+  closedir(dir);
+  for (int i = 0; i < n; i++)  // sorted, small
+    for (int j = i + 1; j < n; j++)
+      if (seen[j] < seen[i]) {
+        int t = seen[i];
+        seen[i] = seen[j];
+        seen[j] = t;
+      }
+  for (int i = 0; i < n; i++) {
+    size_t at = strlen(fds);
+    snprintf(fds + at, sizeof(fds) - at, i ? ",%d" : "%d", seen[i]);
+  }
+  add(text, sizeof(text), "FDS", fds);
+  sendf("{\"name\":\"message\",\"area\":%lld,\"json\":\"%s\","
+        "\"since_press_ms\":-1}",
+        area, text);
+}
+
 static void misbehave(const char* mode, long long area) {
+  if (strcmp(mode, "fetch-cap") == 0) {
+    sendf("{\"name\":\"fetch\",\"area\":%lld,\"id\":1,\"url\":"
+          "\"opencord-plugin://test/cap.bin\",\"range\":null,\"media\":false%s}",
+          area, NULL);
+    sendf("{\"name\":\"fetch\",\"area\":%lld,\"id\":2,\"url\":"
+          "\"opencord-plugin://test/over.bin\",\"range\":null,\"media\":false%s}",
+          area, NULL);
+    return;
+  }
   if (strcmp(mode, "polite") == 0) {
     sendf("{\"name\":\"loaded\",\"area\":%lld%s}", area, NULL);
     sendf("{\"name\":\"message\",\"area\":%lld,\"json\":\"{\\\"polite\\\":true}"
@@ -111,6 +183,35 @@ static void misbehave(const char* mode, long long area) {
     body[at++] = '}';
     send_frame(body, at, 0);
     free(body);
+  } else if (strcmp(mode, "foreign-flood") == 0) {
+    for (int i = 0; i < 100000; i++)
+      sendf("{\"name\":\"focus\",\"area\":%lld,\"focused\":true%s}",
+            area - 1, NULL);
+  } else if (strcmp(mode, "flood") == 0) {
+    for (;;)
+      sendf("{\"name\":\"focus\",\"area\":%lld,\"focused\":true%s}",
+            area, NULL);
+  } else if (strcmp(mode, "deaf") == 0) {
+    for (;;) pause();
+  } else if (strcmp(mode, "env") == 0) {
+    report_environment(area);
+  } else if (strcmp(mode, "created-twice") == 0) {
+    sendf("{\"name\":\"created\",\"area\":%lld%s}", area, NULL);
+  } else if (strcmp(mode, "event-before-created") == 0) {
+    sendf("{\"name\":\"loaded\",\"area\":%lld%s}", area, NULL);
+  } else if (strcmp(mode, "failed-after-created") == 0) {
+    sendf("{\"name\":\"create_failed\",\"area\":%lld,\"why\":\"late\"%s}",
+          area, NULL);
+  } else if (strcmp(mode, "long-why") == 0) {
+    const size_t n = 900000;
+    char* body = malloc(n + 128);
+    int at = sprintf(body, "{\"name\":\"create_failed\",\"area\":%lld,"
+                     "\"why\":\"", area);
+    memset(body + at, 'w', n);
+    at += n;
+    at += sprintf(body + at, "\"}");
+    send_frame(body, at, 0);
+    free(body);
   } else if (strcmp(mode, "foreign") == 0) {
     sendf("{\"name\":\"loaded\",\"area\":%lld%s}", area - 1, NULL);
     sendf("{\"name\":\"message\",\"area\":%lld,\"json\":\"{\\\"foreign\\\":1}"
@@ -128,22 +229,75 @@ int main(int argc, char** argv) {
   if (control < 0) return 64;
   const char* mode = getenv("OC_HOSTILE_MODE");
   if (!mode) mode = "polite";
+  const int stubborn = strcmp(mode, "stubborn") == 0;
+  if (stubborn) signal(SIGTERM, SIG_IGN);
+  // Modes that are a message in place of `created`.
+  const int no_created = strcmp(mode, "event-before-created") == 0 ||
+                         strcmp(mode, "long-why") == 0;
   send_text("{\"name\":\"ready\"}");
   int done = 0;
+  const int fetch_cap = strcmp(mode, "fetch-cap") == 0;
+  long long answer_id = 0, answer_status = 0, answer_area = 0;
+  size_t answer_bytes = 0;
+  int in_answer = 0;
+  long long areas[16];
+  int n_areas = 0;
   for (;;) {
     unsigned char h[4];
-    if (!read_all(h, 4)) return 0;  // the app closed the channel
+    if (!read_all(h, 4)) {  // the app closed the channel
+      if (!stubborn) return 0;
+      for (;;) pause();
+    }
     uint32_t header = h[0] | h[1] << 8 | h[2] << 16 | (uint32_t)h[3] << 24;
     size_t length = header & 0x7fffffffu;
     char* body = malloc(length + 1);
     if (!body || !read_all(body, length)) return 0;
     body[length] = 0;
+    int more = (header & 0x80000000u) != 0;
+    if (fetch_cap && (in_answer || strstr(body, "\"name\":\"answer_fetch\""))) {
+      if (!in_answer) {
+        const char* id = strstr(body, "\"id\":");
+        const char* status = strstr(body, "\"status\":");
+        const char* at = strstr(body, "\"area\":");
+        answer_id = id ? atoll(id + 5) : 0;
+        answer_status = status ? atoll(status + 9) : 0;
+        answer_area = at ? atoll(at + 7) : 0;
+        answer_bytes = 0;
+        in_answer = 1;
+      }
+      answer_bytes += length;
+      if (!more) {
+        char text[128];
+        snprintf(text, sizeof(text), "answered %lld status %lld bytes %zu",
+                 answer_id, answer_status, answer_bytes);
+        sendf("{\"name\":\"message\",\"area\":%lld,\"json\":\"%s\","
+              "\"since_press_ms\":-1}",
+              answer_area, text);
+        in_answer = 0;
+      }
+      free(body);
+      continue;
+    }
     const char* area_at = strstr(body, "\"area\":");
-    if (!done && strstr(body, "\"name\":\"create\"") && area_at) {
+    const int after_close = strcmp(mode, "after-close") == 0;
+    if (area_at && strstr(body, "\"name\":\"create\"") &&
+        (!done || after_close)) {
       long long area = atoll(area_at + 7);
-      sendf("{\"name\":\"created\",\"area\":%lld%s}", area, NULL);
-      misbehave(mode, area);
+      if (n_areas < 16) areas[n_areas++] = area;
+      if (!no_created)
+        sendf("{\"name\":\"created\",\"area\":%lld%s}", area, NULL);
+      if (!done) misbehave(mode, area);
       done = 1;
+    } else if (area_at && after_close && strstr(body, "\"name\":\"destroy\"")) {
+      long long gone = atoll(area_at + 7);
+      for (int i = 0; i < 200; i++)
+        sendf("{\"name\":\"focus\",\"area\":%lld,\"focused\":true%s}",
+              gone, NULL);
+      for (int i = 0; i < n_areas; i++)
+        if (areas[i] != gone)
+          sendf("{\"name\":\"message\",\"area\":%lld,\"json\":"
+                "\"{\\\"after-close-done\\\":1}\",\"since_press_ms\":-1%s}",
+                areas[i], NULL);
     }
     free(body);
   }
