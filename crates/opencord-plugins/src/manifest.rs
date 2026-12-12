@@ -30,7 +30,18 @@ pub struct Manifest {
     pub domains: Vec<String>,
     pub config: Vec<ConfigField>,
     pub server: Vec<String>,
+    /// An `api = 1` plugin's client script. Refused with `api = 2`.
     pub client: Option<String>,
+    /// An `api = 2` plugin's web app; `None` for a plugin without a screen.
+    #[serde(default)]
+    pub web: Option<WebApp>,
+}
+
+/// A plugin's web app (web apps design §5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebApp {
+    /// An `.html` file under `web/`.
+    pub entry: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,9 +160,12 @@ const FIELDS: &[&str] = &[
     "config",
     "server",
     "client",
+    "web",
 ];
 const CONFIG_FIELDS: &[&str] = &["key", "label", "kind", "choices", "required"];
-
+const WEB_FIELDS: &[&str] = &["entry"];
+/// The plugin API that replaced client scripts with `web`.
+const WEB_API: u32 = 2;
 const NAME_CHARS: usize = 60;
 const DESCRIPTION_CHARS: usize = 300;
 const LICENSE_CHARS: usize = 100;
@@ -258,6 +272,12 @@ fn read(table: &Table) -> Result<Manifest, ManifestError> {
     let config = read_config(table)?;
     let server = read_server(table)?;
     let client = text(table, "client")?;
+    if client.is_some() && api >= WEB_API {
+        return Err(invalid(
+            "client",
+            format!("scripts were replaced by web/ in plugin API {WEB_API}"),
+        ));
+    }
     if client
         .as_deref()
         .is_some_and(|client| !script_under(client, "client/"))
@@ -267,6 +287,7 @@ fn read(table: &Table) -> Result<Manifest, ManifestError> {
             "must be a .lua or .luau file under client/",
         ));
     }
+    let web = read_web(table, api)?;
 
     Ok(Manifest {
         id,
@@ -284,7 +305,37 @@ fn read(table: &Table) -> Result<Manifest, ManifestError> {
         config,
         server,
         client,
+        web,
     })
+}
+
+/// The `web` table: refused below api 2, optional from it.
+fn read_web(table: &Table, api: u32) -> Result<Option<WebApp>, ManifestError> {
+    let web = match table.raw_get::<Value>("web")? {
+        Value::Nil => return Ok(None),
+        _ if api < WEB_API => {
+            return Err(invalid("web", format!("needs api = {WEB_API}")));
+        }
+        Value::Table(web) => web,
+        _ => return Err(invalid("web", "must be a table")),
+    };
+    check_keys(&web, Some("web"), WEB_FIELDS, "a web field")?;
+    let entry = match web.raw_get::<Value>("entry")? {
+        Value::Nil => return Err(invalid("web.entry", "is missing")),
+        value => as_text(value, "web.entry")?,
+    };
+    if !valid_web_entry(&entry) {
+        return Err(invalid("web.entry", "must be an .html file under web/"));
+    }
+    Ok(Some(WebApp { entry }))
+}
+
+fn valid_web_entry(path: &str) -> bool {
+    path.starts_with("web/")
+        && check_path(path).is_ok()
+        && path
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("html"))
 }
 
 /// Checks that the files the manifest names are in the package.
@@ -306,6 +357,9 @@ pub fn check_files(manifest: &Manifest, package: &Package) -> Result<(), Manifes
     }
     if let Some(client) = &manifest.client {
         named("client", client)?;
+    }
+    if let Some(web) = &manifest.web {
+        named("web.entry", &web.entry)?;
     }
     Ok(())
 }
@@ -813,6 +867,7 @@ return m
                 ],
                 server: vec!["server/main.luau".into()],
                 client: Some("client/main.luau".into()),
+                web: None,
             }
         );
     }
@@ -1071,8 +1126,123 @@ return m
     #[test]
     fn refuses_a_newer_api() {
         assert_eq!(
-            refused(&manifest_with("m.api = 2")),
-            "this plugin needs a newer Opencord (plugin API 2)"
+            refused(&manifest_with("m.api = 3")),
+            "this plugin needs a newer Opencord (plugin API 3)"
+        );
+    }
+
+    /// An `api = 2` manifest with `web`, changed by `changes`.
+    fn web_manifest_with(changes: &str) -> String {
+        manifest_with(&format!(
+            r#"m.api = 2
+               m.web = {{ entry = "web/index.html" }}
+               {changes}"#
+        ))
+    }
+
+    #[test]
+    fn an_api_2_plugin_names_its_web_app() {
+        let manifest = evaluate(&web_manifest_with("")).unwrap();
+        assert_eq!(manifest.api, 2);
+        assert_eq!(
+            manifest.web,
+            Some(WebApp {
+                entry: "web/index.html".into(),
+            })
+        );
+        assert_eq!(manifest.client, None);
+        // No `internet` permission is needed for a screen, and the
+        // server's own `domains` stay apart.
+        assert!(manifest.permissions.is_empty());
+        assert!(manifest.domains.is_empty());
+
+        // `web` is optional with api 2 (a bot has no screen).
+        let bot = evaluate(&manifest_with("m.api = 2")).unwrap();
+        assert_eq!(bot.web, None);
+
+        // It survives a trip through JSON, as the server stores it.
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), manifest);
+    }
+
+    // Catches: a manifest that lists websites for its screen, as an author
+    // might from an earlier build, installing as if the list limited it.
+    #[test]
+    fn a_screen_has_no_website_list() {
+        for (field, value) in [("domains", "{ 'a.com' }"), ("frames", "{ 'a.com' }")] {
+            assert_eq!(
+                refused(&web_manifest_with(&format!("m.web.{field} = {value}"))),
+                format!("manifest: web.{field} isn't a web field"),
+            );
+        }
+    }
+
+    // Catches: accepting a client script with api 2, or `web` with api 1.
+    #[test]
+    fn api_2_refuses_client_and_api_1_refuses_web() {
+        assert_eq!(
+            refused(&web_manifest_with(r#"m.client = "client/main.luau""#)),
+            "manifest: client scripts were replaced by web/ in plugin API 2"
+        );
+        assert_eq!(
+            refused(&manifest_with(
+                r#"m.client = "client/main.luau"
+                   m.web = { entry = "web/index.html" }"#
+            )),
+            "manifest: web needs api = 2"
+        );
+        // An api 1 plugin with its client script still installs.
+        let old = evaluate(&manifest_with(r#"m.client = "client/main.luau""#)).unwrap();
+        assert_eq!(old.client.as_deref(), Some("client/main.luau"));
+        assert_eq!(old.web, None);
+    }
+
+    #[test]
+    fn a_web_entry_is_html_under_web() {
+        let entry = "manifest: web.entry must be an .html file under web/";
+        for path in [
+            "web/main.js",
+            "index.html",
+            "web/../x.html",
+            "web/_opencord/x.html",
+        ] {
+            assert_eq!(
+                refused(&manifest_with(&format!(
+                    "m.api = 2 m.web = {{ entry = '{path}' }}"
+                ))),
+                entry,
+                "{path}"
+            );
+        }
+        let cases = [
+            ("m.web = 'web/index.html'", "manifest: web must be a table"),
+            ("m.web = {}", "manifest: web.entry is missing"),
+            (
+                "m.web = { entry = 'web/index.html', page = 'x' }",
+                "manifest: web.page isn't a web field",
+            ),
+        ];
+        for (web, message) in cases {
+            assert_eq!(
+                refused(&manifest_with(&format!("m.api = 2 {web}"))),
+                message,
+                "{web}"
+            );
+        }
+
+        // check_files refuses an entry that isn't in the package.
+        let manifest = evaluate(&web_manifest_with("")).unwrap();
+        let package = |files: &[&str]| {
+            let mut all: Vec<(&str, &[u8])> = vec![("manifest.lua", b"return {}")];
+            all.extend(files.iter().map(|path| (*path, &b"x"[..])));
+            Package::read_zip(&zip_of(&all)).unwrap()
+        };
+        assert!(check_files(&manifest, &package(&["server/main.luau", "web/index.html"])).is_ok());
+        assert_eq!(
+            check_files(&manifest, &package(&["server/main.luau", "web/other.html"]))
+                .unwrap_err()
+                .to_string(),
+            "manifest: web.entry names web/index.html, which isn't in the plugin"
         );
     }
 

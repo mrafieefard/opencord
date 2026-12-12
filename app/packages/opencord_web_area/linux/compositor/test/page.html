@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>compositor test page</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; }
+  body { font: 14px sans-serif; background: #f4f1ea; width: 100vw; height: 100vh; }
+  .abs { position: absolute; }
+  #clock { left: 10px; top: 4px; font-family: monospace; font-size: 12px; }
+  #inp { left: 20px; top: 60px; width: 200px; height: 22px; }
+  #scroller { left: 20px; top: 120px; width: 200px; height: 100px; overflow: auto;
+              background: white; border: 1px solid #999; }
+  #sel { width: 100px; height: 24px; }
+</style>
+</head>
+<body>
+<div id="clock" class="abs">-</div>
+<input id="inp" class="abs" placeholder="type here">
+<div id="scroller" class="abs"></div>
+<select id="sel" class="abs">
+  <option>apple</option><option>banana</option><option>cherry</option>
+  <option>date</option><option>elderberry</option><option>fig</option>
+</select>
+<script>
+// The test harness reads these through the test client's stdout.
+const post = (o) => { try { window.webkit.messageHandlers.oc.postMessage(o); } catch (e) {} };
+
+// #sel=X,Y puts the select there (page logical pixels).
+const m = /sel=(\d+),(\d+)/.exec(location.hash);
+const sel = document.getElementById('sel');
+sel.style.left = (m ? m[1] : 260) + 'px';
+sel.style.top = (m ? m[2] : 20) + 'px';
+
+let rows = '';
+for (let i = 0; i < 60; i++) rows += '<div style="height:24px">row ' + i + '</div>';
+document.getElementById('scroller').innerHTML = rows;
+
+// Always animating, so frames keep coming.
+let frames = 0;
+function tick() {
+  frames++;
+  document.getElementById('clock').textContent = 'frame ' + frames;
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+addEventListener('pointerdown', e => post({t: 'pointerdown', x: e.clientX, y: e.clientY, b: e.button}));
+addEventListener('wheel', e => post({t: 'wheel', dy: e.deltaY}));
+addEventListener('contextmenu', e => post({t: 'contextmenu', x: e.clientX, y: e.clientY}));
+document.getElementById('inp').addEventListener('input', e => post({t: 'input', value: e.target.value}));
+document.getElementById('scroller').addEventListener('scroll', e => post({t: 'scroll', top: e.target.scrollTop}));
+sel.addEventListener('change', e => post({t: 'change', value: e.target.value}));
+post({t: 'loaded', w: innerWidth, h: innerHeight, dpr: devicePixelRatio});
+</script>
+</body>
+</html>

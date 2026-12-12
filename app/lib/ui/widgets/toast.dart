@@ -6,6 +6,7 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 
 /// How long a toast stays: 1.8 s (§4.12), or 5 s when it offers an action
 /// such as Undo, so there is time to reach it.
@@ -132,57 +133,59 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
           opacity: _fade,
           child: Semantics(
             liveRegion: true,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 36),
-              padding: EdgeInsets.only(
-                left: 16,
-                right: action == null ? 16 : 6,
-              ),
-              decoration: BoxDecoration(
-                color: colors.accent,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      widget.message,
-                      style: OcText.body.copyWith(
-                        color: colors.onAccent,
-                        fontWeight: FontWeight.w500,
+            child: WebAreaCover(
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 36),
+                padding: EdgeInsets.only(
+                  left: 16,
+                  right: action == null ? 16 : 6,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.accent,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        widget.message,
+                        style: OcText.body.copyWith(
+                          color: colors.onAccent,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
-                  ),
-                  if (action != null) ...[
-                    const SizedBox(width: 8),
-                    Hoverable(
-                      onTap: () {
-                        widget.onAction?.call();
-                        _dismiss();
-                      },
-                      focusRadius: BorderRadius.circular(14),
-                      builder: (context, state) => Container(
-                        height: 28,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(14),
-                          color: state.active
-                              ? colors.onAccent.withValues(alpha: 0.14)
-                              : null,
-                        ),
-                        child: Text(
-                          action,
-                          style: OcText.body.copyWith(
-                            color: colors.onAccent,
-                            fontWeight: FontWeight.w700,
+                    if (action != null) ...[
+                      const SizedBox(width: 8),
+                      Hoverable(
+                        onTap: () {
+                          widget.onAction?.call();
+                          _dismiss();
+                        },
+                        focusRadius: BorderRadius.circular(14),
+                        builder: (context, state) => Container(
+                          height: 28,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            color: state.active
+                                ? colors.onAccent.withValues(alpha: 0.14)
+                                : null,
+                          ),
+                          child: Text(
+                            action,
+                            style: OcText.body.copyWith(
+                              color: colors.onAccent,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

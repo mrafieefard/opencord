@@ -1,0 +1,510 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord_web_area/opencord_web_area.dart';
+
+import 'support.dart';
+
+/// Pins the channel protocol the native parts implement (plan Task 3).
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('opencord/web_area');
+  const codec = StandardMethodCodec();
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  late List<MethodCall> sent;
+
+  setUp(() {
+    sent = [];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      sent.add(call);
+      return switch (call.method) {
+        'snapshot' => Uint8List.fromList([1, 2]),
+        'storageSize' => 1234,
+        _ => null,
+      };
+    });
+  });
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  /// The native side calls Dart, as a native part would.
+  Future<Object?> fromNative(String method, Map<String, Object?> arguments) {
+    final reply = Completer<Object?>();
+    messenger.handlePlatformMessage(
+      'opencord/web_area',
+      codec.encodeMethodCall(MethodCall(method, arguments)),
+      (data) =>
+          reply.complete(data == null ? null : codec.decodeEnvelope(data)),
+    );
+    return reply.future;
+  }
+
+  // Fails if create's answer isn't read as the native part meant it: no
+  // answer (Linux) must stay a floating view, a platform view or texture
+  // must reach the controller, and setInteractive and a texture's drop must
+  // reach the native part.
+  test('create_says_how_the_page_reaches_the_screen', () async {
+    final answers = <Object?>[
+      null,
+      {'surface': 'platformView', 'viewType': 'opencord_web_area/view'},
+      {'surface': 'texture', 'textureId': 7},
+      {'surface': 'something new'},
+    ];
+    final surfaces = <WebAreaSurface>[];
+    for (final answer in answers) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        sent.add(call);
+        return call.method == 'create' ? answer : null;
+      });
+      final controller = WebAreaController(
+        config(),
+        platform: ChannelWebAreaPlatform(storageRoot: '/data'),
+      );
+      await pumpEventQueue();
+      surfaces.add(controller.surface.value);
+      if (answer == answers[1]) {
+        await controller.setInteractive(false);
+        expect(sent.last.method, 'setInteractive');
+        expect(sent.last.arguments, {
+          'area': controller.area,
+          'interactive': false,
+        });
+      }
+      if (answer == answers[2]) {
+        controller.drop(const Offset(3, 4), ['C:\\a.png']);
+        await pumpEventQueue();
+        expect(sent.last.method, 'drop');
+        expect(sent.last.arguments, {
+          'area': controller.area,
+          'x': 3.0,
+          'y': 4.0,
+          'paths': ['C:\\a.png'],
+        });
+      }
+    }
+    expect(surfaces[0], isA<WebAreaFloating>());
+    expect(
+      (surfaces[1] as WebAreaPlatformView).viewType,
+      'opencord_web_area/view',
+    );
+    expect((surfaces[2] as WebAreaTexture).textureId, 7);
+    expect(surfaces[3], isA<WebAreaFloating>());
+  });
+
+  test('Dart to native: every method and its arguments', () async {
+    final platform = ChannelWebAreaPlatform(storageRoot: '/data/web-apps');
+    final controller = WebAreaController(
+      config(devTools: true),
+      platform: platform,
+    );
+    await pumpEventQueue();
+    final area = controller.area;
+    expect(sent.single.method, 'create');
+    expect(sent.single.arguments, {
+      'area': area,
+      'storageId': 'p-abc',
+      'storageRoot': '/data/web-apps',
+      'origin': 'opencord-plugin://p-abc',
+      'entryUrl': 'opencord-plugin://p-abc/web/index.html',
+      'initScript': 'window.opencord = {};',
+      'devTools': true,
+      'shortcuts': <Object?>[],
+    });
+
+    sent.clear();
+    await controller.setFrame(
+      const Rect.fromLTWH(10, 20, 300, 200),
+      visible: true,
+    );
+    controller.post('{"a":1}');
+    await pumpEventQueue();
+    await controller.reload();
+    await controller.focus();
+    await platform.snapshot(area);
+    controller.shortcuts = [
+      const SingleActivator(
+        LogicalKeyboardKey.keyK,
+        control: true,
+        shift: true,
+      ),
+    ];
+    await pumpEventQueue();
+    WebAreaPlatform.instance = platform;
+    expect(await WebAreaPlatform.storageSize('p-abc'), 1234);
+    await WebAreaPlatform.clearStorage('p-abc');
+    await controller.dispose();
+
+    expect(sent.map((call) => [call.method, call.arguments]), [
+      [
+        'setFrame',
+        {
+          'area': area,
+          'x': 10.0,
+          'y': 20.0,
+          'width': 300.0,
+          'height': 200.0,
+          'visible': true,
+          'clipX': 10.0,
+          'clipY': 20.0,
+          'clipWidth': 300.0,
+          'clipHeight': 200.0,
+          'topRadius': 0.0,
+          'bottomRadius': 0.0,
+          'interactive': true,
+        },
+      ],
+      [
+        'post',
+        {'area': area, 'json': '{"a":1}'},
+      ],
+      [
+        'reload',
+        {'area': area},
+      ],
+      [
+        'focus',
+        {'area': area},
+      ],
+      [
+        'snapshot',
+        {'area': area},
+      ],
+      [
+        'setShortcuts',
+        {
+          'area': area,
+          'shortcuts': [
+            {
+              'key': LogicalKeyboardKey.keyK.keyId,
+              'control': true,
+              'shift': true,
+              'alt': false,
+              'meta': false,
+            },
+          ],
+        },
+      ],
+      [
+        'storageSize',
+        {'storageId': 'p-abc', 'storageRoot': '/data/web-apps'},
+      ],
+      [
+        'clearStorage',
+        {'storageId': 'p-abc', 'storageRoot': '/data/web-apps'},
+      ],
+      [
+        'dispose',
+        {'area': area},
+      ],
+    ]);
+  });
+
+  test('native to Dart: every call reaches the controller', () async {
+    final files = EchoFiles();
+    final platform = ChannelWebAreaPlatform(storageRoot: '/data/web-apps');
+    final controller = WebAreaController(
+      config(files: files),
+      platform: platform,
+    );
+    final messages = <WebAreaMessage>[];
+    final events = <WebAreaEvent>[];
+    controller.messagesWithPress.listen(messages.add);
+    controller.events.listen((event) {
+      events.add(event);
+      if (event is WebAreaDialog) {
+        event.request.answer(ok: true, text: 'Ada');
+      }
+      if (event is WebAreaChooseFiles) event.request.answer(['/tmp/a.png']);
+    });
+    controller.shortcuts = [const SingleActivator(LogicalKeyboardKey.keyK)];
+    await pumpEventQueue();
+    final area = controller.area;
+
+    final fetched = await fromNative('fetch', {
+      'area': area,
+      'url': 'opencord-plugin://p-abc/web/index.html',
+    });
+    expect(fetched, {
+      'status': 200,
+      'headers': {'content-type': 'text/html'},
+      'body': Uint8List.fromList(
+        'opencord-plugin://p-abc/web/index.html'.codeUnits,
+      ),
+    });
+    expect(
+      await fromNative('dialog', {
+        'area': area,
+        'kind': 'prompt',
+        'message': 'Name?',
+        'defaultText': 'x',
+      }),
+      {'ok': true, 'text': 'Ada'},
+    );
+    expect(
+      await fromNative('chooseFiles', {
+        'area': area,
+        'accept': ['image/*'],
+        'multiple': false,
+      }),
+      {
+        'paths': ['/tmp/a.png'],
+      },
+    );
+    await fromNative('loaded', {'area': area});
+    await fromNative('openLink', {
+      'area': area,
+      'url': 'https://example.com',
+      'sincePressMs': 12,
+    });
+    await fromNative('message', {
+      'area': area,
+      'json': '{"b":2}',
+      'sincePressMs': null,
+    });
+    await fromNative('loadFailed', {'area': area, 'message': 'nope'});
+    await fromNative('processGone', {'area': area});
+    await fromNative('navigationBlocked', {
+      'area': area,
+      'url': 'file:///etc/passwd',
+    });
+    await fromNative('focus', {'area': area, 'focused': true});
+    await fromNative('shortcut', {'area': area, 'index': 0});
+
+    expect(messages.single.json, '{"b":2}');
+    expect(messages.single.sincePressMs, isNull);
+    expect(events.map((event) => event.runtimeType), [
+      WebAreaDialog,
+      WebAreaChooseFiles,
+      WebAreaLoaded,
+      WebAreaOpenLink,
+      WebAreaLoadFailed,
+      WebAreaGone,
+      WebAreaNavigationBlocked,
+      WebAreaFocus,
+      WebAreaShortcut,
+    ]);
+    expect((events[3] as WebAreaOpenLink).sincePressMs, 12);
+    expect((events[6] as WebAreaNavigationBlocked).url, 'file:///etc/passwd');
+    await controller.dispose();
+  });
+
+  test('a file answer names the file, not its bytes', () async {
+    final platform = ChannelWebAreaPlatform(storageRoot: '/data/web-apps');
+    final controller = WebAreaController(
+      config(files: _FileOnly()),
+      platform: platform,
+    );
+    await pumpEventQueue();
+    expect(await fromNative('fetch', {'area': controller.area, 'url': 'u'}), {
+      'status': 200,
+      'headers': <String, String>{},
+      'file': '/cache/big.mp4',
+    });
+    await controller.dispose();
+  });
+
+  // Fails if the request's `Range` (which the native parts pass as
+  // `range`) isn't answered with a piece, or a big file comes whole.
+  test('a file is answered by the request\'s range', () async {
+    final dir = Directory.systemTemp.createTempSync('channel-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final big = File('${dir.path}/big.bin')
+      ..writeAsBytesSync(Uint8List(webAreaWholeFileBytes + 1));
+    final platform = ChannelWebAreaPlatform(storageRoot: '/data/web-apps');
+    final controller = WebAreaController(
+      config(files: _FileOnly(big.path)),
+      platform: platform,
+    );
+    await pumpEventQueue();
+    final area = controller.area;
+    final whole = await fromNative('fetch', {'area': area, 'url': 'u'});
+    expect(whole, {
+      'status': 416,
+      'headers': {
+        'Accept-Ranges': 'bytes',
+        'Content-Range': 'bytes */${webAreaWholeFileBytes + 1}',
+      },
+      'body': Uint8List(0),
+    });
+    final piece =
+        await fromNative('fetch', {
+              'area': area,
+              'url': 'u',
+              'range': 'bytes=0-',
+            })
+            as Map<Object?, Object?>;
+    expect(piece['status'], 206);
+    expect(piece['body'], isNull);
+    expect(piece['file'], big.path);
+    expect(piece['offset'], 0);
+    expect(piece['length'], webAreaPieceBytes);
+    expect(
+      (piece['headers'] as Map)['Content-Range'],
+      'bytes 0-${webAreaPieceBytes - 1}/${webAreaWholeFileBytes + 1}',
+    );
+    await controller.dispose();
+  });
+
+  // Fails if a media element's request (`media`, which the Linux part sets)
+  // is cut to one piece like a script's.
+  test('a media element\'s request is not cut to a piece', () async {
+    final dir = Directory.systemTemp.createTempSync('channel-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final song = File('${dir.path}/song.wav')
+      ..writeAsBytesSync(Uint8List(webAreaPieceBytes + 5));
+    final controller = WebAreaController(
+      config(files: _FileOnly(song.path)),
+      platform: ChannelWebAreaPlatform(storageRoot: '/data/web-apps'),
+    );
+    await pumpEventQueue();
+    final rest =
+        await fromNative('fetch', {
+              'area': controller.area,
+              'url': 'u',
+              'range': 'bytes=1-',
+              'media': true,
+            })
+            as Map<Object?, Object?>;
+    expect(rest['status'], 206);
+    expect(rest['offset'], 1);
+    expect(rest['length'], webAreaPieceBytes + 4);
+    await controller.dispose();
+  });
+
+  // Fails if `ChannelWebAreaPlatform.snapshot` doesn't read Linux's map of
+  // raw pixels, takes a PNG for anything but a PNG, or passes on a map whose
+  // fields aren't what the native part sends.
+  test('a_linux_picture_map_is_read', () async {
+    final bgra = Uint8List.fromList(List.filled(16, 9));
+    Object? reply;
+    messenger.setMockMethodCallHandler(channel, (call) async => reply);
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d');
+
+    reply = {'bgra': bgra, 'width': 2, 'height': 2, 'stride': 8};
+    final pixels = (await platform.snapshot(1))!;
+    expect(pixels.format, WebAreaPixelFormat.bgra);
+    expect((pixels.width, pixels.height, pixels.stride), (2, 2, 8));
+    expect(pixels.bytes, bgra);
+
+    // Windows and macOS send a PNG.
+    reply = Uint8List.fromList([1, 2]);
+    final png = (await platform.snapshot(1))!;
+    expect(png.format, WebAreaPixelFormat.png);
+    expect(png.bytes, [1, 2]);
+
+    reply = {'bgra': bgra, 'width': '2', 'height': 2, 'stride': 8};
+    expect(await platform.snapshot(1), isNull);
+    reply = null;
+    expect(await platform.snapshot(1), isNull);
+  });
+
+  // Fails if `takeNote`'s answer isn't read the way each native part sends
+  // it (the script's JSON as `page`; on Windows inside the DevTools answer
+  // as `cdp`), or an answer in another form gives anything but no note, or
+  // an unreadable page part loses the rest of the note.
+  test('a_note_is_read_from_each_engine', () async {
+    Object? reply;
+    messenger.setMockMethodCallHandler(channel, (call) async => reply);
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d');
+    const page = '{"sx":0,"sy":500,"session":"[[\\"k\\",\\"v\\"]]"}';
+
+    reply = {
+      'state': Uint8List.fromList([1, 2]),
+      'url': 'opencord-plugin://p/a',
+      'page': page,
+    };
+    var note = (await platform.takeNote(1))!;
+    expect(note.engineState, [1, 2]);
+    expect(note.url, 'opencord-plugin://p/a');
+    expect((note.scrollX, note.scrollY), (0.0, 500.0));
+    expect(note.session, '[["k","v"]]');
+
+    reply = {
+      'state': null,
+      'url': 'opencord-plugin://p/b',
+      'cdp': jsonEncode({
+        'result': {'type': 'string', 'value': page},
+      }),
+    };
+    note = (await platform.takeNote(1))!;
+    expect((note.engineState, note.url), (null, 'opencord-plugin://p/b'));
+    expect((note.scrollY, note.session), (500.0, '[["k","v"]]'));
+
+    reply = {'state': null, 'url': 'u', 'page': 'not json'};
+    note = (await platform.takeNote(1))!;
+    expect((note.url, note.scrollY, note.session), ('u', 0.0, null));
+
+    for (final other in [
+      null,
+      Uint8List(2),
+      {'state': 'x', 'url': 'u', 'page': page},
+      {'url': 'u', 'page': page},
+    ]) {
+      reply = other;
+      expect(await platform.takeNote(1), isNull, reason: '$other');
+    }
+  });
+
+  // Fails if `create` leaves out a note to restore from, or sends one's
+  // parts under other names; a fresh page sends none of them (the first
+  // test).
+  test('a_restore_goes_with_create', () async {
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d');
+    final base = config();
+    final controller = WebAreaController(
+      WebAreaConfig(
+        storageId: base.storageId,
+        origin: base.origin,
+        entryUrl: base.entryUrl,
+        initScript: base.initScript,
+        devTools: false,
+        files: base.files,
+        restore: WebAreaNote(
+          engineState: Uint8List.fromList([3]),
+          url: 'opencord-plugin://p-abc/web/a',
+          scrollX: 1,
+          scrollY: 2,
+          session: 'not sent',
+        ),
+      ),
+      platform: platform,
+    );
+    await pumpEventQueue();
+    final arguments = sent.single.arguments as Map<Object?, Object?>;
+    expect(arguments['restoreState'], [3]);
+    expect(arguments['restoreUrl'], 'opencord-plugin://p-abc/web/a');
+    expect(
+      (arguments['restoreScrollX'], arguments['restoreScrollY']),
+      (1.0, 2.0),
+    );
+    expect(arguments.values, isNot(contains('not sent')));
+    await controller.dispose();
+  });
+
+  test('a missing WebView2 reports webview2Missing', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      throw PlatformException(code: 'webview2_missing');
+    });
+    final controller = WebAreaController(
+      config(),
+      platform: ChannelWebAreaPlatform(storageRoot: '/d'),
+    );
+    await pumpEventQueue();
+    expect(controller.availability.value, WebAreaAvailability.webview2Missing);
+    await controller.dispose();
+  });
+}
+
+class _FileOnly implements WebAreaFiles {
+  _FileOnly([this.path = '/cache/big.mp4']);
+
+  final String path;
+
+  @override
+  Future<WebAreaResponse> fetch(String url) async =>
+      WebAreaResponse.file(status: 200, headers: const {}, path: path);
+}

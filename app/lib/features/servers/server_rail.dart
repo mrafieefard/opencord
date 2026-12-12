@@ -27,6 +27,7 @@ import 'package:opencord/ui/widgets/confirm_dialog.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/toast.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 
 /// Controls the rail popover from items down the tree (§5.2).
 abstract interface class RailPopoverController {
@@ -226,14 +227,16 @@ class _ServerRailState extends ConsumerState<ServerRail>
             child: FractionalTranslation(
               translation: const Offset(0, -0.5),
               child: IgnorePointer(
-                child: FadeTransition(
-                  key: const Key('rail-popover-fade'),
-                  opacity: _opacityController,
-                  child: ScaleTransition(
-                    key: const Key('rail-popover-scale'),
-                    scale: _scaleController,
-                    alignment: Alignment.centerLeft,
-                    child: RailPopover(id: _activeId!),
+                child: WebAreaCover(
+                  child: FadeTransition(
+                    key: const Key('rail-popover-fade'),
+                    opacity: _opacityController,
+                    child: ScaleTransition(
+                      key: const Key('rail-popover-scale'),
+                      scale: _scaleController,
+                      alignment: Alignment.centerLeft,
+                      child: RailPopover(id: _activeId!),
+                    ),
                   ),
                 ),
               ),
@@ -518,7 +521,10 @@ Future<void> confirmLeaveServer(
         'can add it again later.',
     action: 'Leave server',
   );
-  if (leave) await ref.read(repositoryProvider).removeServer(serverKey);
+  if (!leave) return;
+  // Its plugins' pages close and their storage on this device goes first.
+  await ref.read(pluginWebDataProvider).clearServer(serverKey);
+  await ref.read(repositoryProvider).removeServer(serverKey);
 }
 
 /// One rail item (§5.2), separate from its data so every state can be

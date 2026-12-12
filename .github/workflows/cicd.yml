@@ -333,11 +333,17 @@ jobs:
         with:
           version: ${{ needs.version.outputs.version }}
 
-      # libsecret is for flutter_secure_storage's Linux plugin.
+      # libsecret is for flutter_secure_storage's Linux plugin; WebKitGTK
+      # for plugin pages (loaded only when one opens), xdotool types and
+      # clicks into them in the Xvfb integration tests, and ImageMagick
+      # reads the pixels at their corners. libwayland, its scanner,
+      # xkbcommon, GBM, libdrm and epoxy build the plugin pages' compositor;
+      # its tests run in a private D-Bus session (the GPU ones skip: no
+      # render node on the runner).
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y $RUST_LINUX_DEPS cmake ninja-build libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev patchelf xvfb
+          sudo apt-get install -y $RUST_LINUX_DEPS cmake ninja-build libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev libwebkit2gtk-4.1-dev libgstreamer1.0-dev gstreamer1.0-plugins-good patchelf xvfb xdotool x11-xserver-utils imagemagick libwayland-dev libwayland-bin libxkbcommon-dev libgbm-dev libdrm-dev libepoxy-dev dbus
 
       - name: Cache FFmpeg
         id: ffmpeg-cache
@@ -417,6 +423,38 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test
+
+      # A plugin's web app in the system's web view (app/packages).
+      - name: Analyze and test the web area package
+        working-directory: app/packages/opencord_web_area
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      # For the compositor's tests (they run real pages in the helper) and
+      # the integration tests further down.
+      # WebKit starts each page in a bubblewrap sandbox, which needs a user
+      # namespace; when bwrap can't make one WebKit aborts the whole app
+      # (the web area tests then end with "No tests were found"). Ubuntu's
+      # AppArmor may refuse them to unconfined programs: this prints whether
+      # bwrap works, then allows them on this runner only.
+      - name: Let WebKit's sandbox start
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          bwrap --unshare-user --ro-bind / / true && echo "bwrap works" || echo "bwrap fails"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --unshare-user --ro-bind / / true
+
+      # The plugin pages' Wayland compositor (app/packages/opencord_web_area/
+      # linux/compositor), on its own: its clients connect only to it, so
+      # no display is needed. Built with AddressSanitizer and UBSan;
+      # AddressSanitizer fails at start with the kernel's higher address
+      # randomness, so it is set back to 28 bits.
+      - name: Test the plugin page compositor
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          tests/compositor/run.sh
 
       # The phone's plugin area module (mobile/flutter_module).
       - name: Analyze and test the phone's Flutter module
@@ -499,6 +537,20 @@ jobs:
           done
           exit $status
 
+      # A covered plugin page's picture on a screen at twice the scale
+      # (smooth plugin pages plan Task 4): drawn at the screen's pixels.
+      - name: Integration test at twice the scale
+        working-directory: app
+        env:
+          GDK_SCALE: 2
+        run: xvfb-run -a -s "-screen 0 2560x1600x24" flutter test integration_test/web_area_smoke_test.dart -d linux --plain-name a_covered_page_gives_a_sharp_picture
+
+      # The canary (web apps plan Task 8): a plugin page with the core's own
+      # policy and bridge tries every way out; websites over trusted HTTPS are
+      # reached, and nothing may arrive over plain http or UDP.
+      - name: Canary test
+        run: xvfb-run -a tests/canary/run.sh --tls
+
   client-windows:
     name: Client (Windows)
     needs: version
@@ -580,6 +632,13 @@ jobs:
         if: always()
         run: PATH="$(cygpath -u "$OPENH264_DIR"):$PATH" cargo test --locked -p opencord-media --lib -- codec::encoder a_new_bitrate_restarts --nocapture --test-threads=1
 
+      # flutter-action unpacks the SDK with unzip, which the runner image's
+      # newer Git for Windows (2.56.1.windows.2) no longer ships. Installed
+      # only where it's missing.
+      - name: Make sure unzip is there
+        shell: bash
+        run: command -v unzip || choco install unzip -y --no-progress
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -636,6 +695,13 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 30
+
+      # The web area on WebView2 (web apps plan Task 6): a page with its
+      # policy header, a message each way, the init script first in every
+      # frame. The runner has the WebView2 runtime.
+      - name: Web area test
+        working-directory: app
+        run: flutter test integration_test/web_area_smoke_test.dart -d windows
 
   client-macos:
     name: Client (macOS)
@@ -709,6 +775,16 @@ jobs:
           CORE: ${{ needs.version.outputs.core }}
           OPENCORD_UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
         run: flutter build macos --release ${CORE:+--build-name="$CORE"} --build-number="$GITHUB_RUN_NUMBER"
+
+      # The web area on WKWebView (web apps plan Task 7), as on Windows. The
+      # app's sandbox can't read the repository, so the real bridge.js goes
+      # in as a define.
+      - name: Web area test
+        working-directory: app
+        run: |
+          bridge="$(base64 < ../crates/opencord-plugins/web/bridge.js | tr -d '\n')"
+          flutter test integration_test/web_area_smoke_test.dart -d macos \
+            --dart-define=OC_BRIDGE_JS_B64="$bridge"
 
       - name: Package
         working-directory: app

@@ -166,11 +166,13 @@ async fn message(client: &mut TestClient, name: &str) -> Json {
     serde_json::from_str(&data).expect("JSON")
 }
 
-/// Asserts `client` hears no view message for a while.
+/// Asserts `client` hears no view message for a while, other than what the
+/// script tells a page about itself and who has the board open.
 async fn hears_nothing(client: &mut TestClient) {
     client
         .assert_no_event(Duration::from_millis(300), |event| {
-            matches!(event, Event::ViewMessage(_))
+            matches!(event, Event::ViewMessage(message)
+                if message.name != "hello" && message.name != "viewers")
         })
         .await;
 }
@@ -266,6 +268,25 @@ async fn someone_opening_later_gets_the_board() {
     let sizes: Vec<usize> = events.iter().map(Vec::len).collect();
     assert_eq!(sizes, [30, 30, 5]);
     assert_eq!(events.concat(), named("s", 0..65));
+}
+
+// A viewer whose frame is wider or taller than the 1600x1000 board draws
+// beside it, and everyone keeps that stroke. Fails if it is taken for one
+// off the board.
+#[tokio::test]
+async fn a_stroke_beside_the_board_is_kept() {
+    let world = World::new().await;
+    let mut a = world.member(2).await;
+    let mut b = world.member(3).await;
+    let paint = start(&mut a, world.voice).await;
+    b.ok(join(world.voice)).await;
+    let a_view = open(&mut a, paint).await;
+    let mut beside = stroke("beside");
+    beside["points"] = json!([-3200, -2000, 4800, 3000]);
+    send(&mut a, a_view, "stroke", beside).await;
+
+    open(&mut b, paint).await;
+    assert_eq!(board(&mut b).await, [["beside"]]);
 }
 
 #[tokio::test]
@@ -388,4 +409,63 @@ async fn the_301st_stroke_drops_the_first() {
     let events = board(&mut b).await;
     assert_eq!(events.len(), 10);
     assert_eq!(events.concat(), named("s", 1..301));
+}
+
+/// The viewers' user ids in a `viewers` event, in the order sent.
+fn viewer_ids(viewers: &Json) -> Vec<String> {
+    viewers["viewers"]
+        .as_array()
+        .expect("a list of viewers")
+        .iter()
+        .map(|who| who["id"].as_str().expect("an id").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_page_is_told_who_is_viewing() {
+    // A page learns its viewer only from the script: a `hello` with the
+    // viewer's id and name when the view opens.
+    let world = World::new().await;
+    let mut a = world.member(2).await;
+    let paint = start(&mut a, world.voice).await;
+    open(&mut a, paint).await;
+    let hello = message(&mut a, "hello").await;
+    assert!(hello["id"].as_str().is_some_and(|id| !id.is_empty()));
+    assert!(hello["name"].as_str().is_some_and(|name| !name.is_empty()));
+}
+
+#[tokio::test]
+async fn viewers_are_told_per_session() {
+    // A and B open the board: both hear two viewers. D has another call's
+    // board open and hears only itself. When B closes its view, A hears one.
+    let mut world = World::new().await;
+    let mut a = world.member(2).await;
+    let mut b = world.member(3).await;
+    let mut d = world.member(5).await;
+    let voice = world.voice;
+    let second = world.second_call().await;
+    let paint = start(&mut a, voice).await;
+    b.ok(join(voice)).await;
+    open(&mut a, paint).await;
+    let alone = viewer_ids(&message(&mut a, "viewers").await);
+    assert_eq!(alone.len(), 1);
+
+    let b_view = open(&mut b, paint).await;
+    let both = viewer_ids(&message(&mut b, "viewers").await);
+    assert_eq!(both.len(), 2);
+    assert_eq!(viewer_ids(&message(&mut a, "viewers").await), both);
+
+    let other = start(&mut d, second).await;
+    open(&mut d, other).await;
+    assert_eq!(viewer_ids(&message(&mut d, "viewers").await).len(), 1);
+    // Another call's board is none of A's business.
+    a.assert_no_event(
+        Duration::from_millis(300),
+        |event| matches!(event, Event::ViewMessage(message) if message.name == "viewers"),
+    )
+    .await;
+
+    b.ok(Kind::CloseView(proto::CloseView { view_id: b_view }))
+        .await;
+    assert_eq!(viewer_ids(&message(&mut a, "viewers").await), alone);
 }

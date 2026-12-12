@@ -45,6 +45,29 @@ Future<void> openMessageLink(
       ref.read(trustedLinkDomainsProvider.notifier).trust(domain);
     }
   }
+  await _launch(context, ref, uri);
+}
+
+/// Opens a link a plugin's page asked for: web addresses only, and always
+/// after showing where it goes, whatever is trusted for messages (web apps
+/// design §8).
+Future<void> openPageLink(
+  BuildContext context,
+  WidgetRef ref,
+  String url,
+) async {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) return;
+  final choice = await showOcDialog<_LinkChoice>(
+    context: context,
+    builder: (context) =>
+        _LeaveDialog(url: url, domain: uri.host.toLowerCase(), canTrust: false),
+  );
+  if (choice == null || !context.mounted) return;
+  await _launch(context, ref, uri);
+}
+
+Future<void> _launch(BuildContext context, WidgetRef ref, Uri uri) async {
   final opened = await ref.read(linkLauncherProvider)(uri);
   if (!opened && context.mounted) {
     showOcToast(context, 'No browser could open that link.');
@@ -59,10 +82,17 @@ class _LinkChoice {
 }
 
 class _LeaveDialog extends StatefulWidget {
-  const _LeaveDialog({required this.url, required this.domain});
+  const _LeaveDialog({
+    required this.url,
+    required this.domain,
+    this.canTrust = true,
+  });
 
   final String url;
   final String domain;
+
+  /// Offers to open this domain's links without asking from now on.
+  final bool canTrust;
 
   @override
   State<_LeaveDialog> createState() => _LeaveDialogState();
@@ -101,22 +131,24 @@ class _LeaveDialogState extends State<_LeaveDialog> {
               style: OcText.mono.copyWith(color: colors.text),
             ),
           ),
-          const SizedBox(height: OcSpace.s16),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Open ${widget.domain} links without asking',
-                  style: OcText.body.copyWith(color: colors.text),
+          if (widget.canTrust) ...[
+            const SizedBox(height: OcSpace.s16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Open ${widget.domain} links without asking',
+                    style: OcText.body.copyWith(color: colors.text),
+                  ),
                 ),
-              ),
-              OcSwitch(
-                value: _trust,
-                semanticLabel: 'Open ${widget.domain} links without asking',
-                onChanged: (value) => setState(() => _trust = value),
-              ),
-            ],
-          ),
+                OcSwitch(
+                  value: _trust,
+                  semanticLabel: 'Open ${widget.domain} links without asking',
+                  onChanged: (value) => setState(() => _trust = value),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

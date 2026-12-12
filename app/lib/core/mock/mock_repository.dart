@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:clock/clock.dart';
@@ -27,6 +28,7 @@ import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord_web_area/opencord_web_area.dart' show WebAreaResponse;
 
 export 'package:opencord/core/mock/mock_world.dart' show mockMutedServers;
 
@@ -302,6 +304,7 @@ class MockRepository implements OpencordRepository {
     _activeViews.clear();
     _unclaimedOutputs.clear();
     _activeMockViews.clear();
+    _channelViews.clear();
     _viewSeqs.clear();
     _activityViews.clear();
     _events.close();
@@ -5881,14 +5884,299 @@ class MockRepository implements OpencordRepository {
   Stream<ViewOutput> get viewOutputs => _viewOutputsController.stream;
 
   @override
-  Future<String> openView(
-    String serverKey,
-    int channelId,
-    String contextJson,
-  ) async {
+  Future<ViewOpen> openView(String serverKey, int channelId) async {
+    viewOpens++;
     final server = _server(serverKey);
-    final channel = server.channels[channelId];
-    return _openMockView(channel?.pluginId ?? 'counter');
+    final pluginId = server.channels[channelId]?.pluginId ?? 'counter';
+    if (_needsAgreement(serverKey, pluginId) case final needs?) return needs;
+    final viewId = _openMockView(pluginId);
+    _channelViews[viewId] = (pluginId: pluginId, channelId: channelId);
+    return openAs?.call(pluginId, viewId) ?? _webOpen(pluginId, viewId);
+  }
+
+  /// How many times a view was asked to open, channel or activity.
+  int viewOpens = 0;
+
+  /// The urls [fetchForView] was asked for, in order.
+  final viewFetches = <String>[];
+
+  /// When set, [viewUpload] answers only once it completes, for a test of
+  /// what happens while an upload is on its way to the server.
+  Completer<void>? uploadGate;
+
+  /// What opening a view gives instead of the plugin's web app, for tests
+  /// of the other answers; null opens the web app.
+  ViewOpen? Function(String pluginId, String viewId)? openAs;
+
+  /// Sends [json] to [viewId]'s page, as the core passes on what the server
+  /// sends a view.
+  void sendToView(String viewId, String json) {
+    if (_viewOutputsController.isClosed) return;
+    _viewOutputsController.add(ViewOutput(viewId: viewId, json: json));
+  }
+
+  /// A mock web app view: its storage and origin are named after the
+  /// plugin, as the core names them after the server and plugin.
+  ViewOpenWeb _webOpen(String pluginId, String viewId) => ViewOpenWeb(
+    viewId: viewId,
+    storageId: 'mock-$pluginId',
+    origin: 'opencord-plugin://mock-$pluginId',
+    entryUrl: 'opencord-plugin://mock-$pluginId/web/index.html',
+    showErrors: true,
+  );
+
+  /// The plugin screens this device agreed to, per server and plugin.
+  final agreedScreens = <(String, String)>{};
+
+  /// Plugins whose page dialogs this device turned off.
+  final dialogsOff = <(String, String)>{};
+
+  /// Web app data on this device; tests add to it.
+  final storedWebApps = <WebStorage>[];
+
+  /// What [readClipboardText] gives.
+  String? clipboardText;
+
+  ViewOpenNeedsAgreement? _needsAgreement(String serverKey, String pluginId) =>
+      switch (_agreement(serverKey, pluginId)) {
+        AgreementNeeded(:final info) => ViewOpenNeedsAgreement(info),
+        AgreementCovered() => null,
+      };
+
+  /// A plugin with a screen needs this device to agree before it first
+  /// opens.
+  AgreementState _agreement(String serverKey, String pluginId) {
+    final plugin = _server(serverKey).plugins[pluginId];
+    if (plugin == null ||
+        !plugin.hasScreen ||
+        agreedScreens.contains((serverKey, pluginId))) {
+      return const AgreementCovered();
+    }
+    return AgreementNeeded(
+      WebAppInfo(
+        pluginId: pluginId,
+        name: plugin.name,
+        author: plugin.author,
+        verified: plugin.githubCheck == GithubCheck.verified,
+      ),
+    );
+  }
+
+  @override
+  Future<AgreementState> websiteAgreement(
+    String serverKey,
+    String pluginId,
+  ) async => _agreement(serverKey, pluginId);
+
+  @override
+  Future<void> agreeToWebsites(String serverKey, String pluginId) async {
+    agreedScreens.add((serverKey, pluginId));
+  }
+
+  @override
+  Future<List<PluginSetting>> pluginSettings() async => [
+    for (final key in {...agreedScreens, ...dialogsOff})
+      PluginSetting(
+        server: key.$1,
+        serverName: _server(key.$1).info.name,
+        pluginId: key.$2,
+        pluginName: _server(key.$1).plugins[key.$2]?.name ?? key.$2,
+        agreed: agreedScreens.contains(key),
+        dialogsAllowed: !dialogsOff.contains(key),
+      ),
+  ];
+
+  @override
+  Future<void> forgetWebsites(String serverKey, String pluginId) async {
+    agreedScreens.remove((serverKey, pluginId));
+  }
+
+  @override
+  Future<void> setDialogsAllowed(
+    String serverKey,
+    String pluginId,
+    bool allowed,
+  ) async {
+    allowed
+        ? dialogsOff.remove((serverKey, pluginId))
+        : dialogsOff.add((serverKey, pluginId));
+  }
+
+  /// Called before the init script is made; a test closes the view here, as
+  /// the server can between opening it and this call.
+  void Function(String viewId)? onInitScript;
+
+  @override
+  Future<String> webAppInitScript(String viewId, String startJson) async {
+    onInitScript?.call(viewId);
+    if (jsonDecode(startJson) case {'session': final Object? session}) {
+      _checkSession(session);
+    }
+    return 'window.__opencordStart = $startJson;';
+  }
+
+  /// Refuses a page's noted session as the core does: not a JSON text of
+  /// `[key, value]` texts within 1 MiB, or one with half a surrogate pair
+  /// (serde_json refuses those, where Dart's JSON reads them).
+  static void _checkSession(Object? session) {
+    if (session == null) return;
+    const refused = RepoException(
+      RepoErrorKind.invalidArgument,
+      'the session is a list of [key, value] texts',
+    );
+    if (session is! String) throw refused;
+    if (utf8.encode(session).length > 1048576) throw refused;
+    final Object? pairs;
+    try {
+      pairs = jsonDecode(session);
+    } on FormatException {
+      throw refused;
+    }
+    if (pairs is! List) throw refused;
+    for (final pair in pairs) {
+      if (pair case [final String key, final String value]) {
+        if (_halfSurrogate(key) || _halfSurrogate(value)) throw refused;
+      } else {
+        throw refused;
+      }
+    }
+  }
+
+  static bool _halfSurrogate(String text) {
+    for (var i = 0; i < text.length; i++) {
+      final unit = text.codeUnitAt(i);
+      if (unit >= 0xD800 && unit <= 0xDBFF) {
+        final next = i + 1 < text.length ? text.codeUnitAt(i + 1) : 0;
+        if (next < 0xDC00 || next > 0xDFFF) return true;
+        i++;
+      } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @override
+  Future<String?> readClipboardText() async {
+    clipboardReads++;
+    return clipboardText;
+  }
+
+  /// How often [readClipboardText] read the clipboard.
+  int clipboardReads = 0;
+
+  @override
+  Future<PickedFile> webAppPick(String viewId, String path) async {
+    final name = path.split(RegExp(r'[/\\]')).last;
+    return PickedFile(
+      token: 'mock-pick-${++_nextPick}',
+      name: name,
+      type: 'application/octet-stream',
+      size: 0,
+    );
+  }
+
+  int _nextPick = 0;
+
+  @override
+  Future<List<WebStorage>> webStorages() async => List.of(storedWebApps);
+
+  @override
+  Future<void> forgetWebStorage(String storageId) async {
+    storedWebApps.removeWhere((storage) => storage.storageId == storageId);
+    _webNotes.removeWhere((key, _) => key.$1 == storageId);
+  }
+
+  /// Stands for each plugin's web files hash (1 when unset): a test raises
+  /// it as an update would change the files.
+  final mockWebFilesVersion = <String, int>{};
+
+  /// The plugin and channel of each open channel view.
+  final _channelViews = <String, ({String pluginId, int channelId})>{};
+
+  /// Pages' notes by storage and place, as the core keeps them on disk.
+  final _webNotes =
+      <(String, String), ({String note, int files, DateTime saved})>{};
+
+  static const _noteMaxBytes = 3 * 1024 * 1024;
+  static const _noteMaxAge = Duration(days: 30);
+
+  /// The storage and files version a note of [viewId]'s page is kept with:
+  /// the view must be open, and [place] its channel.
+  ({String storageId, int files}) _noted(String viewId, String place) {
+    final view = _channelViews[viewId];
+    if (view == null) {
+      throw const RepoException(
+        RepoErrorKind.invalidArgument,
+        "that view isn't open",
+      );
+    }
+    if (place != 'channel:${view.channelId}') {
+      throw const RepoException(
+        RepoErrorKind.invalidArgument,
+        "a note's place is its view's channel",
+      );
+    }
+    return (
+      storageId: 'mock-${view.pluginId}',
+      files: mockWebFilesVersion[view.pluginId] ?? 1,
+    );
+  }
+
+  /// Called before a note is kept; a test closes the view here, or fails
+  /// the call, as the core can while a note is on its way.
+  void Function(String viewId)? onSaveNote;
+
+  @override
+  Future<void> saveWebNote(String viewId, String place, String note) async {
+    onSaveNote?.call(viewId);
+    final noted = _noted(viewId, place);
+    if (utf8.encode(note).length > _noteMaxBytes) {
+      throw const RepoException(
+        RepoErrorKind.invalidArgument,
+        'the note is too big',
+      );
+    }
+    _webNotes[(noted.storageId, place)] = (
+      note: note,
+      files: noted.files,
+      saved: _clock(),
+    );
+  }
+
+  @override
+  Future<String?> loadWebNote(String viewId, String place) async {
+    final noted = _noted(viewId, place);
+    final key = (noted.storageId, place);
+    final kept = _webNotes[key];
+    if (kept == null) return null;
+    final fresh = _clock().difference(kept.saved) < _noteMaxAge;
+    if (kept.files == noted.files && fresh) return kept.note;
+    _webNotes.remove(key);
+    return null;
+  }
+
+  /// The note kept for [place] of [storageId], read as it is on disk.
+  String? webNoteOf(String storageId, String place) =>
+      _webNotes[(storageId, place)]?.note;
+
+  @override
+  Future<void> dropWebNote(String storageId, String place) async {
+    _webNotes.remove((storageId, place));
+  }
+
+  /// What [fetchForView] answers; by default every url is a 404.
+  Future<WebAreaResponse> Function(String viewId, String url)? onFetchForView;
+
+  @override
+  Future<WebAreaResponse> fetchForView(String viewId, String url) async {
+    viewFetches.add(url);
+    return await onFetchForView?.call(viewId, url) ??
+        WebAreaResponse.bytes(
+          status: 404,
+          headers: const {},
+          bytes: Uint8List(0),
+        );
   }
 
   /// Starts [pluginId]'s mock script for a new view. Its first batch goes
@@ -5921,8 +6209,12 @@ class MockRepository implements OpencordRepository {
     return viewId;
   }
 
+  /// Every view input, as (view id, json).
+  final viewInputs = <(String, String)>[];
+
   @override
   void viewInput(String viewId, String json) {
+    viewInputs.add((viewId, json));
     final script = _activeMockViews[viewId];
     if (script != null) {
       final batch = script(json);
@@ -5936,6 +6228,7 @@ class MockRepository implements OpencordRepository {
   @override
   Future<void> closeView(String viewId) async {
     closedViews.add(viewId);
+    _channelViews.remove(viewId);
     _activeViews.remove(viewId);
     _unclaimedOutputs.remove(viewId);
     _activeMockViews.remove(viewId);
@@ -5963,25 +6256,16 @@ class MockRepository implements OpencordRepository {
     }
   }
 
-  /// As the core does when the server closes a view: one last batch with
-  /// the `closed` op, then nothing more from its script. The app still
+  /// As the core does when the server closes a view: a `closed` state for
+  /// the page, then nothing more from its script. The app still
   /// calls [closeView] when it lets the view go.
   void _closeViewWith(String viewId, String reason) {
     _activityViews.remove(viewId);
     if (_activeMockViews.remove(viewId) == null) return;
-    final seq = (_viewSeqs.remove(viewId) ?? 0) + 1;
-    if (_viewOutputsController.isClosed) return;
-    _viewOutputsController.add(
-      ViewOutput(
-        viewId: viewId,
-        json: jsonEncode({
-          'view': viewId,
-          'seq': seq,
-          'ops': [
-            {'op': 'closed', 'reason': reason},
-          ],
-        }),
-      ),
+    _viewSeqs.remove(viewId);
+    sendToView(
+      viewId,
+      jsonEncode({'t': 'state', 'state': 'closed', 'reason': reason}),
     );
   }
 
@@ -6076,11 +6360,11 @@ class MockRepository implements OpencordRepository {
   }
 
   @override
-  Future<String> openActivityView(
+  Future<ViewOpen> openActivityView(
     String serverKey,
     ActivitySession session,
-    String contextJson,
   ) async {
+    viewOpens++;
     final server = _server(serverKey);
     final running =
         server.activitySessions[session.id] ??
@@ -6094,10 +6378,14 @@ class MockRepository implements OpencordRepository {
         'join the call to open this activity',
       );
     }
+    if (_needsAgreement(serverKey, running.pluginId) case final needs?) {
+      return needs;
+    }
     final viewId = _openMockView(running.pluginId);
     _activityViews[viewId] = (server: serverKey, session: running.id);
     _setViewer(server, running.id, viewing: true);
-    return viewId;
+    return openAs?.call(running.pluginId, viewId) ??
+        _webOpen(running.pluginId, viewId);
   }
 
   /// Adds the current user to a session's viewers, or takes them off, and
@@ -6165,7 +6453,10 @@ class MockRepository implements OpencordRepository {
 
   String Function(String serverKey, String pluginId, String path)?
   onPluginAssetFile;
-  final List<(String, int, String)> uploadedViews = [];
+  final List<(String, String)> uploadedViews = [];
+
+  /// What each uploaded file held when [viewUpload] read it.
+  final uploadedBytes = <List<int>>[];
 
   @override
   Future<String> pluginAssetFile(
@@ -6177,15 +6468,12 @@ class MockRepository implements OpencordRepository {
       onPluginAssetFile?.call(serverKey, pluginId, path) ?? 'assets/$path';
 
   @override
-  Future<String?> pluginImageFile(
-    String serverKey,
-    String pluginId,
-    Map<String, Object?> source,
-  ) async => null;
-
-  @override
-  Future<void> viewUpload(String viewId, int nodeId, String path) async {
-    uploadedViews.add((viewId, nodeId, path));
+  Future<UploadedFile> viewUpload(String viewId, String path) async {
+    uploadedViews.add((viewId, path));
+    final file = File(path);
+    if (file.existsSync()) uploadedBytes.add(file.readAsBytesSync());
+    await uploadGate?.future;
+    return UploadedFile(name: path.split(RegExp(r'[/\\]')).last, size: 0);
   }
 
   @override

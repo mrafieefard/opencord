@@ -104,7 +104,12 @@ async fn the_ticket_system_works_end_to_end() {
         &mut admin,
         &media_token(&admin_ready),
         zip,
-        &["create_channel_types", "send_messages", "read_roles"],
+        &[
+            "create_channel_types",
+            "send_messages",
+            "read_roles",
+            "accept_uploads",
+        ],
         vec![
             proto::PluginConfigValue {
                 key: "support_role".to_owned(),
@@ -140,6 +145,19 @@ async fn the_ticket_system_works_end_to_end() {
     // 5. Open views as admin (member 1) and support member (member 2)
     let _view1 = open_view(&mut admin, channel_id).await;
     let view2 = open_view(&mut member2, channel_id).await;
+
+    // The page learns who is viewing only from the script: a `hello` with
+    // the viewer's id, name and roles.
+    let hello: serde_json::Value =
+        serde_json::from_str(&message(&mut member2, "hello").await.data_json)
+            .expect("valid hello json");
+    assert_eq!(hello["id"], member2_id.to_string());
+    assert!(hello["name"].as_str().is_some_and(|name| !name.is_empty()));
+    let roles = serde_json::to_string(&hello["roles"]).unwrap();
+    assert!(
+        roles.contains(&support_role_id.to_string()),
+        "hello names the viewer's roles: {roles}"
+    );
 
     // 6. Member 2 (support member) creates a ticket from view2
     // Change that must fail it: adding ui.send_role(config.get("support_role"), "ticket.created", ...)
@@ -213,13 +231,10 @@ async fn the_ticket_system_works_end_to_end() {
     let msg3 = message(&mut member3, "ticket.list").await;
     let list3: serde_json::Value =
         serde_json::from_str(&msg3.data_json).expect("valid ticket.list json");
-    let is_empty = match &list3["tickets"] {
-        serde_json::Value::Array(a) => a.is_empty(),
-        serde_json::Value::Object(o) => o.is_empty(),
-        _ => false,
-    };
-    assert!(
-        is_empty,
+    // None is an empty list, not `{}`: the page loops over it.
+    assert_eq!(
+        list3["tickets"],
+        serde_json::json!([]),
         "other member must not see someone else's ticket: {list3:?}"
     );
 
@@ -258,6 +273,19 @@ async fn the_ticket_system_works_end_to_end() {
         third_party.is_err(),
         "admin without support role receives no ticket.created for member 3's ticket"
     );
+
+    // 7c. A ticket nobody answered has an empty list of replies, not `{}`.
+    member3
+        .ok(send(
+            view3.view_id,
+            "ticket.open",
+            &serde_json::json!({ "id": own3["ticket"]["id"] }).to_string(),
+        ))
+        .await;
+    let detail = message(&mut member3, "ticket.detail").await;
+    let detail: serde_json::Value =
+        serde_json::from_str(&detail.data_json).expect("valid ticket.detail json");
+    assert_eq!(detail["replies"], serde_json::json!([]));
 
     // 8. Closing by a non-support member (member 3) is refused
     member3

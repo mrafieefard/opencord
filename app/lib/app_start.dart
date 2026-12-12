@@ -45,6 +45,8 @@ import 'package:opencord/features/updates/restart_note.dart';
 import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/features/window/native_window.dart';
 import 'package:opencord/features/window/window_providers.dart';
+import 'package:opencord/features/plugins/plugin_area.dart'
+    show pickFilesForPage;
 import 'package:opencord/features/window/window_startup.dart';
 import 'package:opencord/src/rust/api/attachments.dart' as attachments;
 import 'package:opencord/src/rust/api/client.dart' as core;
@@ -53,6 +55,8 @@ import 'package:opencord/src/rust/api/system.dart';
 import 'package:opencord/src/rust/api/types.dart' show CoreError;
 import 'package:opencord/src/rust/frb_generated.dart';
 import 'package:opencord/ui/theme/font_licenses.dart';
+import 'package:opencord_web_area/opencord_web_area.dart'
+    show ChannelWebAreaPlatform, WebAreaPlatform, webAreaLogger;
 
 /// The app's data folder; a profile gets its own inside it.
 Future<Directory> _dataDir(String profile) async {
@@ -60,6 +64,34 @@ Future<Directory> _dataDir(String profile) async {
   if (profile.isEmpty) return base;
   return Directory('${base.path}/profiles/$profile')
     ..createSync(recursive: true);
+}
+
+/// What plugin pages run on: the native web views, with their storage
+/// under `<data>/web-apps`, and `<data>/plugins/uploads` for uploads,
+/// emptied of what a run before left.
+WebAppsEnvironment _startWebApps(Directory dataDir) {
+  final sep = Platform.pathSeparator;
+  final plugins = '${dataDir.path}${sep}plugins';
+  final uploads = Directory('$plugins${sep}uploads');
+  try {
+    if (uploads.existsSync()) uploads.deleteSync(recursive: true);
+  } on FileSystemException catch (error) {
+    appLog(
+      'Leftover plugin uploads could not be deleted: $error',
+      name: 'views',
+      level: LogLevel.warn,
+    );
+  }
+  final platform = ChannelWebAreaPlatform(
+    storageRoot: '${dataDir.path}${sep}web-apps',
+  );
+  WebAreaPlatform.instance = platform;
+  webAreaLogger = (message) => appLog(message, name: 'web_area');
+  return WebAppsEnvironment(
+    platform: platform,
+    uploadsDir: uploads.path,
+    pickFiles: pickFilesForPage,
+  );
 }
 
 /// Starts what the app runs on: the Rust core (or the mock), the window,
@@ -88,6 +120,7 @@ Future<ProviderContainer> startApp({
       : const SessionLog();
   final dataDir = await _dataDir(profile);
   core.init(appDataDir: dataDir.path);
+  final webApps = _startWebApps(dataDir);
   Uint8List? privateKey;
   if (!mock) {
     await _startMediaCache(profile);
@@ -150,6 +183,7 @@ Future<ProviderContainer> startApp({
       keyValueStoreProvider.overrideWithValue(store),
       coreVersionProvider.overrideWithValue(coreVersion()),
       repositoryProvider.overrideWithValue(repository),
+      webAppsEnvironmentProvider.overrideWithValue(webApps),
       nativeWindowProvider.overrideWithValue(window),
       windowInfoProvider.overrideWithValue(windowInfo),
       if (mock) defaultMutedServersProvider.overrideWithValue(mockMutedServers),

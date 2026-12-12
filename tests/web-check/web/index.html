@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Web check</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>Web check</h1>
+
+    <h2>By itself</h2>
+    <ul id="auto"></ul>
+
+    <h2>Typing, focus and keys</h2>
+    <input id="line" placeholder="Type here, also with an input method" />
+    <textarea rows="2" placeholder="Tab, Enter, Esc"></textarea>
+    <p>Keys this page received: <code id="keys">none</code></p>
+
+    <h2>Press these</h2>
+    <p id="buttons">
+      <button data-do="alert">alert</button>
+      <button data-do="late-alert">alert in 3 s</button>
+      <button data-do="confirm">confirm</button>
+      <button data-do="prompt">prompt</button>
+      <button data-do="open">window.open</button>
+      <button data-do="data-url">go to a data: address</button>
+      <button data-do="microphone">microphone</button>
+      <button data-do="notify">notifications</button>
+      <button data-do="read-direct">clipboard.readText</button>
+      <button data-do="read">opencord.readClipboard</button>
+      <button data-do="write">write the clipboard</button>
+      <button data-do="push">history push</button>
+      <button data-do="back">history back</button>
+      <button data-do="wave">wave to everyone here</button>
+      <button data-do="ping">round trip</button>
+    </p>
+    <p>
+      <a href="https://example.com/">A link to example.com</a> ·
+      <a href="data:text/plain,hello" download="hello.txt">A download</a>
+    </p>
+    <p>
+      <input id="file" type="file" />
+      <button data-do="upload">upload the file</button>
+    </p>
+
+    <div id="stage">
+      <div id="spinner"></div>
+      <button data-do="fullscreen">fullscreen</button>
+      <button data-do="exit-fullscreen">leave fullscreen</button>
+    </div>
+
+    <h2>What happened</h2>
+    <ol id="log" reversed></ol>
+    <script src="app.js"></script>
+  </body>
+</html>

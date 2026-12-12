@@ -96,6 +96,7 @@ class Plugin {
     this.statusReason = '',
     this.permissions = const [],
     this.domains = const [],
+    this.hasScreen = false,
     this.configFields = const [],
     this.config = const [],
     required this.userId,
@@ -122,6 +123,9 @@ class Plugin {
   final String statusReason;
   final List<PluginPermissionGrant> permissions;
   final List<String> domains;
+
+  /// It has a web app, which may use any `https` website.
+  final bool hasScreen;
   final List<PluginConfigField> configFields;
   final List<PluginConfigValue> config;
   final int userId;
@@ -147,6 +151,7 @@ class Plugin {
     String? statusReason,
     List<PluginPermissionGrant>? permissions,
     List<String>? domains,
+    bool? hasScreen,
     List<PluginConfigField>? configFields,
     List<PluginConfigValue>? config,
     int? cpuPermille,
@@ -168,6 +173,7 @@ class Plugin {
     statusReason: statusReason ?? this.statusReason,
     permissions: permissions ?? this.permissions,
     domains: domains ?? this.domains,
+    hasScreen: hasScreen ?? this.hasScreen,
     configFields: configFields ?? this.configFields,
     config: config ?? this.config,
     userId: userId,
@@ -197,6 +203,7 @@ class PluginReview {
   final Plugin plugin;
   final Plugin? installed;
   final List<String> newPermissions;
+
   final bool licenseNeedsAcceptance;
   final DateTime expiresAt;
   final bool dev;

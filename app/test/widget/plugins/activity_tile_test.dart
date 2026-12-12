@@ -8,6 +8,7 @@ import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/events.dart';
 import 'package:opencord/features/plugins/activity_tile.dart';
+import 'package:opencord/features/plugins/plugin_area.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 
 import '../../support/activities.dart';
@@ -117,10 +118,9 @@ void main() {
     await app.dispose(tester);
   });
 
-  // The narrowest window (940×560) leaves the opened tile's bar about
-  // 117 px: Make large and Close become icons named by their tooltips, and
-  // nothing overflows.
-  testWidgets('a narrow opened tile shows its buttons as icons', (
+  // The narrowest window (940×560): Open goes large, and back in the grid
+  // the opened tile still has a row of its own.
+  testWidgets('an opened tile in the narrowest window overflows nothing', (
     tester,
   ) async {
     final app = await MockApp.pump(tester, size: const Size(940, 560));
@@ -130,14 +130,15 @@ void main() {
     await _settle(tester);
     await tester.tap(_inActivity(session.id, find.text('Open')));
     await _settle(tester);
-
-    expect(tester.takeException(), isNull);
-    expect(_inActivity(session.id, find.text('Make large')), findsNothing);
-    expect(_inActivity(session.id, find.byTooltip('Close')), findsOneWidget);
-    await tester.tap(_inActivity(session.id, find.byTooltip('Make large')));
-    await _settle(tester);
     expect(tester.takeException(), isNull);
     expect(tester.widget<ActivityTile>(_activity(session.id)).focused, isTrue);
+
+    await tester.tap(find.byTooltip('Back to grid'));
+    await _settle(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(_activity(session.id)).width, greaterThan(200));
+    expect(_inActivity(session.id, find.byType(PluginArea)), findsOneWidget);
     await app.dispose(tester);
   });
 
