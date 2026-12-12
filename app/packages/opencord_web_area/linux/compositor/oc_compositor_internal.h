@@ -70,6 +70,7 @@ struct ClientState {
   int pools = 0;      // live Pools (each holds the client's fd)
   int buffers = 0;    // live wl_buffers (shared memory and dmabuf)
   int dmabuf_fds = 0;  // held by its dmabuf buffers and unused params
+  int gpu_resets = 0;  // GPU resets in a row during its read-backs
   Rate copy_bytes;    // cost of the copies this second (ShmCopyCost)
   Rate copies, maps;  // of all its surfaces, this second
   // A vector, not a set: ClientState must stay standard-layout for

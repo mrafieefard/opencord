@@ -457,15 +457,17 @@ bool a_read_back_failure_that_isnt_the_clients_keeps_it_connected() {
   if (node.empty())
     return Skip("no render node (/dev/dri/renderD*)");
   // "worker": the first read-back fails in the worker (no framebuffer, a
-  // failed glReadPixels); "reset": the GPU is reset in the first one, and
-  // the worker carries on in a new context.
-  for (const char* how : {"worker", "reset"}) {
+  // failed glReadPixels); "innocent"/"unknown": the GPU is reset in the
+  // first one, not by it, and the worker carries on in a new context.
+  for (const char* how : {"worker", "innocent", "unknown"}) {
     printf("TEST read-back failure: %s\n", how);
     TestSwitch fail("OC_TEST_READBACK_FAIL", how);
     Harness h(GpuOptions(node, false));
     CHECK(h.c->gpu_buffers(nullptr), "%s: no GPU buffers on %s", how,
           node.c_str());
-    Proc* p = GpuPage(h, "page", 62, 64, 32);
+    // Each commit once the one before is released: none is held, so 4 of
+    // the 5 are frames.
+    Proc* p = GpuPage(h, "page-serial", 62, 64, 32);
     CHECK(p, "%s: no client", how);
     CHECK(h.WaitSaw(p, {"COMMITTED 5"}), "%s: the page didn't commit 5 (%s)",
           how, h.Gone(p->client_id) ? "dropped" : "connected");
@@ -474,9 +476,9 @@ bool a_read_back_failure_that_isnt_the_clients_keeps_it_connected() {
     CHECK(h.frames[62] == 4, "%s: %d frames for 5 commits, the first failed",
           how, h.frames[62]);
     const FrameSeen& seen = h.seen[62];
-    CHECK(seen.has_pixels && SameRgba(seen.first, 30, 20, 10, 255) &&
-              SameRgba(seen.last, 200, 20, 10, 255),
-          "%s: the frame after the failure is %d,%d,%d,%d / %d,%d,%d,%d", how,
+    CHECK(seen.has_pixels && SameRgba(seen.first, 100, 20, 10, 255) &&
+              SameRgba(seen.last, 100, 20, 10, 255),
+          "%s: the last frame (commit 5) is %d,%d,%d,%d / %d,%d,%d,%d", how,
           seen.first[0], seen.first[1], seen.first[2], seen.first[3],
           seen.last[0], seen.last[1], seen.last[2], seen.last[3]);
     CHECK(Harness::Saw(p, {"RELEASES 5"}),
@@ -583,6 +585,115 @@ bool a_commit_during_a_read_back_waits_for_the_late_present() {
   return true;
 }
 
+bool a_buffer_that_resets_the_gpu_drops_its_client() {
+  // Mutation: a reset is never the buffer's fault (guilty or not), so the
+  // client whose read-back reset the GPU stays connected.
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  TestSwitch fail("OC_TEST_READBACK_FAIL", "guilty");
+  Harness h(GpuOptions(node, false));
+  Proc* p = GpuPage(h, "page", 62, 64, 32);
+  CHECK(p, "no client");
+  CHECK(h.WaitFor([&] { return h.Gone(p->client_id); }, 10000),
+        "the client whose buffer reset the GPU wasn't dropped");
+  CHECK(h.frames[62] == 0, "%d frames of it", h.frames[62]);
+  // The worker goes on in a new context for the others.
+  Proc* q = GpuPage(h, "page", 63, 64, 32);
+  CHECK(q && h.WaitSaw(q, {"COMMITTED 5"}), "the next client didn't commit");
+  h.Pump(200);
+  CHECK(h.frames[63] == 5 && SameRgba(h.seen[63].last, 200, 20, 10, 255),
+        "%d frames for the next client after the reset", h.frames[63]);
+  return true;
+}
+
+bool a_client_whose_frames_keep_resetting_the_gpu_is_dropped() {
+  // Mutation: resets that aren't the buffer's are never counted, so a
+  // client whose read-backs reset the GPU again and again stays.
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  const int limit = oc::Limits().max_gpu_resets_in_a_row;
+  CHECK(limit == 3, "the limit is %d, the plans below are for 3", limit);
+  const struct {
+    const char* plan;  // OC_TEST_READBACK_FAIL: a word a read-back
+    bool dropped;
+    int frames;  // of 5 commits, each read back (none held)
+  } cases[] = {
+      {"innocent,unknown", false, 3},
+      {"innocent,unknown,innocent", true, 0},
+      // A read-back that works zeroes the count.
+      {"innocent,innocent,ok,unknown,innocent", false, 1},
+  };
+  for (auto& k : cases) {
+    printf("TEST resets: %s\n", k.plan);
+    TestSwitch fail("OC_TEST_READBACK_FAIL", k.plan);
+    Harness h(GpuOptions(node, false));
+    Proc* p = GpuPage(h, "page-serial", 62, 64, 32);
+    CHECK(p, "%s: no client", k.plan);
+    if (k.dropped) {
+      CHECK(h.WaitFor([&] { return h.Gone(p->client_id); }, 10000),
+            "%s: the client wasn't dropped", k.plan);
+    } else {
+      CHECK(h.WaitSaw(p, {"COMMITTED 5"}), "%s: the page didn't commit 5",
+            k.plan);
+      h.Pump(200);
+      CHECK(!h.Gone(p->client_id), "%s: the client was dropped", k.plan);
+    }
+    CHECK(h.frames[62] == k.frames, "%s: %d frames, not %d", k.plan,
+          h.frames[62], k.frames);
+  }
+  return true;
+}
+
+bool an_innocent_reset_while_an_import_fails_keeps_the_client() {
+  // Mutation: a failed import is the buffer's fault even when the GPU was
+  // reset meanwhile (not by it), so the client is dropped.
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  TestSwitch fail("OC_TEST_READBACK_FAIL", "innocent");
+  Harness h(GpuOptions(node, false));
+  Proc* p = GpuPage(h, "import-fail", 76, 64, 32);
+  CHECK(p && h.WaitSaw(p, {"COMMITTED"}), "the client didn't commit");
+  if (Harness::Saw(p, {"NO TILED"}))
+    return Skip("no tiled modifier offered to make an import fail");
+  h.Pump(1000);
+  CHECK(!h.Gone(p->client_id),
+        "the client was dropped for an import that failed in a reset");
+  CHECK(h.frames[76] == 0, "%d frames", h.frames[76]);
+  return true;
+}
+
+bool the_read_back_context_is_made_again_after_failing_to() {
+  // Mutation: once making a new context after a reset fails, the worker
+  // never tries again, so no client gets a GPU frame any more.
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  TestSwitch fail("OC_TEST_READBACK_FAIL", "unknown");
+  TestSwitch recreate("OC_TEST_RECREATE_FAIL", "2");  // the first 2 tries
+  Harness h(GpuOptions(node, false));
+  Proc* p = GpuPage(h, "page", 62, 64, 32);
+  CHECK(p && h.WaitSaw(p, {"COMMITTED 5"}), "the first page didn't commit");
+  h.Pump(200);
+  CHECK(!h.Gone(p->client_id), "the first client was dropped");
+  CHECK(h.frames[62] == 0, "%d frames without a context", h.frames[62]);
+  // Tried again later (after 250 ms, then 500 ms more): pages draw again.
+  h.Pump(1500);
+  for (int64_t area = 63;; area++) {
+    Proc* q = GpuPage(h, "page", area, 64, 32);
+    CHECK(q && h.WaitSaw(q, {"COMMITTED 5"}), "page %lld didn't commit",
+          (long long)area);
+    h.Pump(200);
+    if (h.frames[area] == 5)
+      break;
+    CHECK(area < 66, "still no frames 5 s after the reset");
+    h.Pump(1000);
+  }
+  return true;
+}
+
 }  // namespace
 
 void KeepGpuDriversLoaded() {
@@ -637,6 +748,10 @@ const std::vector<Test>& GpuTests() {
       TEST(a_read_back_failure_that_isnt_the_clients_keeps_it_connected),
       TEST(a_buffer_larger_than_the_gpus_textures_is_refused_at_create),
       TEST(a_commit_during_a_read_back_waits_for_the_late_present),
+      TEST(a_buffer_that_resets_the_gpu_drops_its_client),
+      TEST(a_client_whose_frames_keep_resetting_the_gpu_is_dropped),
+      TEST(an_innocent_reset_while_an_import_fails_keeps_the_client),
+      TEST(the_read_back_context_is_made_again_after_failing_to),
   };
   return tests;
 }

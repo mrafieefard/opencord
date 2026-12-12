@@ -20,6 +20,9 @@
 //   page-count   12 commits of 64x32 linear buffers, each after the previous
 //                one's frame callback, the whole of commit i (from 1) in
 //                B,G,R = 10,20,20*i; "COMMITTED 12"
+//   page-serial  5 commits like page-count's, each once the previous buffer
+//                is released (so none is ever held or replaced: every
+//                commit is one read-back); "COMMITTED 5"
 // Hostile (the compositor must drop the client and go on):
 //   bad-modifier a modifier it never offered
 //   huge         a 20000x20000 buffer
@@ -394,6 +397,25 @@ static void page(struct wl_display* display,
 }
 
 // `commits` buffers, each its own colour (R = 20 * its number), each sent
+// once the one before is released.
+static void page_serial(struct wl_display* display,
+                        const char* area,
+                        int commits) {
+  struct wl_surface* s = make_page(display, area);
+  for (int i = 1; i <= commits; i++) {
+    struct gbm_bo* bo = make_bo(64, 32, 0);
+    fill_with(bo, 64, 32, 0, 20 * i);
+    struct wl_buffer* b = wrap(display, bo, 1);
+    wl_surface_attach(s, b, 0, 0);
+    wl_surface_commit(s);
+    while (releases < i)
+      if (wl_display_dispatch(display) < 0)
+        disconnected(display);
+  }
+  say("COMMITTED %d RELEASES %d", commits, releases);
+}
+
+// `commits` buffers, each its own colour (R = 20 * its number), each sent
 // after the previous one's frame callback.
 static void page_count(struct wl_display* display,
                        const char* area,
@@ -593,6 +615,8 @@ int main(int argc, char** argv) {
     page(display, area, 3840, 2160, 0, 3);
   else if (strcmp(mode, "page-count") == 0)
     page_count(display, area, 12);
+  else if (strcmp(mode, "page-serial") == 0)
+    page_serial(display, area, 5);
   else if (!hostile(display, mode, area)) {
     fprintf(stderr, "gpu client: unknown mode %s\n", mode);
     return 64;

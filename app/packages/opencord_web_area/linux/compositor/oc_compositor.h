@@ -73,6 +73,11 @@ struct Limits {
   // dmabuf files a client keeps open in the app: one per plane of each of
   // its GPU buffers, and of each zwp_linux_buffer_params not used yet.
   int max_dmabuf_fds = 128;
+  // GPU resets in a row during a client's read-backs, not caused by its
+  // buffer as far as the driver says, before the client is dropped (one
+  // the driver blames on its buffer drops it at once). A read-back that
+  // works starts the count again.
+  int max_gpu_resets_in_a_row = 3;
   int max_clients = 16;
 };
 

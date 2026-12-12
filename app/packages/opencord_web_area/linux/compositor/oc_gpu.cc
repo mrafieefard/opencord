@@ -42,6 +42,10 @@ namespace oc {
 namespace {
 
 constexpr auto kStopWait = std::chrono::seconds(2);
+// Making a read-back context again after a failed try: at most 4 tries a
+// second, then fewer down to one every 8 s.
+constexpr auto kRetryFirst = std::chrono::milliseconds(250);
+constexpr auto kRetryMost = std::chrono::milliseconds(8000);
 
 const uint32_t kFormats[] = {DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888,
                              DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888};
@@ -156,14 +160,22 @@ struct GpuShared {
   bool robust = false;       // the context is lost on a GPU reset, and says so
   bool reset_status = false;  // glGetGraphicsResetStatus can be asked
   bool reset_khr = false;     // as glGetGraphicsResetStatusKHR
-  bool lost = false;          // reset, and no new context could be made
+  // Reset, and no new context could be made: tried again at `retry_at`,
+  // the wait doubling from kRetryFirst to kRetryMost.
+  bool lost = false;
+  std::chrono::steady_clock::time_point retry_at;
+  std::chrono::milliseconds retry_wait{0};
 
   // Test builds' switches (OC_COMPOSITOR_TESTING; tests/compositor):
   // OC_TEST_READBACK_DELAY_MS, OC_TEST_READBACK_FAIL=worker|reset and
-  // OC_TEST_GPU_MAX_SIZE, read when the GPU opens.
+  // OC_TEST_GPU_MAX_SIZE, OC_TEST_RECREATE_FAIL, read when the GPU opens.
   int test_delay_ms = 0;
-  std::string test_fail;  // the first read-back fails so
+  // OC_TEST_READBACK_FAIL: comma-separated, a word for each read-back from
+  // the first ("ok", "worker", or a reset: "guilty", "innocent",
+  // "unknown"); every later one is left alone.
+  std::deque<std::string> test_plan;
   int test_max_size = 0;
+  int test_recreate_failures = 0;  // the first N new contexts fail
 
   ~GpuShared() {
     if (display != EGL_NO_DISPLAY) {
@@ -262,12 +274,14 @@ bool SetUpGl(GpuShared* g, std::string* error) {
   return true;
 }
 
-void DeleteGlObjects(GpuShared* g) {
-  if (g->program)
+// Deletes the worker's GL objects (if a context is current: `current`)
+// and forgets them.
+void DeleteGlObjects(GpuShared* g, bool current = true) {
+  if (current && g->program)
     glDeleteProgram(g->program);
-  if (g->target)
+  if (current && g->target)
     glDeleteTextures(1, &g->target);
-  if (g->framebuffer)
+  if (current && g->framebuffer)
     glDeleteFramebuffers(1, &g->framebuffer);
   g->program = g->target = g->framebuffer = 0;
   g->sampler = -1;
@@ -275,8 +289,7 @@ void DeleteGlObjects(GpuShared* g) {
 }
 
 void TearDownGl(GpuShared* g) {
-  if (!g->lost)
-    DeleteGlObjects(g);
+  DeleteGlObjects(g, !g->lost);
   eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   eglReleaseThread();
 }
@@ -302,35 +315,63 @@ EGLContext CreateContext(GpuShared* g) {
                           plain);
 }
 
-// True if the GPU was reset since the context was made (it is lost then).
-bool WasReset(GpuShared* g) {
-  if (g->test_fail == "reset") {
-    g->test_fail.clear();
+// GL_NO_ERROR, or how the GPU was reset since the context was made (it is
+// lost then): GL_GUILTY_CONTEXT_RESET if by what it drew, else
+// GL_INNOCENT_CONTEXT_RESET or GL_UNKNOWN_CONTEXT_RESET. `fake` is a test
+// switch's word, or "".
+GLenum ResetStatus(GpuShared* g, const std::string& fake) {
+  GLenum fake_status = fake == "guilty"     ? GL_GUILTY_CONTEXT_RESET_KHR
+                       : fake == "innocent" ? GL_INNOCENT_CONTEXT_RESET_KHR
+                       : fake == "unknown"  ? GL_UNKNOWN_CONTEXT_RESET_KHR
+                                            : GL_NO_ERROR;
+  if (fake_status != GL_NO_ERROR) {
     DeleteGlObjects(g);  // as if lost with the context
-    return true;
+    return fake_status;
   }
   if (!g->reset_status)
-    return false;
-  return (g->reset_khr ? glGetGraphicsResetStatusKHR()
-                       : glGetGraphicsResetStatusEXT()) != GL_NO_ERROR;
+    return GL_NO_ERROR;
+  return g->reset_khr ? glGetGraphicsResetStatusKHR()
+                      : glGetGraphicsResetStatusEXT();
 }
 
-// After a reset: a new context and GL objects. If none can be made, every
-// later read-back fails (its frame dropped, its client kept).
+// After a reset: a new context and GL objects. If none can be made, read-
+// backs fail (their frames dropped, their clients kept) until a later try
+// works; tries are spaced out (kRetryFirst, doubling to kRetryMost).
 void Recover(GpuShared* g) {
-  DeleteGlObjects(g);  // names of the lost context: deleting them is harmless
+  DeleteGlObjects(g, !g->lost);  // the lost context's names: harmless
   eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-  eglDestroyContext(g->display, g->context);
+  if (g->context != EGL_NO_CONTEXT)
+    eglDestroyContext(g->display, g->context);
   eglBindAPI(EGL_OPENGL_ES_API);  // per thread
   g->context = CreateContext(g);
+  if (g->context != EGL_NO_CONTEXT && g->test_recreate_failures > 0) {
+    g->test_recreate_failures--;
+    eglDestroyContext(g->display, g->context);
+    g->context = EGL_NO_CONTEXT;
+  }
   std::string error;
   if (g->context == EGL_NO_CONTEXT || !SetUpGl(g, &error)) {
+    if (g->context != EGL_NO_CONTEXT) {
+      DeleteGlObjects(g);
+      eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                     EGL_NO_CONTEXT);
+      eglDestroyContext(g->display, g->context);
+      g->context = EGL_NO_CONTEXT;
+    }
     g->lost = true;
-    g_warning("[compositor] no read-back context after a GPU reset: %s",
-              g->context == EGL_NO_CONTEXT ? "eglCreateContext failed"
-                                           : error.c_str());
+    g->retry_wait = g->retry_wait.count() == 0
+                        ? std::chrono::milliseconds(kRetryFirst)
+                        : std::min<std::chrono::milliseconds>(
+                              g->retry_wait * 2, kRetryMost);
+    g->retry_at = std::chrono::steady_clock::now() + g->retry_wait;
+    g_warning("[compositor] no read-back context after a GPU reset (%s); "
+              "tried again in %lld ms",
+              error.empty() ? "eglCreateContext failed" : error.c_str(),
+              (long long)g->retry_wait.count());
     return;
   }
+  g->lost = false;
+  g->retry_wait = std::chrono::milliseconds(0);
   g_message("[compositor] the GPU was reset: a new read-back context");
 }
 
@@ -473,21 +514,33 @@ void Worker(std::shared_ptr<GpuShared> g) {
     }
     ReadBackResult r;
     r.job = job.id;
+    std::string fake;  // a test switch's word for this read-back
+    if (!g->test_plan.empty()) {
+      fake = g->test_plan.front();
+      g->test_plan.pop_front();
+    }
     if (g->test_delay_ms > 0)
       std::this_thread::sleep_for(std::chrono::milliseconds(g->test_delay_ms));
-    if (g->test_fail == "worker") {
-      g->test_fail.clear();
+    if (g->lost && std::chrono::steady_clock::now() >= g->retry_at)
+      Recover(g.get());
+    if (fake == "worker") {
       r.width = job.buffer->width;
       r.height = job.buffer->height;
       r.error = "a worker failure (test switch)";
     } else {
       r.ok = ReadBackNow(g.get(), *job.buffer, &r);
     }
-    if (!g->lost && WasReset(g.get())) {
-      // Whatever this read-back gave is suspect; the buffer isn't to blame.
+    const GLenum reset = g->lost ? GL_NO_ERROR : ResetStatus(g.get(), fake);
+    if (reset != GL_NO_ERROR) {
+      // Whatever this read-back gave is lost. The driver may blame what it
+      // drew, this buffer: then its client goes. Otherwise the client's
+      // resets in a row are counted (ReadBacksDone), a failed import too.
+      const bool guilty = reset == GL_GUILTY_CONTEXT_RESET_KHR;
       r.ok = false;
-      r.buffer_fault = false;
-      r.error = "the GPU was reset";
+      r.buffer_fault = guilty;
+      r.reset = !guilty;
+      r.error = guilty ? "the GPU was reset by this buffer's read-back"
+                       : "the GPU was reset";
       r.pixels.clear();
       Recover(g.get());
     }
@@ -585,8 +638,16 @@ std::unique_ptr<Gpu> Gpu::Open(const std::string& node,
 #ifdef OC_COMPOSITOR_TESTING
   if (const char* v = getenv("OC_TEST_READBACK_DELAY_MS"))
     g->test_delay_ms = atoi(v);
-  if (const char* v = getenv("OC_TEST_READBACK_FAIL"))
-    g->test_fail = v;
+  if (const char* v = getenv("OC_TEST_READBACK_FAIL")) {
+    std::string plan = v;
+    for (size_t at = 0; at <= plan.size();) {
+      size_t comma = std::min(plan.find(',', at), plan.size());
+      g->test_plan.push_back(plan.substr(at, comma - at));
+      at = comma + 1;
+    }
+  }
+  if (const char* v = getenv("OC_TEST_RECREATE_FAIL"))
+    g->test_recreate_failures = atoi(v);
   if (const char* v = getenv("OC_TEST_GPU_MAX_SIZE"))
     g->test_max_size = atoi(v);
 #endif

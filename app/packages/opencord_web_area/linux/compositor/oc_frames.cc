@@ -296,6 +296,13 @@ void ReadBacksDone(Impl* c) {
         KillClient(s->owner, "a GPU buffer that can't be read back");
         continue;
       }
+      // A reset not blamed on it: counted, and a client whose read-backs
+      // keep meeting resets goes (each one disturbs the whole machine).
+      if (r.reset &&
+          ++s->owner->gpu_resets >= c->options.limits.max_gpu_resets_in_a_row) {
+        KillClient(s->owner, "its GPU buffers' read-backs keep resetting the GPU");
+        continue;
+      }
       // Ours or the GPU's (a reset, a failed read), not the client's: its
       // frame is dropped and the view takes the next one. Nothing was given
       // to present, and the frame before was presented when this began.
@@ -304,6 +311,7 @@ void ReadBacksDone(Impl* c) {
       EnsureTick(c);  // its frame callbacks, and a buffer held meanwhile
       continue;
     }
+    s->owner->gpu_resets = 0;
     auto frame = NewFrame(s, "dmabuf");
     frame->width = r.width;
     frame->height = r.height;

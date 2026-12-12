@@ -42,9 +42,13 @@ struct ReadBackResult {
   bool ok = false;
   std::string error;  // why it failed
   // The failure is the buffer's (the driver won't import or sample it): its
-  // client is dropped. Otherwise it is ours or the GPU's (a reset, no
-  // framebuffer, a failed read): the frame is dropped and the client kept.
+  // client is dropped. So is a GPU reset the driver blames on the read-back
+  // (GL_GUILTY_CONTEXT_RESET). Otherwise it is ours or the GPU's (another
+  // reset, no framebuffer, a failed read): the frame is dropped.
   bool buffer_fault = false;
+  // The GPU was reset meanwhile, not by this read-back as far as the driver
+  // says: counted against the client (Limits::max_gpu_resets_in_a_row).
+  bool reset = false;
   int width = 0, height = 0;
   std::vector<uint8_t> pixels;
 };
