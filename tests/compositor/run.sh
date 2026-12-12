@@ -53,7 +53,7 @@ failed=()
 for t in "${tests[@]}"; do
   if ! env -u WAYLAND_DISPLAY -u DISPLAY -u WAYLAND_SOCKET \
       timeout --kill-after=10 300 \
-      dbus-run-session -- "$test_bin" "$t"; then
+      dbus-run-session --config-file="$here/session-bus.conf" -- "$test_bin" "$t"; then
     failed+=("$t")
   fi
 done
