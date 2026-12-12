@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -604,6 +605,23 @@ void main() {
     final methods = sent.map((call) => call.method).toList();
     expect(methods, ['insideStatus', 'create', 'dispose']);
     expect(sent.last.arguments, {'area': controller.area});
+  });
+
+  // Mutation: drop the Linux check in `blur` → Windows and macOS, whose
+  // native parts move the keyboard themselves, are sent a call they don't
+  // know.
+  test('blur_is_sent_on_linux_only', () async {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d');
+    for (final other in [TargetPlatform.windows, TargetPlatform.macOS]) {
+      debugDefaultTargetPlatformOverride = other;
+      await platform.blur(3);
+    }
+    expect(sent, isEmpty);
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    await platform.blur(3);
+    expect(sent.single.method, 'blur');
+    expect(sent.single.arguments, {'area': 3});
   });
 
   // Mutation: drop the `popups` case in the channel's handler (or the

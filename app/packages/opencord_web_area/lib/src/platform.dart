@@ -449,6 +449,10 @@ abstract class WebAreaPlatform {
   Future<void> reload(int area);
   Future<void> focus(int area);
 
+  /// Takes the keyboard from [area]'s page. Only a page Flutter draws on
+  /// Linux has it by Flutter's focus; elsewhere the system moves it.
+  Future<void> blur(int area) async {}
+
   /// A picture of the page, or null.
   Future<WebAreaPixels?> snapshot(int area);
 

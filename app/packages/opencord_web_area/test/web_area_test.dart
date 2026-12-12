@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
 
@@ -984,4 +986,297 @@ void main() {
     await dropAt(const Offset(40, 60), '/d.png');
     expect(platform.drops, ['30,40:/a.png']);
   });
+
+  // Flutter's focus, for a texture page on Linux: it has no window, so the
+  // node the page's area holds says who has the keyboard.
+  final onLinux = TargetPlatformVariant.only(TargetPlatform.linux);
+  final field = find.byType(TextField);
+  final drawnPage = find.byType(Texture);
+
+  /// A text field above a 200×100 page, as the app has them.
+  Widget withField(
+    FocusNode fieldNode, {
+    bool covered = false,
+    bool interactive = true,
+    bool hidden = false,
+  }) => MaterialApp(
+    home: Material(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 200, child: TextField(focusNode: fieldNode)),
+          SizedBox(
+            width: 200,
+            height: 100,
+            child: WebArea(
+              controller: controller,
+              covered: covered,
+              interactive: interactive,
+              hidden: hidden,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Future<FocusNode> startTexture(WidgetTester tester) async {
+    platform = FakeWebAreaPlatform()..surface = const WebAreaTexture(5);
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    final fieldNode = FocusNode();
+    addTearDown(fieldNode.dispose);
+    await tester.pumpWidget(withField(fieldNode));
+    return fieldNode;
+  }
+
+  int focusCalls() =>
+      platform.calls.where((call) => call == 'focus:${controller.area}').length;
+
+  /// Focus changes are applied after the frame that asked for them.
+  Future<void> settle(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump();
+  }
+
+  // Mutation: the page's `onPointerDown` doesn't request the node → the
+  // field keeps the keyboard and the page is never told it has it.
+  testWidgets('a_press_on_a_texture_page_takes_focus_from_a_text_field', (
+    tester,
+  ) async {
+    final fieldNode = await startTexture(tester);
+    await tester.tap(field);
+    await settle(tester);
+    expect(fieldNode.hasPrimaryFocus, isTrue);
+    expect(focusCalls(), 0);
+
+    await tester.tap(drawnPage);
+    await settle(tester);
+    expect(controller.focusNode.hasPrimaryFocus, isTrue);
+    expect(fieldNode.hasFocus, isFalse);
+    expect(focusCalls(), 1);
+    expect(platform.blurs, isEmpty);
+    await controller.dispose();
+  }, variant: onLinux);
+
+  // Mutations: `_syncKeyboard` never calls `blur` → the page keeps the
+  // keyboard while the person types in the field. The node without
+  // `skipTraversal` → Tab from the field lands on the page, which has no way
+  // back with Tab.
+  testWidgets('focusing_a_text_field_blurs_the_page', (tester) async {
+    final fieldNode = await startTexture(tester);
+    await tester.tap(drawnPage);
+    await settle(tester);
+    expect(platform.blurs, isEmpty);
+
+    await tester.tap(field);
+    await settle(tester);
+    expect(fieldNode.hasPrimaryFocus, isTrue);
+    expect(platform.blurs, [controller.area]);
+
+    fieldNode.nextFocus();
+    await settle(tester);
+    expect(controller.focusNode.hasFocus, isFalse);
+    await controller.dispose();
+  }, variant: onLinux);
+
+  // Mutations: `_syncKeyboard` ignores `covered` (or `interactive`) → no
+  // blur. `didUpdateWidget` sets `_refocus` for these pages too → uncovering
+  // takes the keyboard from the field the person went to meanwhile.
+  testWidgets(
+    'covering_a_texture_page_blurs_it_and_uncovering_focuses_it_again',
+    (tester) async {
+      final fieldNode = await startTexture(tester);
+      await tester.tap(drawnPage);
+      await settle(tester);
+      // As the page says it: what the floating page's `_refocus` reads.
+      view().host.focus(true);
+
+      await tester.pumpWidget(withField(fieldNode, covered: true));
+      await settle(tester);
+      expect(platform.blurs, [controller.area]);
+      await tester.pumpWidget(withField(fieldNode));
+      await settle(tester);
+      expect(focusCalls(), 2);
+
+      await tester.pumpWidget(withField(fieldNode, interactive: false));
+      await settle(tester);
+      expect(platform.blurs, hasLength(2));
+      await tester.pumpWidget(withField(fieldNode));
+      await settle(tester);
+      expect(focusCalls(), 3);
+
+      await tester.pumpWidget(withField(fieldNode, covered: true));
+      await settle(tester);
+      await tester.tap(field);
+      await settle(tester);
+      await tester.pumpWidget(withField(fieldNode));
+      await settle(tester);
+      expect(fieldNode.hasPrimaryFocus, isTrue);
+      expect(focusCalls(), 3);
+      expect(platform.blurs, hasLength(3));
+      await controller.dispose();
+    },
+    variant: onLinux,
+  );
+
+  // Mutation: `_syncKeyboard` remembers only a gain (`_hasKeyboard` stays
+  // after a blur) → Flutter gives the node its focus back when the dialog
+  // closes, and the page is never told.
+  testWidgets('closing_a_dialog_over_the_page_gives_it_the_keyboard_back', (
+    tester,
+  ) async {
+    await startTexture(tester);
+    await tester.tap(drawnPage);
+    await settle(tester);
+
+    final context = tester.element(field);
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => const AlertDialog(content: Text('a dialog')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(platform.blurs, [controller.area]);
+
+    Navigator.of(context).pop();
+    await tester.pumpAndSettle();
+    expect(focusCalls(), 2);
+    await controller.dispose();
+  }, variant: onLinux);
+
+  // Mutation: `controller.focus()` only sends the channel call for a texture
+  // page → Flutter's focus stays in the field, so both have the keyboard;
+  // or it sends while the page is covered.
+  testWidgets('the_apps_focus_call_takes_flutters_focus', (tester) async {
+    final fieldNode = await startTexture(tester);
+    await tester.tap(field);
+    await settle(tester);
+    unawaited(controller.focus());
+    await settle(tester);
+    expect(controller.focusNode.hasPrimaryFocus, isTrue);
+    expect(fieldNode.hasFocus, isFalse);
+    expect(focusCalls(), 1);
+
+    await tester.tap(field);
+    await tester.pumpWidget(withField(fieldNode, covered: true));
+    await settle(tester);
+    unawaited(controller.focus());
+    await settle(tester);
+    expect(focusCalls(), 1);
+    await tester.pumpWidget(withField(fieldNode));
+    await settle(tester);
+    expect(focusCalls(), 2);
+    await controller.dispose();
+  }, variant: onLinux);
+
+  // Mutations: drop the `blur` in the area's `dispose`, or in the swap of
+  // controllers in `didUpdateWidget` → a page off the screen keeps the
+  // keyboard.
+  testWidgets('a_texture_page_that_leaves_the_screen_is_blurred', (
+    tester,
+  ) async {
+    final fieldNode = await startTexture(tester);
+    await tester.tap(drawnPage);
+    await settle(tester);
+    await tester.pumpWidget(withField(fieldNode, hidden: true));
+    await settle(tester);
+    expect(platform.blurs, [controller.area]);
+
+    await tester.pumpWidget(withField(fieldNode));
+    await tester.tap(drawnPage);
+    await settle(tester);
+    await tester.pumpWidget(const SizedBox());
+    await settle(tester);
+    expect(platform.blurs, [controller.area, controller.area]);
+
+    // Another page takes the area: the first is blurred, not the new one.
+    await tester.pumpWidget(withField(fieldNode));
+    await tester.tap(drawnPage);
+    await settle(tester);
+    final first = controller;
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    await tester.pumpWidget(withField(fieldNode));
+    await settle(tester);
+    expect(platform.blurs, [first.area, first.area, first.area]);
+
+    // Disposed while it has the keyboard: nothing more is said to it.
+    await tester.tap(drawnPage);
+    await settle(tester);
+    final said = platform.calls.where((call) => call.startsWith('focus'));
+    final before = said.length;
+    await controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await settle(tester);
+    expect(platform.blurs, hasLength(3));
+    expect(said.length, before);
+    await first.dispose();
+  }, variant: onLinux);
+
+  // Mutations: `_surfaceChanged` doesn't drop `_hasKeyboard` → the new
+  // floating view is blurred; it doesn't set `_refocus` → the page the person
+  // was using is left without the keyboard.
+  testWidgets('a_floating_page_is_never_blurred', (tester) async {
+    platform = FakeWebAreaPlatform();
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    final fieldNode = FocusNode();
+    addTearDown(fieldNode.dispose);
+    await tester.pumpWidget(withField(fieldNode));
+    view().host.focus(true);
+    await tester.tap(field);
+    await settle(tester);
+    await tester.pumpWidget(withField(fieldNode, covered: true));
+    await pumpTheCover(tester);
+    await tester.pumpWidget(withField(fieldNode, interactive: false));
+    await tester.pump(webAreaUncoverHold);
+    await tester.pumpWidget(const SizedBox());
+    await settle(tester);
+    expect(platform.blurs, isEmpty);
+    await controller.dispose();
+
+    // A texture whose helper failed comes back floating while it has the
+    // keyboard: the floating view gets it, and is never blurred.
+    final node = await startTexture(tester);
+    await tester.tap(drawnPage);
+    await settle(tester);
+    platform.calls.clear();
+    view().host.surface(const WebAreaFloating());
+    await settle(tester);
+    expect(focusCalls(), 1);
+    await tester.tap(field);
+    await settle(tester);
+    expect(node.hasPrimaryFocus, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    await settle(tester);
+    expect(platform.blurs, isEmpty);
+    await controller.dispose();
+  }, variant: onLinux);
+
+  // Mutation: drop the Linux check in `followsFlutterFocus` → a Windows
+  // page, whose keyboard the system moves, is told `focus` on a press.
+  testWidgets(
+    'a_windows_texture_page_is_left_alone',
+    (tester) async {
+      final fieldNode = await startTexture(tester);
+      await tester.tap(field);
+      await settle(tester);
+      await tester.tap(drawnPage);
+      await settle(tester);
+      expect(controller.focusNode.hasFocus, isFalse);
+      expect(focusCalls(), 0);
+      await tester.pumpWidget(withField(fieldNode, covered: true));
+      await settle(tester);
+      expect(platform.blurs, isEmpty);
+      // The app's own call goes to the system as before.
+      await tester.pumpWidget(withField(fieldNode));
+      unawaited(controller.focus());
+      await settle(tester);
+      expect(focusCalls(), 1);
+      await controller.dispose();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 }

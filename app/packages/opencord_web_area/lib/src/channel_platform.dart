@@ -14,7 +14,8 @@ import 'ranges.dart';
 ///
 /// Dart → native: `create` (a note to load from as `restoreState`,
 /// `restoreUrl`, `restoreScrollX` and `restoreScrollY`), `setFrame`,
-/// `post`, `reload`, `focus`, `snapshot` (a PNG, or on Linux
+/// `post`, `reload`, `focus`, `blur` (Linux only: a page drawn inside
+/// Flutter gives the keyboard up), `snapshot` (a PNG, or on Linux
 /// `{bgra, width, height, stride}`), `takeNote` (with the note's `script`
 /// and its `wait`; answered `{state, url}` and the script's
 /// `{"sx", "sy", "session"}` as `page`, or on Windows inside the DevTools
@@ -209,6 +210,14 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
   @override
   Future<void> focus(int area) =>
       channel.invokeMethod<void>('focus', {'area': area});
+
+  @override
+  Future<void> blur(int area) async {
+    // Elsewhere the system moves the keyboard, and the native part knows no
+    // such call.
+    if (defaultTargetPlatform != TargetPlatform.linux) return;
+    await channel.invokeMethod<void>('blur', {'area': area});
+  }
 
   @override
   Future<WebAreaPixels?> snapshot(int area) async {

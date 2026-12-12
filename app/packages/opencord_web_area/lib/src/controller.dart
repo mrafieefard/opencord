@@ -212,7 +212,32 @@ class WebAreaController {
 
   Future<void> reload() => _whenReady(() => _platform.reload(area));
 
-  Future<void> focus() => _whenReady(() => _platform.focus(area));
+  /// Gives the page the keyboard. Where [followsFlutterFocus], it takes
+  /// Flutter's focus, and the [WebArea] showing the page tells the page.
+  Future<void> focus() async {
+    await _created;
+    if (!_ready) return;
+    if (followsFlutterFocus) return focusNode.requestFocus();
+    await giveKeyboard();
+  }
+
+  /// Tells the native page it has the keyboard; [focus] and [WebArea] call
+  /// it.
+  Future<void> giveKeyboard() => _whenReady(() => _platform.focus(area));
+
+  /// Takes the keyboard from the page; Flutter's focus stays where it is.
+  Future<void> blur() => _whenReady(() => _platform.blur(area));
+
+  /// Flutter's focus for a page that [followsFlutterFocus]; the [WebArea]
+  /// showing the page holds it. Not a stop for Tab: in the page, Tab is the
+  /// page's, and it couldn't lead out again.
+  final focusNode = FocusNode(debugLabel: 'web area', skipTraversal: true);
+
+  /// Whether Flutter's focus says who has the keyboard: a page drawn inside
+  /// Flutter on Linux has no window of its own for the system to focus.
+  bool get followsFlutterFocus =>
+      defaultTargetPlatform == TargetPlatform.linux &&
+      _surface.value is WebAreaTexture;
 
   /// Whether a platform view's page takes input; [WebArea] calls it.
   Future<void> setInteractive(bool interactive) =>
@@ -373,6 +398,7 @@ class WebAreaController {
     await _events.close();
     _availability.dispose();
     _surface.dispose();
+    focusNode.dispose();
     _cursor.dispose();
     _popups.dispose();
     if (wasReady) await _platform.dispose(area);

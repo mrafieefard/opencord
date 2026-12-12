@@ -514,6 +514,47 @@ void main() {
       await controller.dispose();
     });
 
+    // Mutation: the plugin's `blur` leaves the popups (no dismiss_popups in
+    // `Pages::blur`) → the list stays over the page. Fails if a page that
+    // gives the keyboard up, here to a menu, keeps its list open.
+    testWidgets('a_menu_over_the_page_closes_its_list', (tester) async {
+      final logged = _platform();
+      final controller = _controller(_id(11), _select);
+      final heard = _heard(controller);
+      await tester.pumpWidget(_placed(controller));
+      await _until(
+        tester,
+        'the page',
+        () => heard.any((m) => m['t'] == 'ready'),
+        logged: logged,
+      );
+      _expectTexture(controller, logged);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(100 + 100, 60 + 270));
+      await mouse.down(const Offset(100 + 101, 60 + 275));
+      await tester.pump(const Duration(milliseconds: 50));
+      await mouse.up();
+      await _until(
+        tester,
+        'the list',
+        () => controller.popups.value.isNotEmpty,
+        logged: logged,
+      );
+      // The list stays by itself: only what comes next closes it.
+      await _pumpFor(tester, const Duration(seconds: 1));
+      expect(controller.popups.value, isNotEmpty);
+
+      await tester.pumpWidget(_placed(controller, menu: true));
+      await _until(
+        tester,
+        'the list to close',
+        () => controller.popups.value.isEmpty,
+        logged: logged,
+      );
+      await mouse.removePointer();
+      await controller.dispose();
+    });
+
     // Mutation: the plugin never chooses the texture (create_area's
     // `plugin.texture = false && …`) → the last page floats. Fails if an
     // animating page created and closed again and again, mid-frame, takes

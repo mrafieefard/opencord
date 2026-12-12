@@ -649,6 +649,10 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   } else if (strcmp(method, "focus") == 0) {
     table->focus(web);
     respond_ok(call);
+  } else if (strcmp(method, "blur") == 0) {
+    // A floating view's keyboard is the system's to move.
+    if (texture) self->pages->blur(area);
+    respond_ok(call);
   } else if (strcmp(method, "setShortcuts") == 0) {
     std::vector<OcWebShortcut> shortcuts = shortcuts_of(args);
     table->set_shortcuts(web, shortcuts.data(),

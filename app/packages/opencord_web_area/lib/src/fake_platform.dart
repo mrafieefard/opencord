@@ -51,8 +51,9 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   Duration noteDelay = Duration.zero;
 
   /// When set, the calls on an area (`setFrame`, `post`, `reload`, `focus`,
-  /// `snapshot`, `takeNote`, `setShortcuts`) fail with it after they're
-  /// recorded, as a native part does for an area it already dropped.
+  /// `blur`, `snapshot`, `takeNote`, `setShortcuts`) fail with it after
+  /// they're recorded, as a native part does for an area it already
+  /// dropped.
   PlatformException? failWith;
 
   /// When set, [snapshot] alone fails with it.
@@ -183,6 +184,15 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   @override
   Future<void> focus(int area) async {
     calls.add('focus:$area');
+    _fail();
+  }
+
+  /// The areas [blur] was asked for, in order.
+  final blurs = <int>[];
+
+  @override
+  Future<void> blur(int area) async {
+    blurs.add(area);
     _fail();
   }
 

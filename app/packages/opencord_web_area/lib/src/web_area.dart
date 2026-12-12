@@ -30,6 +30,9 @@ const webAreaUncoverHold = Duration(milliseconds: 150);
 /// No Flutter clip reaches the native view, so a rounded parent says so
 /// with [topRadius] and [bottomRadius]. With [interactive] off the page shows and runs but
 /// takes no input: presses on it reach the Flutter widgets around it.
+///
+/// A page drawn inside Flutter on Linux has the keyboard while Flutter's
+/// focus is on [WebAreaController.focusNode]: a press on it asks for that.
 class WebArea extends StatefulWidget {
   const WebArea({
     super.key,
@@ -68,9 +71,12 @@ class _WebAreaState extends State<WebArea> {
   double? _reportedRadius;
   bool? _reportedInteractive;
 
-  /// The page had the keyboard when the cover came: hiding the native view
-  /// takes it away, so it gets it back once it shows again.
+  /// The page had the keyboard and its view lost it (a cover hid it, or a
+  /// texture came back floating): it gets it back once it shows.
   bool _refocus = false;
+
+  /// The page was told it has the keyboard ([_syncKeyboard]).
+  bool _hasKeyboard = false;
   ui.Image? _picture;
 
   /// A cover that got no picture shows [WebArea.placeholder].
@@ -104,6 +110,7 @@ class _WebAreaState extends State<WebArea> {
   void initState() {
     super.initState();
     widget.controller.surface.addListener(_surfaceChanged);
+    widget.controller.focusNode.addListener(_syncKeyboard);
     if (widget.covered && _floating) _coverWith();
     _watch();
   }
@@ -125,6 +132,12 @@ class _WebAreaState extends State<WebArea> {
         _reportedInteractive = null;
         _toldInteractive = null;
         _showView = !widget.covered;
+        // The texture that had the keyboard is gone: the floating view gets
+        // it, and is never blurred.
+        if (_hasKeyboard) {
+          _hasKeyboard = false;
+          _refocus = true;
+        }
         if (widget.covered) _coverWith();
         return;
       }
@@ -144,6 +157,12 @@ class _WebAreaState extends State<WebArea> {
     if (old.controller != widget.controller) {
       old.controller.surface.removeListener(_surfaceChanged);
       widget.controller.surface.addListener(_surfaceChanged);
+      old.controller.focusNode.removeListener(_syncKeyboard);
+      widget.controller.focusNode.addListener(_syncKeyboard);
+      if (_hasKeyboard) {
+        _hasKeyboard = false;
+        unawaited(old.controller.blur());
+      }
       _toldInteractive = null;
       _hide(old.controller);
       _reported = null;
@@ -169,7 +188,12 @@ class _WebAreaState extends State<WebArea> {
     final wasPassive =
         !old.interactive ||
         (old.covered && widget.controller.surface.value is WebAreaTexture);
-    if (passive && !wasPassive && widget.controller.pageFocused) {
+    // Not where Flutter's focus says who has the keyboard: the node keeps it
+    // under a cover, unless something else takes it.
+    if (passive &&
+        !wasPassive &&
+        widget.controller.pageFocused &&
+        !widget.controller.followsFlutterFocus) {
       _refocus = true;
     }
     if (!_floating) return;
@@ -259,9 +283,26 @@ class _WebAreaState extends State<WebArea> {
     });
   }
 
+  /// Tells a page that follows Flutter's focus when it gets or loses the
+  /// keyboard: it has it while its node has the focus and it is drawn here,
+  /// uncovered and takes input.
+  void _syncKeyboard() {
+    final controller = widget.controller;
+    final has =
+        controller.followsFlutterFocus &&
+        _drawnHere &&
+        widget.interactive &&
+        !widget.covered &&
+        controller.focusNode.hasPrimaryFocus;
+    if (has == _hasKeyboard) return;
+    _hasKeyboard = has;
+    unawaited(has ? controller.giveKeyboard() : controller.blur());
+  }
+
   /// Tells the native view where it is. Answers when it has been told; null
   /// when nothing changed.
   Future<void>? _report() {
+    _syncKeyboard();
     final surface = widget.controller.surface.value;
     if (surface is WebAreaPlatformView && _drawnHere) {
       if (widget.interactive == _toldInteractive) return null;
@@ -390,15 +431,24 @@ class _WebAreaState extends State<WebArea> {
         ),
       ),
     );
-    if (!widget.interactive) return IgnorePointer(child: page);
     // The app's drop target gets every file dropped on the window: those on
     // the page are the page's, unless something covers it.
-    return DropTarget(
-      enable: !widget.covered,
-      onDragDone: (details) => widget.controller.drop(details.localPosition, [
-        for (final file in details.files) file.path,
-      ]),
-      child: _input(page),
+    final taking = !widget.interactive
+        ? IgnorePointer(child: page)
+        : DropTarget(
+            enable: !widget.covered,
+            onDragDone: (details) => widget.controller.drop(
+              details.localPosition,
+              [for (final file in details.files) file.path],
+            ),
+            child: _input(page),
+          );
+    if (!widget.controller.followsFlutterFocus) return taking;
+    // Around both, so the node stays in the tree while the page is passive.
+    // A press on the page isn't one outside a text field: the field's own
+    // unfocus would come after the page's request, and undo it.
+    return TextFieldTapRegion(
+      child: Focus(focusNode: widget.controller.focusNode, child: taking),
     );
   }
 
@@ -413,7 +463,12 @@ class _WebAreaState extends State<WebArea> {
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerHover: (event) => _send(event, WebAreaPointerPhase.hover),
-        onPointerDown: (event) => _send(event, WebAreaPointerPhase.down),
+        onPointerDown: (event) {
+          if (widget.controller.followsFlutterFocus) {
+            widget.controller.focusNode.requestFocus();
+          }
+          _send(event, WebAreaPointerPhase.down);
+        },
         onPointerMove: (event) => _send(event, WebAreaPointerPhase.move),
         onPointerUp: (event) => _send(event, WebAreaPointerPhase.up),
         onPointerCancel: (event) => _send(event, WebAreaPointerPhase.cancel),
@@ -460,6 +515,9 @@ class _WebAreaState extends State<WebArea> {
   @override
   void dispose() {
     widget.controller.surface.removeListener(_surfaceChanged);
+    widget.controller.focusNode.removeListener(_syncKeyboard);
+    // The node detaches after this: nothing would hear it.
+    if (_hasKeyboard) unawaited(widget.controller.blur());
     _hide(widget.controller);
     _holding?.cancel();
     _picture?.dispose();

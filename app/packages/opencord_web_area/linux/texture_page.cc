@@ -292,6 +292,7 @@ class Pages : public oc::TexturePages {
   void place(int64_t area, double width, double height, bool visible) override;
   void pointer(int64_t area, const std::string& phase, double x, double y,
                int64_t buttons, double dx, double dy) override;
+  void blur(int64_t area) override;
   bool snapshot(int64_t area, std::vector<uint8_t>* bgra, int* width,
                 int* height) override;
   void remove_page(int64_t area) override;
@@ -554,6 +555,10 @@ void Pages::place(int64_t area, double width, double height, bool visible) {
       PresentLater(frame->area, frame->view);
   }
   page->visible = visible;
+}
+
+void Pages::blur(int64_t area) {
+  if (compositor_) compositor_->dismiss_popups(area);
 }
 
 uint32_t EvdevButton(int64_t bit) {

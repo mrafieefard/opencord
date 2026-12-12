@@ -71,6 +71,10 @@ class TexturePages {
   virtual void place(int64_t area, double width, double height, bool visible) =
       0;
 
+  // The page is to give up the keyboard: its popups close first (see
+  // oc_compositor.h, "Focus").
+  virtual void blur(int64_t area) = 0;
+
   // A pointer event from Dart, in the page's logical pixels: `phase` is
   // hover, down, move, up, cancel, scroll or leave; `buttons` Flutter's
   // button bits; dx, dy a scroll's delta in logical pixels.
