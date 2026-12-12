@@ -35,8 +35,18 @@ else
 fi
 
 export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:abort_on_error=1}"
-# GPU drivers' own leaks (NVIDIA's EGL) only; see lsan.supp.
-export LSAN_OPTIONS="${LSAN_OPTIONS:-suppressions=$here/lsan.supp:print_suppressions=0}"
+# NVIDIA's GBM and EGL leak past gbm_device_destroy and eglTerminate: where
+# its driver is loaded (and not in CI), leaks through its libraries are
+# suppressed (lsan.supp), with slow unwinding so each leak's whole stack is
+# matched. Elsewhere nothing is suppressed.
+if [[ -z "${LSAN_OPTIONS:-}" && -z "${CI:-}" && -e /proc/driver/nvidia/version ]]; then
+  LSAN_OPTIONS="suppressions=$here/lsan.supp:print_suppressions=0"
+  ASAN_OPTIONS="$ASAN_OPTIONS:fast_unwind_on_malloc=0"
+  # The driver libraries stay loaded, so the names in lsan.supp match.
+  export OC_TEST_KEEP_DRIVERS_LOADED=1
+  echo "NVIDIA driver loaded: its leaks are suppressed (lsan.supp)"
+fi
+export LSAN_OPTIONS="${LSAN_OPTIONS:-}"
 export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}"
 
 failed=()

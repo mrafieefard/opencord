@@ -41,6 +41,10 @@ struct ReadBackResult {
   uint64_t job = 0;
   bool ok = false;
   std::string error;  // why it failed
+  // The failure is the buffer's (the driver won't import or sample it): its
+  // client is dropped. Otherwise it is ours or the GPU's (a reset, no
+  // framebuffer, a failed read): the frame is dropped and the client kept.
+  bool buffer_fault = false;
   int width = 0, height = 0;
   std::vector<uint8_t> pixels;
 };
@@ -72,6 +76,11 @@ class Gpu {
   // Open was told).
   const std::vector<GpuFormat>& formats() const { return formats_; }
   const GpuFormat* Find(uint32_t format, uint64_t modifier) const;
+  // The widest and tallest buffer the read-back context can draw (its
+  // texture and viewport limits); larger buffers are refused when made.
+  int max_size() const { return max_size_; }
+  // The read-back context learns of GPU resets (and is then made again).
+  bool sees_resets() const { return sees_resets_; }
 
   // Queues `buffer` to be read back; its result comes from TakeResults()
   // once wake_fd() is readable. Returns the job's id (never 0).
@@ -86,6 +95,8 @@ class Gpu {
   dev_t device_ = 0;
   std::string node_, renderer_;
   std::vector<GpuFormat> formats_;
+  int max_size_ = 0;
+  bool sees_resets_ = false;
   uint64_t next_job_ = 1;
 };
 

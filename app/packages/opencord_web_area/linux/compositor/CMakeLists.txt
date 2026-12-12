@@ -106,6 +106,9 @@ if(OC_BUILD_COMPOSITOR_TESTS)
   target_link_libraries(oc_compositor_gpu_client PRIVATE
     PkgConfig::OC_GPU_CLIENT_DEPS)
 
+  # The library's test switches (OC_TEST_* in oc_gpu.cc); never in the app.
+  target_compile_definitions(oc_compositor PRIVATE OC_COMPOSITOR_TESTING)
+
   add_executable(oc_compositor_test test/compositor_test.cc test/gpu_test.cc)
   target_compile_options(oc_compositor_test PRIVATE -Wall -Werror)
   target_compile_definitions(oc_compositor_test PRIVATE

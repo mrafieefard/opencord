@@ -793,6 +793,10 @@ int main(int argc, char** argv) {
       printf("%s\n", t.name);
     return 0;
   }
+  // Set by tests/compositor/run.sh where NVIDIA's driver is loaded, whose
+  // leaks it suppresses by library name.
+  if (g_getenv("OC_TEST_KEEP_DRIVERS_LOADED"))
+    KeepGpuDriversLoaded();
   int failed = 0, ran = 0;
   for (auto& t : tests) {
     bool wanted = argc == 1;

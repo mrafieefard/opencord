@@ -4,9 +4,11 @@
 // Tests that need a render node (/dev/dri/renderD*) print "SKIP: <reason>"
 // and pass where there is none (CI). The single-GPU tests use a Mesa node
 // when there is one: the GPU client fills its buffers through gbm_bo_map.
+#include <dlfcn.h>
 #include <drm_fourcc.h>
 #include <epoxy/egl.h>
 #include <fcntl.h>
+#include <link.h>
 #include <gbm.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -53,6 +55,21 @@ oc::Options GpuOptions(const std::string& node, bool imports) {
   options.embedder_imports = imports;
   return options;
 }
+
+// Sets one of the library's test switches (read when the GPU opens, and
+// only in test builds: OC_COMPOSITOR_TESTING) while it lives.
+class TestSwitch {
+ public:
+  TestSwitch(const char* name, const char* value) : name_(name) {
+    setenv(name, value, 1);
+  }
+  ~TestSwitch() { unsetenv(name_); }
+  TestSwitch(const TestSwitch&) = delete;
+  TestSwitch& operator=(const TestSwitch&) = delete;
+
+ private:
+  const char* name_;
+};
 
 bool SameRgba(const uint8_t* got, int r, int g, int b, int a) {
   return got[0] == r && got[1] == g && got[2] == b && got[3] == a;
@@ -262,7 +279,21 @@ bool a_dmabuf_frame_can_be_read_back_to_pixels() {
   CHECK(big && h.WaitSaw(big, {"COMMITTED 3"}), "the big page didn't commit");
   h.Pump(200);
   CHECK(h.frames[65] == 3, "%d big frames for 3 commits", h.frames[65]);
-  CHECK(SameRgba(h.seen[65].last, 200, 20, 10, 255), "the big frame is wrong");
+  // Every column its own colour (B,G = x >> 8, x & 255): a texture
+  // coordinate short of precision samples a neighbour somewhere across.
+  const std::shared_ptr<oc::Frame> f = h.last_frame[65];
+  CHECK(f && f->has_pixels && f->width == 3840 && f->height == 2160 &&
+            f->pixels.size() == (size_t)3840 * 2160 * 4,
+        "the big frame has no 3840x2160 pixels");
+  for (int y : {0, 1079, 1080, 2159}) {
+    const int red = y < 1080 ? 30 : 200;
+    for (int x = 0; x < 3840; x++) {
+      const uint8_t* px = f->pixels.data() + ((size_t)y * 3840 + x) * 4;
+      CHECK(SameRgba(px, red, x & 255, x >> 8, 255),
+            "the big frame's pixel %d,%d is %d,%d,%d,%d, not %d,%d,%d,255", x,
+            y, px[0], px[1], px[2], px[3], red, x & 255, x >> 8);
+    }
+  }
   printf("TEST big frames: main loop blocked %lld ms at most\n",
          (long long)(h.max_gap_us / 1000));
   return true;
@@ -418,7 +449,180 @@ bool copies_are_capped_across_all_clients() {
   return true;
 }
 
+
+bool a_read_back_failure_that_isnt_the_clients_keeps_it_connected() {
+  // Mutation: every failed read-back disconnects its client (the worker's
+  // own failures too), so the client is dropped at its first commit.
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  // "worker": the first read-back fails in the worker (no framebuffer, a
+  // failed glReadPixels); "reset": the GPU is reset in the first one, and
+  // the worker carries on in a new context.
+  for (const char* how : {"worker", "reset"}) {
+    printf("TEST read-back failure: %s\n", how);
+    TestSwitch fail("OC_TEST_READBACK_FAIL", how);
+    Harness h(GpuOptions(node, false));
+    CHECK(h.c->gpu_buffers(nullptr), "%s: no GPU buffers on %s", how,
+          node.c_str());
+    Proc* p = GpuPage(h, "page", 62, 64, 32);
+    CHECK(p, "%s: no client", how);
+    CHECK(h.WaitSaw(p, {"COMMITTED 5"}), "%s: the page didn't commit 5 (%s)",
+          how, h.Gone(p->client_id) ? "dropped" : "connected");
+    h.Pump(200);
+    CHECK(!h.Gone(p->client_id), "%s: the client was dropped", how);
+    CHECK(h.frames[62] == 4, "%s: %d frames for 5 commits, the first failed",
+          how, h.frames[62]);
+    const FrameSeen& seen = h.seen[62];
+    CHECK(seen.has_pixels && SameRgba(seen.first, 30, 20, 10, 255) &&
+              SameRgba(seen.last, 200, 20, 10, 255),
+          "%s: the frame after the failure is %d,%d,%d,%d / %d,%d,%d,%d", how,
+          seen.first[0], seen.first[1], seen.first[2], seen.first[3],
+          seen.last[0], seen.last[1], seen.last[2], seen.last[3]);
+    CHECK(Harness::Saw(p, {"RELEASES 5"}),
+          "%s: the buffer whose read-back failed wasn't released", how);
+  }
+  return true;
+}
+
+bool a_buffer_larger_than_the_gpus_textures_is_refused_at_create() {
+  // Mutation: the buffer's size isn't checked against the GPU's textures
+  // when it is made, so it is accepted (and its read-back fails later).
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  TestSwitch cap("OC_TEST_GPU_MAX_SIZE", "1024");  // as if the GPU's were
+  for (bool imports : {false, true}) {
+    const char* mode = imports ? "imported" : "read back";
+    Harness h(GpuOptions(node, imports));
+    CHECK(h.c->gpu_buffers(nullptr), "%s: no GPU buffers", mode);
+    Proc* big = GpuPage(h, "page-big", 65, 3840, 2160);
+    CHECK(big, "%s: no client", mode);
+    CHECK(h.WaitFor([&] { return h.Gone(big->client_id); }, 10000),
+          "%s: the 3840x2160 buffer's client wasn't dropped", mode);
+    CHECK(h.WaitSaw(big, {"DISCONNECTED", "code 5 on zwp_linux_buffer_params"}),
+          "%s: not refused with invalid_dimensions", mode);
+    CHECK(h.frames[65] == 0, "%s: %d frames of it", mode, h.frames[65]);
+    // Within the size, buffers are taken.
+    Proc* p = GpuPage(h, "page", 62, 64, 32);
+    CHECK(p && h.WaitSaw(p, {"COMMITTED 5"}), "%s: a 64x32 page didn't commit",
+          mode);
+    h.Pump(200);
+    CHECK(h.frames[62] == 5, "%s: %d frames of the 64x32 page", mode,
+          h.frames[62]);
+  }
+  return true;
+}
+
+bool a_commit_during_a_read_back_waits_for_the_late_present() {
+  // Mutation: a present that comes while a read-back is in flight ends the
+  // wait (ViewPresented's early return goes), so the next commit is read
+  // back at once; the buffer read back before it is never released.
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  TestSwitch slow("OC_TEST_READBACK_DELAY_MS", "250");
+  Harness h(GpuOptions(node, false));
+  h.auto_present = false;
+  const int64_t a = 67;
+  Proc* p = GpuPage(h, "page-count", a, 64, 32);
+  CHECK(p, "no client");
+  int presents = 0;
+  bool over = false;  // more frames than presents + 1, at any time
+  auto watch = [&] {
+    if (h.frames[a] > presents + 1)
+      over = true;
+    return false;
+  };
+  const gint64 deadline = g_get_monotonic_time() + 30 * G_USEC_PER_SEC;
+  while (g_get_monotonic_time() < deadline) {
+    const bool got = h.WaitFor(
+        [&] {
+          watch();
+          return h.frames[a] > presents;
+        },
+        1500);
+    if (!got) {
+      if (Harness::Saw(p, {"COMMITTED 12"}))
+        break;  // done, and everything presented
+      continue;
+    }
+    h.WaitFor(watch, 150);  // presented late; commits come meanwhile
+    CHECK(!over && h.frames[a] == presents + 1, "%d frames for %d presents",
+          h.frames[a], presents);
+    h.c->view_presented(a, h.last_view[a]);
+    presents++;
+    // The embedder says it again while the next buffer is read back.
+    h.WaitFor(watch, 30);
+    h.c->view_presented(a, h.last_view[a]);
+  }
+  CHECK(Harness::Saw(p, {"COMMITTED 12"}), "the client didn't commit 12");
+  CHECK(!over, "more frames than presents + 1");
+  CHECK(h.frames[a] == presents, "%d frames for %d presents", h.frames[a],
+        presents);
+  CHECK(h.frames[a] < 12,
+        "every commit became a frame: none waited for a present");
+  const std::vector<int>& reds = h.pixel_history[a];
+  CHECK((int)reds.size() == h.frames[a], "%zu frames with pixels of %d",
+        reds.size(), h.frames[a]);
+  std::string order;
+  for (int red : reds)
+    order += " " + std::to_string(red / 20);
+  printf("TEST frames were commits%s, %d presents\n", order.c_str(), presents);
+  for (size_t i = 1; i < reds.size(); i++)
+    CHECK(reds[i] > reds[i - 1],
+          "frame %zu is commit %d after commit %d: shown twice or out of "
+          "order",
+          i + 1, reds[i] / 20, reds[i - 1] / 20);
+  CHECK(reds.back() == 240, "the last frame is commit %d, not the newest (12)",
+        reds.back() / 20);
+  CHECK(h.WaitSaw(p, {"RELEASED 12"}, 2000),
+        "not every buffer was released (%s)",
+        p->lines.empty() ? "" : p->lines.back().c_str());
+  CHECK(!h.Gone(p->client_id), "the client was dropped");
+  return true;
+}
+
 }  // namespace
+
+void KeepGpuDriversLoaded() {
+  struct Open {
+    int fd = -1;
+    gbm_device* gbm = nullptr;
+    EGLDisplay display = EGL_NO_DISPLAY;
+  };
+  std::vector<Open> opened;
+  for (const std::string& node : oc::render_nodes()) {
+    Open o;
+    o.fd = open(node.c_str(), O_RDWR | O_CLOEXEC);
+    o.gbm = o.fd >= 0 ? gbm_create_device(o.fd) : nullptr;
+    if (o.gbm) {
+      o.display = eglGetPlatformDisplayEXT(EGL_PLATFORM_GBM_KHR, o.gbm, nullptr);
+      if (o.display != EGL_NO_DISPLAY &&
+          !eglInitialize(o.display, nullptr, nullptr))
+        o.display = EGL_NO_DISPLAY;
+    }
+    opened.push_back(o);
+  }
+  int pinned = 0;
+  dl_iterate_phdr(
+      [](dl_phdr_info* info, size_t, void* data) {
+        if (info->dlpi_name && info->dlpi_name[0] &&
+            dlopen(info->dlpi_name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE))
+          ++*static_cast<int*>(data);
+        return 0;
+      },
+      &pinned);
+  for (Open& o : opened) {
+    if (o.display != EGL_NO_DISPLAY)
+      eglTerminate(o.display);
+    if (o.gbm)
+      gbm_device_destroy(o.gbm);
+    if (o.fd >= 0)
+      close(o.fd);
+  }
+  printf("TEST %d libraries kept loaded (GPU drivers' leaks named)\n", pinned);
+}
 
 const std::vector<Test>& GpuTests() {
   static const std::vector<Test> tests = {
@@ -430,6 +634,9 @@ const std::vector<Test>& GpuTests() {
       TEST(a_hostile_dmabuf_is_refused_and_the_compositor_goes_on),
       TEST(a_compositor_destroyed_while_a_frame_is_read_back_goes_quietly),
       TEST(copies_are_capped_across_all_clients),
+      TEST(a_read_back_failure_that_isnt_the_clients_keeps_it_connected),
+      TEST(a_buffer_larger_than_the_gpus_textures_is_refused_at_create),
+      TEST(a_commit_during_a_read_back_waits_for_the_late_present),
   };
   return tests;
 }

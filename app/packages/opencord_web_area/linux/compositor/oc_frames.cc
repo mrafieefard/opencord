@@ -292,7 +292,16 @@ void ReadBacksDone(Impl* c) {
     if (!r.ok) {
       OC_LOG("read-back of a %dx%d GPU buffer failed: %s", r.width, r.height,
              r.error.c_str());
-      KillClient(s->owner, "a GPU buffer that can't be read back");
+      if (r.buffer_fault) {
+        KillClient(s->owner, "a GPU buffer that can't be read back");
+        continue;
+      }
+      // Ours or the GPU's (a reset, a failed read), not the client's: its
+      // frame is dropped and the view takes the next one. Nothing was given
+      // to present, and the frame before was presented when this began.
+      ReleaseBuffer(buffer);
+      s->awaiting_present = false;
+      EnsureTick(c);  // its frame callbacks, and a buffer held meanwhile
       continue;
     }
     auto frame = NewFrame(s, "dmabuf");

@@ -15,7 +15,11 @@
 //                after the previous one's frame callback; "COMMITTED 5"
 //   page-tiled   the same, with the modifiers the compositor offers (the
 //                driver picks one), filled through gbm_bo_map
-//   page-big     3 commits of 3840x2160 linear buffers
+//   page-big     3 commits of 3840x2160 linear buffers, each column its own
+//                colour: B,G = x >> 8, x & 255; R = 30 (top half) or 200
+//   page-count   12 commits of 64x32 linear buffers, each after the previous
+//                one's frame callback, the whole of commit i (from 1) in
+//                B,G,R = 10,20,20*i; "COMMITTED 12"
 // Hostile (the compositor must drop the client and go on):
 //   bad-modifier a modifier it never offered
 //   huge         a 20000x20000 buffer
@@ -68,6 +72,18 @@ static void say(const char* fmt, ...) {
   va_end(args);
   printf("\n");
   fflush(stdout);
+}
+
+// The compositor dropped the connection: says why (errno, and the protocol
+// error's code and interface if it sent one) and exits 0.
+static void disconnected(struct wl_display* display) {
+  const struct wl_interface* iface = NULL;
+  uint32_t code = 0;
+  if (wl_display_get_error(display) == EPROTO)
+    code = wl_display_get_protocol_error(display, &iface, NULL);
+  say("DISCONNECTED error %d code %u on %s", wl_display_get_error(display),
+      code, iface ? iface->name : "-");
+  exit(0);
 }
 
 static void global(void* data,
@@ -189,8 +205,11 @@ static void frame_done(void* data, struct wl_callback* cb, uint32_t time) {
 static const struct wl_callback_listener frame_listener = {frame_done};
 
 static int releases;
+static int say_releases;  // page-count: "RELEASED <n>" on each release
 static void buffer_release(void* data, struct wl_buffer* b) {
   releases++;
+  if (say_releases)
+    say("RELEASED %d", releases);
 }
 static const struct wl_buffer_listener buffer_listener = {buffer_release};
 
@@ -216,7 +235,7 @@ static struct wl_surface* make_page(struct wl_display* display,
 static void wait_callback(struct wl_display* display) {
   while (!callback_done)
     if (wl_display_dispatch(display) < 0)
-      exit(0);
+      disconnected(display);
 }
 
 // ---------------------------------------------------------------------------
@@ -248,7 +267,8 @@ static void open_gpu(const char* node) {
 }
 
 // The test picture: top half B,G,R,A = 10,20,30,255; bottom 10,20,200,255.
-static void fill(struct gbm_bo* bo, int w, int h) {
+// `columns`: B,G = x >> 8, x & 255 instead. `red` > 0: R = red everywhere.
+static void fill_with(struct gbm_bo* bo, int w, int h, int columns, int red) {
   uint32_t stride = 0;
   void* data = NULL;
   uint8_t* p =
@@ -260,13 +280,17 @@ static void fill(struct gbm_bo* bo, int w, int h) {
   for (int y = 0; y < h; y++) {
     uint8_t* row = p + (size_t)y * stride;
     for (int x = 0; x < w; x++) {
-      row[x * 4 + 0] = 10;
-      row[x * 4 + 1] = 20;
-      row[x * 4 + 2] = y < h / 2 ? 30 : 200;
+      row[x * 4 + 0] = columns ? (uint8_t)(x >> 8) : 10;
+      row[x * 4 + 1] = columns ? (uint8_t)(x & 255) : 20;
+      row[x * 4 + 2] = red > 0 ? red : y < h / 2 ? 30 : 200;
       row[x * 4 + 3] = 255;
     }
   }
   gbm_bo_unmap(bo, data);
+}
+
+static void fill(struct gbm_bo* bo, int w, int h) {
+  fill_with(bo, w, h, w > 256, 0);
 }
 
 static struct gbm_bo* make_bo(int w, int h, int tiled) {
@@ -334,7 +358,7 @@ static struct wl_buffer* wrap(struct wl_display* display,
                                       DRM_FORMAT_ARGB8888, 0);
     while (!created_buffer)
       if (wl_display_dispatch(display) < 0)
-        exit(0);
+        disconnected(display);
     b = created_buffer;
   }
   zwp_linux_buffer_params_v1_destroy(params);
@@ -362,6 +386,27 @@ static void page(struct wl_display* display,
     callback_done = 0;
     wl_callback_add_listener(wl_surface_frame(s), &frame_listener, NULL);
     wl_surface_attach(s, b[i % 2], 0, 0);
+    wl_surface_commit(s);
+    wait_callback(display);
+  }
+  wl_display_roundtrip(display);
+  say("COMMITTED %d RELEASES %d", commits, releases);
+}
+
+// `commits` buffers, each its own colour (R = 20 * its number), each sent
+// after the previous one's frame callback.
+static void page_count(struct wl_display* display,
+                       const char* area,
+                       int commits) {
+  struct wl_surface* s = make_page(display, area);
+  say_releases = 1;
+  for (int i = 1; i <= commits; i++) {
+    struct gbm_bo* bo = make_bo(64, 32, 0);
+    fill_with(bo, 64, 32, 0, 20 * i);
+    struct wl_buffer* b = wrap(display, bo, 1);
+    callback_done = 0;
+    wl_callback_add_listener(wl_surface_frame(s), &frame_listener, NULL);
+    wl_surface_attach(s, b, 0, 0);
     wl_surface_commit(s);
     wait_callback(display);
   }
@@ -546,12 +591,14 @@ int main(int argc, char** argv) {
     page(display, area, 64, 32, 1, 5);
   else if (strcmp(mode, "page-big") == 0)
     page(display, area, 3840, 2160, 0, 3);
+  else if (strcmp(mode, "page-count") == 0)
+    page_count(display, area, 12);
   else if (!hostile(display, mode, area)) {
     fprintf(stderr, "gpu client: unknown mode %s\n", mode);
     return 64;
   }
   while (wl_display_roundtrip(display) >= 0)
     usleep(10000);
-  say("DISCONNECTED error %d", wl_display_get_error(display));
+  disconnected(display);
   return 0;
 }

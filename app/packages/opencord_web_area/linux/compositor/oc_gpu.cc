@@ -147,11 +147,23 @@ struct GpuShared {
   std::string start_error, renderer;
   bool exited = false;
 
-  // The worker's GL objects (only it touches them).
+  // The worker's GL objects (only it touches them, and the context once it
+  // runs: after a GPU reset it makes a new one).
   GLuint program = 0, target = 0, framebuffer = 0;
   GLint sampler = -1;
   int target_w = 0, target_h = 0;
   GLint max_size = 0;
+  bool robust = false;       // the context is lost on a GPU reset, and says so
+  bool reset_status = false;  // glGetGraphicsResetStatus can be asked
+  bool reset_khr = false;     // as glGetGraphicsResetStatusKHR
+  bool lost = false;          // reset, and no new context could be made
+
+  // Test builds' switches (OC_COMPOSITOR_TESTING; tests/compositor):
+  // OC_TEST_READBACK_DELAY_MS, OC_TEST_READBACK_FAIL=worker|reset and
+  // OC_TEST_GPU_MAX_SIZE, read when the GPU opens.
+  int test_delay_ms = 0;
+  std::string test_fail;  // the first read-back fails so
+  int test_max_size = 0;
 
   ~GpuShared() {
     if (display != EGL_NO_DISPLAY) {
@@ -174,9 +186,15 @@ const char kVertex[] =
     "attribute vec2 p;\n"
     "varying vec2 t;\n"
     "void main() { t = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }\n";
+// highp where the fragment stage has it: mediump may be 16 bits, too few to
+// tell a 4096-wide buffer's columns apart.
 const char kFragment[] =
     "#extension GL_OES_EGL_image_external : require\n"
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "precision highp float;\n"
+    "#else\n"
     "precision mediump float;\n"
+    "#endif\n"
     "varying vec2 t;\n"
     "uniform samplerExternalOES s;\n"
     "void main() { gl_FragColor = texture2D(s, t); }\n";
@@ -234,20 +252,86 @@ bool SetUpGl(GpuShared* g, std::string* error) {
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &g->max_size);
   glGetIntegerv(GL_MAX_VIEWPORT_DIMS, dims);
   g->max_size = std::min({g->max_size, dims[0], dims[1]});
+  if (g->test_max_size > 0)
+    g->max_size = std::min<GLint>(g->max_size, g->test_max_size);
+  g->reset_khr = epoxy_has_gl_extension("GL_KHR_robustness");
+  g->reset_status = g->robust && (g->reset_khr ||
+                                  epoxy_has_gl_extension("GL_EXT_robustness"));
   glGenTextures(1, &g->target);
   glGenFramebuffers(1, &g->framebuffer);
   return true;
 }
 
-void TearDownGl(GpuShared* g) {
+void DeleteGlObjects(GpuShared* g) {
   if (g->program)
     glDeleteProgram(g->program);
   if (g->target)
     glDeleteTextures(1, &g->target);
   if (g->framebuffer)
     glDeleteFramebuffers(1, &g->framebuffer);
+  g->program = g->target = g->framebuffer = 0;
+  g->sampler = -1;
+  g->target_w = g->target_h = 0;
+}
+
+void TearDownGl(GpuShared* g) {
+  if (!g->lost)
+    DeleteGlObjects(g);
   eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   eglReleaseThread();
+}
+
+// A GLES 2 context without a config or surface; lost on a GPU reset (and
+// telling so) where EGL_EXT_create_context_robustness allows.
+EGLContext CreateContext(GpuShared* g) {
+  const char* extensions = eglQueryString(g->display, EGL_EXTENSIONS);
+  if (HasExtension(extensions, "EGL_EXT_create_context_robustness")) {
+    const EGLint robust[] = {EGL_CONTEXT_CLIENT_VERSION, 2,
+                             EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT,
+                             EGL_LOSE_CONTEXT_ON_RESET_EXT, EGL_NONE};
+    EGLContext context = eglCreateContext(g->display, EGL_NO_CONFIG_KHR,
+                                          EGL_NO_CONTEXT, robust);
+    if (context != EGL_NO_CONTEXT) {
+      g->robust = true;
+      return context;
+    }
+  }
+  g->robust = false;
+  const EGLint plain[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+  return eglCreateContext(g->display, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT,
+                          plain);
+}
+
+// True if the GPU was reset since the context was made (it is lost then).
+bool WasReset(GpuShared* g) {
+  if (g->test_fail == "reset") {
+    g->test_fail.clear();
+    DeleteGlObjects(g);  // as if lost with the context
+    return true;
+  }
+  if (!g->reset_status)
+    return false;
+  return (g->reset_khr ? glGetGraphicsResetStatusKHR()
+                       : glGetGraphicsResetStatusEXT()) != GL_NO_ERROR;
+}
+
+// After a reset: a new context and GL objects. If none can be made, every
+// later read-back fails (its frame dropped, its client kept).
+void Recover(GpuShared* g) {
+  DeleteGlObjects(g);  // names of the lost context: deleting them is harmless
+  eglMakeCurrent(g->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  eglDestroyContext(g->display, g->context);
+  eglBindAPI(EGL_OPENGL_ES_API);  // per thread
+  g->context = CreateContext(g);
+  std::string error;
+  if (g->context == EGL_NO_CONTEXT || !SetUpGl(g, &error)) {
+    g->lost = true;
+    g_warning("[compositor] no read-back context after a GPU reset: %s",
+              g->context == EGL_NO_CONTEXT ? "eglCreateContext failed"
+                                           : error.c_str());
+    return;
+  }
+  g_message("[compositor] the GPU was reset: a new read-back context");
 }
 
 EGLImage Import(GpuShared* g, const Dmabuf& b, std::string* error) {
@@ -294,9 +378,15 @@ bool ReadBackNow(GpuShared* g, const Dmabuf& b, ReadBackResult* r) {
     r->error = "larger than the GPU's textures";
     return false;
   }
-  EGLImage image = Import(g, b, &r->error);
-  if (image == EGL_NO_IMAGE)
+  if (g->lost) {
+    r->error = "no read-back context since a GPU reset";
     return false;
+  }
+  EGLImage image = Import(g, b, &r->error);
+  if (image == EGL_NO_IMAGE) {
+    r->buffer_fault = true;
+    return false;
+  }
   while (glGetError() != GL_NO_ERROR) {
   }
   GLuint source = 0;
@@ -306,8 +396,10 @@ bool ReadBackNow(GpuShared* g, const Dmabuf& b, ReadBackResult* r) {
   glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   glEGLImageTargetTexture2DOES(GL_TEXTURE_EXTERNAL_OES, image);
   bool ok = glGetError() == GL_NO_ERROR;
-  if (!ok)
+  if (!ok) {
     r->error = "the driver can't sample the buffer";
+    r->buffer_fault = true;
+  }
   if (ok && (g->target_w != b.width || g->target_h != b.height)) {
     glBindTexture(GL_TEXTURE_2D, g->target);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, b.width, b.height, 0, GL_RGBA,
@@ -381,7 +473,24 @@ void Worker(std::shared_ptr<GpuShared> g) {
     }
     ReadBackResult r;
     r.job = job.id;
-    r.ok = ReadBackNow(g.get(), *job.buffer, &r);
+    if (g->test_delay_ms > 0)
+      std::this_thread::sleep_for(std::chrono::milliseconds(g->test_delay_ms));
+    if (g->test_fail == "worker") {
+      g->test_fail.clear();
+      r.width = job.buffer->width;
+      r.height = job.buffer->height;
+      r.error = "a worker failure (test switch)";
+    } else {
+      r.ok = ReadBackNow(g.get(), *job.buffer, &r);
+    }
+    if (!g->lost && WasReset(g.get())) {
+      // Whatever this read-back gave is suspect; the buffer isn't to blame.
+      r.ok = false;
+      r.buffer_fault = false;
+      r.error = "the GPU was reset";
+      r.pixels.clear();
+      Recover(g.get());
+    }
     job.buffer.reset();  // its files may close here
     {
       std::lock_guard<std::mutex> hold(g->lock);
@@ -473,10 +582,16 @@ std::unique_ptr<Gpu> Gpu::Open(const std::string& node,
     *error = "EGL on " + node + " can't import dmabufs without a surface";
     return nullptr;
   }
+#ifdef OC_COMPOSITOR_TESTING
+  if (const char* v = getenv("OC_TEST_READBACK_DELAY_MS"))
+    g->test_delay_ms = atoi(v);
+  if (const char* v = getenv("OC_TEST_READBACK_FAIL"))
+    g->test_fail = v;
+  if (const char* v = getenv("OC_TEST_GPU_MAX_SIZE"))
+    g->test_max_size = atoi(v);
+#endif
   eglBindAPI(EGL_OPENGL_ES_API);
-  const EGLint attributes[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
-  g->context = eglCreateContext(g->display, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT,
-                                attributes);
+  g->context = CreateContext(g.get());
   if (g->context == EGL_NO_CONTEXT) {
     *error = "no GLES context on " + node;
     return nullptr;
@@ -506,6 +621,8 @@ std::unique_ptr<Gpu> Gpu::Open(const std::string& node,
     return nullptr;  // ~Gpu waits for the worker to exit
   }
   gpu->renderer_ = g->renderer;
+  gpu->max_size_ = g->max_size;
+  gpu->sees_resets_ = g->reset_status;
   return gpu;
 }
 

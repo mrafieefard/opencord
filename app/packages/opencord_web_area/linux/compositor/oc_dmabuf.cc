@@ -154,6 +154,13 @@ bool Valid(wl_resource* r,
         "a %dx%d GPU buffer is over the limits", width, height);
     return false;
   }
+  if (width > c->gpu->max_size() || height > c->gpu->max_size()) {
+    wl_resource_post_error(
+        r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_DIMENSIONS,
+        "a %dx%d GPU buffer is larger than the GPU's textures (%d)", width,
+        height, c->gpu->max_size());
+    return false;
+  }
   const GpuFormat* f = c->gpu->Find(format, p->dmabuf->modifier);
   if (!f || flags != 0) {
     wl_resource_post_error(r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT,
@@ -171,7 +178,8 @@ bool Valid(wl_resource* r,
     const off_t size = lseek(p->dmabuf->fds[i], 0, SEEK_END);
     const uint64_t offset = p->dmabuf->offsets[i];
     const uint64_t stride = p->dmabuf->strides[i];
-    // The first plane holds every row of 4-byte pixels (our formats).
+    // The first plane holds every row of 4-byte pixels (our formats); for
+    // tiled layouts this is a lower bound only (tiles pad the rows).
     const uint64_t end = i == 0 ? offset + stride * (uint64_t)(height - 1) +
                                       (uint64_t)width * 4
                                 : offset + stride;
@@ -399,10 +407,13 @@ void CreateDmabufGlobal(Impl* c) {
   g_source_attach(c->gpu_source, c->context);
   wl_global_create(c->display, &zwp_linux_dmabuf_v1_interface, 4, c,
                    BindDmabuf);
-  OC_LOG("GPU buffers on %s (%s): %zu format and modifier pairs, %s",
+  OC_LOG("GPU buffers on %s (%s): %zu format and modifier pairs, %s; "
+         "%d pixels at most a side; GPU resets %s",
          o.render_node.c_str(), c->gpu->renderer().c_str(),
          c->gpu->formats().size(),
-         o.embedder_imports ? "imported by the embedder" : "read back");
+         o.embedder_imports ? "imported by the embedder" : "read back",
+         c->gpu->max_size(),
+         c->gpu->sees_resets() ? "seen" : "not seen (no robust context)");
 }
 
 void FreeDmabuf(Impl* c) {

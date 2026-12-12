@@ -98,8 +98,11 @@ class Harness {
       auto* h = static_cast<Harness*>(d);
       h->frames[f->area]++;
       h->frames_by_view[f->view]++;
-      if (f->has_pixels && !f->pixels.empty())
+      if (f->has_pixels && !f->pixels.empty()) {
         h->last_pixel[f->area] = f->pixels[0];
+        h->pixel_history[f->area].push_back(f->pixels[0]);
+      }
+      h->last_frame[f->area] = f;
       FrameSeen& seen = h->seen[f->area];
       seen.kind = f->kind;
       seen.has_pixels = f->has_pixels;
@@ -357,6 +360,8 @@ class Harness {
   std::map<int64_t, int> wrong_size;
   std::map<int64_t, uint32_t> last_view;
   std::map<int64_t, int> last_pixel;  // first byte of the newest frame
+  std::map<int64_t, std::vector<int>> pixel_history;  // and of each frame
+  std::map<int64_t, std::shared_ptr<oc::Frame>> last_frame;
   std::map<uint32_t, int> frames_by_view, frames_at_removal;
   std::map<int64_t, int> added_count;  // view_added, maps again included
   std::map<int64_t, FrameSeen> seen;
@@ -404,5 +409,9 @@ struct Test {
 
 // gpu_test.cc
 const std::vector<Test>& GpuTests();
+// Loads every render node's GBM and EGL drivers and keeps every library
+// then loaded from being unloaded, so LeakSanitizer can name each frame of
+// a driver's leak (an unloaded one is only "<unknown module>").
+void KeepGpuDriversLoaded();
 
 }  // namespace octest
