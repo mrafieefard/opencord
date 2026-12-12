@@ -632,6 +632,13 @@ jobs:
         if: always()
         run: PATH="$(cygpath -u "$OPENH264_DIR"):$PATH" cargo test --locked -p opencord-media --lib -- codec::encoder a_new_bitrate_restarts --nocapture --test-threads=1
 
+      # flutter-action unpacks the SDK with unzip, which the runner image's
+      # newer Git for Windows (2.56.1.windows.2) no longer ships. Installed
+      # only where it's missing.
+      - name: Make sure unzip is there
+        shell: bash
+        run: command -v unzip || choco install unzip -y --no-progress
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
