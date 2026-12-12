@@ -49,7 +49,8 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
   final _hosts = <int, WebAreaHost>{};
 
   /// Whether pages are drawn inside Flutter where the system can (the
-  /// app's switch, set at start). Off, `create` is sent as it always was.
+  /// app's switch, set at start and when it changes). Off, `create` is sent
+  /// as it always was.
   bool drawInsideFlutter = false;
 
   /// [insideStatus]' one question, kept for the run.

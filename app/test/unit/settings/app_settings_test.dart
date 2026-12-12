@@ -1,8 +1,10 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/app_start.dart';
 import 'package:opencord/core/settings/app_settings.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
+import 'package:opencord_web_area/opencord_web_area.dart';
 
 void main() {
   group('AppSettings', () {
@@ -102,6 +104,85 @@ void main() {
       final settings = containerWith(store).read(appSettingsProvider);
 
       expect(settings, AppSettings.defaults(TargetPlatform.linux));
+    });
+  });
+
+  group('plugin pages inside Opencord', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+
+    ChannelWebAreaPlatform platform() => ChannelWebAreaPlatform(
+      storageRoot: '/nowhere',
+      channel: const MethodChannel('test/plugin_pages'),
+    );
+    final wanted = AppSettings.defaults(
+      TargetPlatform.linux,
+    ).copyWith(pluginPagesInside: true);
+
+    // Fails if the switch is on until someone turns it on (`pluginPagesInside:
+    // false` in `AppSettings.defaults`), or if `toJson` or `fromJson` drops
+    // its `pluginPagesInside` key.
+    test('plugin_pages_inside_is_off_by_default_and_round_trips', () {
+      for (final on in TargetPlatform.values) {
+        expect(AppSettings.defaults(on).pluginPagesInside, isFalse);
+      }
+      expect(
+        AppSettings.fromJson({}, TargetPlatform.linux).pluginPagesInside,
+        isFalse,
+      );
+      expect(wanted.toJson()['pluginPagesInside'], isTrue);
+      final restored = AppSettings.fromJson(
+        wanted.toJson(),
+        TargetPlatform.linux,
+      );
+      expect(restored.pluginPagesInside, isTrue);
+      expect(restored, wanted);
+    });
+
+    // Fails if `startPluginPages` asks for pages inside Flutter anywhere but
+    // Linux (`on == TargetPlatform.linux` dropped), or never takes the asking
+    // back.
+    test('only_linux_asks_for_it', () {
+      final native = platform();
+      for (final on in [TargetPlatform.windows, TargetPlatform.macOS]) {
+        expect(startPluginPages(native, wanted, on), isFalse);
+        expect(native.drawInsideFlutter, isFalse, reason: on.name);
+      }
+      expect(startPluginPages(native, wanted, TargetPlatform.linux), isTrue);
+      expect(native.drawInsideFlutter, isTrue);
+      expect(
+        startPluginPages(
+          native,
+          AppSettings.defaults(TargetPlatform.linux),
+          TargetPlatform.linux,
+        ),
+        isFalse,
+      );
+      expect(native.drawInsideFlutter, isFalse);
+    });
+
+    // Fails if `followPluginPages` doesn't listen on (a saved change waits for
+    // a restart) or doesn't fire at once (`fireImmediately: true`), so a
+    // saved switch is ignored at start.
+    test('a_saved_change_reaches_plugins_opened_from_now_on', () {
+      final store = MemoryKeyValueStore()
+        ..write(appSettingsKey, '{"pluginPagesInside": true}');
+      final container = ProviderContainer(
+        overrides: [
+          keyValueStoreProvider.overrideWithValue(store),
+          platformProvider.overrideWithValue(TargetPlatform.linux),
+        ],
+      );
+      addTearDown(container.dispose);
+      final native = platform();
+
+      followPluginPages(container, native, TargetPlatform.linux);
+      expect(native.drawInsideFlutter, isTrue);
+
+      final settings = container.read(appSettingsProvider.notifier);
+      settings.update((s) => s.copyWith(pluginPagesInside: false));
+      expect(native.drawInsideFlutter, isFalse);
+      settings.update((s) => s.copyWith(pluginPagesInside: true));
+      expect(native.drawInsideFlutter, isTrue);
     });
   });
 }

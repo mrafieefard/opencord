@@ -292,6 +292,12 @@ final class WebAreaInsideStatus {
   final String? reason;
 }
 
+/// A `loadFailed`'s message when a page drawn inside Flutter (Linux) couldn't
+/// start its sandbox: `kNoSandbox` in `linux/plugin_inside.cc`, to the letter.
+const webAreaNoSandbox =
+    "the page's sandbox couldn't start (this system may block unprivileged "
+    'user namespaces).';
+
 /// What sent a [WebAreaPointer].
 enum WebAreaPointerKind { mouse, touch, pen }
 

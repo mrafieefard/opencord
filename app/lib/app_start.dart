@@ -94,6 +94,34 @@ WebAppsEnvironment _startWebApps(Directory dataDir) {
   );
 }
 
+/// Asks for plugin pages drawn inside Flutter when the switch in [settings]
+/// is on and [on] is Linux, the one system with that choice; otherwise takes
+/// the asking back. Returns whether it asks.
+bool startPluginPages(
+  WebAreaPlatform platform,
+  AppSettings settings,
+  TargetPlatform on,
+) {
+  if (platform is! ChannelWebAreaPlatform) return false;
+  final inside = on == TargetPlatform.linux && settings.pluginPagesInside;
+  platform.drawInsideFlutter = inside;
+  return inside;
+}
+
+/// [startPluginPages] with the saved settings, now and after every change:
+/// plugins opened from then on follow the switch, with no restart.
+void followPluginPages(
+  ProviderContainer container,
+  WebAreaPlatform platform,
+  TargetPlatform on,
+) {
+  container.listen(
+    appSettingsProvider,
+    (_, settings) => startPluginPages(platform, settings, on),
+    fireImmediately: true,
+  );
+}
+
 /// Starts what the app runs on: the Rust core (or the mock), the window,
 /// desktop integration and the providers. `main` and the end-to-end tests
 /// share it; [desktop] off leaves out the tray, notifications and launch
@@ -213,6 +241,7 @@ Future<ProviderContainer> startApp({
     ],
   );
   container.read(eventPumpProvider);
+  followPluginPages(container, webApps.platform, defaultTargetPlatform);
   // Listened, not read: a provider nobody listens to is paused, and the
   // tray would stop following the app.
   container.listen(trayBindingProvider, (_, _) {});

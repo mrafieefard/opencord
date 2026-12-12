@@ -77,8 +77,15 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
     available: false,
   );
 
+  /// Awaited by [insideStatus] before it answers, so a test can hold the
+  /// question open.
+  Future<void> Function()? onInsideStatus;
+
   @override
-  Future<WebAreaInsideStatus> insideStatus() async => insideAnswer;
+  Future<WebAreaInsideStatus> insideStatus() async {
+    await onInsideStatus?.call();
+    return insideAnswer;
+  }
 
   @override
   Future<WebAreaSurface> create(

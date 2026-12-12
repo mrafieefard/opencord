@@ -70,6 +70,31 @@ Future<void> _plainMember(WidgetTester tester, MockApp app) async {
   await _pumpFor(tester);
 }
 
+const _hint =
+    'Turning off "Draw plugin pages inside Opencord" in Settings may help.';
+
+/// The tickets page of a plain member on [platform], drawn as [surface],
+/// after [fails].
+Future<MockApp> _failed(
+  WidgetTester tester, {
+  TargetPlatform platform = TargetPlatform.linux,
+  WebAreaSurface surface = const WebAreaTexture(7),
+  required void Function(FakeWebArea page) fails,
+}) async {
+  final app = await MockApp.pump(
+    tester,
+    size: const Size(1440, 1200),
+    platform: platform,
+  );
+  await _plainMember(tester, app);
+  app.webAreas.surface = surface;
+  final opened = await _openTickets(tester, app);
+  fails(app.webAreas.areas[opened.area]!);
+  await _pumpFor(tester);
+  expect(find.text('This plugin hit an error'), findsOneWidget);
+  return app;
+}
+
 final _page = find.descendant(
   of: find.byType(PluginArea),
   matching: find.byType(WebArea),
@@ -194,6 +219,74 @@ void main() {
     expect(app.repository.closedViews, isNot(contains(opened.viewId)));
     expect(app.webAreas.calls, isNot(contains('dispose:${opened.area}')));
     expect(app.webAreas.areas[opened.area]!.visible, isFalse);
+    await app.dispose(tester);
+  });
+
+  // Fails if a page drawn inside Flutter that failed or stopped gives no way
+  // out (`hint` not set on `WebAreaLoadFailed` or on `WebAreaGone`), or only
+  // to those who see details (`body: canSeeDetails ? hint : null`).
+  testWidgets(
+    'a_failed_texture_page_on_linux_suggests_turning_the_switch_off',
+    (tester) async {
+      for (final (name, fails) in <(String, void Function(FakeWebArea))>[
+        ('load failed', (page) => page.host.loadFailed('net::ERR_FAILED')),
+        ('gone', (page) => page.host.processGone()),
+      ]) {
+        final app = await _failed(tester, fails: fails);
+        expect(find.text(_hint), findsOneWidget, reason: name);
+        await app.dispose(tester);
+      }
+    },
+  );
+
+  // Fails if a floating page gets the hint (the `WebAreaTexture` test
+  // dropped).
+  testWidgets('a_floating_pages_failure_has_no_hint', (tester) async {
+    final app = await _failed(
+      tester,
+      surface: const WebAreaFloating(),
+      fails: (page) => page.host.loadFailed('net::ERR_FAILED'),
+    );
+    expect(find.text(_hint), findsNothing);
+    await app.dispose(tester);
+  });
+
+  // Fails if Windows' texture pages get it, where there's no such switch
+  // (the `defaultTargetPlatform` test dropped).
+  testWidgets('a_windows_texture_pages_failure_has_no_hint', (tester) async {
+    final app = await _failed(
+      tester,
+      platform: TargetPlatform.windows,
+      fails: (page) => page.host.loadFailed('net::ERR_FAILED'),
+    );
+    expect(find.text(_hint), findsNothing);
+    await app.dispose(tester);
+  });
+
+  // Fails if the hint is decided by how the page began, not by its surface
+  // when it failed (a page that came back floating keeps a texture's hint).
+  testWidgets('a_page_back_floating_before_it_failed_has_no_hint', (
+    tester,
+  ) async {
+    final app = await _failed(
+      tester,
+      fails: (page) => page.host
+        ..surface(const WebAreaFloating())
+        ..loadFailed('net::ERR_FAILED'),
+    );
+    expect(find.text(_hint), findsNothing);
+    await app.dispose(tester);
+  });
+
+  // Fails if a sandbox that couldn't start gets it: with the switch off the
+  // same fatal error inside the app would likely crash it
+  // (`message != webAreaNoSandbox` dropped).
+  testWidgets('a_sandbox_that_cant_start_has_no_hint', (tester) async {
+    final app = await _failed(
+      tester,
+      fails: (page) => page.host.loadFailed(webAreaNoSandbox),
+    );
+    expect(find.text(_hint), findsNothing);
     await app.dispose(tester);
   });
 }

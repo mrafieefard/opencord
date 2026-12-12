@@ -136,8 +136,11 @@ final class PluginViewNoScreen extends PluginViewState {
 }
 
 final class PluginViewError extends PluginViewState {
-  const PluginViewError(this.message, {this.details});
+  const PluginViewError(this.message, {this.details, this.hint});
   final String message;
+
+  /// A way round it, shown to everyone.
+  final String? hint;
 
   /// Shown to those who manage plugins.
   final String? details;
@@ -847,13 +850,20 @@ class PluginViewController extends ChangeNotifier {
           unawaited(_startFresh());
           return;
         }
-        _set(PluginViewError('This plugin hit an error', details: message));
+        _set(
+          PluginViewError(
+            'This plugin hit an error',
+            details: message,
+            hint: _insideHint(message),
+          ),
+        );
       case WebAreaGone():
         _loadTimer?.cancel();
         _set(
-          const PluginViewError(
+          PluginViewError(
             'This plugin hit an error',
             details: 'Its page stopped.',
+            hint: _insideHint(),
           ),
         );
       case WebAreaNavigationBlocked(:final url):
@@ -881,6 +891,16 @@ class PluginViewController extends ChangeNotifier {
         break;
     }
   }
+
+  /// For a failed page drawn inside Flutter on Linux: turning the switch off
+  /// brings back the floating page. Not for a sandbox that couldn't start,
+  /// though: inside the app the same fatal error would likely crash it.
+  String? _insideHint([String? message]) =>
+      defaultTargetPlatform == TargetPlatform.linux &&
+          _web?.surface.value is WebAreaTexture &&
+          message != webAreaNoSandbox
+      ? 'Turning off "Draw plugin pages inside Opencord" in Settings may help.'
+      : null;
 
   static bool _pressedJustNow(int? sincePressMs) =>
       sincePressMs != null && sincePressMs <= pluginPressWindowMs;

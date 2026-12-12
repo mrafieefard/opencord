@@ -80,6 +80,22 @@ void main() {
     expect(bytes, pluginNoteMaxBytes);
   });
 
+  // Fails if the app's copy of the sandbox message and the native one
+  // differ: that failure would then offer to turn the switch off.
+  test('the_sandbox_message_matches_the_native_one', () {
+    final native = File(
+      'packages/opencord_web_area/linux/plugin_inside.cc',
+    ).readAsStringSync();
+    final found = RegExp(
+      r'constexpr const char\* kNoSandbox =((?:\s*"[^"]*")+);',
+    ).firstMatch(native);
+    expect(found, isNotNull);
+    final message = RegExp(
+      r'"([^"]*)"',
+    ).allMatches(found!.group(1)!).map((literal) => literal.group(1)!).join();
+    expect(webAreaNoSandbox, message);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   // Fails if core plugin channel or state cannot be mapped to model, or Ready ignores pluginChannelTypes.

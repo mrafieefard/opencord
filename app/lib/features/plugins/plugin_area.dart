@@ -552,13 +552,15 @@ class PluginAreaState extends ConsumerState<PluginArea>
             message: 'This plugin has no screen',
             icon: OcIcons.extension,
           ),
-          PluginViewError(:final message, :final details) => _stateMessage(
-            context,
-            message: message,
-            icon: OcIcons.error,
-            details: canSeeDetails ? details : null,
-            action: _reload(),
-          ),
+          PluginViewError(:final message, :final details, :final hint) =>
+            _stateMessage(
+              context,
+              message: message,
+              icon: OcIcons.error,
+              body: hint,
+              details: canSeeDetails ? details : null,
+              action: _reload(),
+            ),
           // Its viewer left the call: the activity's tile is going.
           PluginViewClosed(reason: 'left_call') => const SizedBox.shrink(),
           PluginViewClosed(:final reason) => switch (reason) {
