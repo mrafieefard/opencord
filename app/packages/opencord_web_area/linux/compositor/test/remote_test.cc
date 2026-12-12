@@ -485,8 +485,10 @@ bool the_helper_refuses_to_run_off_wayland() {
   int fds[2];
   CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) == 0,
         "no socketpair");
+  // Both streams in one pipe: Ubuntu's xvfb-run runs its command with 2>&1.
   GSubprocessLauncher* launcher = g_subprocess_launcher_new(
-      (GSubprocessFlags)(G_SUBPROCESS_FLAGS_STDERR_PIPE));
+      (GSubprocessFlags)(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+                         G_SUBPROCESS_FLAGS_STDERR_MERGE));
   g_subprocess_launcher_take_fd(launcher, fds[1], 5);
   g_subprocess_launcher_unsetenv(launcher, "WAYLAND_SOCKET");
   // Its own process group, so xvfb-run's Xvfb can be stopped with it.
@@ -519,25 +521,25 @@ bool the_helper_refuses_to_run_off_wayland() {
   char buf[4096];
   ssize_t n = recv(fds[0], buf, sizeof(buf), MSG_DONTWAIT);
   close(fds[0]);
-  std::string err;
+  std::string out;
   GBytes* bytes = nullptr;
-  g_subprocess_communicate(p, nullptr, nullptr, nullptr, &bytes, nullptr);
+  g_subprocess_communicate(p, nullptr, nullptr, &bytes, nullptr, nullptr);
   if (bytes) {
     gsize size = 0;
     const char* data = (const char*)g_bytes_get_data(bytes, &size);
-    err.assign(data, size);
+    out.assign(data, size);
     g_bytes_unref(bytes);
   }
   int status = exited && g_subprocess_get_if_exited(p)
                    ? g_subprocess_get_exit_status(p)
                    : -1;
   g_object_unref(p);
-  printf("TEST helper on X11: exit %d, %zd bytes on its channel, stderr: %s\n",
-         status, n, err.c_str());
+  printf("TEST helper on X11: exit %d, %zd bytes on its channel, output: %s\n",
+         status, n, out.c_str());
   CHECK(exited, "the helper ran on under X11");
   CHECK(status == 2, "the helper exited %d, not 2", status);
   CHECK(n <= 0, "the helper said something on its channel");
-  CHECK(err.find("Wayland") != std::string::npos,
+  CHECK(out.find("Wayland") != std::string::npos,
         "the helper didn't say why");
   return true;
 }
