@@ -567,6 +567,29 @@ void main() {
     await third.dispose();
   });
 
+  // Mutation: drop the `insideStatus` case in `_handle` (the status kept
+  // as first answered) → the settings row goes on saying "usable" after the
+  // page compositor failed to start in this run. Fails if a status the
+  // native part changes isn't what the next question gets, without asking
+  // the native part again, or if the next page still asks for `inside`.
+  test('a_status_the_native_part_changes_is_the_next_answer', () async {
+    final asked = answerStatus(status: {'available': true, 'reason': null});
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d')
+      ..drawInsideFlutter = true;
+    expect((await platform.insideStatus()).available, isTrue);
+    const why = "the page compositor couldn't start.";
+    await fromNative('insideStatus', {'available': false, 'reason': why});
+    final status = await platform.insideStatus();
+    expect(status.available, isFalse);
+    expect(status.reason, why);
+    expect(asked, hasLength(1));
+    final controller = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+    final create = sent.singleWhere((call) => call.method == 'create');
+    expect((create.arguments as Map).containsKey('inside'), isFalse);
+    await controller.dispose();
+  });
+
   // Mutation: let the exception out of `insideStatus` → a native part
   // that can't answer it (Windows, macOS) keeps the page from opening. The
   // page must open as today, and the status say no.

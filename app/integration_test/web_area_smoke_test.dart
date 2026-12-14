@@ -154,6 +154,18 @@ const _inside = String.fromEnvironment('WEB_AREA_ENGINE') == 'compositor';
 /// Linux with the compositor.
 final _textures = Platform.isWindows || (Platform.isLinux && _inside);
 
+/// The surface the run asked for, on Linux: a texture with the define (a
+/// page that silently fell back to a floating view fails), a floating view
+/// without it.
+void _expectSurface(WebAreaController controller) {
+  if (!Platform.isLinux) return;
+  expect(
+    controller.surface.value,
+    _inside ? isA<WebAreaTexture>() : isA<WebAreaFloating>(),
+    reason: _inside ? 'the page fell back to floating' : null,
+  );
+}
+
 const _host =
     '<!doctype html><html><head><script src="app.js"></script>'
     '</head><body></body></html>';
@@ -452,7 +464,8 @@ void main() {
         // The engine may still hold its files for a moment.
       }
     });
-    WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: root.path);
+    WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: root.path)
+      ..drawInsideFlutter = _inside;
     const id = 'plugin--5a5a5a5a5a5a';
     const origin = 'opencord-plugin://$id';
     final controller = WebAreaController(
@@ -496,6 +509,7 @@ void main() {
     }
 
     await until('the page', () => seen.isNotEmpty);
+    _expectSurface(controller);
     expect(seen.first, {
       't': 'ran',
       'inline': false,
@@ -551,6 +565,7 @@ void main() {
     );
     await _show(tester, controller);
     await _until(tester, 'the page to talk', () => requests > 5);
+    _expectSurface(controller);
 
     await controller.dispose();
     await tester.pumpWidget(const SizedBox());
@@ -578,6 +593,7 @@ void main() {
     final controller = _controller(id, files);
     await _show(tester, controller);
     await _until(tester, 'the requests', () => files.held > 0);
+    _expectSurface(controller);
 
     await controller.dispose();
     await tester.pumpWidget(const SizedBox());
@@ -591,6 +607,7 @@ void main() {
     again.messages.listen(seen.add);
     await _show(tester, again);
     await _until(tester, 'the next page', () => seen.isNotEmpty);
+    _expectSurface(again);
     await again.dispose();
   });
 
@@ -644,6 +661,7 @@ void main() {
     controller.messages.listen(seen.add);
     await _show(tester, controller);
     await _until(tester, 'the page to try', () => seen.isNotEmpty);
+    _expectSurface(controller);
     await _pumpFor(tester, const Duration(seconds: 3));
     expect(site.received, 0);
     await controller.dispose();
@@ -653,74 +671,78 @@ void main() {
   // its own dialog, when WebKit can't draw it) at the area's logical size:
   // on a screen at twice the scale it comes out at half the pixels. Or if
   // the raw pixels arrive with blue and red swapped. CI runs it once more
-  // with GDK_SCALE=2.
-  testWidgets('a_covered_page_gives_a_sharp_picture', skip: !Platform.isLinux, (
-    tester,
-  ) async {
-    _freshPlatform();
-    const id = 'plugin--dfdfdfdfdfdf';
-    final controller = _controller(
-      id,
-      _Files(
-        'opencord-plugin://$id',
-        files: {
-          '/index.html':
-              '<!doctype html><html><head><style>'
-              'html,body{margin:0;height:100%;background:#fff}'
-              '#red{position:absolute;left:0;top:0;width:100px;'
-              'height:100px;background:#f00}'
-              '</style><script src="app.js"></script></head>'
-              '<body><div id="red"></div></body></html>',
-          '/app.js': '''
+  // with GDK_SCALE=2. Skipped with the compositor (the define): a texture
+  // page is drawn by Flutter under a menu, never replaced by a picture, so
+  // this floating page's fallback picture isn't used there.
+  testWidgets(
+    'a_covered_page_gives_a_sharp_picture',
+    skip: !Platform.isLinux || _inside,
+    (tester) async {
+      _freshPlatform();
+      const id = 'plugin--dfdfdfdfdfdf';
+      final controller = _controller(
+        id,
+        _Files(
+          'opencord-plugin://$id',
+          files: {
+            '/index.html':
+                '<!doctype html><html><head><style>'
+                'html,body{margin:0;height:100%;background:#fff}'
+                '#red{position:absolute;left:0;top:0;width:100px;'
+                'height:100px;background:#f00}'
+                '</style><script src="app.js"></script></head>'
+                '<body><div id="red"></div></body></html>',
+            '/app.js': '''
               addEventListener('load', function () {
                 requestAnimationFrame(function () {
                   setTimeout(function () { alert('held'); }, 300);
                 });
               });
             ''',
-        },
-      ),
-    );
-    final dialogs = <WebAreaDialogRequest>[];
-    controller.events.listen((event) {
-      if (event is WebAreaDialog) dialogs.add(event.request);
-    });
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: 200,
-            height: 100,
-            child: WebArea(controller: controller),
+          },
+        ),
+      );
+      final dialogs = <WebAreaDialogRequest>[];
+      controller.events.listen((event) {
+        if (event is WebAreaDialog) dialogs.add(event.request);
+      });
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 200,
+              height: 100,
+              child: WebArea(controller: controller),
+            ),
           ),
         ),
-      ),
-    );
-    await _until(tester, 'the dialog', () => dialogs.isNotEmpty);
+      );
+      await _until(tester, 'the dialog', () => dialogs.isNotEmpty);
 
-    final ratio = tester.view.devicePixelRatio;
-    final picture = await tester.runAsync(controller.snapshot);
-    expect(picture, isNotNull);
-    expect(
-      (picture!.width, picture.height),
-      ((200 * ratio).round(), (100 * ratio).round()),
-      reason: 'at a device pixel ratio of $ratio',
-    );
-    final rgba = (await tester.runAsync(picture.toByteData))!;
-    List<int> at(double x, double y) {
-      final offset =
-          ((y * ratio).round() * picture.width + (x * ratio).round()) * 4;
-      return rgba.buffer.asUint8List(offset, 4);
-    }
+      final ratio = tester.view.devicePixelRatio;
+      final picture = await tester.runAsync(controller.snapshot);
+      expect(picture, isNotNull);
+      expect(
+        (picture!.width, picture.height),
+        ((200 * ratio).round(), (100 * ratio).round()),
+        reason: 'at a device pixel ratio of $ratio',
+      );
+      final rgba = (await tester.runAsync(picture.toByteData))!;
+      List<int> at(double x, double y) {
+        final offset =
+            ((y * ratio).round() * picture.width + (x * ratio).round()) * 4;
+        return rgba.buffer.asUint8List(offset, 4);
+      }
 
-    expect(at(50, 50), [255, 0, 0, 255], reason: 'red, opaque');
-    expect(at(150, 50), [255, 255, 255, 255], reason: 'white, opaque');
-    picture.dispose();
-    dialogs.single.answer(ok: true);
-    await controller.dispose();
-  });
+      expect(at(50, 50), [255, 0, 0, 255], reason: 'red, opaque');
+      expect(at(150, 50), [255, 255, 255, 255], reason: 'white, opaque');
+      picture.dispose();
+      dialogs.single.answer(ok: true);
+      await controller.dispose();
+    },
+  );
 
   // Fails if a note doesn't bring the page back: its address hash, scroll
   // and typed text on Linux and macOS (the address and scroll on Windows),
@@ -736,6 +758,7 @@ void main() {
     final heard = _heard(first);
     await _show(tester, first);
     await _until(tester, 'the page', () => heard.any((m) => m['t'] == 'ready'));
+    _expectSurface(first);
 
     final note = await _hideAndNote(tester, first);
     expect(note.session, '[["saved","on hiding"]]');
@@ -766,6 +789,7 @@ void main() {
     }).catchError(
       (Object error) => fail('$error; last heard ${back.lastOrNull}'),
     );
+    _expectSurface(second);
     expect(events.whereType<WebAreaNavigationBlocked>(), isEmpty);
     expect(events.whereType<WebAreaOpenLink>(), isEmpty);
     await second.dispose();
@@ -799,6 +823,7 @@ void main() {
     final heard = _heard(first);
     await _show(tester, first);
     await _until(tester, 'the first page', () => heard.isNotEmpty);
+    _expectSurface(first);
     final note = await _hideAndNote(tester, first);
     expect(note.session, '[["kept","from the first page"]]');
     await first.dispose();
@@ -818,6 +843,7 @@ void main() {
     final back = _heard(second);
     await _show(tester, second);
     await _until(tester, 'the page back', () => back.isNotEmpty);
+    _expectSurface(second);
     expect(back.first, {
       't': 'send',
       'name': 'first',
@@ -862,6 +888,7 @@ void main() {
     final heard = _heard(first);
     await _show(tester, first);
     await _until(tester, 'the frame', () => heard.isNotEmpty);
+    _expectSurface(first);
     expect(heard.first, {'t': 'frame', 'at': ''});
     await _pumpFor(tester, const Duration(milliseconds: 300));
     final note = await _hideAndNote(tester, first);
@@ -875,6 +902,7 @@ void main() {
     final back = _heard(second);
     await _show(tester, second);
     await _until(tester, 'the frame back', () => back.isNotEmpty);
+    _expectSurface(second);
     expect(back.first, {'t': 'frame', 'at': Platform.isWindows ? '' : '#spot'});
     await second.dispose();
   });
@@ -913,6 +941,7 @@ void main() {
       ),
     );
     await _until(tester, 'the page', () => heard.isNotEmpty);
+    _expectSurface(controller);
     expect(heard.first, {'t': 'size', 'w': 400, 'h': 300});
     await controller.dispose();
   });
@@ -1082,7 +1111,9 @@ void main() {
   // CP3 round 2 Important 1. Fails if a file dropped on a Windows page in a
   // texture doesn't reach the page: the data object isn't built from the
   // path, the drop isn't handed to WebView2's composition controller, or it
-  // is refused before WebView2 hears the page's answer.
+  // is refused before WebView2 hears the page's answer. Not on Linux, and
+  // so not with the compositor (the define) either: a Linux texture page
+  // takes no dropped files yet (the settings row says so).
   testWidgets(
     'a_file_dropped_on_a_page_in_a_texture_reaches_it',
     skip: !Platform.isWindows,
@@ -1150,6 +1181,7 @@ void main() {
     final heard = _heard(elsewhere);
     await _show(tester, elsewhere);
     await _until(tester, 'the other page', () => heard.isNotEmpty);
+    _expectSurface(elsewhere);
     final note = await _hideAndNote(tester, elsewhere);
     expect(note.url, startsWith('opencord-plugin://$other/'));
     await elsewhere.dispose();
@@ -1168,6 +1200,7 @@ void main() {
     controller.events.listen(events.add);
     await _show(tester, controller);
     await _until(tester, 'the entry page', () => back.isNotEmpty);
+    _expectSurface(controller);
     await _pumpFor(tester, const Duration(seconds: 1));
     expect(back, [
       {'t': 'entry', 'at': 'opencord-plugin://$id/index.html'},
@@ -1213,6 +1246,7 @@ void main() {
     controller.events.listen(events.add);
     await _show(tester, controller);
     await _until(tester, 'the page to try', () => seen.isNotEmpty);
+    _expectSurface(controller);
     await _pumpFor(tester, const Duration(seconds: 3));
 
     expect(events.whereType<WebAreaOpenLink>().map((e) => e.url), [url]);
@@ -1292,6 +1326,7 @@ Future<({Map<String, int> sent, List<WebAreaEvent> events})> _tries(
   controller.events.listen(events.add);
   await _show(tester, controller);
   await _until(tester, 'the page to try', () => seen.isNotEmpty);
+  _expectSurface(controller);
   await _pumpFor(tester, const Duration(seconds: 3));
   await controller.dispose();
   return (

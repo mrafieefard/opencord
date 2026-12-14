@@ -103,6 +103,19 @@ void finish_status(OpencordWebAreaPlugin* self, bool available,
   }
 }
 
+// The compositor failed to start in this run (ensure_pages): every later
+// question gets that, and Dart is told now, as it keeps its first answer.
+void compositor_failed(OpencordWebAreaPlugin* self) {
+  self->status_known = true;
+  self->status_asking = false;
+  self->status_available = false;
+  *self->status_reason = kNoCompositor;
+  FlValue* args = fl_value_new_map();
+  fl_value_set_string_take(args, "available", fl_value_new_bool(false));
+  fl_value_set_string_take(args, "reason", fl_value_new_string(kNoCompositor));
+  tell(self, "insideStatus", args);
+}
+
 void library_checked(GObject* source, GAsyncResult* result, gpointer data) {
   auto* self = OPENCORD_WEB_AREA_PLUGIN(data);
   g_autofree gchar* out = nullptr;
@@ -118,8 +131,12 @@ void library_checked(GObject* source, GAsyncResult* result, gpointer data) {
               : error != nullptr     ? error->message
                                      : "the page library didn't load");
   }
-  if (self->status_waiting != nullptr)
-    finish_status(self, ok, ok ? nullptr : kNoWebKit);
+  if (self->status_waiting != nullptr) {
+    if (self->pages_tried && self->pages == nullptr)
+      finish_status(self, false, kNoCompositor);
+    else
+      finish_status(self, ok, ok ? nullptr : kNoWebKit);
+  }
   g_object_unref(self);
 }
 
@@ -127,6 +144,13 @@ void library_checked(GObject* source, GAsyncResult* result, gpointer data) {
 
 void inside_status(OpencordWebAreaPlugin* self, FlMethodCall* call) {
   self->status_waiting->push_back(FL_METHOD_CALL(g_object_ref(call)));
+  if (self->pages_tried && self->pages == nullptr) {
+    // The compositor failed to start earlier in this run.
+    g_message("opencord web area: pages can't be drawn inside: %s",
+              self->pages_why->c_str());
+    finish_status(self, false, kNoCompositor);
+    return;
+  }
   if (self->status_known) {
     finish_status(self, self->status_available, self->status_reason->c_str());
     return;
@@ -326,6 +350,7 @@ bool ensure_pages(OpencordWebAreaPlugin* self) {
     *self->pages_why = why;
     tell_log(self, std::string("the page compositor couldn't start: ") + why +
                        "; plugin pages float");
+    compositor_failed(self);
     return false;
   }
   // Once per run: how frames reach the textures.

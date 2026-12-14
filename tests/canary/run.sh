@@ -8,6 +8,11 @@
 #                                  root once, to trust a throwaway CA and
 #                                  point the two names at 127.0.0.1 (CI)
 #
+#   CANARY_ENGINE=compositor tests/canary/run.sh ...
+#                                  Linux: the pages run in the page helper,
+#                                  drawn inside Flutter through the app's
+#                                  compositor (forced on Xvfb's X11)
+#
 # On Linux, run it inside Xvfb: xvfb-run -a tests/canary/run.sh
 set -euo pipefail
 
@@ -77,10 +82,16 @@ case "$(uname -s)" in
   *) device=windows ;;
 esac
 cd "$repo/app"
+engine=()
+if [[ "${CANARY_ENGINE:-}" == compositor ]]; then
+  engine=(--dart-define=WEB_AREA_ENGINE=compositor)
+  export OC_WEB_FORCE_COMPOSITOR=1
+fi
 status=0
 flutter test integration_test/web_area_canary_test.dart -d "$device" \
   --dart-define=CANARY_DIR="$here" --dart-define=CANARY_LOG="$log" \
-  --dart-define=CANARY_PORT="$port" --dart-define=CANARY_TLS="$tls" || status=$?
+  --dart-define=CANARY_PORT="$port" --dart-define=CANARY_TLS="$tls" \
+  "${engine[@]}" || status=$?
 echo "--- the canary's log ($log):"
 cat "$log"
 exit $status

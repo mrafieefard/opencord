@@ -29,10 +29,12 @@ import 'ranges.dart';
 /// `webview2_missing` (Windows) when the system's web view isn't there.
 ///
 /// Linux only: `insideStatus` (answered `{available, reason}`), asked once
-/// and kept; `create`'s `inside: true`, sent only when [drawInsideFlutter]
-/// is on and the status says yes (answered `{surface: texture, textureId}`
-/// when the page is drawn inside, or as today when it fell back to a
-/// floating view); and the native → Dart `popups`
+/// and kept, until the native part says it changed (native → Dart
+/// `insideStatus`, `{available, reason}`, when the page compositor fails
+/// to start later in the run); `create`'s `inside: true`, sent only when
+/// [drawInsideFlutter] is on and the status says yes (answered
+/// `{surface: texture, textureId}` when the page is drawn inside, or as
+/// today when it fell back to a floating view); and the native → Dart `popups`
 /// (`{area, popups: [{textureId, x, y, width, height}]}`), and `surface`
 /// (`{area, surface: floating}`: a page drawn inside whose helper failed
 /// before it drew, made again as a floating view).
@@ -408,6 +410,17 @@ return await new Promise((resolve) => {
     // couldn't be drawn inside Flutter, say).
     if (call.method == 'log') {
       webAreaLogger('native: ${arguments['message']}');
+      return null;
+    }
+    // The status changed in this run (Linux: the page compositor couldn't
+    // start): the next question, the settings row's or a page's, gets it.
+    if (call.method == 'insideStatus') {
+      _status = Future.value(
+        WebAreaInsideStatus(
+          available: arguments['available'] == true,
+          reason: arguments['reason'] as String?,
+        ),
+      );
       return null;
     }
     final host = _hosts[arguments['area']];

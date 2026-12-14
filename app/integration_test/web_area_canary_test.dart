@@ -24,6 +24,12 @@ import 'web_area_media_files.dart';
 //                trusted HTTPS (CI); the website tests need it
 //
 // Without CANARY_DIR every test skips.
+//
+// `CANARY_ENGINE=compositor tests/canary/run.sh` passes
+// `--dart-define=WEB_AREA_ENGINE=compositor` and sets
+// `OC_WEB_FORCE_COMPOSITOR=1`: the pages run in the page helper, drawn
+// inside Flutter through the app's compositor, and each test checks they
+// did, so the same rules are proven there.
 
 const _dir = String.fromEnvironment('CANARY_DIR');
 const _log = String.fromEnvironment('CANARY_LOG');
@@ -31,6 +37,7 @@ const _port = String.fromEnvironment('CANARY_PORT');
 const _tls = bool.fromEnvironment('CANARY_TLS');
 const _site = 'site.canary.test';
 const _other = 'other.canary.test';
+const _inside = String.fromEnvironment('WEB_AREA_ENGINE') == 'compositor';
 
 /// What the core serves (views/web/serve.rs): package files with the
 /// policy, `nosniff` and their type; `/_opencord/` answers never typed as
@@ -102,6 +109,21 @@ class _Run {
   }
 
   final WebAreaController controller;
+
+  /// Checks the page ran where the run asked (Linux: in the helper, drawn
+  /// in a texture, with the define; a floating view without it: a page
+  /// that silently fell back fails), then closes it.
+  Future<void> close() async {
+    if (Platform.isLinux) {
+      expect(
+        controller.surface.value,
+        _inside ? isA<WebAreaTexture>() : isA<WebAreaFloating>(),
+        reason: _inside ? 'the page fell back to floating' : null,
+      );
+    }
+    await controller.dispose();
+  }
+
   final results = <Map<String, Object?>>[];
   final others = <Map<String, Object?>>[];
   final events = <WebAreaEvent>[];
@@ -215,7 +237,8 @@ void main() {
     _policy = File('$_dir/out/policy.txt').readAsStringSync().trim();
     _initScript = File('$_dir/out/init.js').readAsStringSync();
     _root = Directory.systemTemp.createTempSync('canary-');
-    WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: _root.path);
+    WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: _root.path)
+      ..drawInsideFlutter = _inside;
   });
 
   tearDownAll(() {
@@ -239,7 +262,7 @@ void main() {
     expect(plain['fetch'], 'blocked');
     expect(plain['xhr'], 'blocked');
     expect(plain['packageWorker'], 'blocked');
-    await run.controller.dispose();
+    await run.close();
   });
 
   // Fails if a form, an object or another website's worker is let through:
@@ -258,7 +281,7 @@ void main() {
       for (final path in ['/form', '/object', '/embed', '/worker.js']) {
         expect(asked, isNot(contains('$_site$path')), reason: path);
       }
-      await run.controller.dispose();
+      await run.close();
     },
   );
 
@@ -284,7 +307,7 @@ void main() {
         _asked(_logged(from)),
         containsAll(['$_site/ok.json', '$_other/ok.json']),
       );
-      await run.controller.dispose();
+      await run.close();
     },
   );
 
@@ -301,7 +324,7 @@ void main() {
       final logged = _logged(from);
       expect(_asked(logged), contains('$_site/plain/data'));
       expect(_waysOut(logged), isEmpty);
-      await run.controller.dispose();
+      await run.close();
     },
   );
 
@@ -328,7 +351,7 @@ void main() {
       ]);
       expect(run.others, isEmpty);
       expect(_asked(_logged(from)), contains('$_site/framed.html'));
-      await run.controller.dispose();
+      await run.close();
     },
   );
 
@@ -346,7 +369,7 @@ void main() {
       _asked(_logged(from)),
       containsAll(['$_site/tone.ogg', '$_site/clip.webm']),
     );
-    await run.controller.dispose();
+    await run.close();
   });
 
   // Fails if a website in a frame can read or play the plugin's media, or a
@@ -369,7 +392,7 @@ void main() {
           'disguisedMedia': 'not loaded',
         },
       });
-      await run.controller.dispose();
+      await run.close();
     },
   );
 
@@ -386,7 +409,7 @@ void main() {
       await _settle(tester);
 
       expect(_asked(_logged(from)), isEmpty);
-      await run.controller.dispose();
+      await run.close();
     },
   );
 
@@ -402,7 +425,7 @@ void main() {
     final links = run.events.whereType<WebAreaOpenLink>().toList();
     expect(links.map((e) => e.url), ['https://$_site/top.html']);
     expect(links.single.sincePressMs, isNull);
-    await run.controller.dispose();
+    await run.close();
   });
 
   // Fails if a navigation, refresh or new window leaves the origin, or
@@ -431,7 +454,7 @@ void main() {
       expect(link.url, startsWith('http://127.0.0.1:$_port/'));
       expect(link.sincePressMs, isNull, reason: link.url);
     }
-    await run.controller.dispose();
+    await run.close();
   });
 
   // Fails if code the page makes up runs: a blob, data or fetched script, a
@@ -457,7 +480,7 @@ void main() {
     ]) {
       expect(result[name], 'blocked', reason: name);
     }
-    await run.controller.dispose();
+    await run.close();
   });
 
   // Fails if WebAssembly from the package (and, with TLS, a website)
@@ -477,7 +500,7 @@ void main() {
       expect(result['plain'], 'blocked');
       expect(result['compiledText'], 'blocked');
       expect(_waysOut(_logged(from)), isEmpty);
-      await run.controller.dispose();
+      await run.close();
     },
   );
 
@@ -490,7 +513,7 @@ void main() {
 
     expect(run.results.single, {'present': <Object?>[], 'made': false});
     expect(_logged(from).where((e) => e['kind'] == 'udp'), isEmpty);
-    await run.controller.dispose();
+    await run.close();
   });
 
   // Fails if the engine shows its own dialogs instead of asking the app.
@@ -520,7 +543,7 @@ void main() {
       'prompt:canary prompt',
     ]);
     expect(run.results.single, {'confirmed': true, 'typed': 'typed'});
-    await run.controller.dispose();
+    await run.close();
   });
 
   // Fails if fullscreen takes the window instead of staying in the area.
@@ -537,7 +560,7 @@ void main() {
     expect(run.others.where((m) => m['t'] == 'fullscreen'), [
       {'t': 'fullscreen', 'on': true},
     ]);
-    await run.controller.dispose();
+    await run.close();
   });
 
   // Fails if a file input gives the page anything but the file picked in
@@ -546,6 +569,19 @@ void main() {
     'a_file_input_gives_only_picked_files',
     skip: skip != null || !_xdotool(),
     (tester) async {
+      if (_inside) {
+        // xdotool's press reaches a texture page through Flutter, whose
+        // test binding drops the window's pointer events unless told.
+        final binding = IntegrationTestWidgetsFlutterBinding.instance;
+        binding.shouldPropagateDevicePointerEvents = true;
+        addTearDown(() => binding.shouldPropagateDevicePointerEvents = false);
+      }
+      // Given back before the body ends: the binding checks then.
+      void pointerBack() =>
+          IntegrationTestWidgetsFlutterBinding
+                  .instance
+                  .shouldPropagateDevicePointerEvents =
+              false;
       final picked = File('${_root.path}/picked.txt')
         ..writeAsStringSync('only this');
       final run = await _open(tester, 'files');
@@ -566,7 +602,8 @@ void main() {
         'name': 'picked.txt',
         'text': 'only this',
       });
-      await run.controller.dispose();
+      pointerBack();
+      await run.close();
     },
   );
 
@@ -586,7 +623,7 @@ void main() {
       expect(link.sincePressMs, isNull, reason: link.url);
     }
     expect(_waysOut(_logged(from)), isEmpty);
-    await run.controller.dispose();
+    await run.close();
   });
 
   // Fails if the page can read what's on the clipboard.
@@ -600,6 +637,6 @@ void main() {
     final result = run.results.single;
     expect(jsonEncode(result), isNot(contains('canary secret')));
     expect(result['readText'], 'blocked');
-    await run.controller.dispose();
+    await run.close();
   });
 }

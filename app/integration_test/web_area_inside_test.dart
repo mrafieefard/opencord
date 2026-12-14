@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
 
+import 'web_area_media_files.dart';
+
 // Linux plugin pages drawn inside Flutter through the app's compositor
 // (Linux compositor pages plan, Task 4), and the falls back to today's
 // floating page. Each run of this file picks its tests by its environment,
@@ -25,7 +27,10 @@ import 'package:opencord_web_area/opencord_web_area.dart';
 //   trap-before-created (ASAN_OPTIONS=detect_leaks=0 for that helper)
 //     a_helper_whose_sandbox_cant_start_shows_why;
 //   neither variable (Xvfb is X11)
-//     without_the_variable_x11_gets_floating_pages.
+//     without_the_variable_x11_gets_floating_pages;
+//   FORCE and the define with XKB_CONFIG_ROOT=<an empty directory> (the
+//   compositor's first keymap won't compile, so it can't start)
+//     a_compositor_that_cant_start_says_why_from_then_on.
 //
 // Each run, as every local run that opens a window:
 //   env -u WAYLAND_DISPLAY -u DISPLAY GDK_BACKEND=x11 xvfb-run -a \
@@ -38,8 +43,19 @@ final _noHelper = Platform.environment['OC_WEB_HELPER_PATH'] != null;
 // dies (hostile_helper.c).
 final _hostile = Platform.environment['OC_HOSTILE_MODE'];
 
+// The page compositor can't start in this run: it builds its first keymap
+// from xkbcommon's rules, which aren't there. (A root that doesn't exist
+// is passed over for the system's own.)
+final _noCompositor = () {
+  final root = Platform.environment['XKB_CONFIG_ROOT'];
+  return root != null &&
+      Directory(root).existsSync() &&
+      !File('$root/rules/evdev').existsSync();
+}();
+
 /// The pages drawn inside run: the define, the variable, a real helper.
-final _drawnInside = Platform.isLinux && _inside && _forced && !_noHelper;
+final _drawnInside =
+    Platform.isLinux && _inside && _forced && !_noHelper && !_noCompositor;
 
 const _policy =
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -61,30 +77,52 @@ const _initScript = '''
 ''';
 
 class _Files implements WebAreaFiles {
-  _Files(this.origin, this.files);
+  _Files(this.origin, this.files, {this.policy = _policy});
 
   final String origin;
-  final Map<String, String> files;
+
+  /// Text, or bytes (media).
+  final Map<String, Object> files;
+  final String policy;
 
   @override
   Future<WebAreaResponse> fetch(String url) async {
     final path = url.startsWith(origin)
         ? url.substring(origin.length).split('#').first.split('?').first
         : '';
-    final text = files[path];
+    final file = files[path];
     return WebAreaResponse.bytes(
-      status: text == null ? 404 : 200,
+      status: file == null ? 404 : 200,
       headers: {
-        'Content-Security-Policy': _policy,
+        'Content-Security-Policy': policy,
         'X-Content-Type-Options': 'nosniff',
         'Content-Type': path.endsWith('.js')
             ? 'text/javascript; charset=utf-8'
+            : path.endsWith('.ogg')
+            ? 'audio/ogg'
+            : path.endsWith('.webm')
+            ? 'video/webm'
             : 'text/html; charset=utf-8',
       },
-      bytes: Uint8List.fromList(utf8.encode(text ?? '')),
+      bytes: switch (file) {
+        final Uint8List bytes => bytes,
+        final String text => Uint8List.fromList(utf8.encode(text)),
+        _ => Uint8List(0),
+      },
     );
   }
 }
+
+/// The policy the core sends with a plugin's page (`views/web/policy.rs`),
+/// for the media test: its media come from the page's own address.
+const _appPolicy =
+    "default-src 'none'; script-src 'self' https: 'wasm-unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline' https:; "
+    "img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; "
+    "font-src 'self' data: https:; connect-src 'self' https: wss:; "
+    "worker-src 'self'; frame-src https:; child-src 'none'; "
+    "object-src 'none'; form-action 'none'; base-uri 'none'; "
+    "manifest-src 'none'; frame-ancestors 'none'";
 
 /// A page whose colour changes every frame it draws, with a 40×20 strip at
 /// its top left of black and white columns one device pixel wide each
@@ -167,18 +205,26 @@ final _select = {
 
 String _id(int n) => 'plugin--${n.toRadixString(16).padLeft(12, 'e')}';
 
-WebAreaController _controller(String id, Map<String, String> files) {
+WebAreaController _controller(
+  String id,
+  Map<String, Object> files, {
+  String policy = _policy,
+}) {
   final origin = 'opencord-plugin://$id';
-  return WebAreaController(
+  final controller = WebAreaController(
     WebAreaConfig(
       storageId: id,
       origin: origin,
       entryUrl: '$origin/index.html',
       initScript: _initScript,
       devTools: false,
-      files: _Files(origin, files),
+      files: _Files(origin, files, policy: policy),
     ),
   );
+  // A test that fails before its end closes its pages here, so the next
+  // test's helpers are its own.
+  addTearDown(controller.dispose);
+  return controller;
 }
 
 /// A platform with storage of its own, asking for pages inside Flutter;
@@ -348,19 +394,137 @@ String? _stripWrong((Uint8List, int, int) drawn, double ratio) {
   return null;
 }
 
-/// The page helper this app started (its child), by process id.
-Future<int> _helperPid() async {
+/// The page helpers this app runs (its children), by process id: not the
+/// one that only says whether the page library loads.
+Future<List<int>> _helperPids() async {
   final found = await Process.run('pgrep', [
     '-P',
     '$pid',
     '-f',
     'opencord_web_helper',
   ]);
-  final pids = (found.stdout as String).trim().split('\n');
-  if (found.exitCode != 0 || pids.length != 1) {
-    fail('the helpers of $pid: ${found.stdout}');
+  final pids = <int>[];
+  for (final line in (found.stdout as String).trim().split('\n')) {
+    final helper = int.tryParse(line.trim());
+    if (helper == null) continue;
+    try {
+      final args = File('/proc/$helper/cmdline').readAsStringSync();
+      if (args.contains('--check-library')) continue;
+    } on FileSystemException {
+      continue; // gone meanwhile
+    }
+    pids.add(helper);
   }
-  return int.parse(pids.single);
+  return pids;
+}
+
+/// The page helper this app started (its child), by process id.
+Future<int> _helperPid() async {
+  final pids = await _helperPids();
+  if (pids.length != 1) fail('the helpers of $pid: $pids');
+  return pids.single;
+}
+
+/// Pumps until this app runs [count] page helpers (a closed plugin's
+/// takes up to 2 s to go); gives their ids.
+Future<List<int>> _untilHelpers(
+  WidgetTester tester,
+  int count,
+  List<String> logged,
+) async {
+  final end = DateTime.now().add(const Duration(seconds: 30));
+  while (true) {
+    final pids = (await tester.runAsync(_helperPids))!;
+    if (pids.length == count) return pids;
+    if (DateTime.now().isAfter(end)) {
+      fail('$count page helpers wanted, $pids run; ${logged.join('\n')}');
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+/// Two areas side by side, each 300×200: [left] at (20, 40), [right] at
+/// (360, 40); either may be absent.
+Widget _two(WebAreaController? left, WebAreaController? right) =>
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: Stack(
+        children: [
+          if (left != null)
+            Positioned(
+              left: 20,
+              top: 40,
+              width: 300,
+              height: 200,
+              child: WebArea(key: ObjectKey(left), controller: left),
+            ),
+          if (right != null)
+            Positioned(
+              left: 360,
+              top: 40,
+              width: 300,
+              height: 200,
+              child: WebArea(key: ObjectKey(right), controller: right),
+            ),
+        ],
+      ),
+    );
+
+/// A page that answers `{t: 'ping'}` with `{t: 'pong'}`, writes
+/// `{t: 'write', value}` to its `localStorage` and answers `{t: 'read'}`
+/// with what it holds.
+const _talker = {
+  '/index.html':
+      '<!doctype html><html><head><meta charset="utf-8">'
+      '<style>html,body{margin:0;height:100%;background:#2080c0}</style>'
+      '<script src="app.js"></script></head><body></body></html>',
+  '/app.js': '''
+    window.onApp = function (m) {
+      if (m.t === 'write') {
+        localStorage.setItem('kept', m.value);
+        ocPost({t: 'written'});
+      } else if (m.t === 'read') {
+        ocPost({t: 'read', value: localStorage.getItem('kept')});
+      } else {
+        ocPost({t: 'pong'});
+      }
+    };
+    addEventListener('load', function () {
+      requestAnimationFrame(function () { ocPost({t: 'ready'}); });
+    });
+  ''',
+};
+
+/// Pumps until the page that [heard] listens to says it's ready.
+Future<void> _ready(
+  WidgetTester tester,
+  List<Map<String, Object?>> heard,
+  List<String> logged,
+) => _until(
+  tester,
+  'the page',
+  () => heard.any((m) => m['t'] == 'ready'),
+  logged: logged,
+);
+
+/// Asks [controller]'s page a question and waits for its answer [t].
+Future<Map<String, Object?>> _ask(
+  WidgetTester tester,
+  WebAreaController controller,
+  List<Map<String, Object?>> heard,
+  Map<String, Object?> question,
+  String t,
+  List<String> logged,
+) async {
+  final before = heard.where((m) => m['t'] == t).length;
+  controller.post(jsonEncode(question));
+  await _until(
+    tester,
+    'the page\'s $t',
+    () => heard.where((m) => m['t'] == t).length > before,
+    logged: logged,
+  );
+  return heard.lastWhere((m) => m['t'] == t);
 }
 
 Map<String, Object?> _report(List<Map<String, Object?>> heard) =>
@@ -709,6 +873,400 @@ void main() {
       await listening.cancel();
       await controller.dispose();
     });
+
+    // Step 4's mutation: the media extension taken out of the bundle
+    // (lib/opencord_web_extensions) → the helper's WebKit can't play the
+    // plugin's own address. Fails if `<audio>` and `<video>` in a page in
+    // the helper can't play the plugin's files or Opencord's attachments,
+    // as the floating page can. Muted, as the floating page's test: what
+    // reaches the speakers is a check by hand.
+    testWidgets('audio_and_video_play_from_the_plugins_own_address', (
+      tester,
+    ) async {
+      final logged = _platform();
+      // The helpers of the tests before have gone.
+      await _untilHelpers(tester, 0, logged);
+      final tone = base64Decode(toneOggBase64);
+      final clip = base64Decode(clipWebmBase64);
+      final controller = _controller(_id(12), policy: _appPolicy, {
+        '/index.html':
+            '<!doctype html><html><head><meta charset="utf-8">'
+            '<script src="app.js"></script></head><body>'
+            '<video id="written" src="clip.webm" muted autoplay></video>'
+            '</body></html>',
+        '/tone.ogg': tone,
+        '/clip.webm': clip,
+        '/_opencord/attachment/7.ogg': tone,
+        '/app.js': '''
+          function playing(el) {
+            return new Promise(function (done) {
+              function answer(more) {
+                el.ontimeupdate = el.onerror = null;
+                done(more);
+              }
+              el.onerror = function () { answer({error: el.error.code}); };
+              el.ontimeupdate = function () {
+                if (el.currentTime < 0.2) return;
+                answer({path: new URL(el.currentSrc).pathname,
+                        seconds: Math.round(el.duration),
+                        width: el.videoWidth || 0});
+              };
+              if (el.error) el.onerror();
+            });
+          }
+          function made(tag, src) {
+            const el = document.createElement(tag);
+            // Muted: WebKit plays sound only after a press, and a test
+            // makes none on the desktop's speakers.
+            el.muted = true;
+            document.body.append(el);
+            const result = playing(el);
+            el.src = src;
+            el.play().catch(function () {});
+            return result;
+          }
+          window.addEventListener('DOMContentLoaded', async function () {
+            ocPost({t: 'played',
+                    written: await playing(document.getElementById('written')),
+                    audio: await made('audio', 'tone.ogg'),
+                    video: await made('video', 'clip.webm'),
+                    attachment: await made('audio',
+                        '/_opencord/attachment/7.ogg')});
+          });
+        ''',
+      });
+      final heard = _heard(controller);
+      await tester.pumpWidget(_placed(controller));
+      await _until(
+        tester,
+        'playback',
+        () => heard.any((m) => m['t'] == 'played'),
+        logged: logged,
+      );
+      _expectTexture(controller, logged);
+      expect(await tester.runAsync(_helperPids), hasLength(1));
+      expect(heard.lastWhere((m) => m['t'] == 'played'), {
+        't': 'played',
+        'written': {'path': '/clip.webm', 'seconds': 2, 'width': 64},
+        'audio': {'path': '/tone.ogg', 'seconds': 2, 'width': 0},
+        'video': {'path': '/clip.webm', 'seconds': 2, 'width': 64},
+        'attachment': {
+          'path': '/_opencord/attachment/7.ogg',
+          'seconds': 2,
+          'width': 0,
+        },
+      });
+      await controller.dispose();
+    });
+
+    // Mutation: the remote engine's Create never reuses the directory's
+    // helper (`found != engine->helpers.end()` → `false`) → a second
+    // helper on the same directory. Fails if two pages of one plugin open at
+    // once don't run in one helper, or don't share `localStorage`.
+    testWidgets('two_pages_of_one_plugin_share_one_helper_and_one_storage', (
+      tester,
+    ) async {
+      final logged = _platform();
+      // The helpers of the tests before have gone.
+      await _untilHelpers(tester, 0, logged);
+      final first = _controller(_id(13), _talker);
+      final second = _controller(_id(13), _talker);
+      final heardFirst = _heard(first);
+      final heardSecond = _heard(second);
+      await tester.pumpWidget(_two(first, second));
+      await _ready(tester, heardFirst, logged);
+      await _ready(tester, heardSecond, logged);
+      _expectTexture(first, logged);
+      _expectTexture(second, logged);
+      expect(await tester.runAsync(_helperPids), hasLength(1));
+
+      await _ask(
+        tester,
+        first,
+        heardFirst,
+        {'t': 'write', 'value': 'from the first page'},
+        'written',
+        logged,
+      );
+      final read = await _ask(
+        tester,
+        second,
+        heardSecond,
+        {'t': 'read'},
+        'read',
+        logged,
+      );
+      expect(read['value'], 'from the first page');
+      await tester.pumpWidget(const SizedBox());
+      await first.dispose();
+      await second.dispose();
+      await _untilHelpers(tester, 0, logged);
+    });
+
+    // Mutation: the remote engine's Die not telling the pages
+    // (`process_gone` dropped) → they never hear they stopped. Fails if a
+    // helper killed under two pages doesn't stop both (`processGone`), or
+    // the plugin's next page, opened while they still show, doesn't start
+    // a new helper and draw.
+    testWidgets(
+      'a_killed_helper_ends_its_pages_and_the_next_page_starts_a_new_one',
+      (tester) async {
+        final logged = _platform();
+        // The helpers of the tests before have gone.
+        await _untilHelpers(tester, 0, logged);
+        final first = _controller(_id(14), _talker);
+        final second = _controller(_id(14), _talker);
+        final heardFirst = _heard(first);
+        final heardSecond = _heard(second);
+        final gone = <WebAreaController>{};
+        first.events.listen((e) {
+          if (e is WebAreaGone) gone.add(first);
+        });
+        second.events.listen((e) {
+          if (e is WebAreaGone) gone.add(second);
+        });
+        await tester.pumpWidget(_two(first, second));
+        await _ready(tester, heardFirst, logged);
+        await _ready(tester, heardSecond, logged);
+        _expectTexture(first, logged);
+        _expectTexture(second, logged);
+        final killed = (await tester.runAsync(_helperPid))!;
+        expect(Process.killPid(killed, ProcessSignal.sigkill), isTrue);
+        await _until(
+          tester,
+          'both pages to stop',
+          () => gone.length == 2,
+          logged: logged,
+        );
+        expect(
+          logged.where((line) => line.contains('its pages float')),
+          isEmpty,
+        );
+
+        final next = _controller(_id(14), _talker);
+        final heardNext = _heard(next);
+        await tester.pumpWidget(_two(first, next));
+        await _ready(tester, heardNext, logged);
+        _expectTexture(next, logged);
+        await _ask(tester, next, heardNext, {'t': 'ping'}, 'pong', logged);
+        final helpers = await _untilHelpers(tester, 1, logged);
+        expect(helpers.single, isNot(killed));
+        await tester.pumpWidget(const SizedBox());
+        await first.dispose();
+        await second.dispose();
+        await next.dispose();
+      },
+    );
+
+    // Mutation: no_window in oc_webkit.cc not offering the address
+    // (`leaving` dropped) → the app hears nothing. Fails if a `window.open`
+    // or a link to a new window, pressed in a page in the helper, isn't
+    // offered to the app as a pressed link, or shows anything: a popup, a
+    // texture, another page. (A toplevel the helper makes without an area
+    // is closed by the compositor: its test
+    // a_toplevel_without_an_area_is_closed_and_never_reported.)
+    testWidgets('a_window_the_page_opens_is_closed_and_never_shown', (
+      tester,
+    ) async {
+      final logged = _platform();
+      // The helpers of the tests before have gone.
+      await _untilHelpers(tester, 0, logged);
+      const fill = 'position:fixed;left:0;width:100%;height:50%';
+      final controller = _controller(_id(15), {
+        '/index.html':
+            '<!doctype html><html><head><meta charset="utf-8">'
+            '<script src="app.js"></script></head><body>'
+            '<button id="open" style="$fill;top:0">open</button>'
+            '<a href="https://example.com/blank" target="_blank" '
+            'style="$fill;top:50%">link</a></body></html>',
+        '/app.js': '''
+          window.onApp = function () { ocPost({t: 'pong'}); };
+          document.addEventListener('DOMContentLoaded', function () {
+            var button = document.getElementById('open');
+            button.addEventListener('click', function () {
+              window.open('https://example.com/opened');
+            });
+            requestAnimationFrame(function () { ocPost({t: 'ready'}); });
+          });
+        ''',
+      });
+      final heard = _heard(controller);
+      final links = <WebAreaOpenLink>[];
+      controller.events.listen((e) {
+        if (e is WebAreaOpenLink) links.add(e);
+      });
+      await tester.pumpWidget(_placed(controller));
+      await _ready(tester, heard, logged);
+      _expectTexture(controller, logged);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      // The button fills the area's top half, the link its bottom half.
+      for (final y in [60 + 75.0, 60 + 225.0]) {
+        await mouse.addPointer(location: Offset(300, y));
+        await mouse.moveTo(Offset(301, y));
+        await mouse.down(Offset(301, y));
+        await tester.pump(const Duration(milliseconds: 50));
+        await mouse.up();
+        await mouse.removePointer();
+        final want = links.length + 1;
+        await _until(
+          tester,
+          'the window offered',
+          () => links.length >= want,
+          logged: logged,
+        );
+      }
+      await _pumpFor(tester, const Duration(seconds: 1));
+      expect(links.map((e) => e.url), [
+        'https://example.com/opened',
+        'https://example.com/blank',
+      ]);
+      for (final link in links) {
+        expect(link.sincePressMs, isNotNull, reason: link.url);
+      }
+      expect(controller.popups.value, isEmpty);
+      expect(find.byType(Texture), findsOneWidget);
+      expect(await tester.runAsync(_helperPids), hasLength(1));
+      _expectTexture(controller, logged);
+      await _ask(tester, controller, heard, {'t': 'ping'}, 'pong', logged);
+      await controller.dispose();
+    });
+
+    // Mutation: make the choice per page, not per plugin (create_area's
+    // `if (plugin.pages == 0)` → `if (true)`) → the helper plugin's page
+    // opened with the switch off floats, an in-app WebKit beside its
+    // helper on one directory. Fails if each plugin's pages don't keep the
+    // kind its first page got while it has pages open, or a plugin whose
+    // pages float gets a helper.
+    testWidgets(
+      'each_plugin_keeps_its_choice_and_only_its_helper_plugins_get_helpers',
+      (tester) async {
+        final logged = _platform();
+        // The helpers of the tests before have gone.
+        await _untilHelpers(tester, 0, logged);
+        final platform = WebAreaPlatform.instance as ChannelWebAreaPlatform;
+        Future<(WebAreaController, List<Map<String, Object?>>)> open(
+          int plugin, {
+          required bool inside,
+          required List<WebAreaController> shown,
+        }) async {
+          platform.drawInsideFlutter = inside;
+          final controller = _controller(_id(plugin), _talker);
+          final heard = _heard(controller);
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Stack(
+                children: [
+                  for (final (i, c) in [...shown, controller].indexed)
+                    Positioned(
+                      left: 10.0 + (i % 3) * 220,
+                      top: 10.0 + (i ~/ 3) * 160,
+                      width: 200,
+                      height: 140,
+                      child: WebArea(key: ObjectKey(c), controller: c),
+                    ),
+                ],
+              ),
+            ),
+          );
+          await _ready(tester, heard, logged);
+          return (controller, heard);
+        }
+
+        final shown = <WebAreaController>[];
+        // A plugin opened with the switch on: in a helper.
+        final (a1, _) = await open(16, inside: true, shown: shown);
+        shown.add(a1);
+        _expectTexture(a1, logged);
+        await _untilHelpers(tester, 1, logged);
+        // Another opened with it off: floating, no helper.
+        final (b1, heardB) = await open(17, inside: false, shown: shown);
+        shown.add(b1);
+        expect(b1.surface.value, isA<WebAreaFloating>());
+        // The first plugin's next page, the switch still off: in its helper.
+        final (a2, _) = await open(16, inside: false, shown: shown);
+        shown.add(a2);
+        expect(a2.surface.value, isA<WebAreaTexture>(), reason: logged.join());
+        // The floating plugin's next page, the switch on: still floating.
+        final (b2, _) = await open(17, inside: true, shown: shown);
+        shown.add(b2);
+        expect(b2.surface.value, isA<WebAreaFloating>());
+        // A third plugin with the switch on: a helper of its own.
+        final (c1, _) = await open(18, inside: true, shown: shown);
+        shown.add(c1);
+        _expectTexture(c1, logged);
+        await _untilHelpers(tester, 2, logged);
+        await _ask(tester, b1, heardB, {'t': 'ping'}, 'pong', logged);
+
+        await tester.pumpWidget(const SizedBox());
+        for (final c in shown) {
+          await c.dispose();
+        }
+        await _untilHelpers(tester, 0, logged);
+      },
+    );
+
+    // CP2 review minor 3. Mutation: a page asked for floating made a
+    // texture once the compositor runs (create_area's
+    // `bool_of(args, "inside")` → `|| self->pages != nullptr`) → the
+    // floating plugin's page is drawn inside. Fails if a plugin
+    // whose pages float and one whose pages are drawn inside, open in one
+    // window, don't both load and answer, or closing either stops the
+    // other.
+    testWidgets('a_floating_page_and_a_texture_page_share_the_window', (
+      tester,
+    ) async {
+      final logged = _platform();
+      final platform = WebAreaPlatform.instance as ChannelWebAreaPlatform;
+      platform.drawInsideFlutter = false;
+      final floating = _controller(_id(19), _talker);
+      final heardFloating = _heard(floating);
+      await tester.pumpWidget(_two(floating, null));
+      await _ready(tester, heardFloating, logged);
+      platform.drawInsideFlutter = true;
+      final texture = _controller(_id(20), _talker);
+      final heardTexture = _heard(texture);
+      await tester.pumpWidget(_two(floating, texture));
+      await _ready(tester, heardTexture, logged);
+      expect(floating.surface.value, isA<WebAreaFloating>());
+      _expectTexture(texture, logged);
+      await _ask(
+        tester,
+        floating,
+        heardFloating,
+        {'t': 'ping'},
+        'pong',
+        logged,
+      );
+      await _ask(tester, texture, heardTexture, {'t': 'ping'}, 'pong', logged);
+
+      // The floating page closes: the texture page goes on.
+      await tester.pumpWidget(_two(null, texture));
+      await floating.dispose();
+      await _pumpFor(tester, const Duration(milliseconds: 500));
+      _expectTexture(texture, logged);
+      await _ask(tester, texture, heardTexture, {'t': 'ping'}, 'pong', logged);
+
+      // And the other way round.
+      platform.drawInsideFlutter = false;
+      final floatingAgain = _controller(_id(19), _talker);
+      final heardAgain = _heard(floatingAgain);
+      await tester.pumpWidget(_two(floatingAgain, texture));
+      await _ready(tester, heardAgain, logged);
+      expect(floatingAgain.surface.value, isA<WebAreaFloating>());
+      await tester.pumpWidget(_two(floatingAgain, null));
+      await texture.dispose();
+      await _pumpFor(tester, const Duration(milliseconds: 500));
+      await _ask(
+        tester,
+        floatingAgain,
+        heardAgain,
+        {'t': 'ping'},
+        'pong',
+        logged,
+      );
+      await floatingAgain.dispose();
+    });
   });
 
   // Mutation: answer the remote engine's failed `create` with an error
@@ -749,6 +1307,50 @@ void main() {
         logged: logged,
       );
       await controller.dispose();
+    },
+  );
+
+  // Mutation: drop compositor_failed() in ensure_pages and the
+  // `pages_tried` check in inside_status (the ledger's Task 4 gap: the
+  // failure written to pages_why and read by no one) → the status stays
+  // "usable" for the rest of the run. Fails if a compositor that fails to
+  // start once the switch is used doesn't float the page, or the status
+  // doesn't say why from then on: the platform's kept answer and a new
+  // question to the native part.
+  testWidgets(
+    'a_compositor_that_cant_start_says_why_from_then_on',
+    skip: !(Platform.isLinux && _inside && _forced && _noCompositor),
+    (tester) async {
+      const why = "the page compositor couldn't start.";
+      final logged = _platform();
+      final platform = WebAreaPlatform.instance as ChannelWebAreaPlatform;
+      final before = await tester.runAsync(platform.insideStatus);
+      // Only starting it shows it can't start.
+      expect(before!.available, isTrue, reason: before.reason);
+      final controller = _controller(_id(21), _talker);
+      final heard = _heard(controller);
+      await tester.pumpWidget(_two(controller, null));
+      await _ready(tester, heard, logged);
+      expect(controller.surface.value, isA<WebAreaFloating>());
+      expect(
+        logged.any((line) => line.contains("the page compositor couldn't")),
+        isTrue,
+        reason: logged.join('\n'),
+      );
+      final kept = await tester.runAsync(platform.insideStatus);
+      expect(kept!.available, isFalse);
+      expect(kept.reason, why);
+      expect(await tester.runAsync(_helperPids), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      await controller.dispose();
+      // A new question, as the settings row of a new platform would ask.
+      final asked = await tester.runAsync(
+        ChannelWebAreaPlatform(
+          storageRoot: Directory.systemTemp.path,
+        ).insideStatus,
+      );
+      expect(asked!.available, isFalse);
+      expect(asked.reason, why);
     },
   );
 

@@ -43,6 +43,40 @@ window.__opencordReceive = function (m) {
 
 const _wait = Duration(seconds: 20);
 
+/// `--dart-define=WEB_AREA_ENGINE=compositor` (with
+/// `OC_WEB_FORCE_COMPOSITOR=1` under Xvfb): the pages are drawn inside
+/// Flutter through the app's compositor and its helper, and each test
+/// checks they are, so a page that silently fell back to floating fails.
+/// The floating page's own tests skip then, each saying why.
+const _inside = String.fromEnvironment('WEB_AREA_ENGINE') == 'compositor';
+
+/// The surface the run asked for: a texture with the define, a floating
+/// view without it.
+void _expectSurface(WebAreaController controller) => expect(
+  controller.surface.value,
+  _inside ? isA<WebAreaTexture>() : isA<WebAreaFloating>(),
+  reason: _inside ? 'the page fell back to floating' : null,
+);
+
+/// With the define, xdotool's presses reach a texture page through
+/// Flutter, whose test binding drops the window's own pointer events
+/// unless told otherwise (a floating page gets them from GTK itself).
+void _pointerThroughFlutter() {
+  if (!_inside) return;
+  final binding = IntegrationTestWidgetsFlutterBinding.instance;
+  binding.shouldPropagateDevicePointerEvents = true;
+  // A test that fails before its end gives it back here, for the next.
+  addTearDown(_pointerBack);
+}
+
+/// Gives the binding back as the test found it: it checks, as the test's
+/// body ends.
+void _pointerBack() =>
+    IntegrationTestWidgetsFlutterBinding
+            .instance
+            .shouldPropagateDevicePointerEvents =
+        false;
+
 /// A page's files, by path: strings or a file on disk.
 class _Files implements WebAreaFiles {
   _Files(this.origin, this.files);
@@ -278,6 +312,7 @@ Future<int> _readyThenGo(
 ) async {
   await _show(tester, controller);
   await _until(tester, 'the page', () => seen.any((m) => m['t'] == 'ready'));
+  _expectSurface(controller);
   await tester.pump(const Duration(seconds: 1));
   final before = _residentBytes();
   controller.post('{"t":"event","name":"go","data":null}');
@@ -365,7 +400,8 @@ void main() {
 
   setUpAll(() {
     _root = Directory.systemTemp.createTempSync('web-area-');
-    WebAreaPlatform.instance = _ClipPlatform(storageRoot: _root.path);
+    WebAreaPlatform.instance = _ClipPlatform(storageRoot: _root.path)
+      ..drawInsideFlutter = _inside;
   });
 
   tearDownAll(() {
@@ -390,6 +426,7 @@ void main() {
 
     await _until(tester, 'the page', () => loaded && seen.isNotEmpty);
 
+    _expectSurface(controller);
     expect(controller.availability.value, WebAreaAvailability.ready);
     expect(seen.first, {'t': 'ran', 'inline': false, 'eval': false});
     expect(files.asked.first, endsWith('/index.html'));
@@ -398,7 +435,12 @@ void main() {
 
   // Fails if a page paused by its own dialog has no picture: WebKit's
   // snapshot waits for the web process, which waits for the dialog.
-  testWidgets('a_paused_page_still_has_a_picture', (tester) async {
+  // Skipped with the compositor (the define): the picture stands in for a
+  // floating page under a menu; a texture page is drawn by Flutter under it
+  // and is never replaced by a picture.
+  testWidgets('a_paused_page_still_has_a_picture', skip: _inside, (
+    tester,
+  ) async {
     final (:controller, files: _) = _area({
       '/index.html': _page(),
       '/app.js': '''
@@ -593,6 +635,7 @@ void main() {
     await _show(tester, controller);
     await _until(tester, 'playback', () => seen.any((m) => m['t'] == 'played'));
 
+    _expectSurface(controller);
     expect(seen.last, {
       't': 'played',
       'written': {'path': '/clip.webm', 'seconds': 2, 'width': 64},
@@ -641,6 +684,7 @@ void main() {
     await _show(tester, controller);
     await _until(tester, 'the end', () => seen.any((m) => m['t'] == 'ended'));
 
+    _expectSurface(controller);
     expect(seen.last['error'], isNull);
     expect(seen.last['seconds'], 16);
     // One 8 MiB piece from the quarter would stop near 10 s.
@@ -656,6 +700,7 @@ void main() {
       markTestSkipped('xdotool or DISPLAY missing: picking needs a click');
       return;
     }
+    _pointerThroughFlutter();
     final picked = File('${_root.path}/notes.txt')..writeAsStringSync('hello');
     final (:controller, files: _) = _area({
       '/index.html': _page(
@@ -683,6 +728,7 @@ void main() {
     const frame = Rect.fromLTWH(40, 40, 400, 300);
     await _show(tester, controller, frame: frame);
     await _until(tester, 'the page', () => seen.isNotEmpty);
+    _expectSurface(controller);
     await tester.pump(const Duration(milliseconds: 300));
 
     final window = await _window();
@@ -698,6 +744,7 @@ void main() {
       'size': 5,
       'text': 'hello',
     });
+    _pointerBack();
     await controller.dispose();
   });
 
@@ -709,6 +756,7 @@ void main() {
       markTestSkipped('xdotool or DISPLAY missing: needs a click');
       return;
     }
+    _pointerThroughFlutter();
     const fill = 'position:fixed;left:0;width:100%;height:50%';
     final (:controller, files: _) = _area({
       '/index.html': _page(
@@ -733,6 +781,7 @@ void main() {
     });
     await _show(tester, controller);
     await _until(tester, 'the page', () => seen.isNotEmpty);
+    _expectSurface(controller);
     await tester.pump(const Duration(milliseconds: 300));
 
     final window = await _window();
@@ -751,6 +800,7 @@ void main() {
     for (final link in links) {
       expect(link.sincePressMs, isNotNull, reason: link.url);
     }
+    _pointerBack();
     await controller.dispose();
   });
 
@@ -763,6 +813,7 @@ void main() {
       markTestSkipped('xdotool, xmodmap or DISPLAY missing: typing needs it');
       return;
     }
+    _pointerThroughFlutter();
     addTearDown(await _mapKey('eacute'));
     final (:controller, files: _) = _area({
       '/index.html': _page(
@@ -800,6 +851,7 @@ void main() {
     });
     await _show(tester, controller);
     await _until(tester, 'the page', () => seen.isNotEmpty);
+    _expectSurface(controller);
     await tester.pump(const Duration(milliseconds: 300));
 
     final window = await _window();
@@ -822,6 +874,7 @@ void main() {
     expect(report['value'], 'hé');
     expect(report['keys'], isNot(contains('ctrl+k')));
     expect(shortcuts, [0]);
+    _pointerBack();
     await controller.dispose();
   });
 
@@ -834,6 +887,7 @@ void main() {
       markTestSkipped('xdotool or DISPLAY missing: typing needs it');
       return;
     }
+    _pointerThroughFlutter();
     final app = <LogicalKeyboardKey>[];
     bool record(KeyEvent event) {
       if (event is KeyDownEvent) app.add(event.logicalKey);
@@ -864,6 +918,7 @@ void main() {
             as String?;
     await _show(tester, controller);
     await _until(tester, 'the page', () => seen.isNotEmpty);
+    _expectSurface(controller);
     await tester.pump(const Duration(milliseconds: 300));
 
     final window = await _window();
@@ -876,15 +931,20 @@ void main() {
 
     // The page hides only once its picture is on screen, which takes frames
     // that only pumping draws here: wait for that, not for a length of time.
+    // A texture page (the define) isn't hidden: it gives the keyboard back
+    // as it is covered, and the line says when the native part has that.
     final steps = <String>[];
     final logger = webAreaLogger;
     webAreaLogger = steps.add;
     addTearDown(() => webAreaLogger = logger);
     await _show(tester, controller, covered: true);
+    final hidden = _inside
+        ? 'keys ${controller.area} back to the app'
+        : 'view-hidden';
     await _until(
       tester,
       'the page hidden',
-      () => steps.any((step) => step.contains('view-hidden')),
+      () => steps.any((step) => step.contains(hidden)),
     );
     await _xdo(['key', 'b']);
     await _until(
@@ -907,6 +967,7 @@ void main() {
       'd in the app once the page is gone',
       () => app.contains(LogicalKeyboardKey.keyD),
     );
+    _pointerBack();
   });
 
   testWidgets('storage_is_per_storage_id', (tester) async {
@@ -923,6 +984,7 @@ void main() {
       final seen = _collect(controller);
       await _show(tester, controller);
       await _until(tester, 'the page', () => seen.isNotEmpty);
+      _expectSurface(controller);
       // localStorage reaches the disk shortly after the write.
       await tester.pump(const Duration(seconds: 1));
       await controller.dispose();
@@ -966,6 +1028,7 @@ void main() {
       'the first size',
       () => seen.any((m) => m['w'] == 400 && m['h'] == 300),
     );
+    _expectSurface(controller);
 
     await _show(
       tester,
@@ -985,7 +1048,11 @@ void main() {
   // place (a menu over it would show a hole).
   // Fails if a clipped area reflows to the clip instead of keeping its
   // size, or shows (and takes clicks) outside the clip.
-  testWidgets('a_clipped_area_is_cropped_not_reflowed', (tester) async {
+  // Skipped with the compositor (the define): Flutter clips a texture page
+  // as any widget, and the forced clip here is the floating view's own.
+  testWidgets('a_clipped_area_is_cropped_not_reflowed', skip: _inside, (
+    tester,
+  ) async {
     final (:controller, files: _) = _area({
       '/index.html': _page(),
       '/app.js': '''
@@ -1027,7 +1094,9 @@ void main() {
     await controller.dispose();
   });
 
-  testWidgets('a_covered_area_shows_a_picture', (tester) async {
+  // Skipped with the compositor (the define): a covered texture page goes
+  // on being drawn under the cover; no picture stands in for it.
+  testWidgets('a_covered_area_shows_a_picture', skip: _inside, (tester) async {
     final (:controller, files: _) = _area({
       '/index.html': _page(),
       '/app.js': "ocPost({t: 'ready'});",
@@ -1046,8 +1115,10 @@ void main() {
   });
 
   // The view floats above Flutter, so a Flutter clip can't round it. Fails
-  // if the bottom corners stay square, or the top ones are cut too.
-  testWidgets('the_corners_are_round', (tester) async {
+  // if the bottom corners stay square, or the top ones are cut too. Skipped
+  // with the compositor (the define): a texture page is clipped by Flutter
+  // like any widget, so the floating view's own rounding isn't used.
+  testWidgets('the_corners_are_round', skip: _inside, (tester) async {
     if (!_xdotool() || !_import()) {
       markTestSkipped('needs xdotool and ImageMagick in the display');
       return;
@@ -1165,6 +1236,7 @@ void main() {
     int downs() => seen.where((m) => m['t'] == 'down').length;
     await show(interactive: false);
     await _until(tester, 'the page', () => seen.isNotEmpty);
+    _expectSurface(controller);
     await tester.pump(const Duration(milliseconds: 500));
     final window = await _window();
     Future<void> click() async {

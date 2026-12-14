@@ -308,7 +308,16 @@ class _WebAreaState extends State<WebArea> {
         controller.followsFlutterFocus && allowed && node.hasPrimaryFocus;
     if (has == _hasKeyboard) return;
     _hasKeyboard = has;
-    unawaited(has ? controller.giveKeyboard() : controller.blur());
+    final area = controller.area;
+    // Logged once the native part has it, as the floating page's swap steps
+    // are: from then on its keys go where the line says.
+    unawaited(
+      (has ? controller.giveKeyboard() : controller.blur()).then(
+        (_) => webAreaLogger(
+          'keys $area ${has ? 'to the page' : 'back to the app'}',
+        ),
+      ),
+    );
   }
 
   /// Tells the native view where it is. Answers when it has been told; null
