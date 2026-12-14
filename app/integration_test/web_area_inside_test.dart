@@ -84,7 +84,8 @@ class _Files implements WebAreaFiles {
 
   final String origin;
 
-  /// Text, or bytes (media).
+  /// Text, bytes (media), or a file on disk, answered as the app answers a
+  /// plugin's files: `Range` requests get pieces of it.
   final Map<String, Object> files;
   final String policy;
 
@@ -94,6 +95,17 @@ class _Files implements WebAreaFiles {
         ? url.substring(origin.length).split('#').first.split('?').first
         : '';
     final file = files[path];
+    if (file case final File onDisk) {
+      return WebAreaResponse.file(
+        status: 200,
+        headers: {
+          'Content-Security-Policy': policy,
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Type': path.endsWith('.ogg') ? 'audio/ogg' : 'video/webm',
+        },
+        path: onDisk.path,
+      );
+    }
     return WebAreaResponse.bytes(
       status: file == null ? 404 : 200,
       headers: {
@@ -447,13 +459,15 @@ Future<List<int>> _untilHelpers(
 }
 
 /// The test run's own audio server (tests/audio/private-sink.sh), when the
-/// app's sound goes there: null otherwise, and then no test plays sound.
+/// app's sound goes there (the run's XDG_RUNTIME_DIR is the server's, and
+/// nothing points elsewhere): null otherwise, and then no test plays sound.
 String? _privateAudioServer() {
   final env = Platform.environment;
   final server = env['OC_TEST_AUDIO_SERVER'];
   if (server == null || server.isEmpty) return null;
-  if (env['PULSE_SERVER'] != server) return null;
-  if (env['PIPEWIRE_REMOTE'] == null) return null;
+  if (server != 'unix:${env['XDG_RUNTIME_DIR']}/pulse/native') return null;
+  if (env.containsKey('PULSE_SERVER')) return null;
+  if (env.containsKey('PIPEWIRE_REMOTE')) return null;
   return server;
 }
 
@@ -1038,7 +1052,9 @@ void main() {
 
     // Sound through the helper, into the test run's own audio server
     // (tests/audio/private-sink.sh: a null sink, no hardware). Played only
-    // when that server is there: never on the desktop's speakers.
+    // when that server is there: never on the desktop's speakers. WebKit
+    // plays sound only after a press (an unpressed play() is refused with
+    // NotAllowedError), so the test presses the page, through the app.
     // Mutation: the media extension taken out of the bundle, as above →
     // the tone can't load. Fails if an unmuted `<audio>` in a page in the
     // helper doesn't play, or its sound doesn't reach the audio server
@@ -1057,13 +1073,19 @@ void main() {
       final logged = _platform();
       // The helpers of the tests before have gone.
       await _untilHelpers(tester, 0, logged);
+      // A file on disk, as the app's own: the looping tone seeks back to
+      // its start with a `Range` request, which only a file answer takes.
+      final media = Directory.systemTemp.createTempSync('web-area-sound-');
+      addTearDown(() => media.deleteSync(recursive: true));
+      final tone = File('${media.path}/tone.ogg')
+        ..writeAsBytesSync(base64Decode(toneOggBase64));
       final controller = _controller(_id(22), policy: _appPolicy, {
         '/index.html':
             '<!doctype html><html><head><meta charset="utf-8">'
             '<script src="app.js"></script></head><body></body></html>',
-        '/tone.ogg': base64Decode(toneOggBase64),
+        '/tone.ogg': tone,
         '/app.js': '''
-          window.addEventListener('DOMContentLoaded', function () {
+          function play() {
             const el = document.createElement('audio');
             el.loop = true;
             document.body.append(el);
@@ -1080,11 +1102,24 @@ void main() {
             };
             el.src = 'tone.ogg';
             el.play().catch(function (e) { tell({rejected: e.name}); });
+          }
+          document.addEventListener('click', play, {once: true});
+          window.addEventListener('DOMContentLoaded', function () {
+            ocPost({t: 'ready'});
           });
         ''',
       });
       final heard = _heard(controller);
       await tester.pumpWidget(_placed(controller));
+      await _ready(tester, heard, logged);
+      _expectTexture(controller, logged);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(100 + 200, 60 + 150));
+      await mouse.moveTo(const Offset(100 + 201, 60 + 151));
+      await mouse.down(const Offset(100 + 201, 60 + 151));
+      await tester.pump(const Duration(milliseconds: 50));
+      await mouse.up();
+      await mouse.removePointer();
       await _until(
         tester,
         'sound',

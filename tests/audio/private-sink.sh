@@ -11,10 +11,14 @@
 #     GDK_BACKEND=x11 xvfb-run -a flutter test \
 #     integration_test/web_area_inside_test.dart -d linux
 #
-# The command gets PULSE_SERVER and PIPEWIRE_REMOTE pointing at the private
-# server, and OC_TEST_AUDIO_SERVER (the same as PULSE_SERVER): the
-# integration tests play sound only when it is set. Needs pipewire,
-# pipewire-pulse's module, wireplumber 0.5 and pactl.
+# The command runs with XDG_RUNTIME_DIR set to the private server's own
+# directory, so PipeWire's and pulse's default sockets are the private
+# ones, and WebKit's sandbox binds that pulse socket into the page's
+# process. PULSE_SERVER and PIPEWIRE_REMOTE are unset: WebKitGTK 2.54.1
+# aborts creating a sandboxed page when PULSE_SERVER starts with `unix:`.
+# OC_TEST_AUDIO_SERVER names the private pulse server: the integration
+# tests play sound only when it is set. Needs pipewire, pipewire-pulse's
+# module, wireplumber 0.5 and pactl.
 set -euo pipefail
 
 if (($# == 0)); then
@@ -131,6 +135,6 @@ if ! $ready; then
 fi
 
 status=0
-PULSE_SERVER="$server" PIPEWIRE_REMOTE="$run/pipewire-0" \
+env -u PULSE_SERVER -u PIPEWIRE_REMOTE XDG_RUNTIME_DIR="$run" \
   OC_TEST_AUDIO_SERVER="$server" "$@" || status=$?
 exit "$status"
