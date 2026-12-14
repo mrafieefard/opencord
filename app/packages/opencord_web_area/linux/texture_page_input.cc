@@ -216,6 +216,7 @@ void HostInput::OnSetFocus(GtkWindow*, GtkWidget*, gpointer data) {
 void HostInput::OnKeysChanged(GdkKeymap*, gpointer data) {
   auto* self = static_cast<HostInput*>(data);
   if (!self->keymap_) return;
+  self->keymap_->Invalidate();
   self->keymap_->Refresh();
   self->SendKeymap();
 }

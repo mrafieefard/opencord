@@ -5,12 +5,13 @@
 //
 // On Wayland it is a wl_keyboard of GDK's own connection
 // (host_wayland_keyboard.h; GTK 3 has no call that gives its keymap); on
-// X11 the server's rules names (_XKB_RULES_NAMES, what setxkbmap sets) and
-// its auto-repeat. The X11 keymap is rebuilt from those names only: a
-// keymap loaded into the server by other means (xkbcomp, xmodmap) is not
-// seen, and the page types with the layout the names give. Elsewhere
-// nothing is known, and the compositor keeps its US keymap and its default
-// repeat.
+// X11 the server's own keymap of its core keyboard (xkbcommon-x11; what
+// setxkbmap, xkbcomp and xmodmap made it), read again when its rules names
+// (_XKB_RULES_NAMES) change or GDK says the keys changed, and its
+// auto-repeat. Built without xkbcommon-x11, the X11 keymap is rebuilt from
+// the rules names only: a keymap loaded by other means isn't seen, and the
+// page types with the layout the names give. Elsewhere nothing is known,
+// and the compositor keeps its US keymap and its default repeat.
 #pragma once
 
 #include <gtk/gtk.h>
@@ -31,6 +32,10 @@ class HostKeymap {
   // dispatched to the seat's keyboard (Wayland), or the server's answer
   // (X11). It never runs the GLib main loop.
   virtual void Refresh() = 0;
+
+  // The next Refresh() reads the keymap again, though nothing it looks at
+  // says it changed (GDK's keys-changed: xmodmap changes no rules name).
+  virtual void Invalidate() {}
 
   // The keymap in XKB's text form; empty until one is known.
   const std::string& keymap() const { return keymap_; }

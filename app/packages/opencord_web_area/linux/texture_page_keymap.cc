@@ -19,6 +19,10 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <gdk/gdkx.h>
+#if defined(OC_HOST_XKB_X11)
+#include <X11/Xlib-xcb.h>
+#include <xkbcommon/xkbcommon-x11.h>
+#endif
 #endif
 
 namespace oc {
@@ -47,8 +51,11 @@ class WaylandKeymap : public HostKeymap {
 
 #if defined(OC_HOST_X11) && defined(GDK_WINDOWING_X11)
 
-// The X server's: its rules names (rules, model, layout, variant, options)
-// compiled by xkbcommon, and its auto-repeat.
+// The X server's: the keymap of its core keyboard, as the server has it
+// (with xkbcommon-x11: what setxkbmap, xkbcomp and xmodmap made it), else
+// its rules names (rules, model, layout, variant, options) compiled by
+// xkbcommon; and its auto-repeat. Read again when the names change or GDK
+// says the keys changed.
 class X11Keymap : public HostKeymap {
  public:
   explicit X11Keymap(Display* display)
@@ -56,6 +63,8 @@ class X11Keymap : public HostKeymap {
   ~X11Keymap() override {
     if (xkb_ != nullptr) xkb_context_unref(xkb_);
   }
+
+  void Invalidate() override { names_.clear(); }
 
   void Refresh() override {
     ReadNames();
@@ -104,11 +113,14 @@ class X11Keymap : public HostKeymap {
     parts.resize(5);
     if (parts == names_ && !keymap_.empty()) return;
     names_ = parts;
-    xkb_rule_names rmlvo = {parts[0].c_str(), parts[1].c_str(),
-                            parts[2].c_str(), parts[3].c_str(),
-                            parts[4].c_str()};
-    xkb_keymap* keymap =
-        xkb_keymap_new_from_names(xkb_, &rmlvo, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    xkb_keymap* keymap = FromServer();
+    if (keymap == nullptr) {
+      xkb_rule_names rmlvo = {parts[0].c_str(), parts[1].c_str(),
+                              parts[2].c_str(), parts[3].c_str(),
+                              parts[4].c_str()};
+      keymap =
+          xkb_keymap_new_from_names(xkb_, &rmlvo, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    }
     if (keymap == nullptr) return;
     char* text = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
     if (text != nullptr) keymap_ = text;
@@ -116,9 +128,33 @@ class X11Keymap : public HostKeymap {
     xkb_keymap_unref(keymap);
   }
 
+  // The core keyboard's keymap from the server; null without
+  // xkbcommon-x11 or when the server won't give it.
+  xkb_keymap* FromServer() {
+#if defined(OC_HOST_XKB_X11)
+    xcb_connection_t* connection = XGetXCBConnection(display_);
+    if (connection == nullptr) return nullptr;
+    if (!xkb_ready_) {
+      xkb_ready_ =
+          xkb_x11_setup_xkb_extension(connection, XKB_X11_MIN_MAJOR_XKB_VERSION,
+                                      XKB_X11_MIN_MINOR_XKB_VERSION,
+                                      XKB_X11_SETUP_XKB_EXTENSION_NO_FLAGS,
+                                      nullptr, nullptr, nullptr, nullptr) != 0;
+      if (!xkb_ready_) return nullptr;
+    }
+    const int32_t device = xkb_x11_get_core_keyboard_device_id(connection);
+    if (device < 0) return nullptr;
+    return xkb_x11_keymap_new_from_device(xkb_, connection, device,
+                                          XKB_KEYMAP_COMPILE_NO_FLAGS);
+#else
+    return nullptr;
+#endif
+  }
+
   Display* display_;
   xkb_context* xkb_;
   std::vector<std::string> names_;
+  bool xkb_ready_ = false;
 };
 
 #endif

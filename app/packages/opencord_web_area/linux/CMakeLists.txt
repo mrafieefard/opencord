@@ -63,6 +63,14 @@ if(OC_COMPOSITOR_FOUND)
   if(OC_HOST_X11_FOUND)
     target_link_libraries(${PAGES_LIBRARY} PRIVATE PkgConfig::OC_HOST_X11)
     target_compile_definitions(${PAGES_LIBRARY} PRIVATE OC_HOST_X11=1)
+    # The server's own keymap (xmodmap's changes too); without it, the
+    # keymap its rules names give.
+    pkg_check_modules(OC_HOST_XKB_X11 IMPORTED_TARGET xkbcommon-x11 x11-xcb)
+    if(OC_HOST_XKB_X11_FOUND)
+      target_link_libraries(${PAGES_LIBRARY} PRIVATE
+        PkgConfig::OC_HOST_XKB_X11)
+      target_compile_definitions(${PAGES_LIBRARY} PRIVATE OC_HOST_XKB_X11=1)
+    endif()
   endif()
   target_compile_definitions(${PLUGIN_NAME} PRIVATE OC_TEXTURE_PAGES=1)
   add_dependencies(${PLUGIN_NAME} ${PAGES_LIBRARY})
