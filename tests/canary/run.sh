@@ -91,7 +91,7 @@ status=0
 flutter test integration_test/web_area_canary_test.dart -d "$device" \
   --dart-define=CANARY_DIR="$here" --dart-define=CANARY_LOG="$log" \
   --dart-define=CANARY_PORT="$port" --dart-define=CANARY_TLS="$tls" \
-  "${engine[@]}" || status=$?
+  ${engine[@]+"${engine[@]}"} || status=$?
 echo "--- the canary's log ($log):"
 cat "$log"
 exit $status
