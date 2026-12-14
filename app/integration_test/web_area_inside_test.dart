@@ -31,6 +31,9 @@ import 'web_area_media_files.dart';
 //   FORCE and the define with XKB_CONFIG_ROOT=<an empty directory> (the
 //   compositor's first keymap won't compile, so it can't start)
 //     a_compositor_that_cant_start_says_why_from_then_on.
+// The first run, under tests/audio/private-sink.sh (a throwaway audio
+// server), also plays sound:
+//     sound_from_a_page_in_the_helper_reaches_the_audio_server.
 //
 // Each run, as every local run that opens a window:
 //   env -u WAYLAND_DISPLAY -u DISPLAY GDK_BACKEND=x11 xvfb-run -a \
@@ -441,6 +444,77 @@ Future<List<int>> _untilHelpers(
     }
     await tester.pump(const Duration(milliseconds: 100));
   }
+}
+
+/// The test run's own audio server (tests/audio/private-sink.sh), when the
+/// app's sound goes there: null otherwise, and then no test plays sound.
+String? _privateAudioServer() {
+  final env = Platform.environment;
+  final server = env['OC_TEST_AUDIO_SERVER'];
+  if (server == null || server.isEmpty) return null;
+  if (env['PULSE_SERVER'] != server) return null;
+  if (env['PIPEWIRE_REMOTE'] == null) return null;
+  return server;
+}
+
+/// `pactl list <what>` on [server], as JSON.
+Future<List<Map<String, Object?>>> _pactl(String server, String what) async {
+  final listed = await Process.run('pactl', [
+    '--server',
+    server,
+    '-f',
+    'json',
+    'list',
+    what,
+  ]);
+  if (listed.exitCode != 0) fail('pactl list $what: ${listed.stderr}');
+  return (jsonDecode(listed.stdout as String) as List)
+      .cast<Map<String, Object?>>();
+}
+
+/// [root] and every process under it: process id → program name.
+Map<int, String> _tree(int root) {
+  final found = <int, String>{};
+  final todo = [root];
+  while (todo.isNotEmpty) {
+    final at = todo.removeLast();
+    try {
+      found[at] = File('/proc/$at/comm').readAsStringSync().trim();
+      for (final task in Directory('/proc/$at/task').listSync()) {
+        final children = File('${task.path}/children').readAsStringSync();
+        todo.addAll(children.trim().split(' ').map(int.tryParse).nonNulls);
+      }
+    } on FileSystemException {
+      continue; // gone meanwhile
+    }
+  }
+  return found;
+}
+
+/// The streams on [server] played by [helper] or a process under it. In
+/// WebKit's sandbox a process says its id in its own namespace, so a
+/// stream counts by its id, or by its program's name when only the
+/// helper's processes run that program.
+Future<List<Map<String, Object?>>> _helperStreams(
+  String server,
+  int helper,
+) async {
+  final helpers = _tree(helper);
+  final others = Map.of(_tree(pid))
+    ..removeWhere((id, _) => helpers.containsKey(id));
+  final names = helpers.values.toSet().difference(others.values.toSet());
+  return [
+    for (final stream in await _pactl(server, 'sink-inputs'))
+      if (stream['properties'] case final Map<String, Object?> props)
+        if (helpers.containsKey(
+              int.tryParse('${props['application.process.id']}'),
+            ) ||
+            names.any(
+              (name) =>
+                  '${props['application.process.binary']}'.startsWith(name),
+            ))
+          stream,
+  ];
 }
 
 /// Two areas side by side, each 300×200: [left] at (20, 40), [right] at
@@ -878,8 +952,8 @@ void main() {
     // (lib/opencord_web_extensions) → the helper's WebKit can't play the
     // plugin's own address. Fails if `<audio>` and `<video>` in a page in
     // the helper can't play the plugin's files or Opencord's attachments,
-    // as the floating page can. Muted, as the floating page's test: what
-    // reaches the speakers is a check by hand.
+    // as the floating page can. Muted, as the floating page's test: the
+    // sound itself is sound_from_a_page_in_the_helper_reaches_the_audio_server.
     testWidgets('audio_and_video_play_from_the_plugins_own_address', (
       tester,
     ) async {
@@ -916,14 +990,17 @@ void main() {
           }
           function made(tag, src) {
             const el = document.createElement(tag);
-            // Muted: WebKit plays sound only after a press, and a test
-            // makes none on the desktop's speakers.
+            // Muted: this test runs on any desktop, and its sound mustn't
+            // reach the speakers.
             el.muted = true;
             document.body.append(el);
             const result = playing(el);
             el.src = src;
-            el.play().catch(function () {});
-            return result;
+            // A refused play() says why, as an answer the test shows.
+            const refused = el.play().then(
+                function () { return new Promise(function () {}); },
+                function (e) { return {rejected: e.name}; });
+            return Promise.race([result, refused]);
           }
           window.addEventListener('DOMContentLoaded', async function () {
             ocPost({t: 'played',
@@ -956,6 +1033,90 @@ void main() {
           'width': 0,
         },
       });
+      await controller.dispose();
+    });
+
+    // Sound through the helper, into the test run's own audio server
+    // (tests/audio/private-sink.sh: a null sink, no hardware). Played only
+    // when that server is there: never on the desktop's speakers.
+    // Mutation: the media extension taken out of the bundle, as above →
+    // the tone can't load. Fails if an unmuted `<audio>` in a page in the
+    // helper doesn't play, or its sound doesn't reach the audio server
+    // from the helper's processes.
+    testWidgets('sound_from_a_page_in_the_helper_reaches_the_audio_server', (
+      tester,
+    ) async {
+      final server = _privateAudioServer();
+      if (server == null) {
+        markTestSkipped(
+          'no private audio server: run it under tests/audio/private-sink.sh '
+          '(sound never goes to the desktop\'s own)',
+        );
+        return;
+      }
+      final logged = _platform();
+      // The helpers of the tests before have gone.
+      await _untilHelpers(tester, 0, logged);
+      final controller = _controller(_id(22), policy: _appPolicy, {
+        '/index.html':
+            '<!doctype html><html><head><meta charset="utf-8">'
+            '<script src="app.js"></script></head><body></body></html>',
+        '/tone.ogg': base64Decode(toneOggBase64),
+        '/app.js': '''
+          window.addEventListener('DOMContentLoaded', function () {
+            const el = document.createElement('audio');
+            el.loop = true;
+            document.body.append(el);
+            let told = false;
+            function tell(more) {
+              if (told) return;
+              told = true;
+              ocPost(Object.assign({t: 'sounding'}, more));
+            }
+            el.onerror = function () { tell({error: el.error.code}); };
+            el.ontimeupdate = function () {
+              if (el.currentTime < 0.5) return;
+              tell({muted: el.muted, volume: el.volume, paused: el.paused});
+            };
+            el.src = 'tone.ogg';
+            el.play().catch(function (e) { tell({rejected: e.name}); });
+          });
+        ''',
+      });
+      final heard = _heard(controller);
+      await tester.pumpWidget(_placed(controller));
+      await _until(
+        tester,
+        'sound',
+        () => heard.any((m) => m['t'] == 'sounding'),
+        logged: logged,
+      );
+      _expectTexture(controller, logged);
+      expect(heard.firstWhere((m) => m['t'] == 'sounding'), {
+        't': 'sounding',
+        'muted': false,
+        'volume': 1,
+        'paused': false,
+      });
+      final helper = (await tester.runAsync(_helperPid))!;
+      // The tone loops: its stream stays while the page is open.
+      List<Map<String, Object?>> streams = const [];
+      final end = DateTime.now().add(const Duration(seconds: 10));
+      while (true) {
+        streams = (await tester.runAsync(
+          () => _helperStreams(server, helper),
+        ))!;
+        if (streams.isNotEmpty || DateTime.now().isAfter(end)) break;
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      final all = (await tester.runAsync(() => _pactl(server, 'sink-inputs')))!;
+      expect(
+        streams,
+        hasLength(1),
+        reason: "the private server's streams: $all; ${logged.join('\n')}",
+      );
+      expect(streams.single['mute'], isFalse);
+      expect(streams.single['corked'], isFalse);
       await controller.dispose();
     });
 
