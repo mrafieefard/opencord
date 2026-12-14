@@ -285,15 +285,27 @@ class _WebAreaState extends State<WebArea> {
 
   /// Tells a page that follows Flutter's focus when it gets or loses the
   /// keyboard: it has it while its node has the focus and it is drawn here,
-  /// uncovered and takes input.
+  /// uncovered and takes input. When it is not, the node gives the focus up
+  /// (to the scope, not to the field that had it before: that is for the
+  /// person to choose) and remembers that the page had it. Uncovered, the
+  /// node takes it back only if nothing else has it.
   void _syncKeyboard() {
     final controller = widget.controller;
+    final allowed = _drawnHere && widget.interactive && !widget.covered;
+    controller.focusAllowed = allowed;
+    final node = controller.focusNode;
+    if (controller.followsFlutterFocus) {
+      if (!allowed && node.hasPrimaryFocus) {
+        controller.focusWanted = true;
+        node.unfocus();
+      } else if (allowed && controller.focusWanted) {
+        controller.focusWanted = false;
+        final primary = FocusManager.instance.primaryFocus;
+        if (primary == null || primary is FocusScopeNode) node.requestFocus();
+      }
+    }
     final has =
-        controller.followsFlutterFocus &&
-        _drawnHere &&
-        widget.interactive &&
-        !widget.covered &&
-        controller.focusNode.hasPrimaryFocus;
+        controller.followsFlutterFocus && allowed && node.hasPrimaryFocus;
     if (has == _hasKeyboard) return;
     _hasKeyboard = has;
     unawaited(has ? controller.giveKeyboard() : controller.blur());
@@ -464,7 +476,9 @@ class _WebAreaState extends State<WebArea> {
         behavior: HitTestBehavior.opaque,
         onPointerHover: (event) => _send(event, WebAreaPointerPhase.hover),
         onPointerDown: (event) {
-          if (widget.controller.followsFlutterFocus) {
+          // Under a cover (any cover rect over the page counts) a press
+          // takes nothing.
+          if (widget.controller.followsFlutterFocus && !widget.covered) {
             widget.controller.focusNode.requestFocus();
           }
           _send(event, WebAreaPointerPhase.down);
@@ -516,6 +530,9 @@ class _WebAreaState extends State<WebArea> {
   void dispose() {
     widget.controller.surface.removeListener(_surfaceChanged);
     widget.controller.focusNode.removeListener(_syncKeyboard);
+    if (widget.controller.placedBy == this) {
+      widget.controller.focusAllowed = false;
+    }
     // The node detaches after this: nothing would hear it.
     if (_hasKeyboard) unawaited(widget.controller.blur());
     _hide(widget.controller);

@@ -214,16 +214,36 @@ class WebAreaController {
 
   /// Gives the page the keyboard. Where [followsFlutterFocus], it takes
   /// Flutter's focus, and the [WebArea] showing the page tells the page.
+  /// While the page is covered, passive or not shown, nothing is taken: the
+  /// wish waits until it is uncovered, and then holds only if nothing else
+  /// has the focus.
   Future<void> focus() async {
     await _created;
     if (!_ready) return;
-    if (followsFlutterFocus) return focusNode.requestFocus();
-    await giveKeyboard();
+    if (!followsFlutterFocus) return giveKeyboard();
+    if (focusAllowed) {
+      focusWanted = false;
+      focusNode.requestFocus();
+    } else {
+      focusWanted = true;
+    }
   }
 
   /// Tells the native page it has the keyboard; [focus] and [WebArea] call
   /// it.
+  @internal
   Future<void> giveKeyboard() => _whenReady(() => _platform.focus(area));
+
+  /// Whether the [WebArea] showing the page lets it have the keyboard: it is
+  /// drawn, uncovered and takes input. [WebArea] sets it.
+  @internal
+  bool focusAllowed = false;
+
+  /// A page [followsFlutterFocus] had the keyboard, or was asked for it,
+  /// while [focusAllowed] was off: [WebArea] gives it back once it is on,
+  /// unless something else took the focus meanwhile.
+  @internal
+  bool focusWanted = false;
 
   /// Takes the keyboard from the page; Flutter's focus stays where it is.
   Future<void> blur() => _whenReady(() => _platform.blur(area));

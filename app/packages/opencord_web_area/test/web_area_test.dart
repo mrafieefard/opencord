@@ -1080,39 +1080,66 @@ void main() {
     await controller.dispose();
   }, variant: onLinux);
 
-  // Mutations: `_syncKeyboard` ignores `covered` (or `interactive`) → no
-  // blur. `didUpdateWidget` sets `_refocus` for these pages too → uncovering
-  // takes the keyboard from the field the person went to meanwhile.
+  // Mutations: a covered or passive page's node keeps the focus (no
+  // `unfocus`, or `interactive` ignored) → Task 7's keys would reach a page
+  // under a cover. `unfocus` to the previously focused child → the field
+  // under a menu gets the keyboard. A press on a covered page requests the
+  // node, or uncovering requests it whatever has the focus → the field the
+  // person went to loses it. `didUpdateWidget` sets `_refocus` for these
+  // pages too → a page that only says it has focus takes it on uncover.
   testWidgets(
     'covering_a_texture_page_blurs_it_and_uncovering_focuses_it_again',
     (tester) async {
       final fieldNode = await startTexture(tester);
-      await tester.tap(drawnPage);
-      await settle(tester);
-      // As the page says it: what the floating page's `_refocus` reads.
+      final node = controller.focusNode;
+      Future<void> show({bool covered = false, bool interactive = true}) async {
+        await tester.pumpWidget(
+          withField(fieldNode, covered: covered, interactive: interactive),
+        );
+        await settle(tester);
+      }
+
+      // As the page says it (the floating page's `_refocus` reads this), on
+      // a page whose node never had the focus.
       view().host.focus(true);
+      await show(covered: true);
+      await show();
+      expect(node.hasFocus, isFalse);
+      expect(focusCalls(), 0);
 
-      await tester.pumpWidget(withField(fieldNode, covered: true));
-      await settle(tester);
-      expect(platform.blurs, [controller.area]);
-      await tester.pumpWidget(withField(fieldNode));
-      await settle(tester);
-      expect(focusCalls(), 2);
-
-      await tester.pumpWidget(withField(fieldNode, interactive: false));
-      await settle(tester);
-      expect(platform.blurs, hasLength(2));
-      await tester.pumpWidget(withField(fieldNode));
-      await settle(tester);
-      expect(focusCalls(), 3);
-
-      await tester.pumpWidget(withField(fieldNode, covered: true));
-      await settle(tester);
+      // From the field, so there is a previous holder of the focus.
       await tester.tap(field);
       await settle(tester);
-      await tester.pumpWidget(withField(fieldNode));
+      await tester.tap(drawnPage);
       await settle(tester);
+
+      await show(covered: true);
+      expect(node.hasFocus, isFalse);
+      expect(fieldNode.hasFocus, isFalse);
+      expect(platform.blurs, [controller.area]);
+      await show();
+      expect(node.hasPrimaryFocus, isTrue);
+      expect(focusCalls(), 2);
+
+      await show(interactive: false);
+      expect(node.hasFocus, isFalse);
+      expect(platform.blurs, hasLength(2));
+      await show();
+      expect(node.hasPrimaryFocus, isTrue);
+      expect(focusCalls(), 3);
+
+      // A press on the covered page takes nothing, and nothing is taken
+      // back from the field the person went to.
+      await show(covered: true);
+      await tester.tap(field);
+      await settle(tester);
+      await tester.tap(drawnPage);
+      await settle(tester);
+      expect(node.hasFocus, isFalse);
       expect(fieldNode.hasPrimaryFocus, isTrue);
+      await show();
+      expect(fieldNode.hasPrimaryFocus, isTrue);
+      expect(node.hasFocus, isFalse);
       expect(focusCalls(), 3);
       expect(platform.blurs, hasLength(3));
       await controller.dispose();
@@ -1143,30 +1170,73 @@ void main() {
     Navigator.of(context).pop();
     await tester.pumpAndSettle();
     expect(focusCalls(), 2);
+
+    // As `CoverableWebArea` does it: passive while the dialog is up, and
+    // still so when Flutter hands the node its focus back.
+    final fieldNode = tester.widget<TextField>(field).focusNode!;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => const AlertDialog(content: Text('a dialog')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(withField(fieldNode, interactive: false));
+    await tester.pumpAndSettle();
+    Navigator.of(context).pop();
+    await tester.pumpAndSettle();
+    expect(controller.focusNode.hasFocus, isFalse);
+    expect(focusCalls(), 2);
+    await tester.pumpWidget(withField(fieldNode));
+    await settle(tester);
+    expect(controller.focusNode.hasPrimaryFocus, isTrue);
+    expect(focusCalls(), 3);
     await controller.dispose();
   }, variant: onLinux);
 
-  // Mutation: `controller.focus()` only sends the channel call for a texture
-  // page → Flutter's focus stays in the field, so both have the keyboard;
-  // or it sends while the page is covered.
+  // Mutations: `controller.focus()` only sends the channel call for a
+  // texture page → Flutter's focus stays in the field, so both have the
+  // keyboard. It requests the node under a cover → the field there loses the
+  // focus. The wish is forgotten under a cover → uncovering gives the page
+  // nothing; or applied whatever has the focus → the field loses it then.
   testWidgets('the_apps_focus_call_takes_flutters_focus', (tester) async {
     final fieldNode = await startTexture(tester);
+    final node = controller.focusNode;
+    Future<void> show({bool covered = false}) async {
+      await tester.pumpWidget(withField(fieldNode, covered: covered));
+      await settle(tester);
+    }
+
+    Future<void> ask() async {
+      unawaited(controller.focus());
+      await settle(tester);
+    }
+
     await tester.tap(field);
     await settle(tester);
-    unawaited(controller.focus());
-    await settle(tester);
-    expect(controller.focusNode.hasPrimaryFocus, isTrue);
+    await ask();
+    expect(node.hasPrimaryFocus, isTrue);
     expect(fieldNode.hasFocus, isFalse);
     expect(focusCalls(), 1);
 
     await tester.tap(field);
-    await tester.pumpWidget(withField(fieldNode, covered: true));
     await settle(tester);
-    unawaited(controller.focus());
-    await settle(tester);
+    await show(covered: true);
+    await ask();
+    expect(node.hasFocus, isFalse);
+    expect(fieldNode.hasPrimaryFocus, isTrue);
+    await show();
+    expect(fieldNode.hasPrimaryFocus, isTrue);
     expect(focusCalls(), 1);
-    await tester.pumpWidget(withField(fieldNode));
+
+    fieldNode.unfocus();
     await settle(tester);
+    await show(covered: true);
+    await ask();
+    expect(node.hasFocus, isFalse);
+    expect(focusCalls(), 1);
+    await show();
+    expect(node.hasPrimaryFocus, isTrue);
     expect(focusCalls(), 2);
     await controller.dispose();
   }, variant: onLinux);
@@ -1252,6 +1322,25 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await settle(tester);
     expect(platform.blurs, isEmpty);
+    await controller.dispose();
+
+    // Covered, so it had given the keyboard up, when it comes back floating:
+    // uncovering gives the floating view no keyboard, and takes none from
+    // the field.
+    final other = await startTexture(tester);
+    await tester.tap(drawnPage);
+    await settle(tester);
+    await tester.pumpWidget(withField(other, covered: true));
+    await settle(tester);
+    platform.calls.clear();
+    view().host.surface(const WebAreaFloating());
+    await pumpTheCover(tester);
+    await tester.tap(field);
+    await settle(tester);
+    await tester.pumpWidget(withField(other));
+    await tester.pump(webAreaUncoverHold);
+    await settle(tester);
+    expect(focusCalls(), 0);
     await controller.dispose();
   }, variant: onLinux);
 
