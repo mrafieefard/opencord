@@ -259,8 +259,16 @@ void HostInput::Cursor(int64_t, const uint8_t* rgba, int width, int height,
   if (rgba == nullptr || width <= 0 || height <= 0) {
     cursor = gdk_cursor_new_for_display(display, GDK_BLANK_CURSOR);
   } else {
+    // An image for fewer pixels a point than the window has is scaled up
+    // here, each pixel to a square: GDK would smooth it, blurring its
+    // edges. Up to 4× (GDK's own scales).
+    const int page_scale = std::max(scale, 1);
+    const int window_scale = gtk_widget_get_scale_factor(GTK_WIDGET(window_));
+    const int f = window_scale > page_scale && window_scale % page_scale == 0
+                      ? std::min(window_scale / page_scale, 4)
+                      : 1;
     cairo_surface_t* surface =
-        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width * f, height * f);
     if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
       cairo_surface_destroy(surface);
       return;
@@ -269,17 +277,17 @@ void HostInput::Cursor(int64_t, const uint8_t* rgba, int width, int height,
     uint8_t* out = cairo_image_surface_get_data(surface);
     const int stride = cairo_image_surface_get_stride(surface);
     // Premultiplied RGBA bytes to cairo's premultiplied native-endian ARGB.
-    for (int y = 0; y < height; y++) {
-      const uint8_t* in = rgba + static_cast<size_t>(y) * width * 4;
+    for (int y = 0; y < height * f; y++) {
+      const uint8_t* in = rgba + static_cast<size_t>(y / f) * width * 4;
       auto* row = reinterpret_cast<uint32_t*>(out + y * stride);
-      for (int x = 0; x < width; x++) {
-        const uint8_t* p = in + x * 4;
+      for (int x = 0; x < width * f; x++) {
+        const uint8_t* p = in + (x / f) * 4;
         row[x] = (uint32_t{p[3]} << 24) | (uint32_t{p[0]} << 16) |
                  (uint32_t{p[1]} << 8) | p[2];
       }
     }
     cairo_surface_mark_dirty(surface);
-    const double s = scale > 0 ? scale : 1;
+    const double s = page_scale * f;
     cairo_surface_set_device_scale(surface, s, s);
     // The hotspot is in the image's logical pixels, as the page gave it.
     cursor = gdk_cursor_new_from_surface(display, surface, hot_x, hot_y);

@@ -35,6 +35,10 @@
 // No GTK or Flutter types. Everything runs on the GLib main context that was
 // the thread's default when `create` was called; call it only from there.
 // Callbacks may call back into the compositor, but must not destroy it.
+// That includes dismiss_popups, key and keyboard_focus from view_added and
+// view_removed (texture_page.cc moves the keyboard there): the view being
+// removed is already off the stack and no longer has the keyboard, and a
+// popup already done is not done again.
 // Callbacks must not iterate the GLib main context (no nested main loop, no
 // synchronous call that pumps it): a flush runs from a high-priority idle
 // source, so iterating could destroy the client whose request libwayland is

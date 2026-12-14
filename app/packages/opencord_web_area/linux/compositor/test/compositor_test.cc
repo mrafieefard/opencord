@@ -803,6 +803,29 @@ bool a_page_repeats_keys_at_the_hosts_rate_with_the_hosts_locks() {
   return true;
 }
 
+bool the_hosts_keyboard_leaves_nothing_on_a_queue_nobody_reads() {
+  // Mutation: HostWaylandKeyboard::Start leaves its proxies on its private
+  // queue (no wl_proxy_set_queue(..., nullptr)), which nothing dispatches
+  // while the app runs: every key typed in the app piles up there, and the
+  // repeat the host sets later never arrives.
+  Harness h;
+  h.c->set_size(81, 64, 64, 1);
+  Proc* p = h.Hostile("host-keyboard", 81);
+  CHECK(p && h.WaitSaw(p, {"READY"}), "the page or its host keyboard failed");
+  h.c->set_repeat_info(33, 300);
+  h.c->keyboard_focus(81, true);
+  for (int i = 0; i < 20; i++) {
+    h.c->key(KEY_A, true);
+    h.c->key(KEY_A, false);
+  }
+  CHECK(h.WaitSaw(p, {"STRANDED"}, 5000), "the page didn't see its 40 keys");
+  CHECK(Harness::Saw(p, {"STRANDED 0"}),
+        "the host keyboard's events piled up on its private queue");
+  CHECK(h.WaitSaw(p, {"HOST REPEAT 33 300 KEYMAP 1"}, 3000),
+        "the host keyboard missed the host's new repeat");
+  return true;
+}
+
 const Test kTests[] = {
     TEST(a_toplevel_gets_its_size_and_delivers_frames),
     TEST(two_toplevels_of_one_client_are_told_apart_by_area),
@@ -832,6 +855,7 @@ const Test kTests[] = {
     TEST(a_tall_narrow_buffer_is_charged_for_its_rows),
     TEST(a_page_binds_whatever_the_order_of_set_size_and_expect_area),
     TEST(a_page_repeats_keys_at_the_hosts_rate_with_the_hosts_locks),
+    TEST(the_hosts_keyboard_leaves_nothing_on_a_queue_nobody_reads),
 };
 
 }  // namespace

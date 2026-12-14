@@ -177,12 +177,15 @@ static void kb_leave(void* d,
                      struct wl_surface* s) {
   left = 1;
 }
+static int keys_seen;  // key events on this client's own keyboard
 static void kb_key(void* d,
                    struct wl_keyboard* k,
                    uint32_t serial,
                    uint32_t time,
                    uint32_t key,
-                   uint32_t state) {}
+                   uint32_t state) {
+  keys_seen++;
+}
 static int report_keyboard;  // "keyboard-state": say what the keyboard is
 static void kb_modifiers(void* d,
                          struct wl_keyboard* k,
@@ -779,6 +782,41 @@ static void keyboard_state(struct wl_display* display, const char* area) {
   }
 }
 
+// The app's host keyboard (host_wayland_keyboard.h) beside the page's
+// own, as GDK's beside the app's: this loop dispatches only the default
+// queue, as GDK's main loop does. After `keys` key events it says what the
+// host keyboard left on its private queue and the repeat it has.
+void* oc_test_host_keyboard_new(struct wl_display* display);
+int oc_test_host_keyboard_stranded(void* keyboard);
+int oc_test_host_keyboard_rate(void* keyboard);
+int oc_test_host_keyboard_delay(void* keyboard);
+int oc_test_host_keyboard_has_keymap(void* keyboard);
+void oc_test_host_keyboard_free(void* keyboard);
+
+static void host_keyboard(struct wl_display* display, const char* area) {
+  const int keys = 40;
+  get_keyboard();
+  struct wl_surface* s;
+  make_page(display, &s, area, 64, 64);
+  void* host = oc_test_host_keyboard_new(display);
+  if (!host) {
+    say("NO HOST KEYBOARD");
+    return;
+  }
+  say("READY");
+  while (keys_seen < keys)
+    if (wl_display_dispatch(display) < 0)
+      return;
+  wl_display_roundtrip(display);
+  say("STRANDED %d", oc_test_host_keyboard_stranded(host));
+  say("HOST REPEAT %d %d KEYMAP %d", oc_test_host_keyboard_rate(host),
+      oc_test_host_keyboard_delay(host),
+      oc_test_host_keyboard_has_keymap(host));
+  oc_test_host_keyboard_free(host);
+  while (wl_display_dispatch(display) >= 0) {
+  }
+}
+
 static void popup_reuse(struct wl_display* display, const char* area) {
   get_keyboard();
   struct wl_surface* s;
@@ -946,6 +984,8 @@ static int legal(struct wl_display* display,
     popup_reuse(display, area);
   else if (strcmp(mode, "keyboard-state") == 0)
     keyboard_state(display, area);
+  else if (strcmp(mode, "host-keyboard") == 0)
+    host_keyboard(display, area);
   else if (strcmp(mode, "resurface") == 0)
     recreate(display, area, 1);
   else if (strcmp(mode, "retoplevel") == 0)

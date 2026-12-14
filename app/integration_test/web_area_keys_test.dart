@@ -20,9 +20,11 @@ import 'package:opencord_web_area/opencord_web_area.dart';
 //     flutter test integration_test/web_area_keys_test.dart -d linux \
 //     --dart-define=WEB_AREA_ENGINE=compositor
 //
-// and again with GDK_SCALE=2. Every test skips unless DISPLAY is served by
-// an Xvfb process and no Wayland display is named: xdotool and setxkbmap
-// never touch a real desktop.
+// and again with GDK_SCALE=2 and a screen that holds the doubled window
+// (xvfb-run's own is 640×480: add -s '-screen 0 1920x1080x24'; a point off
+// the screen fails the test, as the pointer would stop at its edge). Every
+// test skips unless DISPLAY is served by an Xvfb process and no Wayland
+// display is named: xdotool and setxkbmap never touch a real desktop.
 
 const _inside = String.fromEnvironment('WEB_AREA_ENGINE') == 'compositor';
 final _forced = Platform.environment['OC_WEB_FORCE_COMPOSITOR'] == '1';
@@ -286,9 +288,29 @@ Future<String> _window() async {
   return ids.last;
 }
 
+(int, int)? _screen;
+
+/// (x, y) in the window's logical pixels, as the X window's own (physical)
+/// pixels: GDK_SCALE=2 doubles them. Fails if that is off the screen.
+Future<List<String>> _at(int x, int y) async {
+  if (_screen == null) {
+    final result = await Process.run('xdotool', ['getdisplaygeometry']);
+    final size = (result.stdout as String).trim().split(' ');
+    _screen = (int.parse(size[0]), int.parse(size[1]));
+  }
+  final ratio =
+      WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio;
+  final (px, py) = ((x * ratio).round(), (y * ratio).round());
+  final (w, h) = _screen!;
+  if (px >= w || py >= h) {
+    fail('($px, $py) is off the $w×$h screen: give Xvfb a bigger one');
+  }
+  return ['$px', '$py'];
+}
+
 /// Moves the pointer to (x, y) of the window and clicks there.
 Future<void> _click(String window, int x, int y) async {
-  await _xdo(['mousemove', '--window', window, '$x', '$y']);
+  await _xdo(['mousemove', '--window', window, ...await _at(x, y)]);
   await _xdo(['click', '1']);
 }
 
@@ -495,9 +517,9 @@ Future<_Cursor> _cursorAt(
   int x,
   int y,
 ) async {
-  await _xdo(['mousemove', '--window', window, '$x', '$y']);
+  await _xdo(['mousemove', '--window', window, ...await _at(x, y)]);
   await _pumpFor(tester, const Duration(milliseconds: 150));
-  await _xdo(['mousemove', '--window', window, '${x + 1}', '${y + 1}']);
+  await _xdo(['mousemove', '--window', window, ...await _at(x + 1, y + 1)]);
   await _pumpFor(tester, const Duration(milliseconds: 600));
   return _cursor();
 }
@@ -821,7 +843,10 @@ void main() {
 
     // Mutation: the host leaves the page's cursor unset (no
     // gdk_window_set_cursor in the cursor callback) → the window keeps the
-    // app's arrow over the link and over the page's own image. Fails if the
+    // app's arrow over the link and over the page's own image. At
+    // GDK_SCALE=2, also: the host hands GDK the page's 1× image as it is
+    // (no whole-pixel scaling in HostInput::Cursor) → GDK smooths it to 2×
+    // and its edges aren't all red. Fails if the
     // window's cursor over the page isn't the page's: a hand over a link,
     // another shape than its arrow, and over a box with a cursor image of
     // its own, exactly that image; or if the app doesn't take the cursor
@@ -852,7 +877,9 @@ void main() {
       expect(
         mine.argb.every((p) => p == 0xffff0000),
         isTrue,
-        reason: 'the cursor over the page\'s image isn\'t all red',
+        reason:
+            'the cursor over the page\'s image isn\'t all red: '
+            '${mine.argb.toSet().map((p) => p.toRadixString(16)).join(' ')}',
       );
       expect(
         listEquals(back.argb, mine.argb),

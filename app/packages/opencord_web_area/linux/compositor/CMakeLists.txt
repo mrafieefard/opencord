@@ -86,9 +86,11 @@ if(OC_BUILD_COMPOSITOR_TESTS)
   target_link_libraries(oc_compositor_test_client PRIVATE
     PkgConfig::OC_TEST_CLIENT_DEPS)
 
-  # The hostile client: plain libwayland-client.
+  # The hostile client: plain libwayland-client, with the app's host
+  # keyboard (../host_wayland_keyboard.h) beside its pages.
   add_executable(oc_compositor_hostile_client
-    test/hostile_client.c ${OC_XDG_CLIENT})
+    test/hostile_client.c ${OC_XDG_CLIENT} test/host_keyboard_shim.cc
+    ../host_wayland_keyboard.cc)
   target_include_directories(oc_compositor_hostile_client PRIVATE
     "${OC_GENERATED_DIR}")
   target_compile_options(oc_compositor_hostile_client PRIVATE -Wall -Werror)
