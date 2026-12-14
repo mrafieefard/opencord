@@ -618,6 +618,36 @@ void main() {
         pageKeys,
         reason: 'the page heard ${_keysOf(report)}',
       );
+
+      // Into the page again, then a press on a bare part of the app (no
+      // text field, no cover): spec §4.3, the way out is a click elsewhere.
+      // Mutation: no `onTapOutside` around the page → its node keeps
+      // Flutter's focus and the page types the q.
+      await _click(o.window, 100 + 200, 60 + 75);
+      await _pumpFor(tester, const Duration(milliseconds: 300));
+      await _xdo(['type', '--delay', '60', 'd']);
+      await _until(
+        tester,
+        'the page to get abcd',
+        () => o.heard.any((m) => m['t'] == 'typed' && m['value'] == 'abcd'),
+        logged: o.logged,
+      );
+      await _click(o.window, 50, 200);
+      await _pumpFor(tester, const Duration(milliseconds: 300));
+      app.clear();
+      await _xdo(['type', '--delay', '60', 'q']);
+      await _until(
+        tester,
+        'the app or the page to get the q',
+        () =>
+            app.isNotEmpty ||
+            o.heard.any((m) => m['t'] == 'typed' && m['value'] == 'abcdq'),
+        logged: o.logged,
+      );
+      report = await _report(tester, o.controller, o.heard, o.logged);
+      expect(report['value'], 'abcd', reason: 'the page typed the q');
+      expect(app, ['Q']);
+      expect(o.field.text, 'xyz');
       await o.controller.dispose();
       _done();
     });

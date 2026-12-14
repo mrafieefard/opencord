@@ -1344,6 +1344,151 @@ void main() {
     await controller.dispose();
   }, variant: onLinux);
 
+  /// The page at (0, 0) 200×100; beside it a plain button that takes no
+  /// focus (as the app's `Hoverable`), a widget that takes the focus on a
+  /// press, and an empty part of the app; an app shortcut over all of it.
+  Widget withButtons({
+    required FocusNode other,
+    required List<String> pressed,
+    required List<String> heard,
+    bool covered = false,
+  }) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.keyQ): () => heard.add('q'),
+    },
+    child: MaterialApp(
+      home: Material(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 200,
+              height: 100,
+              child: WebArea(controller: controller, covered: covered),
+            ),
+            GestureDetector(
+              key: const Key('button'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => pressed.add('button'),
+              child: const SizedBox(width: 200, height: 40),
+            ),
+            Focus(
+              focusNode: other,
+              child: Listener(
+                key: const Key('focuser'),
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (_) => other.requestFocus(),
+                child: const SizedBox(width: 200, height: 40),
+              ),
+            ),
+            const SizedBox(key: Key('empty'), width: 200, height: 40),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  // Spec §4.3: the way out of a page's keyboard is a click elsewhere.
+  // Mutation: no `TapRegion(onTapOutside: …)` around the page → a press on
+  // a button that takes no focus, or on an empty part of the app, leaves the
+  // page's node with the focus, and the page keeps getting the keys. Its
+  // unfocus done at once, not after the focus manager's pending change →
+  // the scope takes the focus from the widget that asked for it on the
+  // press.
+  testWidgets('a_press_outside_a_texture_page_takes_its_keyboard', (
+    tester,
+  ) async {
+    platform = FakeWebAreaPlatform()..surface = const WebAreaTexture(5);
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    final other = FocusNode();
+    addTearDown(other.dispose);
+    final pressed = <String>[];
+    final heard = <String>[];
+    Future<void> show({bool covered = false}) async {
+      await tester.pumpWidget(
+        withButtons(
+          other: other,
+          pressed: pressed,
+          heard: heard,
+          covered: covered,
+        ),
+      );
+      await settle(tester);
+    }
+
+    await show();
+    final node = controller.focusNode;
+
+    // A button that takes no focus.
+    await tester.tap(drawnPage);
+    await settle(tester);
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(focusCalls(), 1);
+    await tester.tap(find.byKey(const Key('button')));
+    await settle(tester);
+    expect(pressed, ['button']);
+    expect(node.hasFocus, isFalse);
+    expect(platform.blurs, [controller.area]);
+    // The keys are the app's: its shortcut hears them.
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
+    await settle(tester);
+    expect(heard, ['q']);
+    expect(node.hasFocus, isFalse);
+
+    // Nothing gives it back by itself: not a cover and its end.
+    await show(covered: true);
+    await show();
+    await tester.pump(webAreaUncoverHold);
+    await settle(tester);
+    expect(node.hasFocus, isFalse);
+    expect(focusCalls(), 1);
+    expect(platform.blurs, [controller.area]);
+
+    // A press on the page takes it again.
+    await tester.tap(drawnPage);
+    await settle(tester);
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(focusCalls(), 2);
+
+    // An empty part of the app (its Material takes the press).
+    await tester.tap(find.byKey(const Key('empty')), warnIfMissed: false);
+    await settle(tester);
+    expect(node.hasFocus, isFalse);
+    expect(platform.blurs, [controller.area, controller.area]);
+
+    // A widget that asks for the focus on the press keeps it.
+    await tester.tap(drawnPage);
+    await settle(tester);
+    expect(node.hasPrimaryFocus, isTrue);
+    await tester.tap(find.byKey(const Key('focuser')));
+    await settle(tester);
+    expect(other.hasPrimaryFocus, isTrue);
+    expect(node.hasFocus, isFalse);
+    expect(platform.blurs, hasLength(3));
+    expect(focusCalls(), 3);
+    await controller.dispose();
+  }, variant: onLinux);
+
+  // A guard: a floating page's keyboard is the system's; a press elsewhere
+  // neither blurs it nor moves Flutter's focus for it.
+  testWidgets('a_press_outside_a_floating_page_blurs_nothing', (tester) async {
+    platform = FakeWebAreaPlatform();
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    final other = FocusNode();
+    addTearDown(other.dispose);
+    await tester.pumpWidget(withButtons(other: other, pressed: [], heard: []));
+    await settle(tester);
+    view().host.focus(true);
+    await tester.tap(find.byKey(const Key('button')));
+    await tester.tap(find.byKey(const Key('empty')), warnIfMissed: false);
+    await settle(tester);
+    expect(platform.blurs, isEmpty);
+    expect(controller.focusNode.hasFocus, isFalse);
+    await controller.dispose();
+  }, variant: onLinux);
+
   // Mutation: the page's region keeps the page's named cursor on Linux too
   // (`cursor` instead of `MouseCursor.uncontrolled`) → Flutter sets its
   // arrow on the window as the pointer enters the page, over the cursor

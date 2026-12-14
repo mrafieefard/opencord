@@ -458,10 +458,27 @@ class _WebAreaState extends State<WebArea> {
     if (!widget.controller.followsFlutterFocus) return taking;
     // Around both, so the node stays in the tree while the page is passive.
     // A press on the page isn't one outside a text field: the field's own
-    // unfocus would come after the page's request, and undo it.
-    return TextFieldTapRegion(
-      child: Focus(focusNode: widget.controller.focusNode, child: taking),
+    // unfocus would come after the page's request, and undo it. A press
+    // anywhere else in the app takes the keyboard from the page (spec
+    // §4.3: the way out is a click elsewhere).
+    return TapRegion(
+      onTapOutside: _pressedOutside,
+      child: TextFieldTapRegion(
+        child: Focus(focusNode: widget.controller.focusNode, child: taking),
+      ),
     );
+  }
+
+  /// The surface calls this after the pressed widget's own handlers, so a
+  /// focus it asked for on the press is still pending: the unfocus waits
+  /// until Flutter has applied it (its microtask is queued first), and then
+  /// gives up only a focus the node still has.
+  void _pressedOutside(PointerDownEvent event) {
+    final node = widget.controller.focusNode;
+    if (!node.hasFocus) return;
+    scheduleMicrotask(() {
+      if (node.hasPrimaryFocus) node.unfocus();
+    });
   }
 
   Widget _input(Widget page) {
