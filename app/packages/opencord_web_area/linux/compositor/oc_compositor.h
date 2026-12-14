@@ -227,6 +227,15 @@ class Compositor {
   // An xkb keymap in text form (XKB_KEYMAP_FORMAT_TEXT_V1); null or invalid
   // keeps the current one (US at start).
   void set_keymap(const char* xkb_text);
+  // The host's key repeat, told to every page: `rate` repeats a second
+  // after `delay` ms (rate 0: no repeat). The page's own toolkit repeats a
+  // held key, so the host must not forward its own repeated presses.
+  // Until it is called: 25 a second after 600 ms.
+  void set_repeat_info(int32_t rate, int32_t delay);
+  // The host's locked modifiers (Caps Lock, Num Lock) and active layout
+  // (an index into the keymap's layouts), so a page typing in the focused
+  // area types what the host would.
+  void set_locks(bool caps_lock, bool num_lock, uint32_t layout);
   // Host clipboard text offered to the focused page (null = empty).
   void set_host_selection(const char* text_or_null);
 

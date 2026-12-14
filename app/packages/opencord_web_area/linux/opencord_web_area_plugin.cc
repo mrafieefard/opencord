@@ -618,7 +618,8 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     // A page inside Flutter is sized in its compositor first: the helper
     // shows it at this set_frame.
     if (texture)
-      self->pages->place(area, width, height, bool_of(args, "visible"));
+      self->pages->place(area, width, height, bool_of(args, "visible"),
+                         bool_of(args, "interactive"));
     table->set_frame(web, x, y, width, height,
                      clipped ? double_of(args, "clipX") : x,
                      clipped ? double_of(args, "clipY") : y,
@@ -647,7 +648,12 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     table->reload(web);
     respond_ok(call);
   } else if (strcmp(method, "focus") == 0) {
-    table->focus(web);
+    // A texture's page gets the window's keys, and its view the focus in
+    // its helper, once it may have them (texture_page_input.h).
+    if (texture)
+      self->pages->focus(area);
+    else
+      table->focus(web);
     respond_ok(call);
   } else if (strcmp(method, "blur") == 0) {
     // A floating view's keyboard is the system's to move.

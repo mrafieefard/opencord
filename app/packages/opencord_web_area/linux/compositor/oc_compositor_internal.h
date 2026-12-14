@@ -203,6 +203,9 @@ struct Compositor::Impl {
   int keymap_fd = -1;
   size_t keymap_size = 0;
   std::set<uint32_t> keys_down;
+  // The host's key repeat (set_repeat_info), told to every keyboard.
+  int32_t repeat_rate = 25;
+  int32_t repeat_delay = 600;
   Surface* cursor_surface = nullptr;
   // clipboard
   wl_resource* client_selection = nullptr;  // the focused page's source

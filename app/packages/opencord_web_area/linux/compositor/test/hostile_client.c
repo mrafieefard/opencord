@@ -183,6 +183,7 @@ static void kb_key(void* d,
                    uint32_t time,
                    uint32_t key,
                    uint32_t state) {}
+static int report_keyboard;  // "keyboard-state": say what the keyboard is
 static void kb_modifiers(void* d,
                          struct wl_keyboard* k,
                          uint32_t serial,
@@ -192,8 +193,11 @@ static void kb_modifiers(void* d,
                          uint32_t group) {
   if (a)
     held_mods++;  // modifiers sent while one is held
+  if (report_keyboard) say("LOCKED %u LAYOUT %u", c, group);
 }
-static void kb_repeat(void* d, struct wl_keyboard* k, int32_t r, int32_t de) {}
+static void kb_repeat(void* d, struct wl_keyboard* k, int32_t r, int32_t de) {
+  if (report_keyboard) say("REPEAT %d %d", r, de);
+}
 static const struct wl_keyboard_listener kb_listener = {
     .keymap = kb_keymap,
     .enter = kb_enter,
@@ -762,6 +766,19 @@ static void grab_dismiss(struct wl_display* display, const char* area) {
       held_mods);
 }
 
+// Says the key repeat and the locked modifiers and layout it is told, and
+// stays until the host is done.
+static void keyboard_state(struct wl_display* display, const char* area) {
+  report_keyboard = 1;
+  get_keyboard();
+  struct wl_surface* s;
+  make_page(display, &s, area, 64, 64);
+  wl_display_roundtrip(display);
+  say("READY");
+  while (wl_display_dispatch(display) >= 0) {
+  }
+}
+
 static void popup_reuse(struct wl_display* display, const char* area) {
   get_keyboard();
   struct wl_surface* s;
@@ -927,6 +944,8 @@ static int legal(struct wl_display* display,
     grab_dismiss(display, area);
   else if (strcmp(mode, "popup-reuse") == 0)
     popup_reuse(display, area);
+  else if (strcmp(mode, "keyboard-state") == 0)
+    keyboard_state(display, area);
   else if (strcmp(mode, "resurface") == 0)
     recreate(display, area, 1);
   else if (strcmp(mode, "retoplevel") == 0)

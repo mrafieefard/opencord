@@ -49,6 +49,10 @@ struct TexturePagesHost {
   void (*popups)(void* data,
                  int64_t area,
                  const std::vector<PagePopup>& popups) = nullptr;
+  // The page of `area` has the keyboard again (after focus, or once it is
+  // shown again): its view is to take the focus in its helper's window,
+  // which a hidden page gives up.
+  void (*keyboard)(void* data, int64_t area) = nullptr;
   // A line for the app's log.
   void (*log)(void* data, const char* line) = nullptr;
 };
@@ -65,14 +69,22 @@ class TexturePages {
   // once per page, right after create.
   virtual int64_t add_page(int64_t area) = 0;
 
-  // The page is laid out at width×height logical pixels, shown or not.
-  // Call it before each api()->set_frame (the helper shows the page at its
-  // first set_frame, and the compositor must know its size by then).
-  virtual void place(int64_t area, double width, double height, bool visible) =
-      0;
+  // The page is laid out at width×height logical pixels, shown or not, and
+  // takes input or not (a page covered by the app takes none). Call it
+  // before each api()->set_frame (the helper shows the page at its first
+  // set_frame, and the compositor must know its size by then).
+  virtual void place(int64_t area, double width, double height, bool visible,
+                     bool interactive) = 0;
+
+  // The page has Flutter's focus: it gets the keys typed in the app's
+  // window from now on, while it is shown, takes input and has drawn, and
+  // until blur (or another page's focus). Never while it isn't: a page
+  // hidden or covered meanwhile gets no key, and gets them again once it
+  // shows. See texture_page_input.h.
+  virtual void focus(int64_t area) = 0;
 
   // The page is to give up the keyboard: its popups close first (see
-  // oc_compositor.h, "Focus").
+  // oc_compositor.h, "Focus"), then the keys it holds are released to it.
   virtual void blur(int64_t area) = 0;
 
   // A pointer event from Dart, in the page's logical pixels: `phase` is

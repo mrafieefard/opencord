@@ -42,7 +42,7 @@ if(OC_COMPOSITOR_FOUND)
   # row and the pages float as before.
   set(PAGES_LIBRARY "${PROJECT_NAME}_pages")
   add_library(${PAGES_LIBRARY} MODULE "texture_page.cc"
-    "texture_page_import.cc")
+    "texture_page_import.cc" "texture_page_input.cc" "texture_page_keymap.cc")
   apply_standard_settings(${PAGES_LIBRARY})
   set_target_properties(${PAGES_LIBRARY} PROPERTIES
     CXX_VISIBILITY_PRESET hidden PREFIX "lib")
@@ -50,6 +50,19 @@ if(OC_COMPOSITOR_FOUND)
     "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(${PAGES_LIBRARY} PRIVATE flutter PkgConfig::GTK
     oc_remote_engine)
+  # The host's keymap and key repeat (texture_page_keymap.h): from the seat
+  # on Wayland, from the server on X11. GTK loads both libraries already.
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(OC_HOST_WAYLAND IMPORTED_TARGET wayland-client)
+  if(OC_HOST_WAYLAND_FOUND)
+    target_link_libraries(${PAGES_LIBRARY} PRIVATE PkgConfig::OC_HOST_WAYLAND)
+    target_compile_definitions(${PAGES_LIBRARY} PRIVATE OC_HOST_WAYLAND=1)
+  endif()
+  pkg_check_modules(OC_HOST_X11 IMPORTED_TARGET x11)
+  if(OC_HOST_X11_FOUND)
+    target_link_libraries(${PAGES_LIBRARY} PRIVATE PkgConfig::OC_HOST_X11)
+    target_compile_definitions(${PAGES_LIBRARY} PRIVATE OC_HOST_X11=1)
+  endif()
   target_compile_definitions(${PLUGIN_NAME} PRIVATE OC_TEXTURE_PAGES=1)
   add_dependencies(${PLUGIN_NAME} ${PAGES_LIBRARY})
   list(APPEND OC_BUNDLED "$<TARGET_FILE:${PAGES_LIBRARY}>")

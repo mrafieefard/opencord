@@ -776,6 +776,33 @@ bool a_page_binds_whatever_the_order_of_set_size_and_expect_area() {
   return true;
 }
 
+bool a_page_repeats_keys_at_the_hosts_rate_with_the_hosts_locks() {
+  // Mutation: SeatGetKeyboard tells every page repeat_info(0, 0), as before
+  // (repeat was the host's own presses): the page never repeats a held key.
+  // Or set_locks leaves the state alone: the page types lower case with the
+  // host's Caps Lock on.
+  Harness h;
+  h.c->set_size(80, 64, 64, 1);
+  h.c->set_repeat_info(30, 400);
+  Proc* p = h.Hostile("keyboard-state", 80);
+  CHECK(p && h.WaitSaw(p, {"READY"}), "the page wasn't shown");
+  CHECK(Harness::Saw(p, {"REPEAT 30 400"}),
+        "the page wasn't told the host's repeat");
+  h.c->set_repeat_info(20, 500);
+  CHECK(h.WaitSaw(p, {"REPEAT 20 500"}, 3000),
+        "the page wasn't told the host's new repeat");
+  h.c->keyboard_focus(80, true);
+  h.c->set_locks(true, false, 1);
+  // xkb's Lock is the second real modifier; the US keymap has one layout,
+  // so layout 1 wraps to 0.
+  CHECK(h.WaitSaw(p, {"LOCKED 2 LAYOUT 0"}, 3000),
+        "the page wasn't told the host's Caps Lock");
+  h.c->set_locks(false, false, 0);
+  CHECK(h.WaitSaw(p, {"LOCKED 0 LAYOUT 0"}, 3000),
+        "the page wasn't told Caps Lock went off");
+  return true;
+}
+
 const Test kTests[] = {
     TEST(a_toplevel_gets_its_size_and_delivers_frames),
     TEST(two_toplevels_of_one_client_are_told_apart_by_area),
@@ -804,6 +831,7 @@ const Test kTests[] = {
     TEST(a_page_made_again_and_again_is_paced),
     TEST(a_tall_narrow_buffer_is_charged_for_its_rows),
     TEST(a_page_binds_whatever_the_order_of_set_size_and_expect_area),
+    TEST(a_page_repeats_keys_at_the_hosts_rate_with_the_hosts_locks),
 };
 
 }  // namespace

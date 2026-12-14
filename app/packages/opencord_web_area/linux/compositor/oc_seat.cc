@@ -483,6 +483,52 @@ void Compositor::key(uint32_t evdev, bool pressed) {
   Flush(c);
 }
 
+static void SendRepeatInfo(Impl* c, wl_resource* k) {
+  if (wl_resource_get_version(k) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
+    wl_keyboard_send_repeat_info(k, c->repeat_rate, c->repeat_delay);
+}
+
+void Compositor::set_repeat_info(int32_t rate, int32_t delay) {
+  Impl* c = impl_.get();
+  rate = std::clamp(rate, 0, 1000);
+  delay = std::clamp(delay, 0, 10000);
+  if (rate == c->repeat_rate && delay == c->repeat_delay) return;
+  c->repeat_rate = rate;
+  c->repeat_delay = delay;
+  for (auto& [id, cs] : c->clients)
+    for (wl_resource* k : cs->keyboards) SendRepeatInfo(c, k);
+  Flush(c);
+}
+
+void Compositor::set_locks(bool caps_lock, bool num_lock, uint32_t layout) {
+  Impl* c = impl_.get();
+  if (!c->xkb_state_) return;
+  xkb_mod_mask_t locks = 0;
+  for (auto [on, name] : {std::make_pair(caps_lock, XKB_MOD_NAME_CAPS),
+                          std::make_pair(num_lock, XKB_MOD_NAME_NUM)}) {
+    xkb_mod_index_t index = xkb_keymap_mod_get_index(c->keymap, name);
+    if (on && index != XKB_MOD_INVALID) locks |= xkb_mod_mask_t{1} << index;
+  }
+  xkb_state* s = c->xkb_state_;
+  const xkb_mod_mask_t depressed =
+      xkb_state_serialize_mods(s, XKB_STATE_MODS_DEPRESSED);
+  const xkb_mod_mask_t latched =
+      xkb_state_serialize_mods(s, XKB_STATE_MODS_LATCHED);
+  const xkb_layout_index_t locked_layout =
+      xkb_state_serialize_layout(s, XKB_STATE_LAYOUT_LOCKED);
+  if (locks == xkb_state_serialize_mods(s, XKB_STATE_MODS_LOCKED) &&
+      layout == locked_layout)
+    return;
+  xkb_state_update_mask(
+      s, depressed, latched, locks,
+      xkb_state_serialize_layout(s, XKB_STATE_LAYOUT_DEPRESSED),
+      xkb_state_serialize_layout(s, XKB_STATE_LAYOUT_LATCHED), layout);
+  if (c->keyboard_focus && Alive(c->keyboard_focus)) {
+    SendModifiers(c, c->keyboard_focus);
+    Flush(c);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Keymap
 
@@ -868,9 +914,9 @@ static void SeatGetKeyboard(wl_client* client, wl_resource* r, uint32_t id) {
   cs->keyboards.push_back(k);
   wl_keyboard_send_keymap(k, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, c->keymap_fd,
                           c->keymap_size);
-  // Key repeat comes from the host's own repeated presses: none here.
-  if (wl_resource_get_version(k) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
-    wl_keyboard_send_repeat_info(k, 0, 0);
+  // The page's toolkit repeats a held key at the host's rate; the host
+  // forwards no repeated presses of its own.
+  SendRepeatInfo(c, k);
 }
 static void SeatGetTouch(wl_client*, wl_resource* r, uint32_t) {
   wl_resource_post_error(r, WL_SEAT_ERROR_MISSING_CAPABILITY, "no touch");

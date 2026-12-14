@@ -1344,6 +1344,28 @@ void main() {
     await controller.dispose();
   }, variant: onLinux);
 
+  // Mutation: the page's region keeps the page's named cursor on Linux too
+  // (`cursor` instead of `MouseCursor.uncontrolled`) → Flutter sets its
+  // arrow on the window as the pointer enters the page, over the cursor
+  // the page set there. Fails if a Linux texture page's region sets a
+  // cursor of its own: the window's cursor is the page's (its native side
+  // sets it), and Flutter's comes back as the pointer leaves.
+  testWidgets('a_linux_texture_page_leaves_the_cursor_to_the_page', (
+    tester,
+  ) async {
+    await startTexture(tester);
+    view().host.cursor('click');
+    await tester.pump();
+    final region = tester.widget<MouseRegion>(
+      find.descendant(
+        of: find.byType(WebArea),
+        matching: find.byType(MouseRegion),
+      ),
+    );
+    expect(region.cursor, MouseCursor.uncontrolled);
+    await controller.dispose();
+  }, variant: onLinux);
+
   // Mutation: drop the Linux check in `followsFlutterFocus` → a Windows
   // page, whose keyboard the system moves, is told `focus` on a press.
   testWidgets(

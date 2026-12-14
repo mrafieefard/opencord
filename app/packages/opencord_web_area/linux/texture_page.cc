@@ -23,10 +23,8 @@
 
 #include "texture_page.h"
 
-#include <epoxy/egl.h>
 #include <epoxy/gl.h>
 #include <gtk/gtk.h>
-#include <linux/input-event-codes.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -36,6 +34,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <signal.h>
 #include <vector>
 
@@ -43,6 +42,7 @@
 #include "oc_gpu.h"
 #include "oc_remote_engine.h"
 #include "texture_page_import.h"
+#include "texture_page_input.h"
 
 namespace {
 
@@ -53,18 +53,6 @@ constexpr guint kTextureGraceMs = 1000;
 constexpr int kQuitWaitMs = 2000;
 // The widest or tallest page (the compositor's own cap is the same).
 constexpr int kMaxSide = 16384;
-// A scroll of `pixels` logical pixels along a page side of `side` pixels,
-// in wl_pointer axis units. GTK 3 divides an axis value by 10 into its
-// scroll delta, and WebKitGTK, as GTK's own scrolled windows, scrolls
-// floor(side^(2/3)) pixels per unit of that delta (measured: 132 px for a
-// 120 px wheel at a 300 px tall page with a fixed 40 px step, 186 px at
-// 500 px; exactly 120 with this). So a page moves as far as the app's own
-// lists do for the same wheel.
-double AxisUnits(double pixels, int side) {
-  const double step = std::floor(std::pow(std::max(side, 1), 2.0 / 3.0));
-  return pixels * 10.0 / std::max(step, 1.0);
-}
-
 // What a frame's upload left for the main loop: present the view, and
 // whether an import failed (and why).
 struct Uploaded {
@@ -247,6 +235,8 @@ struct Page {
   int width = 0, height = 0, scale = 0;
   int64_t buttons = 0;  // Flutter's bits held down
   bool drew = false;    // its toplevel's first frame has come
+  bool interactive = true;  // takes input (not covered, not passive)
+  bool wants_keys = false;  // has Flutter's focus (focus, until blur)
   // The last frame of the toplevel shown, while it has pixels.
   std::shared_ptr<oc::Frame> last;
 };
@@ -264,6 +254,7 @@ class Pages : public oc::TexturePages {
   }
 
   ~Pages() override {
+    input_.reset();
     if (engine_ != nullptr) remote_engine_free(engine_);
     engine_ = nullptr;
     std::vector<int64_t> areas;
@@ -289,7 +280,9 @@ class Pages : public oc::TexturePages {
     return fl_texture_get_id(FL_TEXTURE(page.main));
   }
 
-  void place(int64_t area, double width, double height, bool visible) override;
+  void place(int64_t area, double width, double height, bool visible,
+             bool interactive) override;
+  void focus(int64_t area) override;
   void pointer(int64_t area, const std::string& phase, double x, double y,
                int64_t buttons, double dx, double dy) override;
   void blur(int64_t area) override;
@@ -325,6 +318,8 @@ class Pages : public oc::TexturePages {
   // A frame given back without drawing it, from the main loop.
   void PresentLater(int64_t area, uint32_t view);
   void Buttons(int64_t area, Page& page, int64_t now);
+  // Gives the keyboard to the page that may have it now, if any.
+  void UpdateKeyboard();
   void Log(const std::string& line) {
     if (host_.log)
       host_.log(host_.data, line.c_str());
@@ -337,6 +332,7 @@ class Pages : public oc::TexturePages {
   oc::TexturePagesHost host_;
   std::shared_ptr<Shared> shared_;
   std::unique_ptr<oc::Compositor> compositor_;
+  std::unique_ptr<oc::HostInput> input_;
   RemoteEngine* engine_ = nullptr;
   std::map<int64_t, Page> pages_;
   std::string frames_line_;
@@ -429,8 +425,11 @@ void Pages::OnViewAdded(void* data, int64_t area, uint32_t view, bool popup) {
   if (page == nullptr) return;
   if (!popup) {
     page->main_view = view;
-    std::lock_guard<std::mutex> hold(*page->main->lock);
-    page->main->view = view;
+    {
+      std::lock_guard<std::mutex> hold(*page->main->lock);
+      page->main->view = view;
+    }
+    self->UpdateKeyboard();
     return;
   }
   if (page->popups.count(view)) return;
@@ -465,8 +464,11 @@ void Pages::OnViewRemoved(void* data, int64_t area, uint32_t view) {
     // Unmapped: no more of its frames; the texture keeps the last one.
     page->main_view = 0;
     TakePending(page->main);
-    std::lock_guard<std::mutex> hold(*page->main->lock);
-    page->main->view = 0;
+    {
+      std::lock_guard<std::mutex> hold(*page->main->lock);
+      page->main->view = 0;
+    }
+    self->UpdateKeyboard();  // closed, or its helper died: keys to the app
     return;
   }
   auto found = page->popups.find(view);
@@ -530,7 +532,8 @@ void Pages::OnClientGone(void*, int client_id) {
   g_debug("opencord web area: page compositor client %d gone", client_id);
 }
 
-void Pages::place(int64_t area, double width, double height, bool visible) {
+void Pages::place(int64_t area, double width, double height, bool visible,
+                  bool interactive) {
   Page* page = Find(area);
   if (page == nullptr || !compositor_) return;
   const int scale = std::max(1, gtk_widget_get_scale_factor(GTK_WIDGET(view_)));
@@ -555,34 +558,49 @@ void Pages::place(int64_t area, double width, double height, bool visible) {
       PresentLater(frame->area, frame->view);
   }
   page->visible = visible;
+  page->interactive = interactive;
+  UpdateKeyboard();
+}
+
+void Pages::focus(int64_t area) {
+  Page* page = Find(area);
+  if (page == nullptr) return;
+  for (auto& [other, p] : pages_) p.wants_keys = other == area;
+  // A floating page of another plugin may have the window's GTK focus.
+  if (input_) input_->FocusView();
+  UpdateKeyboard();
 }
 
 void Pages::blur(int64_t area) {
+  if (Page* page = Find(area)) page->wants_keys = false;
   if (compositor_) compositor_->dismiss_popups(area);
+  UpdateKeyboard();
 }
 
-uint32_t EvdevButton(int64_t bit) {
-  switch (bit) {
-    case 0x01:  // kPrimaryButton (and a touch or pen contact)
-      return BTN_LEFT;
-    case 0x02:  // kSecondaryButton
-      return BTN_RIGHT;
-    case 0x04:  // kTertiaryButton
-      return BTN_MIDDLE;
-    case 0x08:  // kBackMouseButton
-      return BTN_SIDE;
-    case 0x10:  // kForwardMouseButton
-      return BTN_EXTRA;
-    default:
-      return 0;
+// One page at most has the keyboard: the one with Flutter's focus, while
+// it is shown, takes input and its window is mapped, and while the app's
+// window takes keys. The rest of the time keys go to the app as before.
+void Pages::UpdateKeyboard() {
+  if (!input_) return;
+  std::optional<int64_t> keys;
+  if (input_->WindowTakesKeys()) {
+    for (auto& [area, page] : pages_) {
+      if (page.wants_keys && page.visible && page.interactive &&
+          page.main_view != 0)
+        keys = area;
+    }
   }
+  const std::optional<int64_t> before = input_->keyboard_area();
+  input_->SetKeyboardArea(keys);
+  if (keys && keys != before && host_.keyboard)
+    host_.keyboard(host_.data, *keys);
 }
 
 // Presses and releases what changed between the bits held and `now`.
 void Pages::Buttons(int64_t area, Page& page, int64_t now) {
   for (int64_t bit = 1; bit <= 0x10; bit <<= 1) {
     const bool was = (page.buttons & bit) != 0, is = (now & bit) != 0;
-    const uint32_t button = EvdevButton(bit);
+    const uint32_t button = oc::EvdevButton(bit);
     if (was != is && button != 0) compositor_->pointer_button(area, button, is);
   }
   page.buttons = now & 0x1f;
@@ -607,8 +625,8 @@ void Pages::pointer(int64_t area, const std::string& phase, double x, double y,
   } else if (phase == "scroll") {
     // Flutter's delta is in logical pixels, as the app scrolls its own
     // lists; the compositor's axis is in wl_pointer units (AxisUnits).
-    compositor_->pointer_axis(area, AxisUnits(dx, page->width),
-                              AxisUnits(dy, page->height));
+    compositor_->pointer_axis(area, oc::AxisUnits(dx, page->width),
+                              oc::AxisUnits(dy, page->height));
   }
 }
 
@@ -640,9 +658,12 @@ void Pages::remove_page(int64_t area) {
   for (auto& [view, popup] : page.popups) Unregister(popup.texture);
   if (page.main != nullptr) Unregister(page.main);
   pages_.erase(found);
+  UpdateKeyboard();  // closed, failed or floating: no keyboard left behind
 }
 
 void Pages::quit() {
+  // The window's key handlers go first: nothing is routed to a page now.
+  input_.reset();
   if (engine_ == nullptr) return;
   std::vector<int> pids = remote_engine_helper_pids(engine_);
   // SIGTERM to each; the engine's SIGKILL timers won't run once the app's
@@ -666,28 +687,6 @@ void Pages::quit() {
   }
 }
 
-// GDK's EGL display (Flutter draws with a GdkGLContext of its window), as
-// a context of the view's window makes it current here; null on GLX.
-EGLDisplay GdkEglDisplay(FlView* view) {
-  GdkWindow* window = gtk_widget_get_window(GTK_WIDGET(view));
-  if (window == nullptr) return EGL_NO_DISPLAY;
-  GdkGLContext* before = gdk_gl_context_get_current();
-  GError* error = nullptr;
-  GdkGLContext* context = gdk_window_create_gl_context(window, &error);
-  EGLDisplay display = EGL_NO_DISPLAY;
-  if (context != nullptr && gdk_gl_context_realize(context, &error)) {
-    gdk_gl_context_make_current(context);
-    display = eglGetCurrentDisplay();
-  }
-  if (error != nullptr) g_error_free(error);
-  if (before != nullptr)
-    gdk_gl_context_make_current(before);
-  else
-    gdk_gl_context_clear_current();
-  if (context != nullptr) g_object_unref(context);
-  return display;
-}
-
 bool Pages::Start(const char* helper, const char* library, std::string* why) {
   // The compositor caps each client's descriptors, but the app keeps
   // others open beside them: the soft limit goes up to the hard one.
@@ -698,8 +697,8 @@ bool Pages::Start(const char* helper, const char* library, std::string* why) {
   }
 
   oc::Options options;
-  const std::string flutter_node = oc::render_node_of_egl_display(
-      static_cast<void*>(GdkEglDisplay(view_)));
+  const std::string flutter_node =
+      oc::render_node_of_egl_display(oc::GdkEglDisplay(view_));
   std::string reason;
   if (!flutter_node.empty()) {
     options.gpu = true;
@@ -721,6 +720,17 @@ bool Pages::Start(const char* helper, const char* library, std::string* why) {
   callbacks.view_removed = OnViewRemoved;
   callbacks.frame = OnFrame;
   callbacks.client_gone = OnClientGone;
+  callbacks.cursor = [](void* data, int64_t area, const uint8_t* rgba,
+                        int width, int height, int hot_x, int hot_y,
+                        int scale) {
+    Pages* self = Of(data);
+    if (self->input_)
+      self->input_->Cursor(area, rgba, width, height, hot_x, hot_y, scale);
+  };
+  callbacks.selection_text = [](void* data, const char* text) {
+    Pages* self = Of(data);
+    if (self->input_) self->input_->SelectionText(text);
+  };
   compositor_ = oc::Compositor::create(options, callbacks);
   if (!compositor_) {
     *why = "libwayland-server couldn't start";
@@ -734,6 +744,10 @@ bool Pages::Start(const char* helper, const char* library, std::string* why) {
     reason += ", GPU buffers read back on " + options.render_node;
   }
   frames_line_ = imports_ ? "GPU frames" : "read-back frames: " + reason;
+
+  input_ = std::make_unique<oc::HostInput>(
+      view_, compositor_.get(), [this] { UpdateKeyboard(); },
+      [this](const std::string& line) { Log(line); });
 
   engine_ = remote_engine_new(compositor_.get(), helper, library);
   if (engine_ == nullptr) {

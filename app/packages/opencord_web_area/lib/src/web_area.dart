@@ -465,10 +465,14 @@ class _WebAreaState extends State<WebArea> {
   }
 
   Widget _input(Widget page) {
+    // Linux: the page's native side sets its cursor image on the window
+    // while the pointer is over it, so the region sets none (Flutter sets
+    // its own again as the pointer leaves). Windows names its cursors.
+    final ownCursor = !widget.controller.followsFlutterFocus;
     return ValueListenableBuilder<MouseCursor>(
       valueListenable: widget.controller.cursor,
       builder: (context, cursor, child) => MouseRegion(
-        cursor: cursor,
+        cursor: ownCursor ? cursor : MouseCursor.uncontrolled,
         onExit: (event) => _send(event, WebAreaPointerPhase.leave),
         child: child,
       ),

@@ -297,6 +297,12 @@ bool ensure_pages(OpencordWebAreaPlugin* self) {
       h.failed = on_failed;
       h.released = on_released;
       h.popups = on_popups;
+      h.keyboard = [](void* data, int64_t area) {
+        // The page's view takes the focus in its helper's window.
+        Area* a = live_area(OPENCORD_WEB_AREA_PLUGIN(data), area);
+        if (a != nullptr && a->state == AreaState::kTexture)
+          a->table->focus(a->web);
+      };
       h.log = [](void* data, const char* line) {
         tell_log(OPENCORD_WEB_AREA_PLUGIN(data), line);
       };

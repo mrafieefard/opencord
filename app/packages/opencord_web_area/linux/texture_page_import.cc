@@ -60,4 +60,24 @@ bool ImportDmabuf(const oc::Dmabuf& b, GLuint name, std::string* why) {
   return true;
 }
 
+void* GdkEglDisplay(FlView* view) {
+  GdkWindow* window = gtk_widget_get_window(GTK_WIDGET(view));
+  if (window == nullptr) return EGL_NO_DISPLAY;
+  GdkGLContext* before = gdk_gl_context_get_current();
+  GError* error = nullptr;
+  GdkGLContext* context = gdk_window_create_gl_context(window, &error);
+  EGLDisplay display = EGL_NO_DISPLAY;
+  if (context != nullptr && gdk_gl_context_realize(context, &error)) {
+    gdk_gl_context_make_current(context);
+    display = eglGetCurrentDisplay();
+  }
+  if (error != nullptr) g_error_free(error);
+  if (before != nullptr)
+    gdk_gl_context_make_current(before);
+  else
+    gdk_gl_context_clear_current();
+  if (context != nullptr) g_object_unref(context);
+  return display;
+}
+
 }  // namespace oc
