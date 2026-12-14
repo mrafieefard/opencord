@@ -21,6 +21,7 @@
 #include <gdk/gdkx.h>
 #if defined(OC_HOST_XKB_X11)
 #include <X11/Xlib-xcb.h>
+#include <dlfcn.h>
 #include <xkbcommon/xkbcommon-x11.h>
 #endif
 #endif
@@ -51,8 +52,42 @@ class WaylandKeymap : public HostKeymap {
 
 #if defined(OC_HOST_X11) && defined(GDK_WINDOWING_X11)
 
+#if defined(OC_HOST_XKB_X11)
+// xkbcommon-x11 and X11-xcb, loaded on first use: the pages library is
+// also loaded on Wayland, where neither need be installed. Null members
+// when they can't be loaded.
+struct XkbX11 {
+  decltype(&XGetXCBConnection) connection = nullptr;
+  decltype(&xkb_x11_setup_xkb_extension) setup = nullptr;
+  decltype(&xkb_x11_get_core_keyboard_device_id) core_keyboard = nullptr;
+  decltype(&xkb_x11_keymap_new_from_device) keymap = nullptr;
+
+  static const XkbX11& Get() {
+    static const XkbX11 loaded = [] {
+      XkbX11 x;
+      void* xcb = dlopen("libX11-xcb.so.1", RTLD_NOW | RTLD_LOCAL);
+      void* xkb = dlopen("libxkbcommon-x11.so.0", RTLD_NOW | RTLD_LOCAL);
+      if (xcb == nullptr || xkb == nullptr) return x;
+      x.connection = reinterpret_cast<decltype(x.connection)>(
+          dlsym(xcb, "XGetXCBConnection"));
+      x.setup = reinterpret_cast<decltype(x.setup)>(
+          dlsym(xkb, "xkb_x11_setup_xkb_extension"));
+      x.core_keyboard = reinterpret_cast<decltype(x.core_keyboard)>(
+          dlsym(xkb, "xkb_x11_get_core_keyboard_device_id"));
+      x.keymap = reinterpret_cast<decltype(x.keymap)>(
+          dlsym(xkb, "xkb_x11_keymap_new_from_device"));
+      if (!x.connection || !x.setup || !x.core_keyboard || !x.keymap)
+        return XkbX11();
+      return x;
+    }();
+    return loaded;
+  }
+};
+#endif
+
 // The X server's: the keymap of its core keyboard, as the server has it
-// (with xkbcommon-x11: what setxkbmap, xkbcomp and xmodmap made it), else
+// (with xkbcommon-x11, loaded when there: what setxkbmap, xkbcomp and
+// xmodmap made it), else
 // its rules names (rules, model, layout, variant, options) compiled by
 // xkbcommon; and its auto-repeat. Read again when the names change or GDK
 // says the keys changed.
@@ -132,20 +167,20 @@ class X11Keymap : public HostKeymap {
   // xkbcommon-x11 or when the server won't give it.
   xkb_keymap* FromServer() {
 #if defined(OC_HOST_XKB_X11)
-    xcb_connection_t* connection = XGetXCBConnection(display_);
+    const XkbX11& x = XkbX11::Get();
+    if (x.keymap == nullptr) return nullptr;
+    xcb_connection_t* connection = x.connection(display_);
     if (connection == nullptr) return nullptr;
     if (!xkb_ready_) {
-      xkb_ready_ =
-          xkb_x11_setup_xkb_extension(connection, XKB_X11_MIN_MAJOR_XKB_VERSION,
-                                      XKB_X11_MIN_MINOR_XKB_VERSION,
-                                      XKB_X11_SETUP_XKB_EXTENSION_NO_FLAGS,
-                                      nullptr, nullptr, nullptr, nullptr) != 0;
+      xkb_ready_ = x.setup(connection, XKB_X11_MIN_MAJOR_XKB_VERSION,
+                           XKB_X11_MIN_MINOR_XKB_VERSION,
+                           XKB_X11_SETUP_XKB_EXTENSION_NO_FLAGS, nullptr,
+                           nullptr, nullptr, nullptr) != 0;
       if (!xkb_ready_) return nullptr;
     }
-    const int32_t device = xkb_x11_get_core_keyboard_device_id(connection);
+    const int32_t device = x.core_keyboard(connection);
     if (device < 0) return nullptr;
-    return xkb_x11_keymap_new_from_device(xkb_, connection, device,
-                                          XKB_KEYMAP_COMPILE_NO_FLAGS);
+    return x.keymap(xkb_, connection, device, XKB_KEYMAP_COMPILE_NO_FLAGS);
 #else
     return nullptr;
 #endif

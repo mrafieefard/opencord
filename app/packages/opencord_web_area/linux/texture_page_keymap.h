@@ -8,10 +8,11 @@
 // X11 the server's own keymap of its core keyboard (xkbcommon-x11; what
 // setxkbmap, xkbcomp and xmodmap made it), read again when its rules names
 // (_XKB_RULES_NAMES) change or GDK says the keys changed, and its
-// auto-repeat. Built without xkbcommon-x11, the X11 keymap is rebuilt from
-// the rules names only: a keymap loaded by other means isn't seen, and the
-// page types with the layout the names give. Elsewhere nothing is known,
-// and the compositor keeps its US keymap and its default repeat.
+// auto-repeat. Built or run without xkbcommon-x11 (it is loaded on first
+// use), the X11 keymap is rebuilt from the rules names only: a keymap
+// loaded by other means isn't seen, and the page types with the layout the
+// names give. Elsewhere nothing is known, and the compositor keeps its US
+// keymap and its default repeat.
 #pragma once
 
 #include <gtk/gtk.h>

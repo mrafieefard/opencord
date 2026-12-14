@@ -64,11 +64,14 @@ if(OC_COMPOSITOR_FOUND)
     target_link_libraries(${PAGES_LIBRARY} PRIVATE PkgConfig::OC_HOST_X11)
     target_compile_definitions(${PAGES_LIBRARY} PRIVATE OC_HOST_X11=1)
     # The server's own keymap (xmodmap's changes too); without it, the
-    # keymap its rules names give.
-    pkg_check_modules(OC_HOST_XKB_X11 IMPORTED_TARGET xkbcommon-x11 x11-xcb)
+    # keymap its rules names give. Headers only: the libraries are loaded
+    # on first use, as this library is loaded on Wayland too, where they
+    # need not be installed.
+    pkg_check_modules(OC_HOST_XKB_X11 xkbcommon-x11 x11-xcb)
     if(OC_HOST_XKB_X11_FOUND)
-      target_link_libraries(${PAGES_LIBRARY} PRIVATE
-        PkgConfig::OC_HOST_XKB_X11)
+      target_include_directories(${PAGES_LIBRARY} PRIVATE
+        ${OC_HOST_XKB_X11_INCLUDE_DIRS})
+      target_link_libraries(${PAGES_LIBRARY} PRIVATE ${CMAKE_DL_LIBS})
       target_compile_definitions(${PAGES_LIBRARY} PRIVATE OC_HOST_XKB_X11=1)
     endif()
   endif()
