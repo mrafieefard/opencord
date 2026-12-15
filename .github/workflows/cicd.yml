@@ -632,9 +632,11 @@ jobs:
           run "inside: no compositor" web_area_inside_test.dart XKB_CONFIG_ROOT="$empty_xkb"
           exit $status
 
-      # The same on a screen at twice the scale: the page's picture is
-      # drawn at the screen's pixels, and keys and pointer land on the
-      # doubled window (the screen must hold it: Xvfb's own is 640x480).
+      # The same on a screen at twice the scale: the compositor's page is
+      # laid out at the screen's scale and drawn pixel for pixel (the smoke
+      # file's sharp-picture test is skipped with the define), and keys and
+      # pointer land on the doubled window (the screen must hold it: Xvfb's
+      # own is 640x480).
       - name: Integration test against the compositor at twice the scale
         if: ${{ !cancelled() && steps.bundle-check.outcome == 'success' }}
         timeout-minutes: 40
@@ -645,7 +647,7 @@ jobs:
         run: |
           engine=--dart-define=WEB_AREA_ENGINE=compositor
           status=0
-          timeout --kill-after=30 1200 xvfb-run -a -s "-screen 0 2560x1600x24" flutter test integration_test/web_area_smoke_test.dart -d linux $engine --plain-name a_covered_page_gives_a_sharp_picture || status=1
+          timeout --kill-after=30 1200 xvfb-run -a -s "-screen 0 2560x1600x24" flutter test integration_test/web_area_inside_test.dart -d linux $engine --plain-name a_texture_page_draws_at_the_screens_scale || status=1
           timeout --kill-after=30 1200 xvfb-run -a -s "-screen 0 1920x1080x24" flutter test integration_test/web_area_keys_test.dart -d linux $engine || status=1
           exit $status
 
