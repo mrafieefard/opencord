@@ -359,8 +359,7 @@ gboolean decide_policy(WebKitWebView*, WebKitPolicyDecision* decision,
         webkit_policy_decision_use(decision);
         return TRUE;
       }
-      leaving(web, uri);
-      webkit_policy_decision_ignore(decision);
+      webkit_policy_decision_use(decision);
       return TRUE;
     }
     case WEBKIT_POLICY_DECISION_TYPE_RESPONSE: {
