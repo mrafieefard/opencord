@@ -10,6 +10,7 @@ import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/settings/server/plugins/dev_tokens.dart';
 import 'package:opencord/features/settings/server/plugins/plugin_config_fields.dart';
+import 'package:opencord/features/settings/server/plugins/plugin_screen_warning.dart';
 import 'package:opencord/features/settings/server/plugins/review_dialog.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
@@ -521,23 +522,32 @@ class _PermissionsTabState extends ConsumerState<_PermissionsTab>
     }
   }
 
-  @override
-  bool get unsavedChanges =>
+  bool get _permissionsChanged =>
       _draft.length != _saved.length ||
       !_draft.every((item) => _saved.contains(item));
 
   @override
+  bool get unsavedChanges => _permissionsChanged;
+
+  @override
   Future<void> saveChanges() async {
-    final draft = _draft;
-    await ref
-        .read(repositoryProvider)
-        .setPluginPermissions(widget.serverKey, widget.plugin.id, draft);
-    _saved = draft;
+    final repository = ref.read(repositoryProvider);
+    if (_permissionsChanged) {
+      final draft = _draft;
+      await repository.setPluginPermissions(
+        widget.serverKey,
+        widget.plugin.id,
+        draft,
+      );
+      _saved = draft;
+    }
   }
 
   @override
   void discardChanges() {
-    if (mounted) setState(() => _draft = List.of(_saved));
+    if (mounted) {
+      setState(() => _draft = List.of(_saved));
+    }
   }
 
   void _toggle(String name, bool on) {
@@ -599,6 +609,10 @@ class _PermissionsTabState extends ConsumerState<_PermissionsTab>
                 ),
             ],
           ),
+        if (widget.plugin.hasScreen) ...[
+          const SizedBox(height: OcSpace.s16),
+          const PluginScreenWarning(),
+        ],
         if (widget.plugin.domains.isNotEmpty) ...[
           const SizedBox(height: OcSpace.s16),
           SettingsSection(

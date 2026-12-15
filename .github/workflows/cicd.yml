@@ -324,6 +324,11 @@ jobs:
     needs: version
     # Pinned: the bundle runs on systems with this release's glibc or newer.
     runs-on: ubuntu-24.04
+    # The run took 1h27m before the compositor steps (cold caches) and the
+    # eleven new test runs add about an hour; a test that hangs (a mutated
+    # per-plugin test hangs the test app) would otherwise run to GitHub's
+    # six hours.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
 
@@ -333,11 +338,20 @@ jobs:
         with:
           version: ${{ needs.version.outputs.version }}
 
-      # libsecret is for flutter_secure_storage's Linux plugin.
+      # libsecret is for flutter_secure_storage's Linux plugin; WebKitGTK
+      # for plugin pages (loaded only when one opens), xdotool types and
+      # clicks into them in the Xvfb integration tests, and ImageMagick
+      # reads the pixels at their corners. libwayland, its scanner,
+      # xkbcommon, GBM, libdrm and epoxy build the plugin pages' compositor;
+      # its tests run in a private D-Bus session (the GPU ones skip: no
+      # render node on the runner). The app loads libxkbcommon-x11 and
+      # libX11-xcb on first use for the X server's own keymap; their
+      # headers must be here or CMake builds without it (checked after the
+      # build).
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y $RUST_LINUX_DEPS cmake ninja-build libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev patchelf xvfb
+          sudo apt-get install -y $RUST_LINUX_DEPS cmake ninja-build libgtk-3-dev liblzma-dev libstdc++-12-dev libsecret-1-dev libwebkit2gtk-4.1-dev libgstreamer1.0-dev gstreamer1.0-plugins-good patchelf xvfb xdotool x11-xserver-utils imagemagick libwayland-dev libwayland-bin libxkbcommon-dev libgbm-dev libdrm-dev libepoxy-dev libxkbcommon-x11-dev libx11-xcb-dev dbus
 
       - name: Cache FFmpeg
         id: ffmpeg-cache
@@ -418,6 +432,38 @@ jobs:
           flutter analyze
           flutter test
 
+      # A plugin's web app in the system's web view (app/packages).
+      - name: Analyze and test the web area package
+        working-directory: app/packages/opencord_web_area
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      # For the compositor's tests (they run real pages in the helper) and
+      # the integration tests further down.
+      # WebKit starts each page in a bubblewrap sandbox, which needs a user
+      # namespace; when bwrap can't make one WebKit aborts the whole app
+      # (the web area tests then end with "No tests were found"). Ubuntu's
+      # AppArmor may refuse them to unconfined programs: this prints whether
+      # bwrap works, then allows them on this runner only.
+      - name: Let WebKit's sandbox start
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          bwrap --unshare-user --ro-bind / / true && echo "bwrap works" || echo "bwrap fails"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --unshare-user --ro-bind / / true
+
+      # The plugin pages' Wayland compositor (app/packages/opencord_web_area/
+      # linux/compositor), on its own: its clients connect only to it, so
+      # no display is needed. Built with AddressSanitizer and UBSan;
+      # AddressSanitizer fails at start with the kernel's higher address
+      # randomness, so it is set back to 28 bits.
+      - name: Test the plugin page compositor
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          tests/compositor/run.sh
+
       # The phone's plugin area module (mobile/flutter_module).
       - name: Analyze and test the phone's Flutter module
         working-directory: mobile/flutter_module
@@ -455,6 +501,33 @@ jobs:
             exit 1
           fi
 
+      # The pages module and the page helper (Linux compositor pages plan)
+      # must be in the bundle: CMake leaves them out, with only a warning,
+      # when a header is missing, and then every compositor test below would
+      # pass by testing a floating page. The pages module must also carry
+      # the X server's keymap (its dlopen names exist only if the
+      # libxkbcommon-x11 and libX11-xcb headers were found).
+      - name: Check the bundle holds the page helper
+        id: bundle-check
+        working-directory: app
+        run: |
+          bundle=build/linux/x64/release/bundle
+          helper="$bundle/lib/opencord_web_area/opencord_web_helper"
+          pages="$bundle/lib/libopencord_web_area_pages.so"
+          ls -l "$helper" "$pages"
+          if [ ! -x "$helper" ]; then
+            echo "::error::The bundle has no executable lib/opencord_web_area/opencord_web_helper"
+            exit 1
+          fi
+          if [ ! -f "$pages" ]; then
+            echo "::error::The bundle has no libopencord_web_area_pages.so"
+            exit 1
+          fi
+          if ! grep -qa 'libxkbcommon-x11\.so\.0' "$pages"; then
+            echo "::error::The pages module was built without the X server's keymap (libxkbcommon-x11-dev or libx11-xcb-dev is missing)"
+            exit 1
+          fi
+
       # The launcher (docs/updater.md) is built for this run's track. The
       # app carries a copy, which the installed launcher updates itself
       # from; the same binary, run from anywhere else, is the installer.
@@ -488,9 +561,18 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Each test step below runs even when an earlier one failed, as long
+      # as the bundle check passed, so one failure doesn't hide the others
+      # (the compositor canary in particular).
+      #
       # One file per run: on desktop, flutter test can start only the first
       # file's app ("The log reader stopped unexpectedly"); the rest fail.
+      # These runs draw no page inside the app: without the compositor
+      # switches the inside test runs only its X11 case and the keys test
+      # skips; the compositor steps below run them for real.
       - name: Integration test
+        if: ${{ !cancelled() && steps.bundle-check.outcome == 'success' }}
+        timeout-minutes: 75
         working-directory: app
         run: |
           status=0
@@ -498,6 +580,94 @@ jobs:
             xvfb-run -a flutter test "$test" -d linux || status=1
           done
           exit $status
+
+      # A covered plugin page's picture on a screen at twice the scale
+      # (smooth plugin pages plan Task 4): drawn at the screen's pixels.
+      - name: Integration test at twice the scale
+        if: ${{ !cancelled() && steps.bundle-check.outcome == 'success' }}
+        timeout-minutes: 20
+        working-directory: app
+        env:
+          GDK_SCALE: 2
+        run: xvfb-run -a -s "-screen 0 2560x1600x24" flutter test integration_test/web_area_smoke_test.dart -d linux --plain-name a_covered_page_gives_a_sharp_picture
+
+      # The plugin pages drawn inside the app (Linux compositor pages plan):
+      # the page helper on the app's own Wayland compositor, forced on Xvfb's
+      # X11 (OC_WEB_FORCE_COMPOSITOR) and asked for by the define. Each run
+      # is its own app, and a hung app is killed after 20 minutes. The first
+      # runs (no GPU here: frames are read back) prove the pages are textures
+      # and keep the floating pages' rules; the inside file's other runs name
+      # the paths that fall back to a floating page (no helper, a helper that
+      # dies or can't start its sandbox, a compositor that can't start). The
+      # sound test skips: no PipeWire or WirePlumber 0.5 here.
+      - name: Integration test against the compositor
+        if: ${{ !cancelled() && steps.bundle-check.outcome == 'success' }}
+        timeout-minutes: 120
+        working-directory: app
+        run: |
+          engine=--dart-define=WEB_AREA_ENGINE=compositor
+          build="$GITHUB_WORKSPACE/app/packages/opencord_web_area/build/compositor-tests"
+          hostile="$build/oc_hostile_helper"
+          test -x "$hostile" || { echo "::error::$hostile was not built by the compositor tests"; exit 1; }
+          empty_xkb="$RUNNER_TEMP/empty-xkb"
+          mkdir -p "$empty_xkb"
+          status=0
+          # run NAME FILE [env assignments...]: one file, one app, one Xvfb.
+          run() {
+            local name="$1" file="$2"
+            shift 2
+            echo "::group::$name"
+            timeout --kill-after=30 1200 \
+              xvfb-run -a env OC_WEB_FORCE_COMPOSITOR=1 "$@" \
+              flutter test "integration_test/$file" -d linux $engine || { echo "::error::$name failed"; status=1; }
+            echo "::endgroup::"
+          }
+          for file in web_area_smoke_test web_area_linux_test web_area_inside_test web_area_keys_test; do
+            run "$file" "$file.dart"
+          done
+          run "inside: no helper" web_area_inside_test.dart OC_WEB_HELPER_PATH=/nonexistent
+          run "inside: a helper that exits" web_area_inside_test.dart OC_WEB_HELPER_PATH="$hostile" OC_HOSTILE_MODE=exit-after-created
+          run "inside: a helper that traps after its page" web_area_inside_test.dart OC_WEB_HELPER_PATH="$hostile" OC_HOSTILE_MODE=trap-after-created
+          run "inside: a helper that traps before its page" web_area_inside_test.dart OC_WEB_HELPER_PATH="$hostile" OC_HOSTILE_MODE=trap-before-created ASAN_OPTIONS=detect_leaks=0
+          run "inside: no compositor" web_area_inside_test.dart XKB_CONFIG_ROOT="$empty_xkb"
+          exit $status
+
+      # The same on a screen at twice the scale: the compositor's page is
+      # laid out at the screen's scale and drawn pixel for pixel (the smoke
+      # file's sharp-picture test is skipped with the define), and keys and
+      # pointer land on the doubled window (the screen must hold it: Xvfb's
+      # own is 640x480).
+      - name: Integration test against the compositor at twice the scale
+        if: ${{ !cancelled() && steps.bundle-check.outcome == 'success' }}
+        timeout-minutes: 40
+        working-directory: app
+        env:
+          GDK_SCALE: 2
+          OC_WEB_FORCE_COMPOSITOR: 1
+        run: |
+          engine=--dart-define=WEB_AREA_ENGINE=compositor
+          status=0
+          timeout --kill-after=30 1200 xvfb-run -a -s "-screen 0 2560x1600x24" flutter test integration_test/web_area_inside_test.dart -d linux $engine --plain-name a_texture_page_draws_at_the_screens_scale || status=1
+          timeout --kill-after=30 1200 xvfb-run -a -s "-screen 0 1920x1080x24" flutter test integration_test/web_area_keys_test.dart -d linux $engine || status=1
+          exit $status
+
+      # The canary (web apps plan Task 8): a plugin page with the core's own
+      # policy and bridge tries every way out; websites over trusted HTTPS are
+      # reached, and nothing may arrive over plain http or UDP.
+      - name: Canary test
+        if: ${{ !cancelled() && steps.bundle-check.outcome == 'success' }}
+        timeout-minutes: 30
+        run: xvfb-run -a tests/canary/run.sh --tls
+
+      # The same canary with the pages in the helper: the helper must refuse
+      # what the floating page refuses (the policy and the bridge are the
+      # core's, the engine is the helper's).
+      - name: Canary test against the compositor
+        if: ${{ !cancelled() && steps.bundle-check.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          CANARY_ENGINE: compositor
+        run: xvfb-run -a tests/canary/run.sh --tls
 
   client-windows:
     name: Client (Windows)
@@ -580,6 +750,13 @@ jobs:
         if: always()
         run: PATH="$(cygpath -u "$OPENH264_DIR"):$PATH" cargo test --locked -p opencord-media --lib -- codec::encoder a_new_bitrate_restarts --nocapture --test-threads=1
 
+      # flutter-action unpacks the SDK with unzip, which the runner image's
+      # newer Git for Windows (2.56.1.windows.2) no longer ships. Installed
+      # only where it's missing.
+      - name: Make sure unzip is there
+        shell: bash
+        run: command -v unzip || choco install unzip -y --no-progress
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -636,6 +813,13 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 30
+
+      # The web area on WebView2 (web apps plan Task 6): a page with its
+      # policy header, a message each way, the init script first in every
+      # frame. The runner has the WebView2 runtime.
+      - name: Web area test
+        working-directory: app
+        run: flutter test integration_test/web_area_smoke_test.dart -d windows
 
   client-macos:
     name: Client (macOS)
@@ -709,6 +893,16 @@ jobs:
           CORE: ${{ needs.version.outputs.core }}
           OPENCORD_UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
         run: flutter build macos --release ${CORE:+--build-name="$CORE"} --build-number="$GITHUB_RUN_NUMBER"
+
+      # The web area on WKWebView (web apps plan Task 7), as on Windows. The
+      # app's sandbox can't read the repository, so the real bridge.js goes
+      # in as a define.
+      - name: Web area test
+        working-directory: app
+        run: |
+          bridge="$(base64 < ../crates/opencord-plugins/web/bridge.js | tr -d '\n')"
+          flutter test integration_test/web_area_smoke_test.dart -d macos \
+            --dart-define=OC_BRIDGE_JS_B64="$bridge"
 
       - name: Package
         working-directory: app

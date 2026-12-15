@@ -251,7 +251,8 @@ pub async fn push(
 }
 
 /// Whether `new` asks for a permission or a domain `installed` didn't ask
-/// for, or has a required setting with no value stored.
+/// for, gets its first screen (which may run code from, and send data to,
+/// any website), or has a required setting with no value stored.
 fn asks_for_more(installed: &Manifest, new: &Manifest, stored: &[ConfigValueRow]) -> bool {
     let permission = new
         .permissions
@@ -261,11 +262,12 @@ fn asks_for_more(installed: &Manifest, new: &Manifest, stored: &[ConfigValueRow]
         .domains
         .iter()
         .any(|domain| !installed.domains.contains(domain));
+    let screen = new.web.is_some() && installed.web.is_none();
     let setting = new
         .config
         .iter()
         .any(|field| field.required && !stored.iter().any(|value| value.key == field.key));
-    permission || domain || setting
+    permission || domain || screen || setting
 }
 
 /// Holds the push for review in place of the plugin's earlier dev review,

@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use mlua::{ChunkMode, Function, Lua, LuaOptions, StdLib, Table, Value, Variadic, VmState};
+use mlua::{
+    ChunkMode, Function, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, Variadic, VmState,
+};
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
 use crate::limits::LOG_LINE_MAX_CHARS;
@@ -572,9 +574,13 @@ fn json_answer(lua: &Lua, result: Result<Value, JsonError>) -> mlua::Result<(boo
 }
 
 /// `json`: `encode`, `decode` and `null`. Arrays `decode` makes carry a
-/// marker metatable, so an empty one encodes as `[]` again.
+/// marker metatable, so an empty one encodes as `[]` again. The marker is
+/// mlua's own, so what the server converts itself (a view event's data) is
+/// `[]` too.
 fn json_table(lua: &Lua, memory_bytes: usize) -> mlua::Result<Table> {
-    let arrays = lua.create_table()?;
+    let arrays = lua.array_metatable();
+    // mlua locks it, which would stop `table.clone` on a decoded list.
+    arrays.raw_set("__metatable", Value::Nil)?;
 
     let marker = arrays.clone();
     let encode = lua.create_function(move |lua, value: Value| {
@@ -1104,6 +1110,27 @@ mod tests {
                 r#"{"k":[{"n":null}]}"#,
             ]
         );
+    }
+
+    #[test]
+    fn a_decoded_empty_list_is_a_list_to_the_host_and_an_ordinary_table_to_a_plugin() {
+        let vm = vm(16 * 1024 * 1024, 1000);
+
+        // The server converts event data itself, not through `json.encode`.
+        let empty: Value = run(&vm, "return json.decode('[]')").unwrap();
+        let converted: serde_json::Value = vm.lua.from_value(empty).unwrap();
+        assert_eq!(converted, serde_json::json!([]));
+
+        let (copy, own): (String, String) = run(
+            &vm,
+            r#"
+            local copy = table.clone(json.decode('[]'))
+            local own = setmetatable(json.decode('[]'), {})
+            return json.encode(copy), json.encode(own)
+            "#,
+        )
+        .unwrap();
+        assert_eq!((copy.as_str(), own.as_str()), ("[]", "{}"));
     }
 
     // Catches: mlua's own serde, whose recursion has no depth limit and

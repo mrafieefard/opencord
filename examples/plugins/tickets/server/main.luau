@@ -24,6 +24,14 @@ local function init_db()
     ]])
 end
 
+-- An empty table reaches the page as `{}`, not `[]`: say it's a list.
+local function list(items)
+    if items and #items > 0 then
+        return items
+    end
+    return json.decode("[]")
+end
+
 local function has_role(user, role_id)
     if not user or not role_id or role_id == "" then
         return false
@@ -64,6 +72,24 @@ local function broadcast_ticket_event(place, event_name, payload, skip_view_id, 
     end
 end
 
+-- The page gets nothing about its viewer unless the script says so.
+local function send_hello(view)
+    view:send("hello", {
+        id = view.user.id,
+        name = view.user.name or "Unknown",
+        roles = list(view.user.roles or view.user.role_ids),
+    })
+end
+
+opencord.on("view_open", function(event)
+    send_hello(event.view)
+end)
+
+-- A page that loaded after the view opened asks again.
+ui.on("hello", function(view, _data)
+    send_hello(view)
+end)
+
 ui.on("ticket.list", function(view, _data)
     local is_support = has_role(view.user, config.get("support_role"))
     local rows
@@ -80,7 +106,7 @@ ui.on("ticket.list", function(view, _data)
         )
     end
     view:send("ticket.list", {
-        tickets = rows or {},
+        tickets = list(rows),
         is_support = is_support,
     })
 end)
@@ -174,7 +200,7 @@ ui.on("ticket.open", function(view, data)
 
     view:send("ticket.detail", {
         ticket = ticket,
-        replies = replies or {},
+        replies = list(replies),
     })
 end)
 

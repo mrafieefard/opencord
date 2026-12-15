@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Paint</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <canvas id="board" aria-label="Shared whiteboard"></canvas>
+    <div id="tools" role="toolbar" aria-label="Drawing tools">
+      <div id="colors"></div>
+      <div id="widths" role="radiogroup" aria-label="Line width"></div>
+      <button id="clear" type="button">Clear</button>
+      <span id="line" class="muted"></span>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>

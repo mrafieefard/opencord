@@ -12,6 +12,7 @@ import 'package:opencord/features/channels/channel_row.dart';
 import 'package:opencord/features/chat/pinned_bar.dart';
 import 'package:opencord/features/chat/typing_dots.dart';
 import 'package:opencord/features/voice/voice_controls.dart';
+import 'package:opencord/features/voice/voice_focus.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/features/shell/side_slot.dart';
 import 'package:opencord/ui/widgets/panel_header.dart';
@@ -307,6 +308,7 @@ class _VoiceViewButtons extends ConsumerWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (!chatAlone) _LargeActivityButtons(channel: channel),
         OcIconButton(
           icon: prefs.hideNonVideo ? OcIcons.videocamOff : OcIcons.videocam,
           tooltip: prefs.hideNonVideo
@@ -316,6 +318,57 @@ class _VoiceViewButtons extends ConsumerWidget {
           onPressed: notifier.toggleHideNonVideo,
         ),
         if (chat && (chatAlone || !inCall)) VoiceChatButton(channel: channel),
+      ],
+    );
+  }
+}
+
+/// Back to grid and Close for the activity shown large on the stage. Its
+/// tile has no bar of its own: the plugin's page fills it and takes every
+/// press, and would be drawn over anything of the app's put on top.
+class _LargeActivityButtons extends ConsumerWidget {
+  const _LargeActivityButtons({required this.channel});
+
+  final ChannelRef channel;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final focus = voiceFocusProvider(channel);
+    final session = ref.watch(focus)?.session;
+    // Music expanded takes the stage's large place instead.
+    final musicLarge =
+        ref.watch(musicExpandedProvider) &&
+        ref.watch(musicConfiguredProvider(channel.server));
+    if (session == null ||
+        musicLarge ||
+        !ref.watch(
+          activitySessionsProvider(
+            channel.server,
+          ).select((sessions) => sessions.containsKey(session)),
+        )) {
+      return const SizedBox.shrink();
+    }
+    final opened = ref.watch(
+      openActivitiesProvider.select((ids) => ids.contains(session)),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 2,
+      children: [
+        OcIconButton(
+          icon: OcIcons.closeFullscreen,
+          tooltip: 'Back to grid',
+          onPressed: () => ref.read(focus.notifier).clear(),
+        ),
+        if (opened)
+          OcIconButton(
+            icon: OcIcons.close,
+            tooltip: 'Close activity',
+            onPressed: () {
+              ref.read(openActivitiesProvider.notifier).close(session);
+              ref.read(focus.notifier).clear();
+            },
+          ),
       ],
     );
   }

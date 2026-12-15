@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Maps</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <form id="search" role="search">
+    <input id="place" type="search" aria-label="Place" placeholder="Search for a place" autocomplete="off">
+    <button type="submit">Show</button>
+  </form>
+  <!-- No allow-top-navigation: the frame can't take the plugin's page away. -->
+  <iframe id="map" title="Google Maps" sandbox="allow-scripts allow-same-origin allow-popups"></iframe>
+  <script src="app.js"></script>
+</body>
+</html>

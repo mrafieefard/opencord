@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +7,7 @@ import 'package:opencord/core/model/plugins.dart';
 import 'package:opencord/core/providers/activity_sessions.dart';
 import 'package:opencord/core/providers/plugin_views.dart';
 import 'package:opencord/features/plugins/plugin_area.dart';
+import 'package:opencord_web_area/opencord_web_area.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 
@@ -63,8 +62,28 @@ Future<void> _pumpArea(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  await _pumpFor(tester);
 }
+
+/// Frames without settling: a loading area's spinner never stops.
+Future<void> _pumpFor(WidgetTester tester, [int ms = 600]) async {
+  for (var waited = 0; waited < ms; waited += 50) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+/// Loads the newest page and lets the area show it.
+Future<int> _load(WidgetTester tester, MockApp app) async {
+  final area = app.webAreas.areas.keys.last;
+  app.webAreas.load(area);
+  await _pumpFor(tester);
+  return area;
+}
+
+final _page = find.descendant(
+  of: find.byType(PluginArea),
+  matching: find.byType(WebArea),
+);
 
 void main() {
   // Road: mock repository (openActivityView) → pluginViewProvider
@@ -75,11 +94,13 @@ void main() {
     final session = await _startPaint(tester, app);
 
     await _pumpArea(tester, app, ActivityPlace(_serverKey, session));
+    await _load(tester, app);
 
-    expect(find.text('Count: 0'), findsOneWidget);
-    await tester.tap(find.text('Count'));
-    await tester.pumpAndSettle();
-    expect(find.text('Count: 1'), findsOneWidget);
+    expect(_page, findsOneWidget);
+    expect(
+      app.read(pluginViewProvider(ActivityPlace(_serverKey, session))).viewId,
+      isNotNull,
+    );
     // Opened as the session's view: the mock added us to its viewers.
     final self = app.repository.mockServer(_serverKey).selfId;
     expect(
@@ -100,13 +121,12 @@ void main() {
     expect(session.viewerIds, isEmpty);
 
     await _pumpArea(tester, app, ActivityPlace(_serverKey, session));
+    final area = await _load(tester, app);
     final first = app.read(
       pluginViewProvider(ActivityPlace(_serverKey, session)),
     );
-    final viewId = first.viewId.value;
+    final viewId = first.viewId;
     expect(viewId, isNotNull);
-    await tester.tap(find.text('Count'));
-    await tester.pumpAndSettle();
 
     final changed = app.read(activitySessionsProvider(_serverKey))[session.id]!;
     expect(changed.viewerIds, isNotEmpty);
@@ -118,27 +138,30 @@ void main() {
       pluginViewProvider(ActivityPlace(_serverKey, changed)),
     );
     expect(again, same(first));
-    expect(again.viewId.value, viewId);
+    expect(again.viewId, viewId);
     expect(app.repository.closedViews, isEmpty);
-    expect(find.text('Count: 1'), findsOneWidget);
+    expect(app.webAreas.areas.keys, [area]);
+    expect(_page, findsOneWidget);
 
     await app.dispose(tester);
   });
 
-  // Road: endActivity → the mock's `closed` batch with `activity_ended`, as
-  // the core sends it → controller.closed → PluginArea's message. Leaving
-  // the call sends `left_call`, which shows nothing: the tile is going.
+  // Road: endActivity → the mock's `closed` state with `activity_ended`, as
+  // the core sends it → the controller's state → PluginArea's message.
+  // Leaving the call sends `left_call`, which shows nothing: the tile is
+  // going.
   testWidgets('an ended activity shows its message', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1440, 900));
     final session = await _startPaint(tester, app);
     await _pumpArea(tester, app, ActivityPlace(_serverKey, session));
-    expect(find.text('Count: 0'), findsOneWidget);
+    await _load(tester, app);
+    expect(_page, findsOneWidget);
 
     await app.repository.endActivity(_serverKey, session.id);
-    await tester.pumpAndSettle();
+    await _pumpFor(tester);
 
     expect(find.text('This activity ended'), findsOneWidget);
-    expect(find.text('Count: 0'), findsNothing);
+    expect(_page, findsNothing);
 
     await app.dispose(tester);
   });
@@ -155,147 +178,46 @@ void main() {
       inCall.add(VoiceParticipant(userId: other));
     }
     await _pumpArea(tester, app, ActivityPlace(_serverKey, session));
-    expect(find.text('Count: 0'), findsOneWidget);
+    await _load(tester, app);
+    expect(_page, findsOneWidget);
 
     await app.repository.leaveVoice();
-    await tester.pumpAndSettle();
+    await _pumpFor(tester);
 
     expect(
-      app.read(pluginViewProvider(ActivityPlace(_serverKey, session))).closed,
-      'left_call',
+      app.read(pluginViewProvider(ActivityPlace(_serverKey, session))).state,
+      isA<PluginViewClosed>().having((s) => s.reason, 'reason', 'left_call'),
     );
-    expect(find.text('Count: 0'), findsNothing);
+    expect(_page, findsNothing);
     expect(find.text('This activity ended'), findsNothing);
     expect(find.text('This channel is unavailable'), findsNothing);
 
     await app.dispose(tester);
   });
 
-  group('paused', () {
-    /// Registers a `paint` script that records each lifecycle event it
-    /// gets, then draws the counter as the default mock view does.
-    List<String> recordLifecycle(MockApp app) {
-      final heard = <String>[];
-      app.repository.registerMockView('paint', (viewId) {
-        return (input) {
-          final decoded = jsonDecode(input);
-          if (decoded is Map && decoded['kind'] == 'lifecycle') {
-            heard.add(decoded['event'] as String);
-            return null;
-          }
-          if (decoded is Map && decoded['kind'] == 'init') {
-            return jsonEncode({
-              'view': viewId,
-              'seq': 1,
-              'ops': [
-                {
-                  'op': 'create',
-                  'id': 1,
-                  'block': 'text',
-                  'props': {'text': 'Painting'},
-                  'events': <String>[],
-                  'children': <int>[],
-                },
-                {'op': 'roots', 'main': 1, 'modals': <Object?>[]},
-              ],
-            });
-          }
-          return null;
-        };
-      });
-      return heard;
-    }
+  // Paused (in focus mode's strip), the page isn't drawn, but the view and
+  // its page stay: showing it again shows the same page. Fails if pausing
+  // closes the view or makes a new page.
+  testWidgets('paused hides the page and keeps it', (tester) async {
+    final app = await MockApp.pump(tester, size: const Size(1440, 900));
+    final session = await _startPaint(tester, app);
+    final paused = ValueNotifier(false);
+    final place = ActivityPlace(_serverKey, session);
+    await _pumpArea(tester, app, place, paused: paused);
+    final area = await _load(tester, app);
+    expect(_page, findsOneWidget);
 
-    void window(WidgetTester tester, List<AppLifecycleState> states) {
-      for (final state in states) {
-        tester.binding.handleAppLifecycleStateChanged(state);
-      }
-    }
+    paused.value = true;
+    await _pumpFor(tester);
+    expect(_page, findsNothing);
+    expect(app.webAreas.areas[area]!.disposed, isFalse);
+    expect(app.repository.closedViews, isEmpty);
 
-    // Road: PluginArea(paused) → controller.send → repository.viewInput →
-    // the view's script. Fails if a change sends twice, or none.
-    testWidgets('paused sends pause once and resume once', (tester) async {
-      final app = await MockApp.pump(tester, size: const Size(1440, 900));
-      final heard = recordLifecycle(app);
-      final session = await _startPaint(tester, app);
-      final paused = ValueNotifier(false);
-      await _pumpArea(
-        tester,
-        app,
-        ActivityPlace(_serverKey, session),
-        paused: paused,
-      );
-      expect(find.text('Painting'), findsOneWidget);
-      heard.clear();
+    paused.value = false;
+    await _pumpFor(tester);
+    expect(_page, findsOneWidget);
+    expect(app.webAreas.areas.keys, [area]);
 
-      paused.value = true;
-      await tester.pumpAndSettle();
-      expect(heard, ['pause']);
-
-      // Rebuilt still paused: nothing new.
-      await _pumpArea(
-        tester,
-        app,
-        ActivityPlace(_serverKey, session),
-        paused: paused,
-      );
-      expect(heard, ['pause']);
-
-      paused.value = false;
-      await tester.pumpAndSettle();
-      expect(heard, ['pause', 'resume']);
-
-      await app.dispose(tester);
-    });
-
-    // Fails if the window coming back resumes a view the stage paused, or
-    // the window hiding tells a paused view `pause` a second time.
-    testWidgets('the window hiding while paused sends nothing more', (
-      tester,
-    ) async {
-      final app = await MockApp.pump(tester, size: const Size(1440, 900));
-      final heard = recordLifecycle(app);
-      final session = await _startPaint(tester, app);
-      final paused = ValueNotifier(false);
-      await _pumpArea(
-        tester,
-        app,
-        ActivityPlace(_serverKey, session),
-        paused: paused,
-      );
-      heard.clear();
-
-      paused.value = true;
-      await tester.pumpAndSettle();
-      expect(heard, ['pause']);
-
-      window(tester, [AppLifecycleState.inactive, AppLifecycleState.hidden]);
-      await tester.pump();
-      expect(heard, ['pause']);
-
-      window(tester, [AppLifecycleState.inactive, AppLifecycleState.resumed]);
-      await tester.pump();
-      expect(heard, ['pause']);
-
-      // The window hidden, then the stage shows it: still hidden, so no
-      // resume until the window is back.
-      window(tester, [AppLifecycleState.inactive, AppLifecycleState.hidden]);
-      paused.value = false;
-      await tester.pumpAndSettle();
-      expect(heard, ['pause']);
-
-      window(tester, [AppLifecycleState.inactive, AppLifecycleState.resumed]);
-      await tester.pump();
-      expect(heard, ['pause', 'resume']);
-
-      // Not paused: the window alone still pauses and resumes it.
-      window(tester, [AppLifecycleState.inactive, AppLifecycleState.hidden]);
-      await tester.pump();
-      window(tester, [AppLifecycleState.inactive, AppLifecycleState.resumed]);
-      await tester.pump();
-      expect(heard, ['pause', 'resume', 'pause', 'resume']);
-
-      await app.dispose(tester);
-    });
+    await app.dispose(tester);
   });
 }

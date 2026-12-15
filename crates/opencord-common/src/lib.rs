@@ -21,5 +21,10 @@ pub mod voice;
 pub mod waveform;
 pub mod words;
 
+/// The header an app adds to an attachment download made for a plugin's
+/// page, holding the plugin's id. The server then answers only what the
+/// plugin itself could read.
+pub const PLUGIN_PAGE_HEADER: &str = "opencord-plugin";
+
 /// Version of the gateway protocol spoken by this build.
 pub const PROTOCOL_VERSION: u32 = 1;

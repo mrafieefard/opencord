@@ -692,14 +692,9 @@ void main() {
         'board',
       );
       await harness.repository.endActivity(_server, 902);
-      final viewId = await harness.repository.openActivityView(
-        _server,
-        started,
-        '{"theme":"dark"}',
-      );
+      await harness.repository.openActivityView(_server, started);
 
       expect(started, activitySessionFrom(session()));
-      expect(viewId, 'activity_view_901');
       expect(
         harness.core.calls.where(
           (call) =>
@@ -710,7 +705,7 @@ void main() {
         [
           'startActivity:$_server:20:paint:board',
           'endActivity:$_server:902',
-          'viewOpenActivity:$_server:901:20:board:{"theme":"dark"}',
+          'viewOpenActivity:$_server:901:20:board',
         ],
       );
     });
@@ -734,9 +729,7 @@ void main() {
       );
     });
 
-    // The first batch can come before the open's reply; it waits for the
-    // view, as a channel's does.
-    test('an activity view gets the batch that came before its id', () async {
+    test('an activity view gets what came before its id', () async {
       final harness = await _Harness.start();
       final outputs = <ViewOutput>[];
       harness.repository.viewOutputs.listen(outputs.add);
@@ -746,16 +739,200 @@ void main() {
       await harness.settle();
       expect(outputs, isEmpty);
 
-      await harness.repository.openActivityView(
+      final opened = await harness.repository.openActivityView(
         _server,
         activitySessionFrom(session()),
-        '{}',
       );
       await harness.settle();
 
-      expect(outputs, [
-        const ViewOutput(viewId: 'activity_view_901', json: '{"seq":1}'),
-      ]);
+      expect((opened as ViewOpenNoScreen).viewId, 'activity_view_901');
+      expect(outputs.map((o) => o.json), ['{"seq":1}']);
+    });
+  });
+
+  group('plugin web apps', () {
+    const info = core.WebAppInfo(
+      pluginId: 'tickets',
+      name: 'Tickets',
+      author: 'Opencord',
+      iconHash: 'ab12',
+      verified: true,
+    );
+
+    test('a channel opens its web app and gets the early batches', () async {
+      final harness = await _Harness.start();
+      final outputs = <ViewOutput>[];
+      harness.repository.viewOutputs.listen(outputs.add);
+      harness.core.emitViewOutput(
+        const core.ViewOutput(viewId: 'v1', json: '{"t":"state"}'),
+      );
+      await harness.settle();
+      harness.core.viewOpened = const core.ViewOpen.web(
+        viewId: 'v1',
+        storageId: 'tickets--0a1b',
+        origin: 'opencord-plugin://tickets--0a1b',
+        entryUrl: 'opencord-plugin://tickets--0a1b/index.html',
+        showErrors: true,
+        dev: true,
+      );
+
+      final opened = await harness.repository.openView(_server, 20);
+      await harness.settle();
+
+      final web = opened as ViewOpenWeb;
+      expect(
+        (web.viewId, web.storageId, web.origin, web.entryUrl),
+        (
+          'v1',
+          'tickets--0a1b',
+          'opencord-plugin://tickets--0a1b',
+          'opencord-plugin://tickets--0a1b/index.html',
+        ),
+      );
+      expect((web.showErrors, web.dev), (true, true));
+      expect(outputs.map((o) => o.json), ['{"t":"state"}']);
+    });
+
+    test('the other answers to opening keep their values', () async {
+      final harness = await _Harness.start();
+
+      harness.core.viewOpened = const core.ViewOpen.needsAgreement(info: info);
+      final needs =
+          await harness.repository.openView(_server, 20)
+              as ViewOpenNeedsAgreement;
+      expect(
+        (needs.info.pluginId, needs.info.name, needs.info.author),
+        ('tickets', 'Tickets', 'Opencord'),
+      );
+      expect((needs.info.iconHash, needs.info.verified), ('ab12', true));
+
+      harness.core.viewOpened = const core.ViewOpen.tooOld(viewId: 'old');
+      expect(
+        (await harness.repository.openView(_server, 20) as ViewOpenTooOld)
+            .viewId,
+        'old',
+      );
+      harness.core.viewOpened = const core.ViewOpen.needsUpdate(viewId: 'up');
+      expect(
+        (await harness.repository.openView(_server, 20) as ViewOpenNeedsUpdate)
+            .viewId,
+        'up',
+      );
+    });
+
+    test('agreements and settings go to the core and back', () async {
+      final harness = await _Harness.start();
+      harness.core.agreement = const core.AgreementState.needsAgreement(
+        info: info,
+      );
+      final needed =
+          await harness.repository.websiteAgreement(_server, 'tickets')
+              as AgreementNeeded;
+      expect(needed.info.name, 'Tickets');
+      harness.core.agreement = const core.AgreementState.covered();
+      expect(
+        await harness.repository.websiteAgreement(_server, 'tickets'),
+        isA<AgreementCovered>(),
+      );
+
+      await harness.repository.agreeToWebsites(_server, 'tickets');
+      await harness.repository.forgetWebsites(_server, 'tickets');
+      await harness.repository.setDialogsAllowed(_server, 'tickets', false);
+      harness.core.settings = const [
+        core.PluginSetting(
+          serverKey: _server,
+          serverName: 'Home',
+          pluginId: 'tickets',
+          pluginName: 'Tickets',
+          agreed: true,
+          dialogsAllowed: false,
+        ),
+      ];
+      final setting = (await harness.repository.pluginSettings()).single;
+      expect(
+        (setting.server, setting.serverName, setting.pluginName),
+        (_server, 'Home', 'Tickets'),
+      );
+      expect(
+        (setting.pluginId, setting.agreed, setting.dialogsAllowed),
+        ('tickets', true, false),
+      );
+      harness.core.storages = const [
+        core.WebStorage(
+          storageId: 's1',
+          serverKey: _server,
+          serverName: 'Home',
+          pluginId: 'tickets',
+          pluginName: 'Tickets',
+        ),
+      ];
+      final storage = (await harness.repository.webStorages()).single;
+      expect(
+        (storage.storageId, storage.server, storage.pluginName),
+        ('s1', _server, 'Tickets'),
+      );
+      await harness.repository.forgetWebStorage('s1');
+
+      expect(
+        harness.core.calls.where((c) => c.startsWith('webApp')),
+        containsAllInOrder([
+          'webAppAgree:$_server:tickets',
+          'webAppForget:$_server:tickets',
+          'webAppSetDialogsAllowed:$_server:tickets:false',
+          'webAppForgetStorage:s1',
+        ]),
+      );
+    });
+
+    test("a page's files, pick and upload keep their values", () async {
+      final harness = await _Harness.start();
+      harness.core.fetched = core.WebAppResponse(
+        status: 206,
+        headers: const [
+          ('Content-Type', 'image/png'),
+          ('Content-Range', 'bytes 0-1/9'),
+        ],
+        body: core.WebAppBody.bytes(Uint8List.fromList([1, 2])),
+      );
+      final bytes = await harness.repository.fetchForView('v1', 'u');
+      expect(bytes.status, 206);
+      expect(bytes.headers, {
+        'Content-Type': 'image/png',
+        'Content-Range': 'bytes 0-1/9',
+      });
+      expect(bytes.body, [1, 2]);
+      expect(bytes.filePath, isNull);
+
+      harness.core.fetched = const core.WebAppResponse(
+        status: 200,
+        headers: [],
+        body: core.WebAppBody.file('/cache/app.js'),
+      );
+      final file = await harness.repository.fetchForView('v1', 'u');
+      expect((file.filePath, file.body), ('/cache/app.js', null));
+
+      expect(
+        await harness.repository.webAppInitScript('v1', '{}'),
+        'script for v1 {}',
+      );
+      final picked = await harness.repository.webAppPick('v1', '/a/cat.png');
+      expect(
+        (picked.token, picked.name, picked.type, picked.size),
+        ('t0', 'cat.png', 'image/png', 12),
+      );
+      final uploaded = await harness.repository.viewUpload('v1', '/a/cat.png');
+      expect((uploaded.name, uploaded.size), ('cat.png', 0));
+    });
+
+    test('an unknown view is a repository error', () async {
+      final harness = await _Harness.start();
+      harness.core.unknownView = true;
+      for (final call in <Future<Object?> Function()>[
+        () => harness.repository.webAppInitScript('gone', '{}'),
+        () => harness.repository.fetchForView('gone', 'u'),
+      ]) {
+        await expectLater(call(), throwsA(isA<RepoException>()));
+      }
     });
   });
 
@@ -2166,3 +2343,6 @@ void main() {
     );
   });
 }
+
+/// What the web app calls throw until the native track (web apps plan
+/// Task 3).

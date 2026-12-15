@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show Clipboard;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     as frb_types
     show Int64List;
@@ -27,6 +27,7 @@ import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/providers/activity_state.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord_web_area/opencord_web_area.dart' show WebAreaResponse;
 import 'package:opencord/core/rust/command_mapping.dart';
 import 'package:opencord/core/rust/core_api.dart';
 import 'package:opencord/core/rust/core_mapping.dart';
@@ -3290,42 +3291,124 @@ class RustRepository implements OpencordRepository {
   Stream<ViewOutput> get viewOutputs => _viewOutputsController.stream;
 
   @override
-  Future<String> openView(
-    String serverKey,
-    int channelId,
-    String contextJson,
-  ) async {
-    final viewId = await _call(
-      () => _core.viewOpen(
-        serverKey: serverKey,
-        channelId: channelId,
-        contextJson: contextJson,
-      ),
-    );
-    return _claimView(viewId);
-  }
+  Future<ViewOpen> openView(String serverKey, int channelId) async => _opened(
+    await _call(
+      () => _core.viewOpen(serverKey: serverKey, channelId: channelId),
+    ),
+  );
 
   @override
-  Future<String> openActivityView(
+  Future<ViewOpen> openActivityView(
     String serverKey,
     ActivitySession session,
-    String contextJson,
-  ) async {
-    final viewId = await _call(
+  ) async => _opened(
+    await _call(
       () => _core.viewOpenActivity(
         serverKey: serverKey,
         sessionId: session.id,
         channelId: session.channelId,
         activityKey: session.activityKey,
-        contextJson: contextJson,
       ),
-    );
-    return _claimView(viewId);
+    ),
+  );
+
+  @override
+  Future<AgreementState> websiteAgreement(
+    String serverKey,
+    String pluginId,
+  ) async => agreementFrom(
+    await _call(
+      () => _core.webAppAgreement(serverKey: serverKey, pluginId: pluginId),
+    ),
+  );
+
+  @override
+  Future<void> agreeToWebsites(String serverKey, String pluginId) =>
+      _call(() => _core.webAppAgree(serverKey: serverKey, pluginId: pluginId));
+
+  @override
+  Future<List<PluginSetting>> pluginSettings() async => [
+    for (final s in await _call(_core.webAppPluginSettings))
+      pluginSettingFrom(s),
+  ];
+
+  @override
+  Future<void> forgetWebsites(String serverKey, String pluginId) =>
+      _call(() => _core.webAppForget(serverKey: serverKey, pluginId: pluginId));
+
+  @override
+  Future<void> setDialogsAllowed(
+    String serverKey,
+    String pluginId,
+    bool allowed,
+  ) => _call(
+    () => _core.webAppSetDialogsAllowed(
+      serverKey: serverKey,
+      pluginId: pluginId,
+      allowed: allowed,
+    ),
+  );
+
+  @override
+  Future<String> webAppInitScript(String viewId, String startJson) async =>
+      _now(() => _core.webAppInitScript(viewId: viewId, startJson: startJson));
+
+  @override
+  Future<String?> readClipboardText() async =>
+      (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+
+  @override
+  Future<PickedFile> webAppPick(String viewId, String path) async =>
+      pickedFileFrom(
+        await _call(() => _core.webAppPick(viewId: viewId, path: path)),
+      );
+
+  @override
+  Future<List<WebStorage>> webStorages() async => [
+    for (final s in await _call(_core.webAppStorages)) webStorageFrom(s),
+  ];
+
+  @override
+  Future<void> forgetWebStorage(String storageId) =>
+      _call(() => _core.webAppForgetStorage(storageId: storageId));
+
+  @override
+  Future<void> saveWebNote(String viewId, String place, String note) => _call(
+    () => _core.webAppSaveNote(viewId: viewId, place: place, note: note),
+  );
+
+  @override
+  Future<String?> loadWebNote(String viewId, String place) =>
+      _call(() => _core.webAppLoadNote(viewId: viewId, place: place));
+
+  @override
+  Future<void> dropWebNote(String storageId, String place) =>
+      _call(() => _core.webAppDropNote(storageId: storageId, place: place));
+
+  @override
+  Future<WebAreaResponse> fetchForView(String viewId, String url) async =>
+      webAreaResponseFrom(
+        await _call(() => _core.webAppFetch(viewId: viewId, url: url)),
+      );
+
+  /// A view the core opened: its outputs go out from now on.
+  ViewOpen _opened(core.ViewOpen opened) {
+    final view = viewOpenFrom(opened);
+    switch (view) {
+      case ViewOpenWeb(:final viewId) ||
+          ViewOpenNoScreen(:final viewId) ||
+          ViewOpenTooOld(:final viewId) ||
+          ViewOpenNeedsUpdate(:final viewId):
+        _claimView(viewId);
+      case ViewOpenNeedsAgreement():
+        break;
+    }
+    return view;
   }
 
   /// From now on [viewId]'s outputs go out; the ones that came before its
   /// id go out in a microtask, once the caller could listen.
-  String _claimView(String viewId) {
+  void _claimView(String viewId) {
     _activeViews.add(viewId);
     final unconsumed = _unclaimedOutputs.remove(viewId);
     if (unconsumed != null && unconsumed.isNotEmpty) {
@@ -3337,7 +3420,6 @@ class RustRepository implements OpencordRepository {
         }
       });
     }
-    return viewId;
   }
 
   @override
@@ -3389,26 +3471,10 @@ class RustRepository implements OpencordRepository {
   );
 
   @override
-  Future<String?> pluginImageFile(
-    String serverKey,
-    String pluginId,
-    Map<String, Object?> source,
-  ) => _call(
-    () => _core.pluginImageFile(
-      serverKey: serverKey,
-      pluginId: pluginId,
-      sourceJson: jsonEncode(source),
-    ),
-  );
-
-  @override
-  Future<void> viewUpload(String viewId, int nodeId, String path) => _call(
-    () => _core.viewUpload(
-      viewId: viewId,
-      nodeId: BigInt.from(nodeId),
-      path: path,
-    ),
-  );
+  Future<UploadedFile> viewUpload(String viewId, String path) async =>
+      uploadedFileFrom(
+        await _call(() => _core.viewUpload(viewId: viewId, path: path)),
+      );
 
   @override
   Future<Channel> createPluginChannel(

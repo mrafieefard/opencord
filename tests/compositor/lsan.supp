@@ -1,0 +1,11 @@
+# LeakSanitizer suppressions for the compositor tests, used only where
+# NVIDIA's driver is loaded and never in CI (tests/compositor/run.sh): its
+# GBM backend and EGL keep allocations past gbm_device_destroy and
+# eglTerminate. With these, run.sh unwinds slowly (fast_unwind_on_malloc=0)
+# and the test binary keeps the driver libraries loaded
+# (OC_TEST_KEEP_DRIVERS_LOADED), so each leak's stack is whole and named.
+# Only NVIDIA libraries here; never an oc_* frame, a system library or
+# "<unknown module>".
+leak:libEGL_nvidia
+leak:libnvidia-
+leak:nvidia-drm_gbm

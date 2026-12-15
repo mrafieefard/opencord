@@ -1,0 +1,22 @@
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--opencord-bg, #111);
+  color: var(--opencord-text, #eee);
+  font: 14px/1.4 var(--opencord-font, sans-serif);
+}
+form { display: flex; gap: 8px; padding: 8px; }
+input, button {
+  font: inherit;
+  border: 1px solid var(--opencord-border, #333);
+  border-radius: var(--opencord-radius, 8px);
+  padding: 8px 12px;
+}
+input { flex: 1; min-width: 0; background: var(--opencord-surface, #1a1a1a); color: inherit; }
+button {
+  background: var(--opencord-accent, #eee);
+  color: var(--opencord-on-accent, #111);
+  cursor: pointer;
+}
+iframe { flex: 1; width: 100%; border: 0; }

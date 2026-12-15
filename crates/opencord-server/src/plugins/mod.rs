@@ -61,6 +61,8 @@ pub struct InstalledPlugin {
     pub granted: HashSet<PluginPermission>,
     /// When it was first installed, in ms: lists show plugins in this order.
     pub installed_at: i64,
+    /// Pushed by dev mode.
+    pub dev: bool,
 }
 
 /// An event for a plugin's handlers. Ids in the payload are strings.
@@ -187,6 +189,8 @@ pub struct PluginHandle {
     pub(crate) client: Arc<assets::ClientFiles>,
     /// The installed version's domains, for the images it shows.
     pub(crate) domains: Arc<net::NetGuard>,
+    /// The installed version is a dev push.
+    pub dev: bool,
 }
 
 struct Status {
@@ -561,6 +565,7 @@ impl Plugins {
             files_reads,
             client,
             domains,
+            dev: installed.dev,
         });
 
         if is_new_log {
@@ -823,6 +828,7 @@ async fn installed(
         package,
         granted,
         installed_at: row.installed_at,
+        dev: row.signature == "dev",
     })
 }
 
@@ -849,6 +855,36 @@ pub async fn announce(state: &AppState, id: &str) {
             tracing::warn!(plugin = %id, error = %error.message, "could not describe a plugin");
         }
     }
+}
+
+/// `GetPluginWebApp`: what any member's app needs before it opens one of a
+/// running plugin's views. `NOT_FOUND` when it isn't installed or isn't
+/// running.
+pub async fn web_app(state: &AppState, id: &str) -> Result<proto::PluginWebApp, ApiError> {
+    state
+        .plugins
+        .get(id)
+        .filter(|handle| handle.state() == proto::PluginState::Running)
+        .ok_or_else(|| ApiError::not_found("plugin"))?;
+    let row = db::plugins::plugin(&mut *state.db.acquire().await?, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("plugin"))?;
+    let manifest = install::saved_manifest(&row)?;
+    let icon_hash = state
+        .guild()
+        .plugin_users
+        .get(&row.user_id)
+        .and_then(|user| user.avatar_hash.clone())
+        .unwrap_or_default();
+    Ok(proto::PluginWebApp {
+        plugin_id: row.id,
+        name: manifest.name,
+        author: manifest.author,
+        icon_hash,
+        verified: row.github_check == "verified",
+        api: manifest.api,
+        entry: manifest.web.map(|web| web.entry).unwrap_or_default(),
+    })
 }
 
 /// What admins see of an installed plugin; `None` when it isn't installed.
@@ -956,6 +992,7 @@ pub async fn describe(
 fn manifest_plugin(manifest: &Manifest) -> proto::Plugin {
     proto::Plugin {
         id: manifest.id.clone(),
+        has_screen: manifest.web.is_some(),
         name: manifest.name.clone(),
         version: manifest.version.to_string(),
         author: manifest.author.clone(),

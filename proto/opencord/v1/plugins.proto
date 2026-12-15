@@ -110,6 +110,11 @@ message Plugin {
   uint64 memory_bytes = 22;
   uint64 database_bytes = 23;
   uint64 files_bytes = 24;
+  // The manifest has `web`: its screen is a web page, which may use any
+  // `https` website.
+  bool has_screen = 26;
+  reserved 25;
+  reserved "web_domains";
 }
 
 message Plugins {
@@ -131,6 +136,8 @@ message PluginReview {
   int64 expires_at_ms = 6;
   // Set for a dev push.
   bool dev = 7;
+  reserved 8;
+  reserved "new_web_domains";
 }
 
 message PluginReviews {
@@ -187,6 +194,8 @@ message ConfirmPluginReview {
   repeated string granted = 2;
   repeated PluginConfigValue config = 3;
   bool accept_license = 4;
+  reserved 5;
+  reserved "granted_domains";
 }
 message DiscardPluginReview {
   string review_id = 1;
@@ -266,7 +275,31 @@ message PluginChannelType {
   string plugin_name = 6;
 }
 
-// A file of a plugin's package a view may load: under client/ or assets/.
+// -> plugin_web_app. Any member: what an app needs before it opens one of
+// a running plugin's views (web apps design §14). NOT_FOUND when the
+// plugin isn't installed or isn't running.
+message GetPluginWebApp {
+  string plugin_id = 1;
+}
+
+message PluginWebApp {
+  string plugin_id = 1;
+  string name = 2;
+  string author = 3;
+  // The plugin's icon as a profile picture; empty for none.
+  string icon_hash = 4;
+  // Its GitHub link publishes its signing key.
+  bool verified = 5;
+  // The manifest's api.
+  uint32 api = 6;
+  reserved 7;
+  reserved "domains";
+  // The manifest's `web.entry`; empty for a plugin without `web`.
+  string entry = 8;
+}
+
+// A file of a plugin's package a view may load: under client/ and assets/
+// for an api 1 plugin, web/ and assets/ for api 2.
 message PluginFileRef {
   string path = 1;
   // Lowercase hex SHA-256.
@@ -296,12 +329,17 @@ message ViewOpened {
   string plugin_id = 2;
   // The manifest's api.
   uint32 api = 3;
-  // The manifest's client entry, like "client/main.luau".
+  // The manifest's client entry, like "client/main.luau", or for api 2 its
+  // `web.entry`, like "web/index.html".
   string entry = 4;
   repeated PluginFileRef files = 5;
   // Errors show their file, line and trace: the viewer manages plugins or
   // holds a live dev token for this plugin.
   bool show_errors = 6;
+  reserved 7;
+  reserved "web_domains";
+  // A dev push's view, for a viewer who sees errors: developer tools on.
+  bool dev = 8;
 }
 
 // -> ack. One's own view.
@@ -348,7 +386,8 @@ message ViewClosed {
 }
 
 // A plugin's client files changed (an update or a dev push): open views
-// load them again, keeping their state (§11.6).
+// load them again, keeping their state (§11.6). For api 2, `entry` is
+// `web.entry` and `files` its web/ and assets/ files.
 message ViewScriptsUpdate {
   string plugin_id = 1;
   string entry = 2;

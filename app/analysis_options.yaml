@@ -1,6 +1,9 @@
 analyzer:
   exclude:
     - rust_builder/cargokit/**
+    # Not a dependency of the desktop app any more (the phone uses it), so it
+    # is analyzed on its own, after its own `pub get`.
+    - packages/opencord_blocks/**
 
 # This file configures the analyzer, which statically analyzes Dart code to
 # check for errors, warnings, and lints.

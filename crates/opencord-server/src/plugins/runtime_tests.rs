@@ -94,6 +94,7 @@ fn installed(id: &str, user_id: i64, scripts: &[&str], files: &[(&str, &str)]) -
         package,
         granted: HashSet::new(),
         installed_at: 0,
+        dev: false,
     }
 }
 

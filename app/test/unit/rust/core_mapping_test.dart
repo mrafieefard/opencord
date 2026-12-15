@@ -622,6 +622,7 @@ void main() {
       memoryBytes: BigInt.from(1048576),
       databaseBytes: BigInt.from(2048),
       filesBytes: BigInt.from(4096),
+      hasScreen: true,
     );
 
     final plugin = pluginFrom(corePlugin);
@@ -637,6 +638,7 @@ void main() {
     expect(plugin.config.first.value, '100');
     expect(plugin.cpuPermille, 15);
     expect(plugin.memoryBytes, 1048576);
+    expect(plugin.hasScreen, isTrue);
   });
 
   test('role plugin_id and snapshot plugin_users are mapped', () {

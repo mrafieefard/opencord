@@ -12,40 +12,106 @@ use opencord_server::testing::{TestServer, owner};
 use tempfile::tempdir;
 
 #[test]
-fn init_creates_a_working_plugin() {
+fn init_makes_a_working_web_app() {
     let tmp = tempdir().unwrap();
     let id = "my-bot";
     init::init(id, tmp.path()).expect("init succeeds");
 
     let plugin_dir = tmp.path().join(id);
-    assert!(plugin_dir.is_dir());
-    assert!(plugin_dir.join("manifest.lua").is_file());
-    assert!(plugin_dir.join("server/main.luau").is_file());
-    assert!(plugin_dir.join("client/main.luau").is_file());
-    assert!(plugin_dir.join("opencord.d.luau").is_file());
-    assert!(plugin_dir.join(".luaurc").is_file());
-    assert!(plugin_dir.join(".gitignore").is_file());
-    assert!(plugin_dir.join(".vscode/settings.json").is_file());
-    let settings_str = fs::read_to_string(plugin_dir.join(".vscode/settings.json")).unwrap();
-    assert!(settings_str.contains("luau-lsp.types.definitionFiles"));
+    for file in [
+        "manifest.lua",
+        "server/main.luau",
+        "web/index.html",
+        "web/app.js",
+        "web/style.css",
+        "opencord.d.ts",
+        "opencord.d.luau",
+        ".luaurc",
+        ".gitignore",
+        ".vscode/settings.json",
+    ] {
+        assert!(plugin_dir.join(file).is_file(), "{file} is missing");
+    }
+    assert!(!plugin_dir.join("client").exists());
+    let settings = fs::read_to_string(plugin_dir.join(".vscode/settings.json")).unwrap();
+    assert!(settings.contains("luau-lsp.types.definitionFiles"));
+    // The page's script is its own file: the policy blocks inline scripts.
+    let html = fs::read_to_string(plugin_dir.join("web/index.html")).unwrap();
+    assert!(html.contains("src=\"app.js\""));
+    assert!(!html.contains("<script>"));
 
-    // Pack unsigned
     let zip_path = pack::pack(&plugin_dir, None, None).expect("pack succeeds");
-    assert!(zip_path.exists());
-
     let zip_bytes = fs::read(&zip_path).unwrap();
     let pkg = Package::read_zip(&zip_bytes).expect("valid zip package");
-    let manifest_bytes = pkg.get("manifest.lua").expect("manifest.lua present");
-    let manifest_src = std::str::from_utf8(manifest_bytes).unwrap();
-    let parsed_manifest = manifest::evaluate(manifest_src).expect("manifest evaluates");
-    assert_eq!(parsed_manifest.id, id);
-    assert_eq!(parsed_manifest.api, 1);
-    assert_eq!(parsed_manifest.client.as_deref(), Some("client/main.luau"));
+    let manifest_src = std::str::from_utf8(pkg.get("manifest.lua").unwrap()).unwrap();
+    let parsed = manifest::evaluate(manifest_src).expect("manifest evaluates");
+    assert_eq!(parsed.id, id);
+    assert_eq!(parsed.api, 2);
+    assert_eq!(parsed.client, None);
+    assert_eq!(parsed.web.as_ref().unwrap().entry, "web/index.html");
+    manifest::check_files(&parsed, &pkg).expect("the starter's files are all there");
+    // The editor files stay out of the package.
+    assert!(pkg.get("opencord.d.ts").is_none());
+    assert!(pkg.get("opencord.d.luau").is_none());
+    assert!(pkg.get("web/app.js").is_some());
+}
+
+/// The page's definitions are what a plugin's script is checked against:
+/// `tsc` accepts them and the starter script. Skipped (with a note) when
+/// no TypeScript compiler is installed.
+#[test]
+fn init_files_parse() {
+    let tmp = tempdir().unwrap();
+    init::init("typed-app", tmp.path()).unwrap();
+    let dir = tmp.path().join("typed-app");
+
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let tsc = [
+        "../../mobile/node_modules/.bin/tsc",
+        "../../app/node_modules/.bin/tsc",
+    ]
+    .iter()
+    .map(|rel| std::path::Path::new(manifest_dir).join(rel))
+    .find(|path| path.is_file());
+    let Some(tsc) = tsc else {
+        eprintln!("init_files_parse: skipped, no node_modules/.bin/tsc found");
+        return;
+    };
+    let output = std::process::Command::new(tsc)
+        .current_dir(&dir)
+        .args([
+            "--noEmit",
+            "--allowJs",
+            "--checkJs",
+            "--strict",
+            "--lib",
+            "es2020,dom",
+            "opencord.d.ts",
+            "web/app.js",
+        ])
+        .output()
+        .expect("tsc runs");
     assert!(
-        parsed_manifest
-            .permissions
-            .contains(&"create_channel_types".to_string())
+        output.status.success(),
+        "tsc refused the starter:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// The Luau definitions describe the server API only: the page's calls are
+/// in `opencord.d.ts`.
+#[test]
+fn the_luau_definitions_hold_no_client_api() {
+    let tmp = tempdir().unwrap();
+    init::init("server-only", tmp.path()).unwrap();
+    let luau = fs::read_to_string(tmp.path().join("server-only/opencord.d.luau")).unwrap();
+    assert!(!luau.contains("declare app:"));
+    assert!(!luau.contains("Client only"));
+    assert!(!luau.contains("BlockNode"));
+    assert!(!luau.contains("function render("));
+    assert!(luau.contains("register_channel_type"));
+    assert!(luau.contains("declare opencord:"));
 }
 
 #[test]
@@ -454,4 +520,52 @@ async fn dev_initial_push_retries_when_server_is_down() {
     let _ = stop_tx.send(true);
     let res = dev_task.await.unwrap();
     assert!(res.is_ok());
+}
+
+/// Every example plugin is a valid package: its manifest evaluates, the
+/// files it names are there, and it packs.
+#[test]
+fn the_example_plugins_pack() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+    let mut checked = Vec::new();
+    for entry in fs::read_dir(&examples).unwrap() {
+        let folder = entry.unwrap().path();
+        if !folder.join("manifest.lua").is_file() {
+            continue;
+        }
+        let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+        let out = tempdir().unwrap();
+        let zip = pack::pack(&folder, None, Some(&out.path().join("example.zip")))
+            .unwrap_or_else(|e| panic!("{name} doesn't pack: {e}"));
+        let package = Package::read_zip(&fs::read(zip).unwrap()).unwrap();
+        let parsed =
+            manifest::evaluate(std::str::from_utf8(package.get("manifest.lua").unwrap()).unwrap())
+                .unwrap_or_else(|e| panic!("{name}'s manifest: {e}"));
+        manifest::check_files(&parsed, &package).unwrap_or_else(|e| panic!("{name}'s files: {e}"));
+        // A page that uploads needs the permission, or the server refuses it.
+        let uploads = package.paths().any(|path| {
+            path.starts_with("web/")
+                && package.get(path).is_some_and(|bytes| {
+                    String::from_utf8_lossy(bytes).contains("opencord.upload(")
+                })
+        });
+        assert_eq!(
+            uploads,
+            parsed.permissions.iter().any(|p| p == "accept_uploads"),
+            "{name}: opencord.upload and accept_uploads must go together"
+        );
+        // The screens are web apps, with no client script left.
+        assert_eq!(parsed.client, None, "{name} still has a client script");
+        checked.push((name, parsed.web.is_some()));
+    }
+    checked.sort();
+    assert_eq!(
+        checked,
+        [
+            ("maps".to_owned(), true),
+            ("paint".to_owned(), true),
+            ("tickets".to_owned(), true),
+            ("welcome-bot".to_owned(), false),
+        ]
+    );
 }

@@ -18,6 +18,7 @@ use axum::response::{AppendHeaders, IntoResponse, Response};
 use axum::routing::{get, post, put};
 use bytes::Bytes;
 use futures_util::StreamExt;
+use opencord_common::PLUGIN_PAGE_HEADER;
 use opencord_common::blob::{self, BlobKey, BlobKind, SEGMENT_PLAIN};
 use opencord_common::permissions::Permissions;
 use opencord_common::upload::{PIECE_BYTES, POSTER_MAX_BYTES};
@@ -30,6 +31,7 @@ use crate::attachments::{open_key, range, temp};
 use crate::db::attachments::{self, AttachmentRow};
 use crate::error::ApiError;
 use crate::media;
+use crate::plugins::permissions::PluginPermission;
 use crate::state::AppState;
 
 /// Segments read from storage per request while streaming a download.
@@ -241,7 +243,8 @@ pub fn attachment_to_proto(row: &AttachmentRow) -> proto::Attachment {
 }
 
 /// A sent attachment the caller may read right now: its message still exists
-/// and the channel still lets them read its history.
+/// and the channel still lets them read its history. For a plugin's page
+/// (`PLUGIN_PAGE_HEADER`), the plugin must be able to read it too.
 async fn readable_attachment(
     state: &AppState,
     headers: &HeaderMap,
@@ -272,7 +275,28 @@ async fn readable_attachment(
         )
         .map_err(fail)?;
     }
+    if let Some(plugin) = headers.get(PLUGIN_PAGE_HEADER)
+        && !plugin_may_read(state, plugin.to_str().unwrap_or_default(), row.channel_id)
+    {
+        return Err(not_found());
+    }
     Ok(row)
+}
+
+/// What `messages.fetch` asks of a plugin: `read_messages`, and a channel
+/// its own user may read.
+fn plugin_may_read(state: &AppState, plugin_id: &str, channel_id: i64) -> bool {
+    let Some(plugin) = state.plugins.get(plugin_id) else {
+        return false;
+    };
+    plugin.granted().contains(&PluginPermission::ReadMessages)
+        && crate::permissions::require_channel(
+            &state.guild(),
+            plugin.user_id,
+            channel_id,
+            Permissions::VIEW_CHANNEL | Permissions::READ_HISTORY,
+        )
+        .is_ok()
 }
 
 fn bad_gateway(id: i64, error: impl std::fmt::Display) -> Response {

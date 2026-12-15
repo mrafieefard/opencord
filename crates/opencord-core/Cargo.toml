@@ -22,7 +22,6 @@ hex.workspace = true
 hmac.workspace = true
 image.workspace = true
 # Plugin views (plugins plan M2): each runs its client script in Luau.
-mlua.workspace = true
 opencord-common.workspace = true
 opencord-media.workspace = true
 opencord-plugins.workspace = true

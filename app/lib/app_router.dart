@@ -7,9 +7,12 @@ import 'package:opencord/features/onboarding/keyring_unavailable_view.dart';
 import 'package:opencord/features/onboarding/onboarding_view.dart';
 import 'package:opencord/features/shell/desktop_shell.dart';
 import 'package:opencord/ui/gallery/widget_gallery.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
+    // Dialogs and menus hide plugin pages while they're open.
+    observers: [WebAreaCoverObserver(ref.watch(webAreaCoversProvider))],
     routes: [
       GoRoute(path: '/', builder: (context, state) => const _Home()),
       GoRoute(

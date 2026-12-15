@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use opencord_common::PLUGIN_PAGE_HEADER;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
@@ -241,6 +242,46 @@ pub(crate) async fn bytes(
         }
     }
     let call = Call::get(path_of(attachment_id, variant), None);
+    let body = whole(client, key, call).await?;
+    let worth_keeping =
+        variant == AttachmentVariant::Thumbnail || body.len() as u64 <= CACHE_MAX_BYTES;
+    if let Some(cache) = cache
+        && worth_keeping
+    {
+        let plain = body.clone();
+        let kept = blocking(move || {
+            cache
+                .put(&entry, &plain)
+                .map_err(|error| CoreError::Storage {
+                    message: error.to_string(),
+                })
+        })
+        .await;
+        if let Err(error) = kept {
+            tracing::warn!(%error, "an attachment couldn't be cached");
+        }
+    }
+    Ok(body)
+}
+
+/// An original of at most 64 MiB for the page of the plugin `plugin_id`.
+/// Always from the server, never the cache: it says each time whether the
+/// plugin may read it.
+pub(crate) async fn for_page(
+    client: &Client,
+    key: &str,
+    plugin_id: &str,
+    attachment_id: i64,
+) -> Result<Vec<u8>, CoreError> {
+    let path = path_of(attachment_id, AttachmentVariant::Original);
+    let mut call = Call::get(path, None);
+    call.headers
+        .push((PLUGIN_PAGE_HEADER, plugin_id.to_owned()));
+    whole(client, key, call).await
+}
+
+/// The answer's body, refused past `SHOW_MAX_BYTES`.
+async fn whole(client: &Client, key: &str, call: Call) -> Result<Vec<u8>, CoreError> {
     let mut response = client.transfers().send(client, key, call).await?;
     if !response.status().is_success() {
         return Err(refusal(response).await);
@@ -260,24 +301,6 @@ pub(crate) async fn bytes(
             return Err(too_large());
         }
         body.extend_from_slice(&chunk);
-    }
-    let worth_keeping =
-        variant == AttachmentVariant::Thumbnail || body.len() as u64 <= CACHE_MAX_BYTES;
-    if let Some(cache) = cache
-        && worth_keeping
-    {
-        let plain = body.clone();
-        let kept = blocking(move || {
-            cache
-                .put(&entry, &plain)
-                .map_err(|error| CoreError::Storage {
-                    message: error.to_string(),
-                })
-        })
-        .await;
-        if let Err(error) = kept {
-            tracing::warn!(%error, "an attachment couldn't be cached");
-        }
     }
     Ok(body)
 }

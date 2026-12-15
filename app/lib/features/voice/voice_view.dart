@@ -74,7 +74,7 @@ class VoiceView extends ConsumerWidget {
         Positioned(
           left: 0,
           right: 0,
-          bottom: 14,
+          bottom: dockBottom,
           child: Align(
             alignment: Alignment.bottomCenter,
             child: VoiceControlBar(channel: channel, chat: chat),
@@ -104,6 +104,8 @@ class _Stage extends ConsumerStatefulWidget {
 }
 
 class _StageState extends ConsumerState<_Stage> {
+  static const double _shortTile = 110;
+
   late final VideoWantsNotifier _wants;
 
   /// Each tile on the stage, so it keeps its state and its video from the grid
@@ -191,8 +193,15 @@ class _StageState extends ConsumerState<_Stage> {
     final viewers = ref.watch(ownStreamViewersProvider);
     final wants = <VideoWant>[];
     _tileKeys.removeWhere((id, _) => !tiles.contains(id));
+    final opened = ref.watch(openActivitiesProvider);
+    // The opened activities' places: each has a row of its own in the grid.
+    final wide = {
+      for (final (index, id) in tiles.indexed)
+        if (opened.contains(id.session)) index,
+    };
     // What moves the tiles, not a resize or a pane on its way.
-    final generation = '${tiles.join(',')}|$focused|${music != null}';
+    final generation =
+        '${tiles.join(',')}|$focused|${music != null}|${wide.join(',')}';
     Widget tile(VoiceTileId id, Size size, {bool small = false}) {
       if (sessions[id.session] case final session?) {
         return FlipBox(
@@ -339,6 +348,7 @@ class _StageState extends ConsumerState<_Stage> {
           focused,
           tile,
           music: music,
+          wide: wide,
         );
         _report(List.of(wants));
         return layout;
@@ -400,13 +410,18 @@ class _StageState extends ConsumerState<_Stage> {
     VoiceTileId? focused,
     Widget Function(VoiceTileId id, Size size, {bool small}) tile, {
     Widget? music,
+    Set<int> wide = const {},
   }) {
     if (focused != null || music != null) {
       final others = [
         for (final id in tiles)
           if (id != focused || music != null) id,
       ];
-      final area = const EdgeInsets.all(focusPadding).deflateSize(stage);
+      var area = const EdgeInsets.all(focusPadding).deflateSize(stage);
+      // Without a strip, an opened activity would reach under the controls.
+      if (others.isEmpty && wide.contains(tiles.indexOf(focused!))) {
+        area = aboveDock(area, focusPadding);
+      }
       final layout = focusLayout(area, others.length);
       return _group(const Offset(focusPadding, focusPadding) & area, [
         Positioned.fromRect(
@@ -429,14 +444,24 @@ class _StageState extends ConsumerState<_Stage> {
           ),
       ]);
     }
-    final area = const EdgeInsets.all(gridPadding).deflateSize(stage);
-    final layout = gridLayout(area, tiles.length);
+    var area = const EdgeInsets.all(gridPadding).deflateSize(stage);
+    if (wide.isNotEmpty) area = aboveDock(area, gridPadding);
+    final layout = gridLayout(area, tiles.length, wide: wide);
     return _group(layout.group.shift(const Offset(gridPadding, gridPadding)), [
       for (final (index, id) in tiles.indexed)
         Positioned.fromRect(
           key: ValueKey(id),
           rect: layout.tiles[index],
-          child: tile(id, layout.tiles[index].size),
+          child: tile(
+            id,
+            layout.tiles[index].size,
+            // Above a wide activity a person's tile can be too short for
+            // its full look.
+            small:
+                wide.isNotEmpty &&
+                id.session == null &&
+                layout.tiles[index].height < _shortTile,
+          ),
         ),
     ]);
   }

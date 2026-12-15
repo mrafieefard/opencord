@@ -10,6 +10,7 @@ import 'package:opencord/core/providers/plugins_state.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/settings/server/plugins/plugin_config_fields.dart';
+import 'package:opencord/features/settings/server/plugins/plugin_screen_warning.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -66,6 +67,7 @@ class _ReviewDialogState extends ConsumerState<ReviewDialog> {
   String? _error;
   bool _licenseAccepted = false;
   final Map<String, bool> _granted = {};
+
   final Map<String, String> _configValues = {};
   Timer? _expiryTimer;
 
@@ -553,6 +555,11 @@ class _ReviewDialogState extends ConsumerState<ReviewDialog> {
                   ),
                   Divider(height: 1, color: colors.border),
                 ],
+                const SizedBox(height: OcSpace.s12),
+              ],
+
+              if (plugin.hasScreen) ...[
+                const PluginScreenWarning(),
                 const SizedBox(height: OcSpace.s12),
               ],
 

@@ -162,6 +162,81 @@ void main() {
     });
   });
 
+  // An opened activity is a page, not a picture: it has no shape of its
+  // own, so it takes the stage's whole width.
+  group('gridLayout with opened activities', () {
+    const stage = Size(1264, 700);
+    double aspect(Rect rect) => rect.width / rect.height;
+
+    test('one takes the whole width under the others', () {
+      final layout = gridLayout(stage, 3, wide: {2});
+
+      expect(layout.group, Offset.zero & stage);
+      final [first, second, activity] = layout.tiles;
+      expect(activity.left, 0);
+      expect(activity.width, stage.width);
+      expect(activity.bottom, closeTo(stage.height, 0.001));
+      expect(activity.height, greaterThan(stage.height / 2));
+      expect(aspect(first), closeTo(16 / 10, 0.001));
+      expect(first.top, 0);
+      expect(first.bottom, closeTo(activity.top - tileGap, 0.001));
+      // The others stay centred.
+      expect(first.left, closeTo(stage.width - second.right, 0.001));
+    });
+
+    test('an unopened one stays with the others', () {
+      final layout = gridLayout(stage, 4, wide: {3});
+
+      expect(aspect(layout.tiles[2]), closeTo(16 / 10, 0.001));
+      expect(layout.tiles[2].top, 0);
+      expect(layout.tiles[3].width, stage.width);
+    });
+
+    test('three others stay in one row above it', () {
+      final layout = gridLayout(stage, 4, wide: {3});
+
+      final [first, second, third, activity] = layout.tiles;
+      expect(second.top, first.top);
+      expect(third.top, first.top);
+      expect(first.bottom, closeTo(activity.top - tileGap, 0.001));
+    });
+
+    test('two share the height under the others', () {
+      final layout = gridLayout(stage, 3, wide: {1, 2});
+
+      final [person, one, two] = layout.tiles;
+      expect(one.width, stage.width);
+      expect(two.width, stage.width);
+      expect(one.height, closeTo(two.height, 0.001));
+      expect(one.top, closeTo(person.bottom + tileGap, 0.001));
+      expect(two.top, closeTo(one.bottom + tileGap, 0.001));
+      expect(two.bottom, closeTo(stage.height, 0.001));
+    });
+
+    test('alone it has the whole stage', () {
+      final layout = gridLayout(stage, 1, wide: {0});
+
+      expect(layout.tiles.single, Offset.zero & stage);
+    });
+
+    test('on a short stage everyone still shows, nothing overlapping', () {
+      const short = Size(400, 240);
+      final layout = gridLayout(short, 5, wide: {3, 4});
+
+      for (final (index, tile) in layout.tiles.indexed) {
+        expect(tile.width, greaterThan(0), reason: 'tile $index');
+        expect(tile.height, greaterThan(0), reason: 'tile $index');
+        expect(tile.left, greaterThanOrEqualTo(-0.001));
+        expect(tile.right, lessThanOrEqualTo(short.width + 0.001));
+        expect(tile.bottom, lessThanOrEqualTo(short.height + 0.001));
+        for (final other in layout.tiles.skip(index + 1)) {
+          final shared = tile.deflate(0.01).intersect(other.deflate(0.01));
+          expect(shared.width <= 0 || shared.height <= 0, isTrue);
+        }
+      }
+    });
+  });
+
   group('focusLayout', () {
     const area = Size(608, 682);
 

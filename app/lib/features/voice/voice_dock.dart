@@ -15,6 +15,7 @@ import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/features/soundboard/soundboard_picker.dart';
 import 'package:opencord/features/voice/camera_menu.dart';
 import 'package:opencord/features/voice/voice_controls.dart';
+import 'package:opencord/features/voice/voice_layout.dart';
 import 'package:opencord/ui/motion/oc_spring.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
@@ -345,7 +346,7 @@ class _VoiceDockState extends ConsumerState<VoiceDock>
                 final maxW = math.max(0.0, constraints.maxWidth - 24);
                 return Container(
                   key: ShellKeys.dock,
-                  height: 64,
+                  height: dockHeight,
                   constraints: BoxConstraints(maxWidth: maxW),
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
