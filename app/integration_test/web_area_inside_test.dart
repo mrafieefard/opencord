@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -859,6 +860,41 @@ void main() {
         expect(down.offset, closeTo(y, 5), reason: "the app's list");
         expect(right.offset, closeTo(x, 5), reason: "the app's list");
       }
+      await controller.dispose();
+    });
+
+    // Mutation: the controller's `drop` lets MissingPluginException through
+    // → the test ends with that error, unhandled.
+    testWidgets('a_file_dropped_on_the_page_does_nothing', (tester) async {
+      final logged = _platform();
+      final controller = _controller(_id(17), _animated);
+      final heard = _heard(controller);
+      await tester.pumpWidget(_placed(controller));
+      await _until(
+        tester,
+        'the page',
+        () => heard.any((m) => m['t'] == 'ready'),
+        logged: logged,
+      );
+      _expectTexture(controller, logged);
+      // As desktop_drop tells the page's drop target on Linux.
+      Future<void> drag(String method, Object? arguments) =>
+          tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'desktop_drop',
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall(method, arguments),
+            ),
+            (_) {},
+          );
+      await drag('entered', [200.0, 200.0]);
+      await drag('updated', [200.0, 200.0]);
+      await drag('exited', null);
+      await drag('performOperation_linux', [
+        'file:///a.png',
+        [200.0, 200.0],
+      ]);
+      await _pumpFor(tester, const Duration(milliseconds: 500));
+      await _expectMoving(tester, controller, logged);
       await controller.dispose();
     });
 

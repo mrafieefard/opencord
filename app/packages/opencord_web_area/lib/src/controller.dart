@@ -161,13 +161,18 @@ class WebAreaController {
     );
   }
 
-  /// Drops files on a [WebAreaTexture]'s page; [WebArea] calls it.
+  /// Drops files on a [WebAreaTexture]'s page; [WebArea] calls it. Does
+  /// nothing on Linux, whose native part has no `drop`.
   void drop(Offset position, List<String> paths) {
     if (!_ready || paths.isEmpty) return;
     unawaited(
-      _platform.drop(area, position, paths).catchError((Object error) {
-        _log('drop', error);
-      }, test: (error) => error is PlatformException),
+      _platform.drop(area, position, paths).catchError(
+        (Object error) {
+          _log('drop', error);
+        },
+        test: (error) =>
+            error is PlatformException || error is MissingPluginException,
+      ),
     );
   }
 

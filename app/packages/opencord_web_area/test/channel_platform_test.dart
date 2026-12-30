@@ -96,6 +96,31 @@ void main() {
     expect(surfaces[3], isA<WebAreaFloating>());
   });
 
+  // Fails if a file dropped on a page whose native part takes none (Linux
+  // answers `drop` as not implemented) leaves an unhandled error: the drop
+  // does nothing, and the page goes on.
+  test('a_drop_where_pages_take_no_files_does_nothing', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      sent.add(call);
+      return switch (call.method) {
+        'create' => {'surface': 'texture', 'textureId': 7},
+        'drop' => throw MissingPluginException(),
+        _ => null,
+      };
+    });
+    final controller = WebAreaController(
+      config(),
+      platform: ChannelWebAreaPlatform(storageRoot: '/data'),
+    );
+    await pumpEventQueue();
+    controller.drop(const Offset(3, 4), ['/a.png']);
+    await pumpEventQueue();
+    expect(sent.last.method, 'drop');
+    controller.post('{"a":1}');
+    await pumpEventQueue();
+    expect(sent.last.method, 'post');
+  });
+
   test('Dart to native: every method and its arguments', () async {
     final platform = ChannelWebAreaPlatform(storageRoot: '/data/web-apps');
     final controller = WebAreaController(
