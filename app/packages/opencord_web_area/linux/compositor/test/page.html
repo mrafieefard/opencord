@@ -48,8 +48,10 @@ if (location.hash === '#drag') {
   addEventListener('pointerup', e => post({t: 'pointerup', x: e.clientX, y: e.clientY}));
 }
 
+// #wide: the list scrolls sideways too.
+const wide = location.hash === '#wide' ? 'width:3000px;' : '';
 let rows = '';
-for (let i = 0; i < 60; i++) rows += '<div style="height:24px">row ' + i + '</div>';
+for (let i = 0; i < 60; i++) rows += '<div style="' + wide + 'height:24px">row ' + i + '</div>';
 document.getElementById('scroller').innerHTML = rows;
 
 // Always animating, so frames keep coming.
@@ -65,7 +67,7 @@ addEventListener('pointerdown', e => post({t: 'pointerdown', x: e.clientX, y: e.
 addEventListener('wheel', e => post({t: 'wheel', dy: e.deltaY}));
 addEventListener('contextmenu', e => post({t: 'contextmenu', x: e.clientX, y: e.clientY}));
 document.getElementById('inp').addEventListener('input', e => post({t: 'input', value: e.target.value}));
-document.getElementById('scroller').addEventListener('scroll', e => post({t: 'scroll', top: e.target.scrollTop}));
+document.getElementById('scroller').addEventListener('scroll', e => post({t: 'scroll', top: e.target.scrollTop, left: e.target.scrollLeft}));
 sel.addEventListener('change', e => post({t: 'change', value: e.target.value}));
 post({t: 'loaded', w: innerWidth, h: innerHeight, dpr: devicePixelRatio});
 </script>

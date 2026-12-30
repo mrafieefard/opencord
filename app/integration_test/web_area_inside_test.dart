@@ -751,8 +751,8 @@ void main() {
 
     // Mutation: kAxisPerPixel follows the page's side, as a wheel's step
     // (AxisUnits) → the page moves another distance than the fingers; or
-    // pointer_finger_axis sends parts of a pixel → WebKitGTK rounds the
-    // sideways 0.4 px of each step away.
+    // pointer_finger_axis sends parts of a pixel → WebKitGTK drops
+    // the sideways 0.4 px of each step.
     testWidgets('two_fingers_scroll_the_page_the_way_the_app_scrolls', (
       tester,
     ) async {

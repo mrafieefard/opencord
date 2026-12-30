@@ -885,8 +885,8 @@ bool a_finger_scroll_is_no_wheel_and_ends_with_a_stop() {
 
 bool small_finger_scrolls_add_up() {
   // Mutation: pointer_finger_axis keeps no rest, or sends the parts of a
-  // pixel as they come: WebKitGTK rounds the page's place to a pixel after
-  // each, so 100 scrolls of 0.4 px leave the list where it was.
+  // pixel as they come: WebKitGTK drops the part of a pixel from each, so
+  // 100 scrolls of 0.4 px leave the list where it was.
   Harness h;
   h.c->set_size(7, 400, 300, 1);
   Proc* p = h.SpawnPages({{"7", ""}});
@@ -914,6 +914,31 @@ bool small_finger_scrolls_add_up() {
             "the list went on to %s", it->c_str());
       break;
     }
+  return true;
+}
+
+bool a_finger_scroll_as_far_down_as_right_goes_both_ways() {
+  // Mutation: pointer_finger_axis sends both axes in one frame whatever
+  // they are: WebKitGTK then scrolls a list inside the page only sideways.
+  Harness h;
+  h.c->set_size(7, 400, 300, 1);
+  Proc* p = h.SpawnPages({{"7", "#wide"}});
+  CHECK(p && Loaded(h, p, "7"), "the page didn't load");
+  CHECK(h.WaitFor([&] { return h.frames[7] >= 2; }, kStartMs), "no frames");
+  h.c->pointer_motion(7, 100, 170);
+  h.Pump(100);
+  for (int i = 0; i < 40; i++) {
+    h.c->pointer_finger_axis(7, 1, 1);
+    h.Pump(5);
+  }
+  CHECK(h.WaitSaw(p, {"\"scroll\"", "\"top\":40", "\"left\":40"}, 5000),
+        "40 px down and right didn't come to 40,40");
+  for (int i = 0; i < 10; i++) {
+    h.c->pointer_finger_axis(7, 2, -2);
+    h.Pump(5);
+  }
+  CHECK(h.WaitSaw(p, {"\"scroll\"", "\"top\":20", "\"left\":60"}, 5000),
+        "20 px up and right didn't come to 60,20");
   return true;
 }
 
@@ -1013,6 +1038,7 @@ const Test kTests[] = {
     TEST(a_drag_in_the_page_ends_and_the_page_goes_on),
     TEST(a_finger_scroll_is_no_wheel_and_ends_with_a_stop),
     TEST(small_finger_scrolls_add_up),
+    TEST(a_finger_scroll_as_far_down_as_right_goes_both_ways),
     TEST(a_finger_scroll_ends_with_the_page_it_was_on),
     TEST(a_finger_scroll_reaches_an_old_client_as_its_version_has_it),
     TEST(a_toplevel_gets_its_size_and_delivers_frames),
