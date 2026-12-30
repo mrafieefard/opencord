@@ -473,7 +473,10 @@ void OnHelperMessage(void* data, const Json& m) {
 // A helper's channel ended. One that died closed it as it went, and its
 // pages should hear how it ended (a signal, above all: a sandbox that
 // couldn't start), which comes with its exit: it is waited for, up to
-// kExitWaitMs (a crash's core dump may hold it that long), and ended then.
+// kExitWaitMs, and ended then. A core dump isn't part of that wait: the
+// kernel keeps a dying helper's files open, this channel included, until the
+// dump is handed over, so neither this nor OnExited runs before that. The
+// helper keeps itself from dumping (oc_web_helper.cc, LimitCoreDumps).
 void OnHelperClosed(void* data, const std::string& why) {
   auto* hp = static_cast<Helper*>(data);
   if (hp->process == nullptr || hp->exited) {

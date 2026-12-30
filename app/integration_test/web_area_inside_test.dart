@@ -440,6 +440,13 @@ Future<int> _helperPid() async {
   return pids.single;
 }
 
+/// The soft core limit of process [pid], in bytes, or `unlimited`.
+String _softCoreLimit(int pid) {
+  final limits = File('/proc/$pid/limits').readAsStringSync();
+  final line = RegExp(r'^Max core file size\s+(\S+)', multiLine: true);
+  return line.firstMatch(limits)!.group(1)!;
+}
+
 /// Pumps until this app runs [count] page helpers (a closed plugin's
 /// takes up to 2 s to go); gives their ids.
 Future<List<int>> _untilHelpers(
@@ -923,6 +930,11 @@ void main() {
     // plugin's pages float. Fails if a helper that dies (here by SIGTRAP)
     // after its page drew doesn't leave the page stopped, as before: a
     // `processGone`, the texture kept, nothing floating.
+    // Mutation: the helper's `main` without LimitCoreDumps() → its soft
+    // core limit isn't 1, and where the kernel pipes dumps to a slow program
+    // (core_pattern) the page stops only once the dump is handed over, about
+    // 30 s on GitHub's Ubuntu runner. Fails if a crashed helper can dump
+    // core, or if its page takes 10 s or more to stop.
     testWidgets('a_helper_that_dies_after_drawing_leaves_its_page_stopped', (
       tester,
     ) async {
@@ -941,12 +953,11 @@ void main() {
       _expectTexture(controller, logged);
       await _expectMoving(tester, controller, logged);
       final helper = (await tester.runAsync(_helperPid))!;
-      // No core file: the system's handler would hold the dying helper
-      // while it writes one, and fill the disk.
-      final limited = await tester.runAsync(
-        () => Process.run('prlimit', ['--core=0', '--pid', '$helper']),
-      );
-      expect(limited!.exitCode, 0, reason: '${limited.stderr}');
+      expect(_softCoreLimit(helper), '1');
+      final corePattern = File(
+        '/proc/sys/kernel/core_pattern',
+      ).readAsStringSync().trim();
+      final sinceSignal = Stopwatch()..start();
       expect(Process.killPid(helper, ProcessSignal.sigtrap), isTrue);
       await _until(
         tester,
@@ -954,6 +965,12 @@ void main() {
         () => events.any((e) => e is WebAreaGone),
         logged: logged,
       );
+      sinceSignal.stop();
+      debugPrint(
+        'page stopped ${sinceSignal.elapsedMilliseconds} ms after the '
+        "helper's SIGTRAP, core_pattern: $corePattern",
+      );
+      expect(sinceSignal.elapsed, lessThan(const Duration(seconds: 10)));
       await _pumpFor(tester, const Duration(seconds: 1));
       expect(events.whereType<WebAreaLoadFailed>(), isEmpty);
       expect(controller.surface.value, isA<WebAreaTexture>());

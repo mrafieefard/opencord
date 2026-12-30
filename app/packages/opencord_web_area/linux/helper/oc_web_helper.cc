@@ -15,6 +15,7 @@
 // control channel ends, SIGTERM, or the parent's death signal).
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <gdk/gdkwayland.h>
 #include <glib-unix.h>
@@ -22,6 +23,7 @@
 #include <malloc.h>
 #include <signal.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 
 #include <cstdio>
 #include <cstring>
@@ -467,9 +469,29 @@ int CheckLibrary(const char* library) {
   return 0;
 }
 
+// No core dumps, from here or from WebKit's processes, which inherit the
+// limit: until a dump is handed over the kernel keeps the dying helper's
+// files open and its exit unseen, so its pages look frozen meanwhile (about
+// 30 s on some systems). 1 and not 0: the kernel ignores a limit of 0 when
+// core_pattern pipes dumps to a program, and gives up on the dump at 1
+// (fs/coredump.c). The hard limit stays, so a developer can raise the soft
+// one again (prlimit --core=unlimited --pid). Failing isn't fatal: a crash
+// is then only noticed later.
+void LimitCoreDumps() {
+  struct rlimit core;
+  if (getrlimit(RLIMIT_CORE, &core) == 0) {
+    if (core.rlim_max == 0) return;  // no room for 1
+    core.rlim_cur = 1;
+    if (setrlimit(RLIMIT_CORE, &core) == 0) return;
+  }
+  fprintf(stderr, "opencord_web_helper: can't limit core dumps: %s\n",
+          g_strerror(errno));
+}
+
 int main(int argc, char** argv) {
   // Gone with the app, if it dies before it can stop us.
   prctl(PR_SET_PDEATHSIG, SIGKILL);
+  LimitCoreDumps();
   if (argc == 3 && strcmp(argv[1], "--check-library") == 0)
     return CheckLibrary(argv[2]);
   int control = -1;

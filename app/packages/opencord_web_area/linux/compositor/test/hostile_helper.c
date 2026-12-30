@@ -161,10 +161,15 @@ static void long_name(long long area, int with_area) {
   free(body);
 }
 
-// Ends the process as g_error() does: SIGTRAP, without a core file.
+// Ends the process as g_error() does: SIGTRAP, without a core dump. The
+// limit is 1, as the real helper's: 0 doesn't stop a dump piped to a program
+// (oc_web_helper.cc, LimitCoreDumps).
 static void trap(void) {
-  struct rlimit none = {0, 0};
-  setrlimit(RLIMIT_CORE, &none);
+  struct rlimit core;
+  if (getrlimit(RLIMIT_CORE, &core) == 0 && core.rlim_max != 0) {
+    core.rlim_cur = 1;
+    setrlimit(RLIMIT_CORE, &core);
+  }
   signal(SIGTRAP, SIG_DFL);
   raise(SIGTRAP);
   _exit(70);  // not reached
