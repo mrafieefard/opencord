@@ -1,7 +1,7 @@
 # Voice nodes, TCP, proxies, stages and encrypted calls: design
 
 Date: 2026-12-30. Branch: `docs/voice-nodes-and-stages` (from `origin/beta`
-f2eb9757). Status: **waits for the owner's approval.** Nothing here is built.
+f2eb9757). Status: **approved by the owner on 2026-12-30.** Nothing here is built.
 
 Eight features that build on each other. This document fixes what each one does
 and how they fit together. Each feature then gets its own plan, branch and pull
