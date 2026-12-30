@@ -14,6 +14,7 @@ pub mod gateway;
 pub mod guild;
 pub mod handlers;
 pub mod handshakes;
+pub mod hosting;
 pub mod http;
 pub mod lavalink;
 pub mod media;
