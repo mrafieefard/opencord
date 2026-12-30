@@ -37,7 +37,8 @@
 6. **`voice.external_nodes` stays in the file** until feature 4.
 7. **The offline notice is a message with a button.** An owner who isn't connected then sees the same state on the Voice & video page.
 8. **Plugin limits and the heartbeat need a restart.** The spec says limits apply at once. Plugin limits are handed to each plugin when it starts, and the heartbeat to each app when it connects, so changing them live would give some plugins and apps the old value. The app says "Restart needed" beside them.
-9. **`voice.max_participants_per_channel` gets a limit of 500, the heartbeat 1000–300000 ms, sign-ins 1–100000 and the command time 10–3600 s.** These four have no limits today. A file value outside them isn't imported, and the log says so.
+9. **`voice.max_participants_per_channel` gets a limit of 500, the heartbeat 1000–300000 ms, sign-ins 1–100000 and the command time 10–3600 s.** These four have no limits today. A file value outside them becomes the nearest allowed one, and the log says so. Environment values aren't held to them.
+10. **A server with `[music] enabled = false` in its file now opens the music port.** Its music switch is off after the import, and today a server whose switch is off has the port open too. A port that is taken shows no error while the switch is off. `OPENCORD_MUSIC_ENABLED=false` keeps the port closed, as today.
 
 ## Review Focus
 
@@ -238,7 +239,11 @@ pub async fn start_from(sources: Sources) -> anyhow::Result<ServerHandle>;
 - Saved keys are `hosting.<key>` in `server_meta`; the marker is `hosting.imported`. (`voice.` is taken by the voice settings.)
 - `Sources::read` parses the file as a `toml::Table`, takes the moved keys out, then parses what is left into `Config`. So unknown keys still stop the server, and a wrong value in a moved key doesn't.
 - `start(config)` applies saved values over `config` but never imports. `TestServer` depends on this: `restart(|config| …)` must keep winning over what the first start had.
-- The import runs after `bootstrap::initialize` and before the voice node starts, in one transaction with the marker. It takes the **file's** values, not the environment's; skips values equal to the default; skips keys already saved; and logs and skips invalid ones.
+- **The import runs right after `bootstrap::initialize` and before `tls::load_or_generate`:** the first certificate is made for `public_host`. It is one transaction with the marker.
+- It takes the **file's** values, not the environment's, and skips values equal to the default and keys already saved. A number outside its limits is imported as the nearest allowed value and logged. Port 0 (any free port, for tests) and values of the wrong type are skipped and logged.
+- The name a new server starts with is the environment's, then the file's `server.name`, then the default. `Sources.file` holds it, so `bootstrap::initialize` can't take it from `base` alone.
+- **Environment values keep exactly today's checks,** including the limits that exist today for uploads, private messages and plugins. Limits that are new in the registry don't apply to them, and port 0 stays allowed.
+- `resolve_offline` without the marker (updated, but not started yet) uses the file's values as the import would, without saving them.
 - `voice.mode = "external"` imports as `voice.local = false`.
 - `private_messages.enabled = false` is saved into `OwnerSettings.enabled`, `music.enabled = false` into `MusicSettings.enabled`, even over a saved `true`. `music.bridge_domain` is saved into `MusicSettings` only when none were saved yet.
 - After resolving, `config.private_messages.enabled` and `config.music.enabled` are the environment's value, or `true`.
@@ -251,11 +256,15 @@ pub async fn start_from(sources: Sources) -> anyhow::Result<ServerHandle>;
   - `the_second_start_keeps_what_the_first_imported`: a file with `bridge_domain = "music.example"`, `[music] enabled = false` and `[private_messages] enabled = false`; after two starts the bridge domain is `music.example` and both switches are off, and turning private messages on in the app survives a third start. Mutation: don't save the music settings.
   - `the_environment_wins_and_the_files_value_waits`: file 10, environment 20: 20 is used and held; started without the variable, 10 is used. Mutation: import the resolved value.
   - `private_messages_allowed_by_the_environment_stay_off_when_the_owner_turned_them_off`. Mutation: treat environment `true` as a held value.
+  - `a_new_servers_name_comes_from_the_file`. Mutation: seed from `base`.
+  - `the_first_certificate_names_the_files_public_host`. Mutation: import after the certificate is made.
+  - `a_file_value_over_a_new_limit_becomes_the_limit`: 1000 people per channel become 500, not 99. Mutation: skip invalid numbers.
+  - `an_environment_value_is_checked_as_before`: heartbeat 500 and voice port 0 still start. Mutation: check it with the registry.
   - `a_bad_moved_value_in_the_file_does_not_stop_the_server` (`udp_port = "x"`), and `an_unknown_key_in_the_file_still_does`. Mutation: parse the whole file into `Config` first.
   - `a_bad_saved_value_falls_back_to_the_default`: writes `hosting.voice.udp_port = "x"` into the database, then starts. Mutation: return the error.
 - [ ] **Step 2: Run** `cargo test -p opencord-server --test hosting`. Expected: doesn't compile.
 - [ ] **Step 3: Implement.** Move the tests in `config.rs` that covered the default file and the ranges to the new functions; delete `DEFAULT_CONFIG_TOML`, `Loaded.created` for the server, and the moved range checks. The voice node program keeps its own file as it is.
-- [ ] **Step 4:** `fingerprint` and `create_invite` take the config from `resolve_offline`. Add `the_fingerprint_command_works_before_the_first_start`, which also asserts no database file was made. Mutation: open the database without checking that it exists.
+- [ ] **Step 4:** `fingerprint` and `create_invite` take the config from `resolve_offline`. Add `the_fingerprint_command_works_before_the_first_start`, which also asserts no database file was made. Mutation: open the database without checking that it exists. Add `an_invite_made_before_the_first_start_after_an_update_names_the_files_host`. Mutation: ignore the file in `resolve_offline`.
 - [ ] **Step 5: Run** `cargo test -p opencord-server`. Expected: all pass.
 - [ ] **Step 6: Commit** `feat(server): keep the server's settings in its database`.
 
@@ -412,10 +421,11 @@ impl VoiceNodes {
 - Produces: `local_voice::start(state: &Arc<AppState>) -> Result<(), String>` (the error is what the owner reads), `local_voice::stop(state: &Arc<AppState>)`, `local_voice::status(state) -> proto::LocalVoice`, and `voice::on_node_event(state, generation: Option<u64>, event)` where `None` is an external node.
 
 **Rules for this task:**
-- **Start:** use the saved ports, and put them in the running config, so a new port needs only off and on. Start the node, then the bridge, install both, start the tasks that carry node events, music frames, bridge events and public address changes, call `set_listening`, `music::announce_settings`, then `place_unassigned`. The server's own startup uses the same function.
-- A bridge that can't start leaves voice running and music without this server's bridge; its reason goes into `music_problem`.
-- **Stop:** under `write_lock`, `remove_embedded`; release it; `stop().await` both; `set_listening`; `announce_settings`; `place_unassigned`. The tasks end with their node.
-- **Turning on** starts first and saves after: if it can't start, the request is refused with the reason and nothing is saved. **Turning off** saves first.
+- **Start** takes the config as it will be **after** the request: the save bar sends a new port and the switch together. It puts the ports in the running config, so a new port needs only off and on. Start the node, then the bridge, install both, start the tasks that carry node events, music frames, bridge events and public address changes, call `set_listening`, `music::announce_settings`, then `place_unassigned`. The server's own startup uses the same function.
+- A bridge that can't start leaves voice running and music without this server's bridge; its reason goes into `music_problem`, which is empty while music is off in its settings.
+- **Stop:** under `write_lock`, `remove_embedded`; release it; `stop().await` both; `set_listening`; `announce_settings`; `place_unassigned`.
+- Each start has its own `CancellationToken`, and `stop` cancels it. The task that follows public address changes doesn't end by itself: it waits on the network and holds a clone of the bridge, which keeps the frame channel open too.
+- **Turning on** starts first and saves after: if it can't start, the request is refused with the reason and nothing is saved. If saving fails, the node is stopped again. **Turning off** saves first.
 - `voice.local = true` sent while it is saved as on but not running tries again. While the running server has `voice.enabled = false`, the switch is only saved.
 - `on_node_event` checks the generation **after** taking `write_lock`, next to the removal.
 - `music::supported` becomes: music allowed by the environment, and either this server's bridge is there or `external_nodes` isn't empty.
@@ -427,13 +437,14 @@ impl VoiceNodes {
   - `turning_it_off_without_another_node_keeps_people_waiting_and_on_brings_them_back`. Mutation: remove voice states on stop.
   - `it_turns_on_without_a_restart_on_a_server_started_with_it_off`: also asserts `/info` shows the UDP port and `music_settings.supported` became true. Mutation: skip `set_listening`.
   - `a_taken_port_keeps_the_switch_off_and_says_why`: the test holds the port; the request fails with the reason and the saved value stays `false`. Mutation: save before starting.
-  - `a_taken_voice_port_does_not_stop_the_server`: starts with the port held; the owner signs in, reads `problem`, sets another `voice.udp_port`, sends `voice.local = true`, and `running` is true. Mutation: return the error from startup.
-  - `a_taken_music_port_leaves_voice_running`. Mutation: fail the start on a bridge error.
+  - `a_taken_voice_port_does_not_stop_the_server`: starts with the port held; the owner signs in, reads `problem`, sends another `voice.udp_port` and `voice.local = true` **in one request**, and `running` is true. Mutations: return the error from startup; start with the saved port.
+  - `a_stopped_node_leaves_no_task_behind`: after `stop`, a public address change reaches no bridge, and the old bridge's frame receiver has ended. Mutation: don't cancel the token.
+  - `a_taken_music_port_leaves_voice_running`, with a `music_problem` only while music is on. Mutation: fail the start on a bridge error.
   - `an_event_from_the_old_node_ends_nobodys_call`: calls `on_node_event` with the old generation and a `Disconnected` for the member's current channel and session. Mutation: ignore the generation.
   - `ten_quick_switches_end_as_the_last_one` on a fixed port, with a member in a call. Mutation: don't hold `hosting.change`.
   - `music_plays_again_after_local_voice_restarts` in `music_bridge.rs`: with the fake Lavalink, off and on gives the player a new voice state for the new bridge. Mutation: compare only the `NodeId`.
 - [ ] **Step 2: Run** `cargo test -p opencord-server --test hosting --test music_bridge`. Expected: the new tests fail.
-- [ ] **Step 3: Implement.** `voice.public_address` now also calls `VoiceNode::set_public_address` and, when it is an IP, `MusicBridge::set_public_ip`.
+- [ ] **Step 3: Implement.** A changed `voice.public_address` also calls `VoiceNode::set_public_address` (`auto` is `None`) and sets the bridge's address. One function decides the bridge's address at startup, on a detected change and on this change, in today's order: the detected IPv4, then `voice.public_address` when it is an IP. Test `the_music_address_is_the_same_live_and_after_a_restart`, also for going back to `auto`. Mutation: let the setting win over the detected address.
 - [ ] **Step 4: Run** `cargo test -p opencord-server`. Expected: all pass.
 - [ ] **Step 5: Commit** `feat(server): turn the local voice server off and on`.
 
@@ -517,7 +528,9 @@ final hostingProvider = AsyncNotifierProvider.autoDispose.family<HostingNotifier
 
 **Rules for this task:**
 - A row the server didn't send isn't drawn, and a section without rows isn't either. So a member with Manage server who isn't the owner never sees owner settings.
-- Nothing is fetched or shown when `hostingSettings` is false (an older server). Everything else on those pages works as before.
+- Nothing is fetched or shown when `hostingSettings` is false (an older server), or when the member neither owns the server nor has Manage server: Music also opens with Manage music and Plugins with Manage plugins, and the server refuses them. Everything else on those pages works as before.
+- The plugin limits show whatever state the plugin list is in (off, empty, failed to load), so `plugins.enabled` can be turned back on.
+- With voice on, local voice not running and `otherNodesOnline == 0`, the first section shows `No voice node is online. Nobody can join a call until one connects.` above the rows.
 - The Voice & video page shows for Manage server when `voiceEnabled || hostingSettings`. With voice off it shows only the first section, so voice can be turned back on.
 - A held row is disabled, with the locked sentence as its subtitle. `restart_needed` adds `Restart needed` under the row. A value that differs from the default has a ghost `Reset` button, as Main port does.
 - Changes wait for the save bar, and only the changed keys are sent. Numbers are typed; the server's sentence shows in the bar when one is refused.
@@ -530,6 +543,9 @@ final hostingProvider = AsyncNotifierProvider.autoDispose.family<HostingNotifier
   - `an older server shows no hosting sections`. Mutation: ignore `hostingSettings`.
   - `the voice page can turn voice back on when it is off`. Mutation: keep the old `voiceEnabled` condition.
   - `a member with Manage server sees no owner settings`. Mutation: draw missing keys with their default.
+  - `a member with only Manage music or Manage plugins sees no error and nothing is fetched`. Mutation: watch the provider without the check.
+  - `plugins can be turned back on when their list doesn't load`. Mutation: draw the section only beside the list.
+  - `the voice page says when no voice node is online`. Mutation: drop the line.
   - `a held setting is locked and names its variable`. Mutation: leave the switch enabled.
   - `only changed settings are sent`. Mutation: send all rows.
   - `turning local voice off alone asks first`, and with a node online it doesn't. Mutation: ask never.
