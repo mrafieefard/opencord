@@ -832,7 +832,7 @@ bool the_hosts_keyboard_leaves_nothing_on_a_queue_nobody_reads() {
 std::string Scrolled(const Proc* p, size_t from) {
   std::string all;
   for (size_t i = from; i < p->lines.size(); i++)
-    all += (all.empty() ? "" : ",") + p->lines[i].substr(0, p->lines[i].find(" SUM"));
+    all += (all.empty() ? "" : ",") + p->lines[i];
   return all;
 }
 
@@ -875,7 +875,7 @@ bool a_finger_scroll_is_no_wheel_and_ends_with_a_stop() {
   h.Pump(200);
   const std::string got = Scrolled(p, from), want =
       "SOURCE 1,AXIS 0 384,FRAME,"
-      "SOURCE 1,AXIS 0 64,AXIS 1 -128,FRAME,"
+      "SOURCE 1,AXIS 0 64,FRAME,SOURCE 1,AXIS 1 -128,FRAME,"
       "SOURCE 1,STOP 0,STOP 1,FRAME,"
       "SOURCE 1,AXIS 0 256,FRAME,SOURCE 1,STOP 0,FRAME,"
       "SOURCE 0,DISCRETE 0 2,AXIS 0 3840,FRAME";
@@ -917,9 +917,10 @@ bool small_finger_scrolls_add_up() {
   return true;
 }
 
-bool a_finger_scroll_as_far_down_as_right_goes_both_ways() {
-  // Mutation: pointer_finger_axis sends both axes in one frame whatever
-  // they are: WebKitGTK then scrolls a list inside the page only sideways.
+bool a_diagonal_finger_scroll_moves_a_list_both_ways() {
+  // Mutation: pointer_finger_axis sends both axes in one frame: after two
+  // such events WebKitGTK scrolls a list inside the page only the way they
+  // mostly went, and only sideways if they went both ways alike.
   Harness h;
   h.c->set_size(7, 400, 300, 1);
   Proc* p = h.SpawnPages({{"7", "#wide"}});
@@ -939,6 +940,32 @@ bool a_finger_scroll_as_far_down_as_right_goes_both_ways() {
   }
   CHECK(h.WaitSaw(p, {"\"scroll\"", "\"top\":20", "\"left\":60"}, 5000),
         "20 px up and right didn't come to 60,20");
+  // One way more than the other: both ways too.
+  for (int i = 0; i < 10; i++) {
+    h.c->pointer_finger_axis(7, 2, 1);
+    h.Pump(5);
+  }
+  CHECK(h.WaitSaw(p, {"\"scroll\"", "\"top\":30", "\"left\":80"}, 5000),
+        "20 px right and 10 down didn't come to 80,30");
+  return true;
+}
+
+bool a_finger_scroll_leaves_nothing_to_the_next_one() {
+  // Mutation: pointer_finger_stop keeps the part of a pixel: the second
+  // gesture of 1.4 px moves the page by 2.
+  Harness h;
+  size_t from = 0;
+  Proc* p = AxisPage(h, "axis", 82, &from);
+  CHECK(p, "the page wasn't shown");
+  for (int i = 0; i < 2; i++) {
+    h.c->pointer_finger_axis(82, 0, 1.4);
+    h.c->pointer_finger_stop(82);
+  }
+  CHECK(h.WaitFor([&] { return p->lines.size() >= from + 12; }, 3000),
+        "two gestures came as %s", Scrolled(p, from).c_str());
+  const std::string got = Scrolled(p, from);
+  const std::string one = "SOURCE 1,AXIS 0 64,FRAME,SOURCE 1,STOP 0,FRAME";
+  CHECK(got == one + "," + one, "the page was sent %s", got.c_str());
   return true;
 }
 
@@ -1035,10 +1062,11 @@ bool a_drag_in_the_page_ends_and_the_page_goes_on() {
 }
 
 const Test kTests[] = {
+    TEST(a_finger_scroll_leaves_nothing_to_the_next_one),
     TEST(a_drag_in_the_page_ends_and_the_page_goes_on),
     TEST(a_finger_scroll_is_no_wheel_and_ends_with_a_stop),
     TEST(small_finger_scrolls_add_up),
-    TEST(a_finger_scroll_as_far_down_as_right_goes_both_ways),
+    TEST(a_diagonal_finger_scroll_moves_a_list_both_ways),
     TEST(a_finger_scroll_ends_with_the_page_it_was_on),
     TEST(a_finger_scroll_reaches_an_old_client_as_its_version_has_it),
     TEST(a_toplevel_gets_its_size_and_delivers_frames),

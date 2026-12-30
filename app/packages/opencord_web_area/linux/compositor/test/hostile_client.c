@@ -215,8 +215,7 @@ static const struct wl_keyboard_listener kb_listener = {
 
 static uint32_t pointer_serial;
 static int pointer_entered;
-static int report_axis;  // say each scroll event
-static int axis_sum;     // of the vertical axis, in 1/256 units
+static int report_axis;  // say each scroll event, and each enter
 static void ptr_enter(void* d,
                       struct wl_pointer* p,
                       uint32_t serial,
@@ -247,9 +246,7 @@ static void ptr_axis(void* d,
                      uint32_t t,
                      uint32_t a,
                      wl_fixed_t v) {
-  if (a == WL_POINTER_AXIS_VERTICAL_SCROLL) axis_sum += v;
-  if (report_axis)
-    say("AXIS %u %d SUM %d", a, (int)v, axis_sum);
+  if (report_axis) say("AXIS %u %d", a, (int)v);
 }
 static void ptr_frame(void* d, struct wl_pointer* p) {
   if (report_axis) say("FRAME");

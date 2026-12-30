@@ -464,9 +464,9 @@ constexpr double kAxisPerPixel = 10.0 / 40.0;
 
 // Two fingers on a touchpad. No discrete steps: they would make a notch of
 // the smallest move. Whole pixels only, the rest kept for the next move:
-// WebKitGTK drops the part of a pixel from each. A move as far down as right
-// goes as two, one a way: WebKitGTK scrolls an element inside the page (not
-// the page itself) only sideways for one like that.
+// WebKitGTK drops the part of a pixel from each. Each way is an event of
+// its own: after two events that go both ways, WebKitGTK scrolls an element
+// inside the page (not the page itself) only the way they mostly went.
 void Compositor::pointer_finger_axis(int64_t area, double dx, double dy) {
   Impl* c = impl_.get();
   Surface* s = c->pointer_focus;
@@ -482,26 +482,16 @@ void Compositor::pointer_finger_axis(int64_t area, double dx, double dy) {
     f.rest -= moved[axis];
     f.moved = f.moved || moved[axis] != 0;
   }
-  auto send = [&](bool down, bool right) {
-    const bool sent[2] = {down && moved[0] != 0, right && moved[1] != 0};
-    if (!sent[0] && !sent[1])
-      return;
+  for (uint32_t axis : {0u, 1u}) {
+    if (moved[axis] == 0)
+      continue;
     for (wl_resource* p : s->owner->pointers) {
       if (wl_resource_get_version(p) >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION)
         wl_pointer_send_axis_source(p, WL_POINTER_AXIS_SOURCE_FINGER);
-      for (uint32_t axis : {0u, 1u})
-        if (sent[axis])
-          wl_pointer_send_axis(
-              p, NowMs(), axis,
-              wl_fixed_from_double(moved[axis] * kAxisPerPixel));
+      wl_pointer_send_axis(p, NowMs(), axis,
+                           wl_fixed_from_double(moved[axis] * kAxisPerPixel));
     }
     PointerFrame(s);
-  };
-  if (std::fabs(moved[0]) == std::fabs(moved[1])) {
-    send(true, false);
-    send(false, true);
-  } else {
-    send(true, true);
   }
   Flush(c);
 }
