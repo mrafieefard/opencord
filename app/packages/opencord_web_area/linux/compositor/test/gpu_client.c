@@ -16,7 +16,11 @@
 //   page-tiled   the same, with the modifiers the compositor offers (the
 //                driver picks one), filled through gbm_bo_map
 //   page-big     3 commits of 3840x2160 linear buffers, each column its own
-//                colour: B,G = x >> 8, x & 255; R = 30 (top half) or 200
+//                colour: B,G = x >> 8, x & 255; R = 30 (top half) or 200.
+//                Each waits for the release of the one before too: a read-
+//                back this large can take longer than the 100 ms after which
+//                frame callbacks go out anyway, and a commit made then would
+//                be held, and replaced by the next
 //   page-count   12 commits of 64x32 linear buffers, each after the previous
 //                one's frame callback, the whole of commit i (from 1) in
 //                B,G,R = 10,20,20*i; "COMMITTED 12"
@@ -384,7 +388,8 @@ static void page(struct wl_display* display,
                  int w,
                  int h,
                  int tiled,
-                 int commits) {
+                 int commits,
+                 int wait_release) {
   struct wl_surface* s = make_page(display, area);
   struct gbm_bo* bo[2];
   struct wl_buffer* b[2];
@@ -399,6 +404,9 @@ static void page(struct wl_display* display,
     wl_surface_attach(s, b[i % 2], 0, 0);
     wl_surface_commit(s);
     wait_callback(display);
+    while (wait_release && releases <= i)
+      if (wl_display_dispatch(display) < 0)
+        disconnected(display);
   }
   wl_display_roundtrip(display);
   say("COMMITTED %d RELEASES %d", commits, releases);
@@ -705,11 +713,11 @@ int main(int argc, char** argv) {
   }
   open_gpu(node);
   if (strcmp(mode, "page") == 0)
-    page(display, area, 64, 32, 0, 5);
+    page(display, area, 64, 32, 0, 5, 0);
   else if (strcmp(mode, "page-tiled") == 0)
-    page(display, area, 64, 32, 1, 5);
+    page(display, area, 64, 32, 1, 5, 0);
   else if (strcmp(mode, "page-big") == 0)
-    page(display, area, 3840, 2160, 0, 3);
+    page(display, area, 3840, 2160, 0, 3, 1);
   else if (strcmp(mode, "page-count") == 0)
     page_count(display, area, 12);
   else if (strcmp(mode, "page-serial") == 0)
