@@ -1181,6 +1181,8 @@ void Area::SetInteractive(bool interactive) {
   if (interactive_ && !interactive) {
     GiveBackKeys();
     last_press_.reset();
+    // A passive page isn't told that a touchpad's scroll ended (Pointer).
+    pan_rest_x_ = pan_rest_y_ = 0;
   }
   interactive_ = interactive;
   if (host_ != nullptr) EnableWindow(host_, interactive ? TRUE : FALSE);
