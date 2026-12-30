@@ -483,7 +483,7 @@ Future<HostingSettings> updateHostingSettings(String serverKey, Map<String, Stri
 final hostingProvider = AsyncNotifierProvider.autoDispose.family<HostingNotifier, HostingSettings, String>(…); // change(), retry()
 ```
 
-  `ServerSnapshot` and `ServerData` gain `hostingSettings` (bool, default false). The provider fetches again on a new session, as `networkProvider` does with `epoch`.
+  `ReadySnapshot` and `ServerData` gain `hostingSettings` (bool, default false). The provider fetches again on a new session, as `networkProvider` does with `epoch`.
 - The mock holds every key with its default, keeps changes, refuses values outside the limits with the server's sentence, and can be told: held keys, a local voice problem, how many other nodes are online.
 
 - [ ] **Step 1: Write the failing tests:** core `hosting_settings_can_be_read_and_changed` against a real test server (mutation: drop the change's value in the conversion); Dart `the provider reads again after a reconnect` (mutation: don't listen to `epoch`) and `a refused change keeps the old values` (mutation: set the state before the answer).
