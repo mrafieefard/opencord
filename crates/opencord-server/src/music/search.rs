@@ -292,7 +292,7 @@ pub async fn search(
     request: &proto::MusicSearch,
 ) -> Result<proto::MusicSearchResults, ApiError> {
     let settings = state.music.settings();
-    let allow_unsafe = state.config.music.allow_unsafe_sources;
+    let allow_unsafe = state.config().music.allow_unsafe_sources;
     let lookup = lookup(&settings, &request.query, &request.source, allow_unsafe)?;
     let playlist_max = usize::try_from(settings.max_playlist_tracks).unwrap_or(usize::MAX);
     let mut tried = Vec::new();

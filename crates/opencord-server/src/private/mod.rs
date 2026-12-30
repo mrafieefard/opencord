@@ -59,7 +59,7 @@ pub async fn insert_pending(
         }
         pushed.push((item.user_id, item.device_id, event));
     }
-    let keep = i64::from(state.config.private_messages.max_pending_per_device);
+    let keep = i64::from(state.config().private_messages.max_pending_per_device);
     for (user_id, device_id) in devices {
         db::private::trim_pending(tx, user_id, &device_id, keep).await?;
     }
@@ -110,7 +110,8 @@ pub async fn devices_of(
 /// `device_expiry_days` (with their keys and events), and send ids older
 /// than a day. Sessions holding a deleted device no longer do.
 pub async fn sweep(state: &AppState, now_ms: i64) -> Result<(), sqlx::Error> {
-    let config = &state.config.private_messages;
+    let config = state.config();
+    let config = &config.private_messages;
     let mut conn = state.db.acquire().await?;
     let undelivered = i64::from(config.undelivered_days) * DAY_MS;
     db::private::delete_pending_before(&mut conn, now_ms - undelivered).await?;

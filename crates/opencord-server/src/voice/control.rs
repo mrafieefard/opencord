@@ -150,17 +150,19 @@ async fn register(
 }
 
 /// The configured node `register` names, if it proved the shared secret.
-async fn authenticate<'a>(
-    state: &'a AppState,
+async fn authenticate(
+    state: &AppState,
     nonce: &[u8],
     register: &internal::Register,
-) -> Option<&'a ExternalNode> {
+) -> Option<ExternalNode> {
+    // A copy of the node, so the snapshot isn't kept while the secret is read.
     let node = state
-        .config
+        .config()
         .voice
         .external_nodes
         .iter()
-        .find(|node| node.endpoint == register.endpoint)?;
+        .find(|node| node.endpoint == register.endpoint)?
+        .clone();
     let secret = match read_secret(&node.secret_file).await {
         Ok(secret) => secret,
         Err(problem) => {

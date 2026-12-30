@@ -48,7 +48,7 @@ fn too_large(state: &AppState) -> Response {
         proto::ErrorCode::PluginPackageInvalid,
         format!(
             "the zip is larger than {} MB",
-            state.config.plugins.max_package_mb
+            state.config().plugins.max_package_mb
         ),
     );
     reply(
@@ -60,7 +60,7 @@ fn too_large(state: &AppState) -> Response {
 /// The zip in `body`, read no further than the server's package limit;
 /// `None` when it is larger.
 async fn read_zip(state: &AppState, headers: &HeaderMap, body: Body) -> Option<Vec<u8>> {
-    let max_mb = state.config.plugins.max_package_mb;
+    let max_mb = state.config().plugins.max_package_mb;
     let max = usize::try_from(u64::from(max_mb) << 20).unwrap_or(usize::MAX);
     let declared = headers
         .get(CONTENT_LENGTH)
@@ -89,7 +89,7 @@ async fn upload(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Bo
         Ok(user_id) => user_id,
         Err(error) => return reply_error(&error),
     };
-    if !state.config.plugins.enabled {
+    if !state.config().plugins.enabled {
         return plugins_off();
     }
     let Some(zip) = read_zip(&state, &headers, body).await else {
@@ -113,7 +113,7 @@ async fn dev_push(
         Ok(token) => token,
         Err(error) => return reply_error(&error),
     };
-    if !state.config.plugins.enabled {
+    if !state.config().plugins.enabled {
         return plugins_off();
     }
     if let Err(error) = dev::count_push(&state, &token).await {

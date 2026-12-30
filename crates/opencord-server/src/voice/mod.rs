@@ -27,9 +27,10 @@ pub mod streams;
 
 /// The configuration's voice limits.
 pub fn config(state: &AppState) -> VoiceConfig {
+    let config = state.config();
     VoiceConfig {
-        enabled: state.config.voice.enabled,
-        max_participants_per_channel: state.config.voice.max_participants_per_channel,
+        enabled: config.voice.enabled,
+        max_participants_per_channel: config.voice.max_participants_per_channel,
     }
 }
 

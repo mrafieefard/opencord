@@ -360,7 +360,7 @@ pub async fn enqueue(ctx: &Ctx<'_>, request: proto::MusicEnqueue) -> Result<Resp
     let manage = caller.permissions.contains(Permissions::MUSIC_MANAGE);
     for track in &tracks {
         let info = &track.info;
-        if track.is_unsafe_source() && !ctx.state.config.music.allow_unsafe_sources {
+        if track.is_unsafe_source() && !ctx.state.config().music.allow_unsafe_sources {
             return Err(ApiError::new(
                 proto::ErrorCode::MusicSourceNotAllowed,
                 "Links to files and other addresses can't be played here",

@@ -172,7 +172,7 @@ pub fn new_id() -> String {
 
 /// Where reviews' files wait.
 pub fn folder(state: &AppState) -> PathBuf {
-    state.config.plugins_dir().join(".reviews")
+    state.config().plugins_dir().join(".reviews")
 }
 
 /// Deletes a folder that may not exist. A folder left behind only takes

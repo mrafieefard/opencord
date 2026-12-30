@@ -46,6 +46,7 @@ pub fn address(state: &AppState) -> BridgeAddress {
             .into_iter()
             .find(|domain| domain.active && domain.hostname == wanted)
     };
+    let config = state.config();
     match domain {
         Some(domain) => BridgeAddress {
             trusted: domain.trusted_certificate(state),
@@ -54,12 +55,11 @@ pub fn address(state: &AppState) -> BridgeAddress {
         },
         None => BridgeAddress {
             host: if wanted.is_empty() || wanted == "primary" {
-                state.config.server.public_host.to_ascii_lowercase()
+                config.server.public_host.to_ascii_lowercase()
             } else {
                 wanted
             },
-            port: state
-                .config
+            port: config
                 .server
                 .public_port
                 .unwrap_or_else(|| state.network.main_port()),

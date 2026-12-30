@@ -59,14 +59,18 @@ async fn get_artwork(
     if let Err(error) = authorize(&state, &headers) {
         return reply_error(&error);
     }
+    let config = state.config();
+    let data_dir = config.server.data_dir.clone();
+    let allow_unsafe_sources = config.music.allow_unsafe_sources;
+    drop(config);
     let picture = state
         .music
         .artwork
         .get(
-            &state.config.server.data_dir,
+            &data_dir,
             &artwork_id,
             query.size.unwrap_or(128),
-            state.config.music.allow_unsafe_sources,
+            allow_unsafe_sources,
         )
         .await;
     match picture {
@@ -94,7 +98,8 @@ async fn get_sound(
     let Some(hash) = sound::sha256(&sha256) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match tokio::fs::read(soundboard::file_path(&state.config.server.data_dir, &hash)).await {
+    let path = soundboard::file_path(&state.config().server.data_dir, &hash);
+    match tokio::fs::read(path).await {
         Ok(bytes) => (
             [
                 (CONTENT_TYPE, "audio/ogg"),
@@ -241,7 +246,7 @@ async fn add_external_sound(
             .values()
             .any(|sound| sound.sha256 == hash);
         if !used_here {
-            soundboard::remove_file(&state.config.server.data_dir, &hash).await;
+            soundboard::remove_file(&state.config().server.data_dir, &hash).await;
         }
     }
     Ok(())
@@ -258,7 +263,7 @@ async fn read_limited(body: Body) -> Result<Bytes, ApiError> {
 }
 
 async fn store(state: &AppState, sha256: &[u8; 32], bytes: &[u8]) -> Result<(), ApiError> {
-    soundboard::store(&state.config.server.data_dir, sha256, bytes)
+    soundboard::store(&state.config().server.data_dir, sha256, bytes)
         .await
         .map_err(|error| {
             tracing::error!(%error, "a sound file could not be stored");

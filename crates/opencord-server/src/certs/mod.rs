@@ -622,7 +622,8 @@ async fn issue(
     agreed: bool,
 ) -> Result<(acme::Issued, bool), acme::Failure> {
     let certificates = &state.certificates;
-    let config = &state.config.acme;
+    // A copy: the exchange below takes long.
+    let config = state.config().acme.clone();
     let is_test = state.network.settings().acme_staging;
     let directory = directory(state);
     let account = match state.db.acquire().await {
@@ -692,15 +693,17 @@ async fn save_account(state: &AppState, credentials: &AccountCredentials, email:
 
 /// The CA in use: Let's Encrypt, or its test environment.
 fn directory(state: &AppState) -> String {
+    let config = state.config();
     if state.network.settings().acme_staging {
-        state.config.acme.test_directory.clone()
+        config.acme.test_directory.clone()
     } else {
-        state.config.acme.directory.clone()
+        config.acme.directory.clone()
     }
 }
 
 pub(crate) fn endpoints(state: &AppState) -> Endpoints {
-    let config = &state.config.acme;
+    let config = state.config();
+    let config = &config.acme;
     Endpoints {
         cloudflare: config.cloudflare_api.clone(),
         duckdns: config.duckdns_api.clone(),
@@ -818,7 +821,8 @@ async fn ari_due(state: &AppState, held: &Held) -> bool {
     let Some(credentials) = credentials else {
         return false;
     };
-    let builder = match &state.config.acme.root {
+    let root = state.config().acme.root.clone();
+    let builder = match &root {
         Some(root) => instant_acme::Account::builder_with_root(root),
         None => instant_acme::Account::builder(),
     };

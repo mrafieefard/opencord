@@ -1,7 +1,7 @@
 //! State shared by every connection, and event fan-out.
 
 use std::collections::HashSet;
-use std::sync::{Mutex as StdMutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::SigningKey;
@@ -37,7 +37,8 @@ pub enum Audience {
 
 #[derive(Debug)]
 pub struct AppState {
-    pub config: Config,
+    /// Read it with `config()`; `set_config` swaps it.
+    config: RwLock<Arc<Config>>,
     pub db: SqlitePool,
     pub ids: SnowflakeGenerator,
     pub fingerprint: Fingerprint,
@@ -103,7 +104,7 @@ impl AppState {
         );
         let private = crate::private::PrivateMessages::new(config.private_messages.enabled);
         Self {
-            config,
+            config: RwLock::new(Arc::new(config)),
             db,
             ids,
             fingerprint,
@@ -152,6 +153,18 @@ impl AppState {
     ) -> Self {
         self.music_bridge = bridge;
         self
+    }
+
+    /// The configuration as it is now. Don't keep it across an `.await`
+    /// that can take long: read it again.
+    #[must_use]
+    pub fn config(&self) -> Arc<Config> {
+        Arc::clone(&self.config.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Replaces the configuration; readers that ask afterwards see it.
+    pub fn set_config(&self, config: Config) {
+        *self.config.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
     }
 
     pub fn guild(&self) -> RwLockReadGuard<'_, Guild> {
@@ -252,4 +265,35 @@ pub fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_pool;
+    use crate::guild::tests::sample_guild;
+
+    #[tokio::test]
+    async fn a_changed_config_is_seen_by_the_next_reader() {
+        let (pool, _dir) = test_pool().await;
+        let state = AppState::new(
+            Config::default(),
+            pool,
+            SnowflakeGenerator::new(0).unwrap(),
+            [0; 32],
+            sample_guild().await,
+            SigningKey::from_bytes(&[1; 32]),
+            crate::voice::nodes::VoiceNodes::new(None, [0; 32]),
+        );
+        let before = state.config();
+        assert_ne!(before.voice.max_participants_per_channel, 3);
+
+        let mut changed = Config::default();
+        changed.voice.max_participants_per_channel = 3;
+        state.set_config(changed);
+
+        assert_eq!(crate::voice::config(&state).max_participants_per_channel, 3);
+        // A snapshot taken earlier keeps its own values.
+        assert_ne!(before.voice.max_participants_per_channel, 3);
+    }
 }

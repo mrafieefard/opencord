@@ -372,9 +372,9 @@ pub fn display_name(state: &AppState, user_id: i64) -> String {
 /// of its own or voice on external nodes (whose bridges take the music,
 /// plan §13.1).
 pub fn supported(state: &AppState) -> bool {
-    state.config.music.enabled
-        && (state.music_bridge.is_some()
-            || state.config.voice.mode == crate::config::VoiceMode::External)
+    let config = state.config();
+    config.music.enabled
+        && (state.music_bridge.is_some() || config.voice.mode == crate::config::VoiceMode::External)
 }
 
 /// Whether music can play here: supported and on in the settings.
@@ -424,7 +424,8 @@ pub fn announce_settings(state: &AppState) -> proto::MusicSettings {
 /// connect, so channels find their old nodes again.
 pub async fn start(state: &Arc<AppState>) -> anyhow::Result<()> {
     let mut conn = state.db.acquire().await?;
-    let settings = MusicSettings::load(&mut conn, &state.config.music.bridge_domain).await?;
+    let bridge_domain = state.config().music.bridge_domain.clone();
+    let settings = MusicSettings::load(&mut conn, &bridge_domain).await?;
     state.music.set_settings(settings);
     for row in db::music::blocks(&mut conn).await? {
         state.music.set_block(row.user_id, Some(row));

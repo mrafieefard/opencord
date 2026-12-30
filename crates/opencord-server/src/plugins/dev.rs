@@ -342,7 +342,7 @@ async fn install_dev(
         updated_at: now,
         ..old.clone()
     };
-    let plugin_dir = state.config.plugins_dir().join(&id);
+    let plugin_dir = state.config().plugins_dir().join(&id);
     let version_dir = plugin_dir.join(&row.folder);
     install::write_package(package, version_dir.clone()).await?;
     let saved = async {

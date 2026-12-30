@@ -303,7 +303,7 @@ pub(super) async fn get_asset(
     if let Err(error) = authorize(&state, &headers) {
         return reply_error(&error);
     }
-    if !state.config.plugins.enabled {
+    if !state.config().plugins.enabled {
         return super::http::plugins_off();
     }
     let Some(handle) = state.plugins.get(&id) else {
@@ -340,7 +340,7 @@ pub(super) async fn get_file(
     if let Err(error) = authorize(&state, &headers) {
         return reply_error(&error);
     }
-    if !state.config.plugins.enabled {
+    if !state.config().plugins.enabled {
         return super::http::plugins_off();
     }
     serve_kept(&state, &id, &path, Kept::Public).await
@@ -358,7 +358,7 @@ pub(super) async fn get_token_file(
         Ok(user_id) => user_id,
         Err(error) => return reply_error(&error),
     };
-    if !state.config.plugins.enabled {
+    if !state.config().plugins.enabled {
         return super::http::plugins_off();
     }
     match state.plugins.file_tokens.path(&token, &id, user_id) {
@@ -400,7 +400,7 @@ async fn serve_kept(state: &AppState, id: &str, path: &str, kept: Kept) -> Respo
     };
     // `id` and `path` name a row the plugin wrote, so both are safe here.
     let disk = state
-        .config
+        .config()
         .plugins_dir()
         .join(id)
         .join(FILES_FOLDER)

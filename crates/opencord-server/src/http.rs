@@ -36,7 +36,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(crate::attachments::http::routes())
         .merge(crate::plugins::http::routes());
     // Only servers with external voice nodes listen for them.
-    let voice = &state.config.voice;
+    let config = state.config();
+    let voice = &config.voice;
     let router = if voice.enabled && !voice.external_nodes.is_empty() {
         router.route(
             opencord_voice::control::CONTROL_PATH,
@@ -111,7 +112,7 @@ async fn info(State(state): State<Arc<AppState>>) -> Json<Info> {
         version: env!("CARGO_PKG_VERSION"),
         protocol_version: opencord_common::PROTOCOL_VERSION,
         member_count: guild.members.len(),
-        voice_enabled: state.config.voice.enabled,
+        voice_enabled: state.config().voice.enabled,
         voice_udp_port: state.voice_nodes.embedded().map(VoiceNode::udp_port),
     })
 }
