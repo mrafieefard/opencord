@@ -775,11 +775,13 @@ static void DeviceStartDrag(wl_client*,
                             wl_resource*,
                             wl_resource*,
                             uint32_t) {
-  if (!source)
-    return;  // legal, and then there is nobody to tell
-  // Said first, or GTK reports the drag as a copy that worked.
-  if (wl_resource_get_version(source) >= WL_DATA_SOURCE_ACTION_SINCE_VERSION)
-    wl_data_source_send_action(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+  // None is legal. Before version 3 `cancelled` only says that another
+  // source replaced this one, and there is nothing else to say.
+  if (!source ||
+      wl_resource_get_version(source) < WL_DATA_SOURCE_ACTION_SINCE_VERSION)
+    return;
+  // The action first, or GTK reports the drag as a copy that worked.
+  wl_data_source_send_action(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
   wl_data_source_send_cancelled(source);
 }
 static void DeviceSetSelection(wl_client*,

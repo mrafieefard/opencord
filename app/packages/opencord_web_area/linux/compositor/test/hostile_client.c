@@ -34,6 +34,10 @@
 //   axis, axis-old  a page that says each scroll event it is sent, as the
 //                 protocol has them; axis-old binds the seat at version 4,
 //                 before frames and sources
+//   drag, drag-old  a page that starts drags: one without a source, the
+//                 same source three times, and the source of its selection
+//                 (which it then destroys); says how each was answered.
+//                 drag-old binds the data device manager at version 2
 //   wild-popup    a popup that ignores the size it was given, then keeps
 //                 drawing after its parent unmaps
 //
@@ -103,8 +107,8 @@ static void global(void* data,
     seat = wl_registry_bind(registry, name, &wl_seat_interface,
                             strcmp(mode, "axis-old") == 0 ? 4 : 5);
   } else if (strcmp(interface, "wl_data_device_manager") == 0) {
-    ddm =
-        wl_registry_bind(registry, name, &wl_data_device_manager_interface, 3);
+    ddm = wl_registry_bind(registry, name, &wl_data_device_manager_interface,
+                           strcmp(mode, "drag-old") == 0 ? 2 : 3);
   }
 }
 static void global_remove(void* data, struct wl_registry* r, uint32_t name) {}
@@ -844,6 +848,73 @@ static void axis(struct wl_display* display, const char* area) {
   }
 }
 
+static int cancels, action;  // the source's; the newest action (-1: none)
+static void src_target(void* d, struct wl_data_source* s, const char* m) {}
+static void src_send(void* d,
+                     struct wl_data_source* s,
+                     const char* m,
+                     int32_t fd) {
+  close(fd);
+}
+static void src_cancelled(void* d, struct wl_data_source* s) { cancels++; }
+static void src_performed(void* d, struct wl_data_source* s) {}
+static void src_finished(void* d, struct wl_data_source* s) {}
+static void src_action(void* d, struct wl_data_source* s, uint32_t a) {
+  action = (int)a;
+}
+static const struct wl_data_source_listener src_listener = {
+    .target = src_target,
+    .send = src_send,
+    .cancelled = src_cancelled,
+    .dnd_drop_performed = src_performed,
+    .dnd_finished = src_finished,
+    .action = src_action};
+
+static struct wl_data_source* make_source(void) {
+  struct wl_data_source* source =
+      wl_data_device_manager_create_data_source(ddm);
+  wl_data_source_add_listener(source, &src_listener, NULL);
+  wl_data_source_offer(source, "text/plain;charset=utf-8");
+  return source;
+}
+
+static void answered(struct wl_display* display, const char* what) {
+  wl_display_roundtrip(display);
+  say("%s CANCELLED %d ACTION %d", what, cancels, action);
+  cancels = 0;
+  action = -1;
+}
+
+static void drag(struct wl_display* display, const char* area) {
+  action = -1;
+  report_axis = 1;
+  get_keyboard();
+  struct wl_data_device* device = get_data_device();
+  wl_pointer_add_listener(wl_seat_get_pointer(seat), &ptr_listener, NULL);
+  struct wl_surface* s;
+  make_page(display, &s, area, 64, 64);
+  say("READY");
+  // The host's pointer comes onto the page, and its keyboard with it.
+  if (!wait_for(display, &pointer_entered) || !wait_for(display, &enters))
+    return;
+  wl_data_device_start_drag(device, NULL, s, NULL, pointer_serial);
+  answered(display, "NULL");
+  struct wl_data_source* source = make_source();
+  for (int i = 0; i < 3; i++)
+    wl_data_device_start_drag(device, source, s, NULL, pointer_serial);
+  answered(display, "REPEATED");
+  wl_data_source_destroy(source);
+  source = make_source();
+  wl_data_device_set_selection(device, source, pointer_serial);
+  wl_data_device_start_drag(device, source, s, NULL, pointer_serial);
+  answered(display, "SELECTION");
+  wl_data_source_destroy(source);
+  wl_display_roundtrip(display);
+  say("DRAGGED");
+  while (wl_display_dispatch(display) >= 0) {
+  }
+}
+
 static void popup_reuse(struct wl_display* display, const char* area) {
   get_keyboard();
   struct wl_surface* s;
@@ -1013,6 +1084,8 @@ static int legal(struct wl_display* display,
     keyboard_state(display, area);
   else if (strcmp(mode, "axis") == 0 || strcmp(mode, "axis-old") == 0)
     axis(display, area);
+  else if (strcmp(mode, "drag") == 0 || strcmp(mode, "drag-old") == 0)
+    drag(display, area);
   else if (strcmp(mode, "host-keyboard") == 0)
     host_keyboard(display, area);
   else if (strcmp(mode, "resurface") == 0)

@@ -1044,6 +1044,9 @@ bool a_drag_in_the_page_ends_and_the_page_goes_on() {
       h.Pump(20);
     }
     CHECK(saw({"\"dragstart\""}), "round %d: no drag began", round);
+    // Called off as it starts: the button is still down.
+    CHECK(saw({"\"dragend\"", "none"}), "round %d: the drag never ended",
+          round);
     h.c->pointer_button(7, BTN_LEFT, false);
     h.Pump(300);
     // The page has the pointer again: it moves with no button, and clicks.
@@ -1055,13 +1058,56 @@ bool a_drag_in_the_page_ends_and_the_page_goes_on() {
           "round %d: the page lost clicks after the drag", round);
     CHECK(saw({"\"pointerup\"", "\"x\":" + std::to_string(330 + round)}),
           "round %d: the page lost the click's release", round);
-    CHECK(saw({"\"dragend\"", "none"}), "round %d: the drag never ended",
-          round);
   }
   return true;
 }
 
+// Has a hostile_client.c drag page in area 84 start its drags; null if it
+// failed. Then the host copies something: the page's selection, whose
+// source it destroyed, must not be told.
+Proc* DragPage(Harness& h, const char* mode) {
+  h.c->set_size(84, 64, 64, 1);
+  Proc* p = h.Hostile(mode, 84);
+  if (!p || !h.WaitSaw(p, {"READY"})) return nullptr;
+  h.c->keyboard_focus(84, true);
+  h.c->pointer_motion(84, 20, 20);
+  if (!h.WaitSaw(p, {"DRAGGED"}, 5000)) return nullptr;
+  h.c->set_host_selection("host");
+  // It goes on: the pointer still reaches it.
+  h.c->pointer_finger_axis(84, 0, 4);
+  return h.WaitSaw(p, {"AXIS 0 256"}, 3000) ? p : nullptr;
+}
+
+bool a_client_that_drags_anything_is_answered_and_goes_on() {
+  // Mutation: DeviceStartDrag doesn't look for a null source first: the
+  // compositor crashes on the drag without one.
+  Harness h;
+  Proc* p = DragPage(h, "drag");
+  CHECK(p, "the page didn't get through its drags");
+  CHECK(Harness::Saw(p, {"NULL CANCELLED 0 ACTION -1"}),
+        "a drag without a source was answered to one");
+  CHECK(Harness::Saw(p, {"REPEATED CANCELLED 3 ACTION 0"}),
+        "each of three drags wasn't called off");
+  CHECK(Harness::Saw(p, {"SELECTION CANCELLED 1 ACTION 0"}),
+        "a drag with the selection's source wasn't called off");
+  return true;
+}
+
+bool an_old_client_isnt_told_its_drag_was_cancelled() {
+  // Mutation: DeviceStartDrag sends `cancelled` to every version: to one
+  // before 3 it means that another source replaced this one.
+  Harness h;
+  Proc* p = DragPage(h, "drag-old");
+  CHECK(p, "the page didn't get through its drags");
+  for (const char* what : {"NULL", "REPEATED", "SELECTION"})
+    CHECK(Harness::Saw(p, {std::string(what) + " CANCELLED 0 ACTION -1"}),
+          "%s: a version 2 source was told something", what);
+  return true;
+}
+
 const Test kTests[] = {
+    TEST(a_client_that_drags_anything_is_answered_and_goes_on),
+    TEST(an_old_client_isnt_told_its_drag_was_cancelled),
     TEST(a_finger_scroll_leaves_nothing_to_the_next_one),
     TEST(a_drag_in_the_page_ends_and_the_page_goes_on),
     TEST(a_finger_scroll_is_no_wheel_and_ends_with_a_stop),
