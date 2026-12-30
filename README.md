@@ -1,33 +1,33 @@
 # Opencord
 
-![Opencord: Discord-style servers you run yourself](docs/images/banner.png)
+![Opencord: Discord-style servers you run yourself](.github/images/banner.png)
 
 Open-source, self-hostable voice, video and text chat. It pairs Discord-style UX (servers, channels, roles) with the TeamSpeak hosting model: anyone can run a server, the client connects to many servers at once, and your identity is a keypair on your device instead of a central account.
 
-> **Status:** early development. Text chat, voice, video, screen sharing, music, end-to-end encrypted private messages and plugins/bots work. Releases are pre-releases on the beta and canary tracks ([docs/releasing.md](docs/releasing.md)).
+> **Status:** early development. Text chat, voice, video, screen sharing, music, end-to-end encrypted private messages and plugins/bots work. Releases are pre-releases on the beta and canary tracks.
 
 ## Screenshots
 
 | | |
 |---|---|
-| ![A text channel with replies, mentions and reactions](docs/images/chat.png) | ![A voice channel with five people and a live screen share](docs/images/voice.png) |
+| ![A text channel with replies, mentions and reactions](.github/images/chat.png) | ![A voice channel with five people and a live screen share](.github/images/voice.png) |
 | Text channels: replies, mentions, reactions, pins | Voice and video, with screen sharing |
-| ![Watching a screen share](docs/images/voice-watch.png) | ![Files, pictures and voice messages in a channel](docs/images/chat-media.png) |
+| ![Watching a screen share](.github/images/voice-watch.png) | ![Files, pictures and voice messages in a channel](.github/images/chat-media.png) |
 | Watching a screen share | Files, pictures and voice messages |
-| ![An end-to-end encrypted private conversation](docs/images/private.png) | ![Appearance settings with the theme cards](docs/images/settings.png) |
+| ![An end-to-end encrypted private conversation](.github/images/private.png) | ![Appearance settings with the theme cards](.github/images/settings.png) |
 | End-to-end encrypted private messages | Dark, light or the system's theme |
 
-![The same channel in the light theme](docs/images/chat-light.png)
+![The same channel in the light theme](.github/images/chat-light.png)
 
 The screenshots are the app on its built-in demo data (`app/test/showcase`).
 
 ## Phones
 
-Opencord for Android and iOS (`mobile/`) is a React Native app on the same Rust core as the desktop app: servers and channels, chat with pictures, files and voice messages, voice that keeps going with the screen off, the soundboard, and the music player with uploads. Releases carry `opencord-android.apk` and an unsigned `opencord-ios-unsigned.ipa`, which installs with a sideloading app such as AltStore. [docs/mobile.md](docs/mobile.md) is the guide, and says how to build and run it.
+Opencord for Android and iOS (`mobile/`) is a React Native app on the same Rust core as the desktop app: servers and channels, chat with pictures, files and voice messages, voice that keeps going with the screen off, the soundboard, and the music player with uploads. Releases carry `opencord-android.apk` and an unsigned `opencord-ios-unsigned.ipa`, which installs with a sideloading app such as AltStore. [Building the phone apps](#building-the-phone-apps) says how to build and run it.
 
 | | |
 |---|---|
-| <img src="docs/images/phone-servers.png" alt="The Servers tab on Android" width="300"> | <img src="docs/images/phone-chat-sidebar.png" alt="A server's channel list as a sidebar over a chat" width="300"> |
+| <img src=".github/images/phone-servers.png" alt="The Servers tab on Android" width="300"> | <img src=".github/images/phone-chat-sidebar.png" alt="A server's channel list as a sidebar over a chat" width="300"> |
 | The Servers tab | The channel list as a sidebar over a chat |
 
 The phone screenshots are the app on its demo world (`EXPO_PUBLIC_FAKE_CORE=1`, `mobile/scripts/screens.sh`).
@@ -46,8 +46,10 @@ The phone screenshots are the app on its demo world (`EXPO_PUBLIC_FAKE_CORE=1`, 
 | `crates/opencord-proto` | Protobuf types generated from `proto/` |
 | `crates/opencord-common` | Code shared by the server and the client core |
 | `proto/` | Protocol definitions |
-| `app/` | Flutter client for Linux, Windows, macOS, Android and iOS |
-| `docs/` | Architecture, protocol, decision log and plans |
+| `app/` | Flutter client for Linux, Windows and macOS |
+| `mobile/` | React Native client for Android and iOS |
+| `examples/plugins/` | Example plugins |
+| `deploy/` | Dockerfile, compose file and systemd unit for the server |
 
 ## Development setup (Arch Linux)
 
@@ -69,7 +71,7 @@ flutter doctor
 - The app build needs **rustup**, not only a Rust compiler: it compiles the Rust core through `rustup run`. If Arch's `rust` package is installed, pacman offers to replace it with `rustup`.
 - The `flutter_rust_bridge_codegen` version must match the `flutter_rust_bridge` version in `Cargo.toml` and `app/pubspec.yaml`.
 - On zsh or fish, add the two `PATH` lines to that shell's config instead of `~/.bashrc`.
-- Android and iOS toolchains are not needed in Phase 1.
+- The desktop app needs no Android or iOS toolchain.
 
 ## Build and run
 
@@ -98,9 +100,25 @@ wherever it runs from: Wayland desktops bind global keybinds only for an
 app they find there. To let the browser open invite links too, run
 `xdg-mime default dev.opencord.opencord.desktop x-scheme-handler/opencord`.
 
+## Building the phone apps
+
+The phone apps need Node 26, Yarn 1.22, Java 17, the Android SDK with NDK 27.1.12297006, `cargo install cargo-ndk --locked`, and the Rust targets `x86_64-linux-android` and `aarch64-linux-android`. iOS needs a Mac, and the targets `aarch64-apple-ios` and `aarch64-apple-ios-sim`. `mobile/scripts/env.sh` finds the Android SDK at `$ANDROID_HOME`, or `~/sdk/android`.
+
+```bash
+source mobile/scripts/env.sh
+cd mobile
+yarn install
+yarn core:android                  # the Rust core, for the emulator
+scripts/build-flutter.sh android   # the plugin screens' renderer
+yarn emulator
+yarn android
+```
+
+`yarn android:fake` runs the app on built-in sample data instead of the Rust core. The emulator reaches a server on the same machine at `10.0.2.2:7710`.
+
 ## Checks
 
-CI runs these on pushes to `main` and `pre` and on pull requests.
+CI runs these on pushes to `beta`, `canary` and `main` and on pull requests.
 
 ```bash
 cargo fmt --all
@@ -114,8 +132,8 @@ flutter test integration_test -d linux
 
 The acceptance checks run the app against a real server. Each starts its
 own server on a free port, with its own data folders and profile, so it
-leaves your server and data alone (on Linux the keychain item is shared;
-see D23 in `docs/decisions.md`). They open the app window, so they need a
+leaves your server and data alone (on Linux the keychain item is shared).
+They open the app window, so they need a
 desktop session:
 
 - `check_m5.sh`: a fresh install joins as owner, restarts, and is still connected.
@@ -161,19 +179,19 @@ cargo run -p opencord-voicebot -- --server "opencord://chat.example.com:7710/inv
 cargo run -p opencord-voicebot -- --server "opencord://chat.example.com:7710/invite/CODE" --name Bot2 --tone 660 --seconds 10
 ```
 
-Ports, hosting behind a home router and what to check when a call does not work are in `docs/voice.md`.
+If people join a voice channel but hear nothing, UDP 7711 is not reaching the server: check the router's forwarding and the machine's firewall. There is no relay over TCP, so a network that blocks all UDP cannot join calls. If you cannot connect from home by the public name, add the server by its local address (for example `192.168.1.20:7710`).
 
 ### Files and storage
 
-Members attach files and voice messages; the server keeps each one encrypted with its own key, sealed by `secrets.key` in the data directory, and serves it only to members who can read the channel. Files stay on the server's disk (`[uploads] local_dir`) or go to an S3-compatible bucket the owner connects in the app. **Back up `secrets.key`:** without it no file can be read again. Limits, buckets, moving files and the key are in [docs/attachments.md](docs/attachments.md).
+Members attach files and voice messages; the server keeps each one encrypted with its own key, sealed by `secrets.key` in the data directory, and serves it only to members who can read the channel. Files stay on the server's disk (`[uploads] local_dir`) or go to an S3-compatible bucket the owner connects in the app. **Back up `secrets.key`:** without it no file can be read again.
 
 ### Private messages
 
-Friends and end-to-end encrypted private messages between server members, routed through a chosen shared server with offline delivery. How it works, the settings and how to test it by hand are in [docs/private-messages.md](docs/private-messages.md).
+Friends and end-to-end encrypted private messages between server members, routed through a chosen shared server with offline delivery.
 
 ### Docker
 
-`deploy/` has a Dockerfile, a compose file and a systemd unit. Each release publishes the server's image as `ghcr.io/mrafieefard/opencord-server` (`latest` for stable, `beta` and `canary` for those channels; docs/releasing.md), which the compose file runs. In `deploy/`:
+`deploy/` has a Dockerfile, a compose file and a systemd unit. Each release publishes the server's image as `ghcr.io/mrafieefard/opencord-server` (`latest` for stable, `beta` and `canary` for those channels), which the compose file runs. In `deploy/`:
 
 ```bash
 echo OPENCORD_PUBLIC_HOST=chat.example.com > .env
@@ -231,5 +249,3 @@ flutter_rust_bridge_codegen generate
 
 - The server and anything not listed below: [AGPL-3.0-or-later](LICENSE).
 - The client app, client core, media engine, voicebot, plugin crates, shared crates and protocol definitions (`app/`, `crates/opencord-core`, `crates/opencord-media`, `crates/opencord-voicebot`, `crates/opencord-plugins`, `crates/opencord-plugin-cli`, `crates/opencord-common`, `crates/opencord-proto`, `proto/`): MPL-2.0, see the `LICENSE` file in each of those directories.
-
-The reasoning is in [docs/decisions.md](docs/decisions.md).

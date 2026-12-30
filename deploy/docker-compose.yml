@@ -6,16 +6,16 @@
 #   docker compose up -d
 #   docker compose logs | grep owner_link
 #
-# Forward 7710/tcp and 7711/udp to this machine on your router
-# (docs/voice.md), and 7712/udp when Lavalink nodes on other machines play
-# music (docs/music.md). Port 80/tcp is optional for Let's Encrypt HTTP-01
-# certificate challenges when not using DNS-01 or TLS-ALPN (docs/domains.md).
+# Forward 7710/tcp and 7711/udp to this machine on your router, and
+# 7712/udp when Lavalink nodes on other machines play music. Port 80/tcp is
+# optional for Let's Encrypt HTTP-01 certificate challenges when not using
+# DNS-01 or TLS-ALPN.
 # UPnP from the app cannot reach the router from a container's own network.
 # An invite for others:
 #
 #   docker compose exec opencord opencord-server invite create
 #
-# The image is the one each release publishes (docs/releasing.md): `latest`
+# The image is the one each release publishes: `latest`
 # is the newest stable release; put OPENCORD_TAG=beta or canary in .env for
 # those channels, or a version such as 0.0.2 to stay on it. To build it from
 # this checkout instead, replace `image:` with the commented `build:`.
@@ -33,12 +33,12 @@ services:
       - "7710:7710/tcp"
       - "7711:7711/udp"
       - "7712:7712/udp"
-      # Optional: for Let's Encrypt HTTP-01 challenges (docs/domains.md):
+      # Optional: for Let's Encrypt HTTP-01 challenges:
       # - "80:80/tcp"
     volumes:
       - opencord-data:/data
     # The key that encrypts every uploaded file sits in the data volume as
-    # secrets.key. To keep it apart from the files (docs/attachments.md),
+    # secrets.key. To keep it apart from the files,
     # move it next to this file as secrets.key (readable by uid 7710), add
     # OPENCORD_SECRETS_FILE: /run/secrets/opencord-secrets.key to environment
     # above, and uncomment these two lines and the secrets block below:

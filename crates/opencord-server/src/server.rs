@@ -159,7 +159,7 @@ pub async fn start(config: Config) -> anyhow::Result<ServerHandle> {
     if config.network.local_listener_bind.is_some() {
         tracing::warn!(
             "local_listener_bind is no longer used: tunnels and reverse proxies send plain \
-             HTTP to the main port; plain_http_from names who else may (docs/domains.md)"
+             HTTP to the main port; plain_http_from names who else may"
         );
     }
     let serve = tokio::spawn(
