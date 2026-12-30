@@ -378,7 +378,11 @@ WebView2 on Windows, WKWebView on macOS.
 
 - **Linux:** the web view runs in the app's own process, in a GTK overlay
   above the Flutter view (Flutter's Linux shell is GTK 3, which matches
-  WebKitGTK 4.1). §13 shows this working.
+  WebKitGTK 4.1). §13 shows this working. On a Wayland session, a switch
+  (experimental, off by default) instead runs WebKitGTK in a helper
+  process and draws the page in a Flutter texture, through a small Wayland
+  compositor in the app (`2026-12-11-linux-compositor-pages-design.md`,
+  D112; added 2026-12-30).
 - **The widget reports its rectangle** to the native view whenever it
   moves, resizes or is clipped, so the web view follows the floating
   panels.
@@ -386,13 +390,15 @@ WebView2 on Windows, WKWebView on macOS.
 
   | System | How the web view sits in the window | Flutter over it? |
   |---|---|---|
-  | Linux | A GTK overlay child above the Flutter view (Flutter has no platform views on Linux). WPE WebKit in a texture was tried in a test app; the owner decides whether Linux moves to it | No (§13) |
+  | Linux, by default and on X11 | A GTK overlay child above the Flutter view (Flutter has no platform views on Linux) | No (§13) |
+  | Linux on Wayland, with the switch on | A Flutter texture, drawn by WebKitGTK in a helper process. WPE WebKit, tried for this earlier, was dropped | Yes |
   | Windows | WebView2's composition mode, drawn into a Flutter texture; a child window where capture can't start | Yes in composition mode |
   | macOS | Flutter's own platform view (`AppKitView`, hybrid composition) | Expected yes; the macOS task checks |
 
   Changed 2026-12-09 by `2026-12-09-plugin-pages-smooth-and-kept-design.md`
-  (§5 to §7), and built: macOS and Windows no longer swap, and Linux (and
-  Windows' child window, where capture can't start) swaps as below.
+  (§5 to §7), and built: macOS and Windows no longer swap, and Linux's
+  floating page (and Windows' child window, where capture can't start)
+  swaps as below.
 
   Where it can't, the web view is swapped for a still picture of itself
   while an Opencord menu, dialog, toast or panel crosses the plugin area,

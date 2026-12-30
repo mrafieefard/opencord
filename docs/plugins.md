@@ -445,6 +445,20 @@ JavaScript memory doesn't come back: variables, what's drawn on a canvas, open c
 
 The page starts fresh instead when your plugin's web files changed, when the note is older than 30 days, when loading from it fails, after **Reload**, and after the plugin's storage is cleared. A note isn't kept if it is over 3 MB, and the app keeps at most 256 notes and 64 MB of them, dropping the oldest. A page that was still on screen when the app quit comes back from an older note, or fresh. On Windows the note is read by a script beside yours, so a page that replaces `JSON.stringify`, `Array.from` or `MessageChannel` can spoil its own note.
 
+#### Linux: pages drawn inside Opencord (experimental)
+
+A viewer on a Wayland session can turn on **Draw plugin pages inside Opencord (experimental)** in User settings → Windows & behavior → Plugin pages. It is off by default. Your page runs the same way, with the same rules, but its picture is drawn by Opencord, so menus and dialogs open over the live page. Your page isn't told which way it is drawn, so don't depend on any of these:
+
+- **Dropped files.** A file dragged onto the page doesn't reach it. Offer `<input type="file">` too.
+- **Input methods.** They aren't supported, so a viewer may be unable to type Chinese or Japanese, for example.
+- **Drag and drop.** Dragging out of the page doesn't work, and HTML drag and drop inside the page isn't handled either. Use pointer events to move things.
+- **Touchpad scrolling** likely doesn't reach the page (read from the code, not tried). A mouse wheel and scrollbars do.
+- **Touch and pen** reach the page as mouse input: no touch events, no multi-touch, no pen pressure.
+- **Clipboard** carries text only.
+- **Developer tools** aren't available. To inspect a dev plugin's page, turn the switch off, close all the plugin's pages (also one a tab keeps) and open the page again, or restart the app.
+- **Popups** (`<select>` lists, the context menu) stay inside the page's area.
+- **Sharpness.** At 125% and 150% display scale the page may look soft.
+
 ### 6. WebAssembly and game engines
 
 WebAssembly is allowed. Opencord's package zip already compresses the files, and the page is served with the content types above, so builds from game engines need these settings:
@@ -486,7 +500,7 @@ end)
 
 ### 8. Dev mode and the phone
 
-`opencord-plugin dev` pushes changed files as you save, and open pages reload within about a second. On a dev plugin, members who can manage plugins get developer tools (right-click the page, then inspect); a page that was already open at the first push gets them when it's opened again. The terminal's live log shows the page's uncaught errors and rejected promises.
+`opencord-plugin dev` pushes changed files as you save, and open pages reload within about a second. On a dev plugin, members who can manage plugins get developer tools (right-click the page, then inspect); a page that was already open at the first push gets them when it's opened again. Linux pages drawn inside Opencord have none (§5). The terminal's live log shows the page's uncaught errors and rejected promises.
 
 The phone apps don't open web apps yet: a web plugin's screens show that the plugin needs an app update there, and the server script and everything else about the plugin work as usual.
 

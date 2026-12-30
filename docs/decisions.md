@@ -2159,3 +2159,48 @@ Leaving a plugin channel destroyed its page, so coming back started it from noth
 - **A hidden page still loading is laid out at its real size.** At no size, a map in a frame laid itself out wrong and lost the spot it was restored to.
 - **Not taken:** keeping every page alive (memory), a minimize button (the owner wanted it automatic), an exit hook.
 - **Tests.** The keeper and the swap run against fake web views; notes are tested in the core, and on Linux, Windows and macOS by the web area smoke test in CI. A live run on Linux (Xvfb, a real server, members from about 23 to 153 ms round trip) saw a page keep counting in a back tab and come back at its own spot after another plugin and after a restart, and the Zomboid Map come back at its map spot. Its swap log at 1280×800 and 2560×1600, before and after the change, is in pull request #68: before, the page hid before its picture was on screen and showed only after the picture had gone, and at 2560×1600 the picture came too late (`picture-missing`); after, every step comes in order. Not done: hand checks on Windows and macOS. The macOS origin check was shown failing in CI (throwaway pull request #71).
+
+## D112: Plugin pages can be drawn inside Opencord on Linux (2026-12-30, experimental)
+
+On Linux a plugin page is a WebKitGTK widget laid over Flutter's drawing, so a menu, dialog or toast can only appear over it after the page is swapped for a still picture. Design: `docs/superpowers/specs/2026-12-11-linux-compositor-pages-design.md`; plan: `docs/superpowers/plans/2026-12-11-linux-compositor-pages.md`. The throwaway trial it started from, and what it did and didn't observe: `docs/superpowers/specs/2026-12-11-compositor-trial-findings.md`.
+
+**Decision:** on a Wayland session, a helper process runs WebKitGTK as a client of a small Wayland compositor inside Opencord, and each page is drawn as a Flutter texture. It is behind a switch, User settings → Windows & behavior → Plugin pages → "Draw plugin pages inside Opencord (experimental)", off by default.
+
+- **Why a switch:** this is our own compositor and a new process, with the limits below, and it has not been tried on a real desktop. The floating page stays, for the switch off, for X11 and as the fallback.
+- **The page rules exist once.** The helper (`lib/opencord_web_area/opencord_web_helper`) loads the same `libopencord_web_area_webkit.so` as the app, so the content policy, sandbox and refusals are the same code. `oc_web_abi.h` and `oc_webkit.cc` did not change. The plugin drives a helper through a second `OcWebApi` table, the remote engine, whose calls are messages on a control channel.
+- **One helper per storage directory,** which is one per plugin and server, because two WebKit processes on one directory would corrupt it. Each page is a toplevel of its helper, matched to its area by `app_id` `opencord-area-<area>`. The compositor closes a toplevel without one.
+- **The helper doesn't get the desktop's display.** `WAYLAND_SOCKET` carries a private connection, `WAYLAND_DISPLAY` is a path that doesn't exist, `DISPLAY` is unset, and it exits if GDK isn't on Wayland. `XDG_RUNTIME_DIR` and the session bus are kept. It dies with the app.
+- **The compositor treats the helper as hostile.** Only the protocols it needs exist. Surfaces, popups, buffers, files and copies are capped. A protocol error disconnects that client, not the app. CI runs hostile clients and a hostile helper against it.
+- **The choice is per plugin and server,** made when its first page opens, and holds until its last page closes, a kept one too. So turning the switch takes effect without a restart, for plugins opened afterwards. Dart asks `insideStatus` first, and `create` carries `inside` only when the switch is on and the answer is yes.
+- **`create` is answered when the helper has made the page.** The fallback reaches further, to the first frame:
+  - A helper that fails before its page has drawn turns that plugin's pages floating for the rest of the run, and the log says why.
+  - If another page of the plugin is still in a helper, the failed page shows an error instead, since the two kinds can't share a directory.
+  - A helper ended by `SIGTRAP` before drawing is taken to be a sandbox that couldn't start. The page shows that reason and stays out of the app's process, where the same error would likely end the app.
+  - A helper that dies after its page drew leaves the page in its error state, with a hint about the switch (not for the sandbox reason).
+- **When it isn't available,** the row says `Not available here:` and one of: `X11 sessions aren't supported yet.`, `this build of Opencord doesn't include it.`, `WebKitGTK isn't installed.`, `the page compositor couldn't start.`
+- **With the switch off** no page is drawn inside and no page helper starts. On a Wayland session, opening Windows & behavior still loads the pages module (and with it `libwayland-server`, `libgbm` and `libdrm`) and runs the helper once with `--check-library`, to say whether the feature is available.
+- **The pages module is loaded, not linked,** so a system without one of its libraries still starts the app.
+- **Frames arrive as shared-memory pixels.** The helper sets `WEBKIT_DISABLE_DMABUF_RENDERER` (a value the user set is kept), as the app does for floating pages: with the DMA-BUF renderer, a page paused by its own dialog holds up the helper's main loop and so the control channel. The compositor has a GPU path (import, or read-back), but the default doesn't use it for page frames. A log line about "GPU frames" or GPU buffers says what the compositor could do; the line that says what arrived is `page frames arrive as …`.
+- **Core dumps:** the helper sets its soft `RLIMIT_CORE` to 1 and keeps the hard limit, and WebKit's processes inherit it, so a crashed page shows as stopped at once instead of after the dump has been written. To get dumps again while debugging: `prlimit --core=unlimited: --pid PID` (the colon changes only the soft limit). This doesn't change WebKit processes that already run. If the hard limit is 0 the helper can't set its limit, so a system that pipes dumps to a program can still hold a crashed page.
+- **Compositor in C++ on `libwayland-server`,** as in the trial. Smithay is to be looked at again when drag and drop or input methods are added. Explicit sync should be looked at before the switch stops being experimental.
+- **Two environment variables are for tests only:** `OC_WEB_FORCE_COMPOSITOR=1` (answer yes on X11, for Xvfb) and `OC_WEB_HELPER_PATH`.
+
+**Known limits** of pages drawn inside (the design's §6):
+
+- On X11 pages stay floating.
+- No input methods.
+- No dropping files on a page, and no dragging out of one.
+- Pages may look soft at 125% and 150% display scale.
+- A page's popups (`<select>`, the context menu) use the system's GTK look and stay inside the page's area.
+- More memory (one helper per plugin and server), and more processor work, as frames are copied.
+- Screen readers were not explored.
+
+Also, read from the code and not tried:
+
+- No developer tools, also for dev plugins.
+- Touch and pen reach the page as mouse input: no touch events, no multi-touch, no pen pressure.
+- Copy and paste is text only.
+- Drag and drop within a page is not handled either: the compositor ignores a drag the page starts.
+- Touchpad scrolling likely doesn't reach the page: Flutter on Linux reports it as pan-zoom events, and the page's widget only sends scroll events on.
+
+**Not done yet:** checks on a real Wayland desktop (GPU, keyboard layout, touchpad), the live check with a server and members at different round trips, and measurements of processor use and frame rate.
