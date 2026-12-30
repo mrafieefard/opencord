@@ -984,6 +984,87 @@ void main() {
       ], reason: what);
     }
   });
+  // Mutation: the page's `onExit` leaves `_panning` set → each later move of
+  // the gesture enters the page again: it scrolls under the menu, hovered,
+  // and may set its cursor over it. Beside the cover the fingers scroll on.
+  testWidgets('a_menu_that_opens_under_the_pointer_ends_the_scroll', (
+    tester,
+  ) async {
+    platform = FakeWebAreaPlatform()..surface = const WebAreaTexture(5);
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    Widget app({required bool menu}) => _app(
+      SizedBox(
+        width: 200,
+        height: 100,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: WebArea(controller: controller, covered: menu),
+            ),
+            if (menu)
+              const Positioned(
+                left: 0,
+                top: 0,
+                width: 100,
+                height: 100,
+                child: Listener(behavior: HitTestBehavior.opaque),
+              ),
+          ],
+        ),
+      ),
+    );
+    var pointer = 60;
+    for (final (at, sent) in [
+      (const Offset(20, 30), ['pan', 'leave', 'panEnd']),
+      (const Offset(150, 30), ['pan', 'pan', 'pan', 'panEnd']),
+    ]) {
+      await tester.pumpWidget(app(menu: false));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: at);
+      await tester.pump();
+      platform.pointers.clear();
+      final touchpad = TestPointer(pointer++, PointerDeviceKind.trackpad);
+      tester.binding.handlePointerEvent(touchpad.panZoomStart(at));
+      tester.binding.handlePointerEvent(
+        touchpad.panZoomUpdate(at, pan: const Offset(0, -10)),
+      );
+      await tester.pumpWidget(app(menu: true));
+      await tester.pump();
+      tester.binding.handlePointerEvent(
+        touchpad.panZoomUpdate(at, pan: const Offset(0, -20)),
+      );
+      // Closed again: the wheel would scroll, but this gesture has ended.
+      await tester.pumpWidget(app(menu: false));
+      await tester.pump();
+      tester.binding.handlePointerEvent(
+        touchpad.panZoomUpdate(at, pan: const Offset(0, -30)),
+      );
+      tester.binding.handlePointerEvent(touchpad.panZoomEnd());
+      expect(
+        [
+          for (final event in platform.pointers)
+            if (event.split(':')[1] case final phase when phase != 'hover')
+              phase,
+        ],
+        sent,
+        reason: 'at $at',
+      );
+      await mouse.removePointer();
+      await tester.pump();
+    }
+    // The next gesture there scrolls.
+    platform.pointers.clear();
+    final touchpad = TestPointer(pointer, PointerDeviceKind.trackpad);
+    const at = Offset(20, 30);
+    tester.binding.handlePointerEvent(touchpad.panZoomStart(at));
+    tester.binding.handlePointerEvent(
+      touchpad.panZoomUpdate(at, pan: const Offset(0, -10)),
+    );
+    expect(platform.pointers, ['mouse:pan:20,30:0:0,10']);
+    tester.binding.handlePointerEvent(touchpad.panZoomEnd());
+  });
+
   // Fails if a page Flutter draws itself (a texture on Windows, a platform
   // view on macOS) that had the keyboard when a menu opened doesn't get it
   // back when the menu closes: the native side gives it up while the area

@@ -106,6 +106,12 @@ class _WebAreaState extends State<WebArea> {
   /// The interactivity last told to a page Flutter draws.
   bool? _toldInteractive;
 
+  /// Two fingers on a touchpad scroll the page: from their start on it until
+  /// they lift, the pointer leaves the page (a menu opens under it) or the
+  /// page stops taking input. Flutter sends the whole gesture here once it
+  /// began here, whatever has come over the page since.
+  bool _panning = false;
+
   @override
   void initState() {
     super.initState();
@@ -180,6 +186,7 @@ class _WebAreaState extends State<WebArea> {
       if (widget.covered && _floating) _coverWith();
       return;
     }
+    if (!widget.interactive || widget.hidden) _panning = false;
     // Turned passive, the native view gives the keyboard up: it gets it
     // back once it takes input again. So does a texture while it's covered.
     final passive =
@@ -499,7 +506,10 @@ class _WebAreaState extends State<WebArea> {
       valueListenable: widget.controller.cursor,
       builder: (context, cursor, child) => MouseRegion(
         cursor: ownCursor ? cursor : MouseCursor.uncontrolled,
-        onExit: (event) => _send(event, WebAreaPointerPhase.leave),
+        onExit: (event) {
+          _panning = false;
+          _send(event, WebAreaPointerPhase.leave);
+        },
         child: child,
       ),
       child: Listener(
@@ -521,20 +531,22 @@ class _WebAreaState extends State<WebArea> {
             _send(event, WebAreaPointerPhase.scroll, event.scrollDelta);
           }
         },
+        onPointerPanZoomStart: (_) => _panning = true,
         onPointerPanZoomUpdate: _pan,
-        onPointerPanZoomEnd: (event) =>
-            _send(event, WebAreaPointerPhase.panEnd),
+        onPointerPanZoomEnd: (event) {
+          _panning = false;
+          _send(event, WebAreaPointerPhase.panEnd);
+        },
         child: page,
       ),
     );
   }
 
   /// Two fingers moved on a touchpad: the page goes the other way, as a list
-  /// does. A pinch moves nothing. The whole gesture comes here once it began
-  /// here, so a page that hid or turned passive since is left where it is.
+  /// does. A pinch moves nothing.
   void _pan(PointerPanZoomUpdateEvent event) {
-    if (event.localPanDelta == Offset.zero) return;
-    if (!mounted || !_drawnHere || !widget.interactive) return;
+    if (!mounted || !_drawnHere) _panning = false;
+    if (!_panning || event.localPanDelta == Offset.zero) return;
     _send(event, WebAreaPointerPhase.pan, -event.localPanDelta);
   }
 
