@@ -49,7 +49,8 @@ this work:
 3. Nodes can be public or private.
 4. Calls are end-to-end encrypted, and users can see that they are.
 5. No password for private nodes: the node gives a certificate that only that
-   server, with that IP address, can use.
+   server can use. It isn't tied to an IP address: the certificate is enough
+   (2026-12-30; an earlier version of this design checked the address too).
 6. HTTP and SOCKS proxies, for both the server and the voice node.
 7. The local voice server stays as it is unless the owner turns it off.
 8. Settings move from the local config file to the server settings in the app.
@@ -62,6 +63,11 @@ this work:
     encrypted: the main server may not handle the stream, the host's app
     shouldn't pay for it, and hosts must be able to stream from another PC.
 13. Lavalink sends its audio straight to the voice node (as it does today).
+14. Voice channels require encryption once it is released; older apps must update
+    to join (§11).
+15. Only hosts control the music on a stage, and it pauses when an RTMP stream
+    starts (§9.2).
+16. Risky settings stay out of the app (§5).
 
 Everything else is a proposal. The ones worth checking are in §14.
 
@@ -458,8 +464,8 @@ One node can now serve several servers, each let in by the node's owner.
 3. The server makes a key pair for this node. The private key never leaves it.
 4. The server connects to the node, checks the node's key against the code, and
    sends its public key.
-5. The node signs a certificate: the server's id and public key, the address the
-   node saw it come from, its limits, and an expiry date.
+5. The node signs a certificate: the server's id and public key, its limits, and
+   an expiry date.
 
 ### Every connection after that
 
@@ -468,26 +474,32 @@ One node can now serve several servers, each let in by the node's owner.
 - The node sends a random challenge. The server answers with its certificate and a
   signature that also covers the node's TLS certificate, so it can't be passed on.
 - The node checks its own signature on the certificate, the expiry, that access
-  wasn't cancelled, the server's signature, and that the connection comes from the
-  certificate's address. A copied certificate is useless without the key, and the
-  key is useless from another address.
+  wasn't revoked, and the server's signature. A copied certificate is useless
+  without the server's private key.
+- **The address isn't checked.** A server can move, or change its address at home,
+  and nobody has to do anything.
 - After this handshake, the control messages are the ones used today.
-- Certificates last 7 days and renew themselves while the server is connected.
+- Certificates last 7 days and renew themselves while the server is connected. A
+  server that was off for longer proves its key and gets a new one, without a new
+  code, unless its access was revoked.
 
 The certificate is a signed Opencord message (`signed::seal`, like voice tokens),
 not a TLS client certificate: those break behind a reverse proxy.
 
 **Users never get it.** They keep getting single-use tokens valid for 60 seconds.
 
-### Addresses
+### If a server's key is stolen
 
-- A certificate holds one IPv4 address, one IPv6 network (/64), or both.
-- Behind a reverse proxy, the node believes `X-Forwarded-For` only from proxies its
-  owner trusts, as the server does.
-- **When a server's address changes,** the node refuses it. The server's owner sees
-  "Your server's address changed. Ask the node's owner to approve it." The node's
-  owner runs `access approve`. They can allow a server's address to change by
-  itself (`--allow-address-changes`), for servers at home.
+Without an address check, whoever has both the certificate and the private key can
+use the node as that server. So:
+
+- The private key is sealed in the server's database, like Lavalink passwords,
+  and never appears in the app, logs or exports.
+- One connection for each certificate: a new one replaces the old. When two
+  addresses keep replacing each other, the node logs it and the server's owner
+  gets a notice: "Another machine is using this server's access to *node*."
+- The server's owner can ask for a new certificate with a new key, which cancels
+  the old one. The node's owner can revoke access at any time.
 
 ### What must change in the node first
 
@@ -499,9 +511,8 @@ not a TLS client certificate: those break behind a reverse proxy.
 
 ### The node's owner
 
-Works from the command line: `access list`, `create`, `approve`, `revoke`,
-`limit`. Limits for each server: people, calls, bandwidth, music and RTMP.
-Revoking ends that server's calls on the node, and they move elsewhere.
+Works from the command line: `access list`, `create`, `revoke`, `limit`. Limits
+for each server: people, calls, bandwidth, music and RTMP. Revoking ends that server's calls on the node, and they move elsewhere.
 
 ### Old nodes
 
@@ -512,8 +523,8 @@ and a call on someone else's node says who runs it.
 ### Done when
 
 Two servers share a node with the same channel ids, and nothing crosses over. A
-certificate copied to another machine is refused, and so is the right key from
-another address. Revoking works during a call.
+certificate copied to another machine without its key is refused. A server whose
+address changes reconnects by itself. Revoking works during a call.
 
 ## 11. Feature 7: end-to-end encryption
 
@@ -621,18 +632,13 @@ The owner hasn't decided these:
 
 1. Private messages, uploads and plugin limits move to the app too, not only voice
    and music (§5).
-2. File paths, certificates, service addresses and `allow_unsafe_sources` don't
-   move (§5).
-3. Voice channels **require** encryption once it is released, so older apps can't
-   join (§11).
-4. A server whose address changed waits for the node owner's approval, unless they
-   allowed changes (§10).
-5. Public nodes are found by link only (§12).
-6. Music on a stage is for hosts, and pauses when a stream starts (§9.2).
-7. Streams with B-frames are refused instead of converted (§9.2).
-8. RTMP is off on a node until its owner turns it on (§9.2).
-9. A stage waits for its node instead of moving (§9.1).
-10. Automatic configuration scripts for proxies aren't supported at first (§7).
+2. "Risky" (§2.16) means file paths, TLS files, service addresses and
+   `allow_unsafe_sources` (§5).
+3. Public nodes are found by link only (§12).
+4. Streams with B-frames are refused instead of converted (§9.2).
+5. RTMP is off on a node until its owner turns it on (§9.2).
+6. A stage waits for its node instead of moving (§9.1).
+7. Automatic configuration scripts for proxies aren't supported at first (§7).
 
 ## 15. Approaches
 
