@@ -2182,6 +2182,7 @@ On Linux a plugin page is a WebKitGTK widget laid over Flutter's drawing, so a m
 - **The pages module is loaded, not linked,** so a system without one of its libraries still starts the app.
 - **Frames arrive as shared-memory pixels.** The helper sets `WEBKIT_DISABLE_DMABUF_RENDERER` (a value the user set is kept), as the app does for floating pages: with the DMA-BUF renderer, a page paused by its own dialog holds up the helper's main loop and so the control channel. The compositor has a GPU path (import, or read-back), but the default doesn't use it for page frames. A log line about "GPU frames" or GPU buffers says what the compositor could do; the line that says what arrived is `page frames arrive as …`.
 - **Core dumps:** the helper sets its soft `RLIMIT_CORE` to 1 and keeps the hard limit, and WebKit's processes inherit it, so a crashed page shows as stopped at once instead of after the dump has been written. To get dumps again while debugging: `prlimit --core=unlimited: --pid PID` (the colon changes only the soft limit). This doesn't change WebKit processes that already run. If the hard limit is 0 the helper can't set its limit, so a system that pipes dumps to a program can still hold a crashed page.
+- **Two fingers on a touchpad scroll the page as far as they move,** as they scroll the app's lists. Flutter reports them as pan-zoom events. The compositor sends them as `wl_pointer` axis events with source `finger` and no discrete steps, and an `axis_stop` when the fingers lift, after which WebKitGTK lets the page coast in its own way (after the same flick, a list coasts further). It sends whole pixels and keeps the rest of the gesture's way, because WebKitGTK rounds the page's position to a pixel after each event. A pinch does nothing. The page on Windows gets the same gesture as wheel units. That part is not tried.
 - **Compositor in C++ on `libwayland-server`,** as in the trial. Smithay is to be looked at again when drag and drop or input methods are added. Explicit sync should be looked at before the switch stops being experimental.
 - **Two environment variables are for tests only:** `OC_WEB_FORCE_COMPOSITOR=1` (answer yes on X11, for Xvfb) and `OC_WEB_HELPER_PATH`.
 
@@ -2201,6 +2202,5 @@ Also, read from the code and not tried:
 - Touch and pen reach the page as mouse input: no touch events, no multi-touch, no pen pressure.
 - Copy and paste is text only.
 - Drag and drop within a page is not handled either: the compositor ignores a drag the page starts.
-- Touchpad scrolling likely doesn't reach the page: Flutter on Linux reports it as pan-zoom events, and the page's widget only sends scroll events on.
 
 **Not done yet:** checks on a real Wayland desktop (GPU, keyboard layout, touchpad), the live check with a server and members at different round trips, and measurements of processor use and frame rate.

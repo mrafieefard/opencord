@@ -102,7 +102,7 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
   }
 
   /// Each pointer event, like `mouse:down:20,30:1` (kind, phase, position,
-  /// buttons, and a scroll's delta).
+  /// buttons, and a scroll's or pan's delta).
   final pointers = <String>[];
 
   @override
@@ -111,7 +111,10 @@ class FakeWebAreaPlatform extends WebAreaPlatform {
     pointers.add(
       '${event.kind.name}:${event.phase.name}:${xy(event.position)}:'
       '${event.buttons}'
-      '${event.phase == WebAreaPointerPhase.scroll ? ':${xy(event.scrollDelta)}' : ''}',
+      '${switch (event.phase) {
+        WebAreaPointerPhase.scroll || WebAreaPointerPhase.pan => ':${xy(event.scrollDelta)}',
+        _ => '',
+      }}',
     );
     _fail();
     _area(area);

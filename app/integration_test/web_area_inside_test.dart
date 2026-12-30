@@ -201,6 +201,27 @@ const _tall = {
   ''',
 };
 
+/// A page tall and wide, that reports where it scrolled to both ways.
+const _plane = {
+  '/index.html':
+      '<!doctype html><html><head><meta charset="utf-8">'
+      '<style>html,body{margin:0}</style>'
+      '<script src="app.js"></script></head>'
+      '<body><div style="width:5000px;height:5000px;background:'
+      'linear-gradient(45deg,#fff,#00f)"></div></body></html>',
+  '/app.js': '''
+    var last = '';
+    setInterval(function () {
+      var now = scrollX + ',' + scrollY;
+      if (now !== last) {
+        last = now;
+        ocPost({t: 'at', x: scrollX, y: scrollY});
+      }
+    }, 50);
+    addEventListener('load', function () { ocPost({t: 'ready'}); });
+  ''',
+};
+
 /// A `<select>` at the bottom of the page, with more options than fit.
 final _select = {
   '/index.html':
@@ -724,6 +745,120 @@ void main() {
             'the page scrolled $y for a wheel the app scrolls '
             '${list.offset}',
       );
+      await controller.dispose();
+    });
+
+    // Mutation: kAxisPerPixel follows the page's side, as a wheel's step
+    // (AxisUnits) → the page moves another distance than the fingers; or
+    // pointer_finger_axis sends parts of a pixel → WebKitGTK rounds the
+    // sideways 0.4 px of each step away.
+    testWidgets('two_fingers_scroll_the_page_the_way_the_app_scrolls', (
+      tester,
+    ) async {
+      final logged = _platform();
+      final controller = _controller(_id(18), _plane);
+      final heard = _heard(controller);
+      await tester.pumpWidget(_placed(controller));
+      await _until(
+        tester,
+        'the page',
+        () => heard.any((m) => m['t'] == 'ready'),
+        logged: logged,
+      );
+      _expectTexture(controller, logged);
+      // The app's own lists, for the same gesture.
+      final down = ScrollController(), right = ScrollController();
+      Widget list(ScrollController controller, double left, Axis axis) =>
+          Positioned(
+            left: left,
+            top: 60,
+            width: 100,
+            height: 300,
+            child: ListView(
+              controller: controller,
+              scrollDirection: axis,
+              children: const [SizedBox(width: 5000, height: 5000)],
+            ),
+          );
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Stack(
+            children: [
+              Positioned(
+                left: 100,
+                top: 60,
+                width: 400,
+                height: 300,
+                // As [_placed] has it: the page's widget isn't made again.
+                child: RepaintBoundary(
+                  key: _areaKey,
+                  child: WebArea(controller: controller),
+                ),
+              ),
+              list(down, 520, Axis.vertical),
+              list(right, 640, Axis.horizontal),
+            ],
+          ),
+        ),
+      );
+      var pointer = 1;
+      var time = Duration.zero;
+      // 100 small steps, then the fingers rest before they lift: nothing is
+      // left to coast on.
+      Future<void> pan(Offset at, Offset step) async {
+        final touchpad = TestPointer(pointer++, PointerDeviceKind.trackpad);
+        await tester.sendEventToBinding(
+          touchpad.panZoomStart(at, timeStamp: time),
+        );
+        for (var i = 1; i <= 100; i++) {
+          time += const Duration(milliseconds: 8);
+          await tester.sendEventToBinding(
+            touchpad.panZoomUpdate(
+              at,
+              pan: step * i.toDouble(),
+              timeStamp: time,
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+        time += const Duration(milliseconds: 400);
+        await _pumpFor(tester, const Duration(milliseconds: 400));
+        await tester.sendEventToBinding(touchpad.panZoomEnd(timeStamp: time));
+        await _pumpFor(tester, const Duration(seconds: 1));
+      }
+
+      (num, num) pageAt() {
+        final at = heard.lastWhere(
+          (m) => m['t'] == 'at',
+          orElse: () => const {'x': 0, 'y': 0},
+        );
+        return (at['x']! as num, at['y']! as num);
+      }
+
+      for (final (step, x, y) in [
+        (const Offset(-0.4, -1.2), 40, 120),
+        (const Offset(0.1, 0.9), 30, 30),
+      ]) {
+        for (final at in [
+          const Offset(300, 200),
+          const Offset(570, 200),
+          const Offset(690, 200),
+        ]) {
+          await pan(at, step);
+        }
+        final (pageX, pageY) = pageAt();
+        debugPrint(
+          'two fingers: the page is at $pageX,$pageY, '
+          "the app's lists at ${right.offset},${down.offset}",
+        );
+        expect((pageX - x).abs() <= 1, isTrue, reason: '$pageX, not $x right');
+        expect((pageY - y).abs() <= 1, isTrue, reason: '$pageY, not $y down');
+        // Flutter's lists don't count the way until they know a scroll from
+        // a press: a few pixels at each gesture's start.
+        expect(down.offset, closeTo(y, 5), reason: "the app's list");
+        expect(right.offset, closeTo(x, 5), reason: "the app's list");
+      }
       await controller.dispose();
     });
 

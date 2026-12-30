@@ -51,6 +51,7 @@
 #include "capture.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -337,9 +338,10 @@ COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS KeysOf(int64_t buttons) {
 // Wheel units per pixel of Flutter's scroll: Flutter turns one notch
 // (WHEEL_DELTA) into `lines * 100 / 3` pixels, as Chromium does
 // (flutter_window.cc), so this gives the page the wheel's own steps.
-double WheelPerPixel() {
+// `setting`: a sideways wheel turns SPI_GETWHEELSCROLLCHARS into pixels.
+double WheelPerPixel(UINT setting = SPI_GETWHEELSCROLLLINES) {
   UINT lines = 3;
-  SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+  SystemParametersInfoW(setting, 0, &lines, 0);
   if (lines == 0 || lines == WHEEL_PAGESCROLL) lines = 3;
   return WHEEL_DELTA / (lines * 100.0 / 3.0);
 }
@@ -467,6 +469,8 @@ class Area {
   ComPtr<ICoreWebView2Environment3> pointer_infos_;
   // Flutter's mouse buttons as WebView2 last heard them.
   int64_t buttons_ = 0;
+  // The part of a wheel unit a touchpad's scroll has not been sent yet.
+  double pan_rest_x_ = 0, pan_rest_y_ = 0;
   // The touch or pen that went down first, while any is down.
   std::optional<int64_t> primary_;
   double scale_ = 0;
@@ -1312,6 +1316,34 @@ void Area::Mouse(const std::string& phase, POINT point, int64_t buttons,
           COREWEBVIEW2_MOUSE_EVENT_KIND_HORIZONTAL_WHEEL, KeysOf(buttons_),
           static_cast<UINT32>(static_cast<INT32>(dx * per_pixel)), point);
     }
+    return;
+  }
+  if (phase == "pan") {
+    // Two fingers on a touchpad: wheel units too, which are whole numbers,
+    // so what is left of each small move waits for the next one.
+    auto whole = [](double* rest, double units) {
+      *rest += units;
+      const double sent = std::trunc(*rest);
+      *rest -= sent;
+      return static_cast<INT32>(sent);
+    };
+    const INT32 down = whole(&pan_rest_y_, -dy * WheelPerPixel());
+    const INT32 right =
+        whole(&pan_rest_x_, dx * WheelPerPixel(SPI_GETWHEELSCROLLCHARS));
+    if (down != 0) {
+      composition_->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL,
+                                   KeysOf(buttons_),
+                                   static_cast<UINT32>(down), point);
+    }
+    if (right != 0) {
+      composition_->SendMouseInput(
+          COREWEBVIEW2_MOUSE_EVENT_KIND_HORIZONTAL_WHEEL, KeysOf(buttons_),
+          static_cast<UINT32>(right), point);
+    }
+    return;
+  }
+  if (phase == "panEnd") {
+    pan_rest_x_ = pan_rest_y_ = 0;
     return;
   }
   if (phase == "cancel") buttons = 0;

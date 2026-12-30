@@ -88,8 +88,9 @@ class TexturePages {
   virtual void blur(int64_t area) = 0;
 
   // A pointer event from Dart, in the page's logical pixels: `phase` is
-  // hover, down, move, up, cancel, scroll or leave; `buttons` Flutter's
-  // button bits; dx, dy a scroll's delta in logical pixels.
+  // hover, down, move, up, cancel, scroll, pan, panEnd or leave; `buttons`
+  // Flutter's button bits; dx, dy a scroll's or pan's delta in logical
+  // pixels.
   virtual void pointer(int64_t area,
                        const std::string& phase,
                        double x,

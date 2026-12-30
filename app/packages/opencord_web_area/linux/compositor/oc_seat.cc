@@ -232,9 +232,16 @@ static void PointerFrame(Surface* s) {
       wl_pointer_send_frame(p);
 }
 
+// The page under the pointer changed, or the fingers lifted.
+static void ForgetFingers(Impl* c) {
+  for (Impl::FingerAxis& f : c->finger)
+    f = {};
+}
+
 static void SetPointerFocus(Impl* c, Surface* s, double sx, double sy) {
   if (c->pointer_focus == s)
     return;
+  ForgetFingers(c);
   uint32_t serial = wl_display_next_serial(c->display);
   if (Surface* old = c->pointer_focus) {
     for (wl_resource* p : old->owner->pointers)
@@ -445,6 +452,66 @@ void Compositor::pointer_axis(int64_t area, double dx, double dy) {
         wl_pointer_send_axis_discrete(p, axis, steps(d));
       wl_pointer_send_axis(p, NowMs(), axis, wl_fixed_from_double(d));
     }
+  }
+  PointerFrame(s);
+  Flush(c);
+}
+
+// GTK 3 divides an axis value by 10, and WebKitGTK scrolls 40 px per unit of
+// that for a touchpad, whatever the page's size (measured with 2.54.6; a
+// wheel's step follows the size, AxisUnits).
+constexpr double kAxisPerPixel = 10.0 / 40.0;
+
+// Two fingers on a touchpad. No discrete steps: they would make a notch of
+// the smallest move. Whole pixels only, the rest kept for the next move:
+// WebKitGTK rounds the page's place to a pixel after each, so moves of less
+// than half a pixel would be lost there.
+void Compositor::pointer_finger_axis(int64_t area, double dx, double dy) {
+  Impl* c = impl_.get();
+  Surface* s = c->pointer_focus;
+  if (!s || s->area != area || !std::isfinite(dx) || !std::isfinite(dy))
+    return;
+  double moved[2];
+  for (auto [axis, d] :
+       {std::make_pair(WL_POINTER_AXIS_VERTICAL_SCROLL, dy),
+        std::make_pair(WL_POINTER_AXIS_HORIZONTAL_SCROLL, dx)}) {
+    Impl::FingerAxis& f = c->finger[axis];
+    f.rest += std::clamp<double>(d, -kMaxCoordinate, kMaxCoordinate);
+    moved[axis] = std::round(f.rest);
+    f.rest -= moved[axis];
+    f.moved = f.moved || moved[axis] != 0;
+  }
+  if (!moved[0] && !moved[1])
+    return;
+  for (wl_resource* p : s->owner->pointers) {
+    if (wl_resource_get_version(p) >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION)
+      wl_pointer_send_axis_source(p, WL_POINTER_AXIS_SOURCE_FINGER);
+    for (uint32_t axis : {0u, 1u})
+      if (moved[axis])
+        wl_pointer_send_axis(p, NowMs(), axis,
+                             wl_fixed_from_double(moved[axis] * kAxisPerPixel));
+  }
+  PointerFrame(s);
+  Flush(c);
+}
+
+// The fingers lifted: each axis they moved ends, and the page may coast.
+void Compositor::pointer_finger_stop(int64_t area) {
+  Impl* c = impl_.get();
+  Surface* s = c->pointer_focus;
+  if (!s || s->area != area)
+    return;
+  const bool moved[2] = {c->finger[0].moved, c->finger[1].moved};
+  ForgetFingers(c);
+  if (!moved[0] && !moved[1])
+    return;
+  for (wl_resource* p : s->owner->pointers) {
+    if (wl_resource_get_version(p) < WL_POINTER_AXIS_STOP_SINCE_VERSION)
+      continue;
+    wl_pointer_send_axis_source(p, WL_POINTER_AXIS_SOURCE_FINGER);
+    for (uint32_t axis : {0u, 1u})
+      if (moved[axis])
+        wl_pointer_send_axis_stop(p, NowMs(), axis);
   }
   PointerFrame(s);
   Flush(c);

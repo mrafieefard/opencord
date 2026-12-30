@@ -6,6 +6,8 @@
 // usage: oc_compositor_test [--list] [TEST...]   (all tests by default)
 // Run by tests/compositor/run.sh inside `dbus-run-session`, with no
 // WAYLAND_DISPLAY or DISPLAY: the clients reach only this compositor.
+#include <cmath>
+
 #include "harness.h"
 
 namespace octest {
@@ -826,7 +828,141 @@ bool the_hosts_keyboard_leaves_nothing_on_a_queue_nobody_reads() {
   return true;
 }
 
+// The scroll events `p` was sent from line `from` on, joined by commas.
+std::string Scrolled(const Proc* p, size_t from) {
+  std::string all;
+  for (size_t i = from; i < p->lines.size(); i++)
+    all += (all.empty() ? "" : ",") + p->lines[i].substr(0, p->lines[i].find(" SUM"));
+  return all;
+}
+
+// A page (a hostile_client.c mode) that says each scroll event, with the
+// pointer on it; `*from`: its first line about scrolling.
+Proc* AxisPage(Harness& h, const char* mode, int64_t area, size_t* from) {
+  h.c->set_size(area, 64, 64, 1);
+  Proc* p = h.Hostile(mode, area);
+  if (!p || !h.WaitSaw(p, {"READY"})) return nullptr;
+  h.c->pointer_motion(area, 20, 20);
+  if (!h.WaitSaw(p, {"ENTERED"}, 3000)) return nullptr;
+  h.Pump(100);
+  *from = p->lines.size();
+  return p;
+}
+
+bool a_finger_scroll_is_no_wheel_and_ends_with_a_stop() {
+  // Mutation: pointer_finger_axis sends what pointer_axis does (the wheel
+  // source and steps), or pointer_finger_stop sends nothing: a page takes
+  // the fingers for a wheel, or never learns that they lifted.
+  Harness h;
+  size_t from = 0;
+  Proc* p = AxisPage(h, "axis", 82, &from);
+  CHECK(p, "the page wasn't shown");
+  // Fingers put down and lifted, no scroll between: nothing to end.
+  h.c->pointer_finger_stop(82);
+  h.c->pointer_finger_axis(82, 0, 6);
+  h.c->pointer_finger_axis(82, -2, 1);
+  h.c->pointer_finger_stop(82);
+  // Another area's, and not numbers: nothing.
+  h.c->pointer_finger_axis(83, 0, 1);
+  h.c->pointer_finger_axis(82, 0, NAN);
+  h.c->pointer_finger_axis(82, 0, 0);
+  h.c->pointer_finger_stop(82);
+  // The next gesture stops only what it scrolled; the wheel is as before.
+  h.c->pointer_finger_axis(82, 0, 4);
+  h.c->pointer_finger_stop(82);
+  h.c->pointer_axis(82, 0, 15);
+  h.WaitSaw(p, {"DISCRETE 0 2"}, 3000);
+  h.Pump(200);
+  const std::string got = Scrolled(p, from), want =
+      "SOURCE 1,AXIS 0 384,FRAME,"
+      "SOURCE 1,AXIS 0 64,AXIS 1 -128,FRAME,"
+      "SOURCE 1,STOP 0,STOP 1,FRAME,"
+      "SOURCE 1,AXIS 0 256,FRAME,SOURCE 1,STOP 0,FRAME,"
+      "SOURCE 0,DISCRETE 0 2,AXIS 0 3840,FRAME";
+  CHECK(got == want, "the page was sent %s", got.c_str());
+  return true;
+}
+
+bool small_finger_scrolls_add_up() {
+  // Mutation: pointer_finger_axis keeps no rest, or sends the parts of a
+  // pixel as they come: WebKitGTK rounds the page's place to a pixel after
+  // each, so 100 scrolls of 0.4 px leave the list where it was.
+  Harness h;
+  h.c->set_size(7, 400, 300, 1);
+  Proc* p = h.SpawnPages({{"7", ""}});
+  CHECK(p && Loaded(h, p, "7"), "the page didn't load");
+  CHECK(h.WaitFor([&] { return h.frames[7] >= 2; }, kStartMs), "no frames");
+  h.c->pointer_motion(7, 100, 170);
+  h.Pump(100);
+  for (int i = 0; i < 100; i++) {
+    h.c->pointer_finger_axis(7, 0, 0.4);
+    h.Pump(5);
+  }
+  CHECK(h.WaitSaw(p, {"\"t\":\"scroll\"", "\"top\":40"}, 5000),
+        "100 scrolls of 0.4 px didn't move the list by 40");
+  for (int i = 0; i < 100; i++) {
+    h.c->pointer_finger_axis(7, 0, -0.3);
+    h.Pump(5);
+  }
+  h.c->pointer_finger_stop(7);
+  CHECK(h.WaitSaw(p, {"\"t\":\"scroll\"", "\"top\":10"}, 5000),
+        "100 scrolls of -0.3 px didn't move it back by 30");
+  h.Pump(500);
+  for (auto it = p->lines.rbegin(); it != p->lines.rend(); ++it)
+    if (it->find("\"scroll\"") != std::string::npos) {
+      CHECK(it->find("\"top\":10") != std::string::npos,
+            "the list went on to %s", it->c_str());
+      break;
+    }
+  return true;
+}
+
+bool a_finger_scroll_ends_with_the_page_it_was_on() {
+  // Mutation: SetPointerFocus doesn't forget the fingers: the page the
+  // pointer comes to gets the part of a pixel and the stop of a scroll
+  // that was another page's.
+  Harness h;
+  size_t from = 0, from2 = 0;
+  Proc* one = AxisPage(h, "axis", 82, &from);
+  CHECK(one, "the first page wasn't shown");
+  h.c->pointer_finger_axis(82, 4.4, 4.4);
+  Proc* two = AxisPage(h, "axis", 83, &from2);
+  CHECK(two, "the second page wasn't shown");
+  h.c->pointer_finger_axis(83, 0, 0.4);
+  h.c->pointer_finger_stop(83);
+  h.c->pointer_finger_axis(83, 0, 4);
+  CHECK(h.WaitSaw(two, {"AXIS 0 256"}, 3000), "no scroll came");
+  h.Pump(200);
+  const std::string got = Scrolled(two, from2);
+  CHECK(got == "SOURCE 1,AXIS 0 256,FRAME", "the second page was sent %s",
+        got.c_str());
+  return true;
+}
+
+bool a_finger_scroll_reaches_an_old_client_as_its_version_has_it() {
+  // Mutation: the version check in pointer_finger_axis or
+  // pointer_finger_stop goes: a client that bound the seat at version 4 is
+  // sent sources and stops, which came with version 5.
+  Harness h;
+  size_t from = 0;
+  Proc* p = AxisPage(h, "axis-old", 82, &from);
+  CHECK(p, "the page wasn't shown");
+  h.c->pointer_finger_axis(82, 0, 6);
+  h.c->pointer_finger_stop(82);
+  h.c->pointer_finger_axis(82, 8, 0);
+  CHECK(h.WaitSaw(p, {"AXIS 1 512"}, 3000), "no scroll came");
+  h.Pump(200);
+  const std::string got = Scrolled(p, from);
+  CHECK(got == "AXIS 0 384,AXIS 1 512", "the page was sent %s", got.c_str());
+  CHECK(!h.Gone(p->client_id), "the page is gone");
+  return true;
+}
+
 const Test kTests[] = {
+    TEST(a_finger_scroll_is_no_wheel_and_ends_with_a_stop),
+    TEST(small_finger_scrolls_add_up),
+    TEST(a_finger_scroll_ends_with_the_page_it_was_on),
+    TEST(a_finger_scroll_reaches_an_old_client_as_its_version_has_it),
     TEST(a_toplevel_gets_its_size_and_delivers_frames),
     TEST(two_toplevels_of_one_client_are_told_apart_by_area),
     TEST(a_toplevel_without_an_area_is_closed_and_never_reported),

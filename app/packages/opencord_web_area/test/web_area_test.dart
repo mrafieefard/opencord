@@ -833,6 +833,157 @@ void main() {
     expect(view().visible, isFalse);
     await mouse.removePointer();
   });
+  // Mutation: `_pan` sends `localPanDelta` as it is → the page scrolls
+  // against the fingers. Fails too if a touchpad's two-finger scroll doesn't
+  // reach a texture's page, if its end isn't told, or if a pinch, which
+  // moves nothing, sends anything.
+  testWidgets('two_fingers_on_a_texture_scroll_its_page', (tester) async {
+    platform = FakeWebAreaPlatform()..surface = const WebAreaTexture(5);
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    await tester.pumpWidget(covering(false));
+    final touchpad = TestPointer(9, PointerDeviceKind.trackpad);
+    const at = Offset(20, 30);
+    for (final event in [
+      touchpad.panZoomStart(at),
+      touchpad.panZoomUpdate(at, pan: const Offset(0, -30)),
+      touchpad.panZoomUpdate(at, pan: const Offset(5, -10)),
+      touchpad.panZoomUpdate(at, pan: const Offset(5, -10), scale: 1.5),
+      touchpad.panZoomEnd(),
+    ]) {
+      tester.binding.handlePointerEvent(event);
+    }
+    expect(platform.pointers, [
+      'mouse:pan:20,30:0:0,30',
+      'mouse:pan:20,30:0:-5,-20',
+      'mouse:panEnd:20,30:0',
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Fails if a two-finger scroll reaches a page the mouse wheel wouldn't
+  // reach there: under something over the page, passive, hidden, or closed.
+  testWidgets('two_fingers_reach_the_pages_the_wheel_reaches', (tester) async {
+    const under = Offset(20, 30), beside = Offset(150, 30);
+    platform = FakeWebAreaPlatform()
+      ..surface = const WebAreaTexture(5)
+      ..picture = onePixelPng;
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    Widget app({
+      bool covered = false,
+      bool interactive = true,
+      bool hidden = false,
+    }) => _app(
+      SizedBox(
+        width: 200,
+        height: 100,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: WebArea(
+                controller: controller,
+                covered: covered,
+                interactive: interactive,
+                hidden: hidden,
+              ),
+            ),
+            if (covered)
+              const Positioned(
+                left: 0,
+                top: 0,
+                width: 100,
+                height: 100,
+                child: Listener(behavior: HitTestBehavior.opaque),
+              ),
+          ],
+        ),
+      ),
+    );
+    var pointer = 20;
+    Future<(int, int)> reached(Offset at) async {
+      int count(String phase) => platform.pointers
+          .where((event) => event.startsWith('mouse:$phase:'))
+          .length;
+      platform.pointers.clear();
+      final touchpad = TestPointer(pointer++, PointerDeviceKind.trackpad);
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(position: at, scrollDelta: const Offset(0, 60)),
+      );
+      tester.binding.handlePointerEvent(touchpad.panZoomStart(at));
+      tester.binding.handlePointerEvent(
+        touchpad.panZoomUpdate(at, pan: const Offset(0, -60)),
+      );
+      tester.binding.handlePointerEvent(touchpad.panZoomEnd());
+      await tester.pump();
+      return (count('scroll'), count('pan'));
+    }
+
+    await tester.pumpWidget(app());
+    expect(await reached(under), (1, 1), reason: 'shown');
+    await tester.pumpWidget(app(covered: true));
+    await tester.pump();
+    expect(await reached(under), (0, 0), reason: 'under the cover');
+    expect(await reached(beside), (1, 1), reason: 'beside the cover');
+    await tester.pumpWidget(app(interactive: false));
+    await tester.pump();
+    expect(await reached(under), (0, 0), reason: 'passive');
+    await tester.pumpWidget(app(hidden: true));
+    await tester.pump();
+    expect(await reached(under), (0, 0), reason: 'hidden');
+    await tester.pumpWidget(app());
+    await tester.pump();
+    await controller.dispose();
+    expect(await reached(under), (0, 0), reason: 'closed');
+  });
+
+  // Mutation: `_pan` sends whatever comes → the page scrolls on, unseen.
+  // Flutter sends a gesture's events to where it began, so one that began on
+  // the page still comes after the page turned passive or hid.
+  testWidgets('a_page_that_hides_mid_scroll_scrolls_no_further', (
+    tester,
+  ) async {
+    platform = FakeWebAreaPlatform()..surface = const WebAreaTexture(5);
+    controller = WebAreaController(config(), platform: platform);
+    await tester.pump();
+    Widget app({bool interactive = true, bool hidden = false}) => _app(
+      SizedBox(
+        width: 200,
+        height: 100,
+        child: WebArea(
+          controller: controller,
+          interactive: interactive,
+          hidden: hidden,
+        ),
+      ),
+    );
+    const at = Offset(20, 30);
+    var pointer = 40;
+    for (final (what, after) in [
+      ('passive', app(interactive: false)),
+      ('hidden', app(hidden: true)),
+      ('gone', const SizedBox()),
+    ]) {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      platform.pointers.clear();
+      final touchpad = TestPointer(pointer++, PointerDeviceKind.trackpad);
+      tester.binding.handlePointerEvent(touchpad.panZoomStart(at));
+      tester.binding.handlePointerEvent(
+        touchpad.panZoomUpdate(at, pan: const Offset(0, -10)),
+      );
+      await tester.pumpWidget(after);
+      await tester.pump();
+      tester.binding.handlePointerEvent(
+        touchpad.panZoomUpdate(at, pan: const Offset(0, -50)),
+      );
+      tester.binding.handlePointerEvent(touchpad.panZoomEnd());
+      expect(platform.pointers, [
+        'mouse:pan:20,30:0:0,10',
+        'mouse:panEnd:20,30:0',
+      ], reason: what);
+    }
+  });
   // Fails if a page Flutter draws itself (a texture on Windows, a platform
   // view on macOS) that had the keyboard when a menu opened doesn't get it
   // back when the menu closes: the native side gives it up while the area

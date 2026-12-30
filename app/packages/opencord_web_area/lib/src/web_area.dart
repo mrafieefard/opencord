@@ -521,9 +521,21 @@ class _WebAreaState extends State<WebArea> {
             _send(event, WebAreaPointerPhase.scroll, event.scrollDelta);
           }
         },
+        onPointerPanZoomUpdate: _pan,
+        onPointerPanZoomEnd: (event) =>
+            _send(event, WebAreaPointerPhase.panEnd),
         child: page,
       ),
     );
+  }
+
+  /// Two fingers moved on a touchpad: the page goes the other way, as a list
+  /// does. A pinch moves nothing. The whole gesture comes here once it began
+  /// here, so a page that hid or turned passive since is left where it is.
+  void _pan(PointerPanZoomUpdateEvent event) {
+    if (event.localPanDelta == Offset.zero) return;
+    if (!mounted || !_drawnHere || !widget.interactive) return;
+    _send(event, WebAreaPointerPhase.pan, -event.localPanDelta);
   }
 
   void _send(

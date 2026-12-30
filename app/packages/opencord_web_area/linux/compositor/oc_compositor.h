@@ -222,8 +222,12 @@ class Compositor {
   // Input, in the area's logical pixels.
   void pointer_motion(int64_t area, double x, double y);
   void pointer_leave(int64_t area);
-  // evdev_button: BTN_LEFT (0x110), BTN_RIGHT, BTN_MIDDLE...
   void pointer_axis(int64_t area, double dx, double dy);
+  // Two fingers on a touchpad: how far the page goes, positive down/right.
+  // No notches, and small moves add up. The stop says they lifted.
+  void pointer_finger_axis(int64_t area, double dx, double dy);
+  void pointer_finger_stop(int64_t area);
+  // evdev_button: BTN_LEFT (0x110), BTN_RIGHT, BTN_MIDDLE...
   void pointer_button(int64_t area, uint32_t evdev_button, bool pressed);
   void keyboard_focus(int64_t area, bool focused);
   // evdev key code (X11 keycode - 8), to the focused area.

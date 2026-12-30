@@ -194,6 +194,13 @@ struct Compositor::Impl {
   bool pointer_in = false;
   double px = 0, py = 0;
   int buttons_down = 0;
+  // Two fingers scrolling the page under the pointer: for each axis (as
+  // wl_pointer numbers them), whether they moved it, and the part of a
+  // pixel not sent yet.
+  struct FingerAxis {
+    bool moved = false;
+    double rest = 0;
+  } finger[2];
   int64_t focus_area = -1;
   bool has_focus_area = false;
   Surface* keyboard_focus = nullptr;

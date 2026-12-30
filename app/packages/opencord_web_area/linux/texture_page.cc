@@ -612,10 +612,8 @@ void Pages::pointer(int64_t area, const std::string& phase, double x, double y,
   if (page == nullptr || !compositor_ || !std::isfinite(x) ||
       !std::isfinite(y))
     return;
-  if (phase == "leave") {
-    compositor_->pointer_leave(area);
-    return;
-  }
+  if (phase == "leave") return compositor_->pointer_leave(area);
+  if (phase == "panEnd") return compositor_->pointer_finger_stop(area);
   compositor_->pointer_motion(area, x, y);
   if (phase == "down" || phase == "move" || phase == "hover") {
     Buttons(area, *page, buttons);
@@ -627,6 +625,8 @@ void Pages::pointer(int64_t area, const std::string& phase, double x, double y,
     // lists; the compositor's axis is in wl_pointer units (AxisUnits).
     compositor_->pointer_axis(area, oc::AxisUnits(dx, page->width),
                               oc::AxisUnits(dy, page->height));
+  } else if (phase == "pan") {
+    compositor_->pointer_finger_axis(area, dx, dy);
   }
 }
 

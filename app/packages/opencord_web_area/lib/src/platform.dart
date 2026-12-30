@@ -301,8 +301,19 @@ const webAreaNoSandbox =
 /// What sent a [WebAreaPointer].
 enum WebAreaPointerKind { mouse, touch, pen }
 
-/// What a [WebAreaPointer] did.
-enum WebAreaPointerPhase { hover, down, move, up, cancel, scroll, leave }
+/// What a [WebAreaPointer] did. `scroll` is a wheel's turn; `pan` and
+/// `panEnd` are two fingers moving on a touchpad, and lifting off it.
+enum WebAreaPointerPhase {
+  hover,
+  down,
+  move,
+  up,
+  cancel,
+  scroll,
+  pan,
+  panEnd,
+  leave,
+}
 
 /// A pointer event on a [WebAreaTexture]'s page, which only gets the input
 /// the app sends it.
@@ -328,7 +339,8 @@ class WebAreaPointer {
   /// Flutter's button bits ([kPrimaryButton], [kSecondaryButton], ...).
   final int buttons;
 
-  /// In logical pixels, for [WebAreaPointerPhase.scroll].
+  /// How far the page goes, in logical pixels, for
+  /// [WebAreaPointerPhase.scroll] and [WebAreaPointerPhase.pan].
   final Offset scrollDelta;
 }
 

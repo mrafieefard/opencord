@@ -31,6 +31,9 @@
 //   tall-stride   300 commits of a 1x16384 buffer, 4096 bytes a row
 //   claim-wait    a toplevel in AREA that waits (2 s at most) for a sized
 //                 configure before its first buffer; prints CLOSED or SHOWN
+//   axis, axis-old  a page that says each scroll event it is sent, as the
+//                 protocol has them; axis-old binds the seat at version 4,
+//                 before frames and sources
 //   wild-popup    a popup that ignores the size it was given, then keeps
 //                 drawing after its parent unmaps
 //
@@ -97,7 +100,8 @@ static void global(void* data,
   } else if (strcmp(interface, "xdg_wm_base") == 0) {
     wm = wl_registry_bind(registry, name, &xdg_wm_base_interface, 3);
   } else if (strcmp(interface, "wl_seat") == 0) {
-    seat = wl_registry_bind(registry, name, &wl_seat_interface, 5);
+    seat = wl_registry_bind(registry, name, &wl_seat_interface,
+                            strcmp(mode, "axis-old") == 0 ? 4 : 5);
   } else if (strcmp(interface, "wl_data_device_manager") == 0) {
     ddm =
         wl_registry_bind(registry, name, &wl_data_device_manager_interface, 3);
@@ -211,6 +215,8 @@ static const struct wl_keyboard_listener kb_listener = {
 
 static uint32_t pointer_serial;
 static int pointer_entered;
+static int report_axis;  // say each scroll event
+static int axis_sum;     // of the vertical axis, in 1/256 units
 static void ptr_enter(void* d,
                       struct wl_pointer* p,
                       uint32_t serial,
@@ -219,6 +225,7 @@ static void ptr_enter(void* d,
                       wl_fixed_t y) {
   pointer_serial = serial;
   pointer_entered = 1;
+  if (report_axis) say("ENTERED");
 }
 static void ptr_leave(void* d,
                       struct wl_pointer* p,
@@ -239,17 +246,29 @@ static void ptr_axis(void* d,
                      struct wl_pointer* p,
                      uint32_t t,
                      uint32_t a,
-                     wl_fixed_t v) {}
-static void ptr_frame(void* d, struct wl_pointer* p) {}
-static void ptr_axis_source(void* d, struct wl_pointer* p, uint32_t s) {}
+                     wl_fixed_t v) {
+  if (a == WL_POINTER_AXIS_VERTICAL_SCROLL) axis_sum += v;
+  if (report_axis)
+    say("AXIS %u %d SUM %d", a, (int)v, axis_sum);
+}
+static void ptr_frame(void* d, struct wl_pointer* p) {
+  if (report_axis) say("FRAME");
+}
+static void ptr_axis_source(void* d, struct wl_pointer* p, uint32_t s) {
+  if (report_axis) say("SOURCE %u", s);
+}
 static void ptr_axis_stop(void* d,
                           struct wl_pointer* p,
                           uint32_t t,
-                          uint32_t a) {}
+                          uint32_t a) {
+  if (report_axis) say("STOP %u", a);
+}
 static void ptr_axis_discrete(void* d,
                               struct wl_pointer* p,
                               uint32_t a,
-                              int32_t v) {}
+                              int32_t v) {
+  if (report_axis) say("DISCRETE %u %d", a, v);
+}
 static const struct wl_pointer_listener ptr_listener = {
     .enter = ptr_enter,
     .leave = ptr_leave,
@@ -817,6 +836,17 @@ static void host_keyboard(struct wl_display* display, const char* area) {
   }
 }
 
+// Says each scroll event, in the order they come, until the host is done.
+static void axis(struct wl_display* display, const char* area) {
+  report_axis = 1;
+  wl_pointer_add_listener(wl_seat_get_pointer(seat), &ptr_listener, NULL);
+  struct wl_surface* s;
+  make_page(display, &s, area, 64, 64);
+  say("READY");
+  while (wl_display_dispatch(display) >= 0) {
+  }
+}
+
 static void popup_reuse(struct wl_display* display, const char* area) {
   get_keyboard();
   struct wl_surface* s;
@@ -984,6 +1014,8 @@ static int legal(struct wl_display* display,
     popup_reuse(display, area);
   else if (strcmp(mode, "keyboard-state") == 0)
     keyboard_state(display, area);
+  else if (strcmp(mode, "axis") == 0 || strcmp(mode, "axis-old") == 0)
+    axis(display, area);
   else if (strcmp(mode, "host-keyboard") == 0)
     host_keyboard(display, area);
   else if (strcmp(mode, "resurface") == 0)
