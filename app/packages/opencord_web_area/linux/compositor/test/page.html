@@ -32,6 +32,22 @@ const sel = document.getElementById('sel');
 sel.style.left = (m ? m[1] : 260) + 'px';
 sel.style.top = (m ? m[2] : 20) + 'px';
 
+// #drag: a box at 260,120 to drag, 100×60.
+if (location.hash === '#drag') {
+  const box = document.createElement('div');
+  box.className = 'abs';
+  box.draggable = true;
+  box.style.cssText = 'left:260px;top:120px;width:100px;height:60px;background:#7a9';
+  document.body.appendChild(box);
+  box.addEventListener('dragstart', e => {
+    e.dataTransfer.setData('text/plain', 'the box');
+    post({t: 'dragstart'});
+  });
+  box.addEventListener('dragend', e => post({t: 'dragend', effect: e.dataTransfer.dropEffect}));
+  addEventListener('pointermove', e => post({t: 'move', x: e.clientX, y: e.clientY, bs: e.buttons}));
+  addEventListener('pointerup', e => post({t: 'pointerup', x: e.clientX, y: e.clientY}));
+}
+
 let rows = '';
 for (let i = 0; i < 60; i++) rows += '<div style="height:24px">row ' + i + '</div>';
 document.getElementById('scroller').innerHTML = rows;

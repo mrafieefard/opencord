@@ -451,7 +451,7 @@ A viewer on a Wayland session can turn on **Draw plugin pages inside Opencord (e
 
 - **Dropped files.** A file dragged onto the page doesn't reach it. Offer `<input type="file">` too.
 - **Input methods.** They aren't supported, so a viewer may be unable to type Chinese or Japanese, for example.
-- **Drag and drop.** Dragging out of the page doesn't work, and HTML drag and drop inside the page isn't handled either. Use pointer events to move things.
+- **Drag and drop.** Dragging out of the page doesn't work, and neither does HTML drag and drop inside the page: a drag is called off as it starts (`dragend` follows `dragstart` at once, with dropEffect `none`). Use pointer events to move things.
 - **Touchpad.** Two fingers scroll the page. Your page gets `wheel` events with small whole-pixel deltas, not a mouse wheel's steps. Pinching does nothing.
 - **Touch and pen** reach the page as mouse input: no touch events, no multi-touch, no pen pressure.
 - **Clipboard** carries text only.

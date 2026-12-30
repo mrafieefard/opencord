@@ -958,7 +958,59 @@ bool a_finger_scroll_reaches_an_old_client_as_its_version_has_it() {
   return true;
 }
 
+bool a_drag_in_the_page_ends_and_the_page_goes_on() {
+  // Mutation: DeviceStartDrag leaves the source alone: the page still gets
+  // the pointer, but hears no dragend until its next drag. Without the
+  // action it hears one that says the box was copied.
+  Harness h;
+  h.c->set_size(7, 400, 300, 1);
+  Proc* p = h.SpawnPages({{"7", "#drag"}});
+  CHECK(p && Loaded(h, p, "7"), "the page didn't load");
+  CHECK(h.WaitFor([&] { return h.frames[7] >= 2; }, kStartMs), "no frames");
+  // Twice: the second drag begins as the first did.
+  for (int round = 1; round <= 2; round++) {
+    const size_t from = p->lines.size();
+    auto saw = [&](const std::vector<std::string>& parts) {
+      return h.WaitFor(
+          [&] {
+            for (size_t i = from; i < p->lines.size(); i++) {
+              bool all = true;
+              for (auto& part : parts)
+                all = all && p->lines[i].find(part) != std::string::npos;
+              if (all) return true;
+            }
+            return false;
+          },
+          5000);
+    };
+    h.c->pointer_motion(7, 300, 150);
+    h.Pump(50);
+    h.c->pointer_button(7, BTN_LEFT, true);
+    h.Pump(50);
+    for (int i = 1; i <= 20; i++) {
+      h.c->pointer_motion(7, 300 - 5 * i, 150 + 5 * i);
+      h.Pump(20);
+    }
+    CHECK(saw({"\"dragstart\""}), "round %d: no drag began", round);
+    h.c->pointer_button(7, BTN_LEFT, false);
+    h.Pump(300);
+    // The page has the pointer again: it moves with no button, and clicks.
+    h.c->pointer_motion(7, 320 + round, 40);
+    CHECK(saw({"\"move\"", "\"x\":" + std::to_string(320 + round), "\"bs\":0"}),
+          "round %d: the page heard no move after the drag", round);
+    h.Click(7, 330 + round, 44);
+    CHECK(saw({"\"pointerdown\"", "\"x\":" + std::to_string(330 + round)}),
+          "round %d: the page lost clicks after the drag", round);
+    CHECK(saw({"\"pointerup\"", "\"x\":" + std::to_string(330 + round)}),
+          "round %d: the page lost the click's release", round);
+    CHECK(saw({"\"dragend\"", "none"}), "round %d: the drag never ended",
+          round);
+  }
+  return true;
+}
+
 const Test kTests[] = {
+    TEST(a_drag_in_the_page_ends_and_the_page_goes_on),
     TEST(a_finger_scroll_is_no_wheel_and_ends_with_a_stop),
     TEST(small_finger_scrolls_add_up),
     TEST(a_finger_scroll_ends_with_the_page_it_was_on),

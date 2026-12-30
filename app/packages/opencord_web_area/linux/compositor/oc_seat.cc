@@ -764,13 +764,22 @@ static void SourceSetActions(wl_client*, wl_resource*, uint32_t) {}
 static const struct wl_data_source_interface kSourceImpl = {
     SourceOffer, ResourceDestroy, SourceSetActions};
 
+// Drag and drop is not part of this version: a drag the page starts is
+// called off at once, so the page hears its end (`dragend`, dropEffect
+// `none`). Left alone it would hear none until it starts the next one. The
+// pointer never leaves the page, as it would for a drag that goes on.
 static void DeviceStartDrag(wl_client*,
                             wl_resource*,
-                            wl_resource*,
+                            wl_resource* source,
                             wl_resource*,
                             wl_resource*,
                             uint32_t) {
-  // Drag and drop is not part of this version.
+  if (!source)
+    return;  // legal, and then there is nobody to tell
+  // Said first, or GTK reports the drag as a copy that worked.
+  if (wl_resource_get_version(source) >= WL_DATA_SOURCE_ACTION_SINCE_VERSION)
+    wl_data_source_send_action(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+  wl_data_source_send_cancelled(source);
 }
 static void DeviceSetSelection(wl_client*,
                                wl_resource* r,

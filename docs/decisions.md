@@ -2190,7 +2190,7 @@ On Linux a plugin page is a WebKitGTK widget laid over Flutter's drawing, so a m
 
 - On X11 pages stay floating.
 - No input methods.
-- No dropping files on a page, and no dragging out of one.
+- No dropping files on a page, and no dragging out of one. HTML drag and drop within a page doesn't work either: the compositor calls a drag off as it starts, so the page gets `dragstart`, then `dragend` with dropEffect `none`, and its pointer events go on.
 - Pages may look soft at 125% and 150% display scale.
 - A page's popups (`<select>`, the context menu) use the system's GTK look and stay inside the page's area.
 - More memory (one helper per plugin and server), and more processor work, as frames are copied.
@@ -2201,6 +2201,5 @@ Also, read from the code and not tried:
 - No developer tools, also for dev plugins.
 - Touch and pen reach the page as mouse input: no touch events, no multi-touch, no pen pressure.
 - Copy and paste is text only.
-- Drag and drop within a page is not handled either: the compositor ignores a drag the page starts.
 
 **Not done yet:** checks on a real Wayland desktop (GPU, keyboard layout, touchpad), the live check with a server and members at different round trips, and measurements of processor use and frame rate.
