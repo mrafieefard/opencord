@@ -1375,3 +1375,62 @@ async fn the_music_address_is_the_same_live_and_after_a_restart() {
     })
     .await;
 }
+
+fn set_addresses(v4: &str, v6: &str) -> Kind {
+    Kind::SetPublicAddress(proto::SetPublicAddress {
+        auto_detect: false,
+        override_ipv4: v4.to_owned(),
+        override_ipv6: v6.to_owned(),
+    })
+}
+
+#[tokio::test]
+async fn a_failed_ipv4_lookup_keeps_the_music_address() {
+    // Changes that must fail it: `local_voice::bridge_address` using the
+    // published IPv4 as it is; never replacing a known address with a
+    // newer one; keeping the memory per start instead of in `LocalVoice`.
+    let server = TestServer::start().await;
+    let (mut owner, _) = owner(&server).await;
+    let ip = |server: &TestServer| server.handle.music_bridge().unwrap().public_ip();
+    let setting_ip: std::net::IpAddr = "198.51.100.7".parse().unwrap();
+    let first: std::net::IpAddr = "203.0.113.10".parse().unwrap();
+    let second: std::net::IpAddr = "203.0.113.20".parse().unwrap();
+
+    owner
+        .ok(update(vec![set("voice.public_address", "198.51.100.7")]))
+        .await;
+    owner.ok(set_addresses("203.0.113.10", "")).await;
+    eventually("the bridge takes the detected address", TIMEOUT, || {
+        ip(&server) == Some(first)
+    })
+    .await;
+
+    // The IPv4 is gone, an IPv6 is there: the bridge keeps its address.
+    owner.ok(set_addresses("", "2001:db8::1")).await;
+    eventually("the published IPv4 is gone", TIMEOUT, || {
+        let ips = server.state().network.current_public_ips();
+        ips.v4.is_none() && ips.v6.is_some()
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(ip(&server), Some(first));
+
+    // A different IPv4 replaces it.
+    owner.ok(set_addresses("203.0.113.20", "")).await;
+    eventually("a new IPv4 replaces the old", TIMEOUT, || {
+        ip(&server) == Some(second)
+    })
+    .await;
+
+    // Local voice off and on while no IPv4 is published: the new bridge
+    // still gets the last one.
+    owner.ok(set_addresses("", "2001:db8::1")).await;
+    eventually("the published IPv4 is gone again", TIMEOUT, || {
+        server.state().network.current_public_ips().v4.is_none()
+    })
+    .await;
+    owner.ok(local_switch(false)).await;
+    owner.ok(local_switch(true)).await;
+    assert_eq!(ip(&server), Some(second));
+    assert_ne!(ip(&server), Some(setting_ip));
+}

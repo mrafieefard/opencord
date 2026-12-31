@@ -33,11 +33,30 @@ struct Inner {
     problem: String,
     /// Shown only while music is on in its settings.
     music_problem: String,
+    /// The last IPv4 a lookup found. A lookup that finds none keeps it for
+    /// the bridge. Lasts across starts in this process.
+    last_detected_v4: Option<Ipv4Addr>,
 }
 
 impl LocalVoice {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where Lavalink sends audio from outside: the detected IPv4, then the
+    /// last one detected, then `voice.public_address` when it is an IP. At
+    /// the start, on a detected change and on a changed setting alike.
+    fn bridge_address(&self, detected: Option<Ipv4Addr>, config: &Config) -> Option<IpAddr> {
+        let known = {
+            let mut inner = self.lock();
+            if detected.is_some() {
+                inner.last_detected_v4 = detected;
+            }
+            inner.last_detected_v4
+        };
+        known
+            .map(IpAddr::V4)
+            .or_else(|| config.voice.public_address.parse().ok())
     }
 
     /// The running start's tasks. Intended for tests that check they end.
@@ -88,7 +107,10 @@ pub async fn start_with(state: &Arc<AppState>, config: &Config) -> Result<(), St
         let music_port = config.music.audio_udp_port;
         let started = MusicBridge::start(BridgeConfig {
             udp_port: music_port,
-            public_ip: bridge_address(state.network.current_public_ips().v4, config),
+            public_ip: state
+                .hosting
+                .local
+                .bridge_address(state.network.current_public_ips().v4, config),
             heartbeat: bridge::HEARTBEAT,
         })
         .await;
@@ -209,10 +231,12 @@ pub fn public_address_changed(state: &AppState, config: &Config) {
         node.set_public_address(node_address(config));
     }
     if let Some(bridge) = state.voice_nodes.music_bridge() {
-        bridge.set_public_ip(bridge_address(
-            state.network.current_public_ips().v4,
-            config,
-        ));
+        bridge.set_public_ip(
+            state
+                .hosting
+                .local
+                .bridge_address(state.network.current_public_ips().v4, config),
+        );
     }
 }
 
@@ -222,15 +246,6 @@ fn node_address(config: &Config) -> Option<String> {
         "auto" | "" => None,
         address => Some(address.to_owned()),
     }
-}
-
-/// Where Lavalink sends audio from outside: the detected IPv4, then
-/// `voice.public_address` when it is an IP. At the start, on a detected
-/// change and on a changed setting alike.
-fn bridge_address(detected: Option<Ipv4Addr>, config: &Config) -> Option<IpAddr> {
-    detected
-        .map(IpAddr::V4)
-        .or_else(|| config.voice.public_address.parse().ok())
 }
 
 /// What the owner reads when a port can't be had.
@@ -331,7 +346,11 @@ fn follow_public_address(
                 return;
             };
             let detected = public.borrow().v4;
-            bridge.set_public_ip(bridge_address(detected, &state.config()));
+            let address = state
+                .hosting
+                .local
+                .bridge_address(detected, &state.config());
+            bridge.set_public_ip(address);
         }
     })
 }
