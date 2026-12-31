@@ -271,7 +271,7 @@ async fn lavalink_through_a_proxy_is_told_the_public_address() {
             override_ipv6: String::new(),
         }))
         .await;
-    let bridge = server.handle.music_bridge().expect("a bridge").clone();
+    let bridge = server.handle.music_bridge().expect("a bridge");
     let public: std::net::IpAddr = "203.0.113.10".parse().unwrap();
     eventually(
         "the bridge knows the public address",

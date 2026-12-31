@@ -142,7 +142,8 @@ pub async fn upgrade(
     Query(query): Query<BridgeQuery>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-    let (Some(bridge), Some(4 | 8), Ok(upgrade)) = (state.music_bridge.clone(), query.v, upgrade)
+    let (Some(bridge), Some(4 | 8), Ok(upgrade)) =
+        (state.voice_nodes.music_bridge(), query.v, upgrade)
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -374,7 +375,8 @@ pub fn display_name(state: &AppState, user_id: i64) -> String {
 pub fn supported(state: &AppState) -> bool {
     let config = state.config();
     config.music.enabled
-        && (state.music_bridge.is_some() || config.voice.mode == crate::config::VoiceMode::External)
+        && (state.voice_nodes.music_bridge().is_some()
+            || config.voice.mode == crate::config::VoiceMode::External)
 }
 
 /// Whether music can play here: supported and on in the settings.

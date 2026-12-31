@@ -70,13 +70,13 @@ pub fn address(state: &AppState) -> BridgeAddress {
 
 /// Where Lavalink sends audio: the public address and the music port.
 pub fn audio_address(state: &AppState) -> Option<(String, u16)> {
-    let port = state.music_bridge.as_ref()?.udp_port();
+    let port = state.voice_nodes.music_bridge()?.udp_port();
     let ip = state.network.current_public_ips().v4?;
     Some((ip.to_string(), port))
 }
 
 pub fn checklist(state: &AppState) -> proto::LavalinkBridge {
-    let Some(bridge) = &state.music_bridge else {
+    let Some(bridge) = state.voice_nodes.music_bridge() else {
         return proto::LavalinkBridge {
             node_bridges: state.voice_nodes.music_bridges(),
             ..proto::LavalinkBridge::default()

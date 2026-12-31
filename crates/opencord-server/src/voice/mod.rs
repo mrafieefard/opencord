@@ -387,7 +387,7 @@ mod tests {
             [0; 32],
             sample_guild().await,
             SigningKey::from_bytes(&[1; 32]),
-            nodes::VoiceNodes::new(None, [0; 32]),
+            nodes::VoiceNodes::new([0; 32]),
         );
         (state, dir)
     }

@@ -75,7 +75,7 @@ async fn voice_gateway(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let Some(node) = state.voice_nodes.embedded().cloned() else {
+    let Some(node) = state.voice_nodes.embedded() else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let via = via.map(|axum::Extension(via)| via);
@@ -113,6 +113,10 @@ async fn info(State(state): State<Arc<AppState>>) -> Json<Info> {
         protocol_version: opencord_common::PROTOCOL_VERSION,
         member_count: guild.members.len(),
         voice_enabled: state.config().voice.enabled,
-        voice_udp_port: state.voice_nodes.embedded().map(VoiceNode::udp_port),
+        voice_udp_port: state
+            .voice_nodes
+            .embedded()
+            .as_ref()
+            .map(VoiceNode::udp_port),
     })
 }

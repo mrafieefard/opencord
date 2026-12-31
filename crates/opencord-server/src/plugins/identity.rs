@@ -415,7 +415,7 @@ pub(crate) mod tests {
             [0; 32],
             guild,
             SigningKey::from_bytes(&[1; 32]),
-            VoiceNodes::new(None, [0; 32]),
+            VoiceNodes::new([0; 32]),
         );
         (Arc::new(state), dir)
     }

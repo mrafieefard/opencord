@@ -155,6 +155,10 @@ async fn start_with(
     let network_settings = NetworkSettings::load(&mut *pool.acquire().await?).await?;
     let domains = load_domains(&pool).await?;
     let listener = bind_main_port(&config, network_settings.main_port)?;
+    let voice_nodes = VoiceNodes::new(tls.fingerprint);
+    if let Some(node) = embedded {
+        voice_nodes.install_embedded(node, music_bridge);
+    }
     let state = Arc::new(
         AppState::new(
             config.clone(),
@@ -163,9 +167,8 @@ async fn start_with(
             tls.fingerprint,
             guild,
             voice_key,
-            VoiceNodes::new(embedded, tls.fingerprint),
+            voice_nodes,
         )
-        .with_music_bridge(music_bridge)
         .with_hosting(hosting)
         .with_log_control(log)
         .with_domains(domains)
@@ -183,13 +186,14 @@ async fn start_with(
         .certificates
         .serve(&state.domains.all(), crate::state::now_ms());
     state.network.restore(network_settings);
-    if let Some(bridge) = state.music_bridge.clone() {
+    if let Some(bridge) = state.voice_nodes.music_bridge() {
         let mut public = state.network.public_ips();
         bridge.set_public_ip(public.borrow().v4.map(IpAddr::V4).or(bridge.public_ip()));
+        let state = Arc::clone(&state);
         tokio::spawn(async move {
             while public.changed().await.is_ok() {
                 let v4 = public.borrow().v4;
-                if let Some(v4) = v4 {
+                if let (Some(v4), Some(bridge)) = (v4, state.voice_nodes.music_bridge()) {
                     bridge.set_public_ip(Some(IpAddr::V4(v4)));
                 }
             }
@@ -254,8 +258,16 @@ async fn start_with(
     state.network.set_listening(
         local_addr.port(),
         Listening {
-            voice: state.voice_nodes.embedded().map(VoiceNode::udp_port),
-            music: state.music_bridge.as_ref().map(MusicBridge::udp_port),
+            voice: state
+                .voice_nodes
+                .embedded()
+                .as_ref()
+                .map(VoiceNode::udp_port),
+            music: state
+                .voice_nodes
+                .music_bridge()
+                .as_ref()
+                .map(MusicBridge::udp_port),
         },
     );
     Network::start(&state);
@@ -311,11 +323,11 @@ impl ServerHandle {
         // While the server still works, so `stop` handlers can use it.
         self.state.plugins.stop_all().await;
         if let Some(node) = self.state.voice_nodes.embedded() {
-            node.shutdown();
+            node.stop().await;
         }
         self.state.music.save_all().await;
-        if let Some(bridge) = &self.state.music_bridge {
-            bridge.shutdown();
+        if let Some(bridge) = self.state.voice_nodes.music_bridge() {
+            bridge.stop().await;
         }
         self.state.shutdown.cancel();
         self.handle.graceful_shutdown(Some(SHUTDOWN_GRACE));
@@ -355,8 +367,8 @@ impl ServerHandle {
         &self.state.lavalink
     }
 
-    pub fn music_bridge(&self) -> Option<&opencord_voice::bridge::MusicBridge> {
-        self.state.music_bridge.as_ref()
+    pub fn music_bridge(&self) -> Option<MusicBridge> {
+        self.state.voice_nodes.music_bridge()
     }
 
     /// Renews every certificate now, as if it were due. Intended for tests

@@ -84,7 +84,7 @@ impl Player {
         };
         let (endpoint, at) = match state.voice_nodes.music_target(channel_id)? {
             MusicTarget::Embedded => {
-                state.music_bridge.as_ref()?.expect(player.clone());
+                state.voice_nodes.music_bridge()?.expect(player.clone());
                 (bridge::address(state).endpoint(), NodeId::Embedded)
             }
             MusicTarget::External {
@@ -249,7 +249,7 @@ impl Player {
 /// Ends the channel's music stream and bridge connection, where the
 /// channel's node is and on this server (plan §18.4).
 pub fn stop_stream(state: &AppState, channel_id: i64) {
-    if let Some(music_bridge) = &state.music_bridge {
+    if let Some(music_bridge) = state.voice_nodes.music_bridge() {
         music_bridge.cancel(channel_id);
     }
     let command = NodeCommand::StopMusic { channel_id };

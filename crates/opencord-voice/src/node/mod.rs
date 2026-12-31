@@ -13,7 +13,7 @@ use axum::extract::ws::WebSocket;
 use ed25519_dalek::VerifyingKey;
 use opencord_proto::voice::v1 as voice;
 use tokio::net::UdpSocket;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::sfu::{PeerState, Sfu, SfuError};
 use crate::token::UsedTokens;
@@ -185,6 +185,8 @@ struct Inner {
     udp_port: u16,
     heartbeat_interval: Duration,
     counters: Arc<Counters>,
+    /// Turns true once the runtime has closed both UDP sockets.
+    stopped: watch::Receiver<bool>,
 }
 
 impl VoiceNode {
@@ -215,6 +217,7 @@ impl VoiceNode {
         let (events_tx, events) = mpsc::unbounded_channel();
         let (commands, receiver) = mpsc::unbounded_channel();
         let counters = Arc::new(Counters::default());
+        let (stopped_tx, stopped) = watch::channel(false);
         let runtime = Runtime {
             sfu,
             v4,
@@ -229,7 +232,7 @@ impl VoiceNode {
             limits: HashMap::new(),
             counters: Arc::clone(&counters),
         };
-        tokio::spawn(runtime.run(receiver));
+        tokio::spawn(runtime.run(receiver, stopped_tx));
         Ok((
             Self {
                 inner: Arc::new(Inner {
@@ -237,6 +240,7 @@ impl VoiceNode {
                     udp_port,
                     heartbeat_interval: config.heartbeat_interval,
                     counters,
+                    stopped,
                 }),
             },
             events,
@@ -294,6 +298,21 @@ impl VoiceNode {
     /// them elsewhere) and stops the node.
     pub fn shutdown(&self) {
         self.command(Command::Shutdown);
+    }
+
+    /// Ends every session and returns once both UDP sockets are closed:
+    /// the port can be bound again straight away.
+    pub async fn stop(&self) {
+        self.shutdown();
+        let mut stopped = self.inner.stopped.clone();
+        // An error means the runtime is gone, sockets and all.
+        let _ = stopped.wait_for(|stopped| *stopped).await;
+    }
+
+    /// The host or IP clients send media to, for connections made from now
+    /// on; `None` for the host they reached the voice gateway with.
+    pub fn set_public_address(&self, address: Option<String>) {
+        self.command(Command::PublicAddress(address));
     }
 
     fn command(&self, command: Command) {

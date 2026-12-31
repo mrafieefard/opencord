@@ -62,8 +62,6 @@ pub struct AppState {
     pub certificates: crate::certs::Certificates,
     /// The Cloudflare Tunnel, when one runs (Phase 3 plan §9.2).
     pub tunnel: crate::tunnel::Tunnel,
-    /// Where Lavalink plays into, when music is on (Phase 3 plan §13).
-    pub music_bridge: Option<opencord_voice::bridge::MusicBridge>,
     /// The Lavalink nodes music plays on (Phase 3 plan §12).
     pub lavalink: crate::lavalink::Lavalink,
     /// Music in voice channels (Phase 3 plan §14).
@@ -126,7 +124,6 @@ impl AppState {
             domains: crate::domains::Domains::default(),
             certificates: crate::certs::Certificates::throwaway(),
             tunnel: crate::tunnel::Tunnel::default(),
-            music_bridge: None,
             lavalink: crate::lavalink::Lavalink::default(),
             music: crate::music::Music::default(),
             commands: crate::commands::Commands::default(),
@@ -164,16 +161,6 @@ impl AppState {
     #[must_use]
     pub fn with_domains(mut self, domains: crate::domains::Domains) -> Self {
         self.domains = domains;
-        self
-    }
-
-    /// With the audio bridge music plays into.
-    #[must_use]
-    pub fn with_music_bridge(
-        mut self,
-        bridge: Option<opencord_voice::bridge::MusicBridge>,
-    ) -> Self {
-        self.music_bridge = bridge;
         self
     }
 
@@ -305,7 +292,7 @@ mod tests {
             [0; 32],
             sample_guild().await,
             SigningKey::from_bytes(&[1; 32]),
-            crate::voice::nodes::VoiceNodes::new(None, [0; 32]),
+            crate::voice::nodes::VoiceNodes::new([0; 32]),
         );
         let before = state.config();
         assert_ne!(before.voice.max_participants_per_channel, 3);
