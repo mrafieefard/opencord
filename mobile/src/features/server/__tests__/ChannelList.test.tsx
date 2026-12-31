@@ -50,7 +50,7 @@ describe('ChannelList', () => {
     await settle();
 
     const onSelect = jest.fn();
-    const { getByText } = await render(<ChannelList serverKey={NIGHT_OWLS} variant="full" onSelect={onSelect} />);
+    const { getByText, findByText } = await render(<ChannelList serverKey={NIGHT_OWLS} variant="full" onSelect={onSelect} />);
 
     // Uncategorized channels: general, music-requests
     // Categories: TEXT (with off-topic), VOICE (with Lounge, Quiet room)
@@ -60,7 +60,8 @@ describe('ChannelList', () => {
     expect(getByText('off-topic')).toBeTruthy();
     expect(getByText('VOICE')).toBeTruthy();
     expect(getByText('Lounge')).toBeTruthy();
-    expect(getByText('Quiet room')).toBeTruthy();
+    // Past the list's first ten rows: it draws in a later batch.
+    expect(await findByText('Quiet room')).toBeTruthy();
   });
 
   it('unread channels are bold with the pill, and mentions show a count', async () => {
