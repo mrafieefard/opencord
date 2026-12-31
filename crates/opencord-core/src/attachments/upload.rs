@@ -172,6 +172,7 @@ enum Stop {
 
 /// Uploads `files` to the server at `key`, then sends the message with
 /// them. On a failure or a cancel, every upload made so far is cancelled.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn send(
     client: &Client,
     key: &str,
