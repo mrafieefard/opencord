@@ -51,7 +51,7 @@ async fn run() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Setting { action } => {
-            match action {
+            let key = match action {
                 SettingCommand::List => {
                     for line in cli::list_settings(&sources).await? {
                         println!("{line}");
@@ -60,12 +60,16 @@ async fn run() -> anyhow::Result<()> {
                 }
                 SettingCommand::Set { key, value } => {
                     cli::change_setting(&sources, &key, Some(&value)).await?;
+                    key
                 }
                 SettingCommand::Reset { key } => {
                     cli::change_setting(&sources, &key, None).await?;
+                    key
                 }
+            };
+            for line in cli::saved_lines(&key) {
+                println!("{line}");
             }
-            println!("{}", cli::SAVED_MESSAGE);
             Ok(())
         }
         Command::ResetClaimToken => {

@@ -113,6 +113,20 @@ pub async fn reset_claim_token(config: &Config) -> anyhow::Result<String> {
 /// What `setting set` and `setting reset` print.
 pub const SAVED_MESSAGE: &str = "Saved. It applies when the server starts again.";
 
+/// What `setting set` and `setting reset` print once the value is saved: the
+/// saved line, and for a key with an environment variable this shell doesn't
+/// set, a note. The command can't see the running server's environment, which
+/// may set it, as the systemd unit and the compose file do.
+pub fn saved_lines(key: &str) -> Vec<String> {
+    let mut lines = vec![SAVED_MESSAGE.to_owned()];
+    if let Some(var) = registry::find(key).and_then(|def| def.env) {
+        lines.push(format!(
+            "If the server's environment sets {var}, that still wins."
+        ));
+    }
+    lines
+}
+
 /// One line per setting: key, value and where the value comes from. Works
 /// before the first start too.
 pub async fn list_settings(sources: &Sources) -> anyhow::Result<Vec<String>> {
@@ -407,6 +421,20 @@ mod tests {
             line(&sources, "uploads.max_file_mb").await,
             "uploads.max_file_mb  5  app"
         );
+    }
+
+    #[test]
+    fn the_saved_message_says_the_servers_environment_may_still_win() {
+        // Change that must fail it: never printing the note.
+        let lines = saved_lines("server.public_host");
+        assert_eq!(lines[0], SAVED_MESSAGE);
+        assert_eq!(
+            lines[1],
+            "If the server's environment sets OPENCORD_PUBLIC_HOST, that still wins."
+        );
+        assert_eq!(lines.len(), 2);
+        // A key with no environment variable has nothing to warn about.
+        assert_eq!(saved_lines("voice.local"), vec![SAVED_MESSAGE.to_owned()]);
     }
 
     #[tokio::test]

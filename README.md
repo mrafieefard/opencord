@@ -176,7 +176,9 @@ cargo run -p opencord-server -- setting set voice.udp_port 7790
 cargo run -p opencord-server -- setting reset voice.udp_port
 ```
 
-`list` prints one line per setting: its key, its value and where the value comes from (`environment (NAME)`, `app` or `default`). `set` and `reset` print `Saved. It applies when the server starts again.`, check the value as the app does, and refuse a key the environment holds. Before the server's first start they fail with `the server has not been started yet; run it once first`. `list` works before the first start.
+`list` prints one line per setting: its key, its value and where the value comes from (`environment (NAME)`, `app` or `default`). `set` and `reset` print `Saved. It applies when the server starts again.`, check the value as the app does, and refuse a key the environment holds in the shell you typed the command in. Before the server's first start they fail with `the server has not been started yet; run it once first`. `list` works before the first start.
+
+The command only sees the environment of your shell, not the running server's. For a key that has an `OPENCORD_*` variable, `set` and `reset` add a line saying the server's environment still wins if it sets that variable. Run the command with the server's environment so it can refuse such a key: with Docker, `docker exec` into the container (`docker exec <container> opencord-server setting list`); with systemd, run it with the variables from the unit's `Environment=` lines (such as `OPENCORD_PUBLIC_HOST`) set. A variable set there still wins over what `setting` saves.
 
 Other commands:
 
