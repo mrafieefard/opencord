@@ -1285,6 +1285,9 @@ void main() {
     // the tone can't load. Fails if an unmuted `<audio>` in a page in the
     // helper doesn't play, or its sound doesn't reach the audio server
     // from the helper's processes.
+    // Mutation: the helper's g_set_application_name taken out → the sound is
+    // named opencord_web_helper. Fails if a volume mixer wouldn't show it as
+    // Opencord's.
     testWidgets('sound_from_a_page_in_the_helper_reaches_the_audio_server', (
       tester,
     ) async {
@@ -1378,6 +1381,9 @@ void main() {
       );
       expect(streams.single['mute'], isFalse);
       expect(streams.single['corked'], isFalse);
+      // What a volume mixer shows.
+      final properties = streams.single['properties']! as Map<String, Object?>;
+      expect(properties['application.name'], 'Opencord');
       await controller.dispose();
     });
 

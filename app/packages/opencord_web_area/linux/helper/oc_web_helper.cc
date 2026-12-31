@@ -526,6 +526,10 @@ int main(int argc, char** argv) {
     return Refuse("not on Wayland (no WAYLAND_SOCKET)");
   g_unsetenv("DISPLAY");
   SetPageEnvironment();
+  // What the system calls the page's sound (a volume mixer): WebKit hands it
+  // to its web processes. Not the program name, which is the windows' app_id
+  // (SetFrame).
+  g_set_application_name("Opencord");
   if (!gtk_init_check(nullptr, nullptr))
     return Refuse("not on Wayland (no connection to the compositor)");
   if (!GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default()))
