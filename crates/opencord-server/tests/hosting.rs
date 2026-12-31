@@ -454,3 +454,307 @@ async fn an_invite_made_before_the_first_start_after_an_update_names_the_files_h
 
     assert_eq!(link.address.host, "chat.example");
 }
+
+// Changing the settings from the app (feature 1, Task 4).
+
+use opencord_common::permissions::Permissions;
+use opencord_proto::v1::response::Result as Res;
+
+fn set(key: &str, value: &str) -> proto::HostingChange {
+    proto::HostingChange {
+        key: key.to_owned(),
+        value: Some(value.to_owned()),
+    }
+}
+
+fn reset(key: &str) -> proto::HostingChange {
+    proto::HostingChange {
+        key: key.to_owned(),
+        value: None,
+    }
+}
+
+fn update(changes: Vec<proto::HostingChange>) -> Kind {
+    Kind::UpdateHostingSettings(proto::UpdateHostingSettings { changes })
+}
+
+fn fetch() -> Kind {
+    Kind::FetchHostingSettings(proto::FetchHostingSettings {})
+}
+
+fn settings(result: Res) -> proto::HostingSettings {
+    match result {
+        Res::HostingSettings(settings) => settings,
+        other => panic!("expected the hosting settings, got {other:?}"),
+    }
+}
+
+fn setting<'a>(all: &'a proto::HostingSettings, key: &str) -> &'a proto::HostingSetting {
+    all.settings
+        .iter()
+        .find(|setting| setting.key == key)
+        .unwrap_or_else(|| panic!("no setting {key} in {all:?}"))
+}
+
+fn code(error: &proto::Error) -> proto::ErrorCode {
+    proto::ErrorCode::try_from(error.code).unwrap()
+}
+
+/// A member holding Manage server, and one holding nothing.
+async fn staff(server: &TestServer, owner: &mut TestClient) -> (TestClient, TestClient) {
+    let invite = invite(owner, None).await;
+    let (manager, ready) = join(server, 2, &invite).await;
+    let (plain, _) = join(server, 3, &invite).await;
+    let role = match owner
+        .ok(Kind::CreateRole(proto::CreateRole {
+            name: "Managers".into(),
+            color: 0,
+            permissions: Permissions::MANAGE_SERVER.bits(),
+            hoist: false,
+            mentionable: false,
+            max_upload_bytes: None,
+        }))
+        .await
+    {
+        Res::Role(role) => role,
+        other => panic!("expected a role, got {other:?}"),
+    };
+    owner
+        .ok(Kind::AddMemberRole(proto::AddMemberRole {
+            user_id: self_id(&ready),
+            role_id: role.id,
+        }))
+        .await;
+    (manager, plain)
+}
+
+#[tokio::test]
+async fn a_change_is_saved_used_and_survives_a_restart() {
+    // Change that must fail it: `Hosting::update` not calling
+    // `state.set_config` for an at-once setting.
+    let server = TestServer::start().await;
+    let (mut owner, ready) = owner(&server).await;
+    let voice = channel_id(&ready, "General");
+    let invite = invite(&mut owner, None).await;
+    let (mut other, _) = join(&server, 2, &invite).await;
+    assert!(ready.hosting_settings);
+
+    let all = settings(
+        owner
+            .ok(update(vec![set("voice.max_participants_per_channel", "1")]))
+            .await,
+    );
+
+    let changed = setting(&all, "voice.max_participants_per_channel");
+    assert_eq!(changed.value, "1");
+    assert_eq!(changed.default_value, "99");
+    assert!(!changed.restart_needed);
+    assert_eq!(
+        saved(&server.handle).await["hosting.voice.max_participants_per_channel"],
+        "1"
+    );
+    let join_voice = || {
+        Kind::UpdateVoiceState(proto::UpdateVoiceState {
+            channel_id: Some(voice),
+            ..Default::default()
+        })
+    };
+    owner.ok(join_voice()).await;
+    let error = other.error(join_voice()).await;
+    assert_eq!(code(&error), proto::ErrorCode::VoiceChannelFull);
+    owner.close().await;
+    other.close().await;
+
+    // The default config of the restarted server says 99; what the app
+    // saved wins.
+    let server = server.restart(|_| {}).await;
+    assert_eq!(
+        server.state().config().voice.max_participants_per_channel,
+        1
+    );
+    let (mut owner, _) = owner_again(&server).await;
+    let mut other = TestClient::connect(&server, key(2)).await;
+    other.identify("user2", None, None).await.unwrap();
+    owner.ok(join_voice()).await;
+    let error = other.error(join_voice()).await;
+    assert_eq!(code(&error), proto::ErrorCode::VoiceChannelFull);
+}
+
+#[tokio::test]
+async fn one_refused_change_saves_nothing() {
+    // Change that must fail it: checking and saving one change at a time.
+    let server = TestServer::start().await;
+    let (mut owner, _) = owner(&server).await;
+    let (mut manager, _) = staff(&server, &mut owner).await;
+    let before = server.state().config().uploads.max_file_mb;
+
+    let error = manager
+        .error(update(vec![
+            set("uploads.max_file_mb", "10"),
+            set("voice.udp_port", "7800"),
+        ]))
+        .await;
+
+    assert_eq!(code(&error), proto::ErrorCode::Forbidden);
+    assert_eq!(
+        error.message,
+        "only the server's owner can change The voice port"
+    );
+    assert_eq!(server.state().config().uploads.max_file_mb, before);
+    assert!(
+        saved(&server.handle)
+            .await
+            .keys()
+            .all(|key| key == "hosting.imported")
+    );
+
+    // The same for a value that is not valid, and for one key twice.
+    let error = owner
+        .error(update(vec![
+            set("uploads.max_file_mb", "10"),
+            set("gateway.identify_per_minute", "0"),
+        ]))
+        .await;
+    assert_eq!(code(&error), proto::ErrorCode::InvalidArgument);
+    let error = owner
+        .error(update(vec![
+            set("uploads.max_file_mb", "10"),
+            set("uploads.max_file_mb", "11"),
+        ]))
+        .await;
+    assert_eq!(code(&error), proto::ErrorCode::InvalidArgument);
+    let error = owner.error(update(vec![set("no.such_key", "1")])).await;
+    assert_eq!(error.message, "there is no setting called no.such_key");
+    assert_eq!(server.state().config().uploads.max_file_mb, before);
+}
+
+#[tokio::test]
+async fn members_see_only_the_settings_they_may_change() {
+    // Change that must fail it: dropping the filter in `to_proto`.
+    let server = TestServer::start().await;
+    let (mut owner, _) = owner(&server).await;
+    let (mut manager, mut plain) = staff(&server, &mut owner).await;
+
+    let all = settings(owner.ok(fetch()).await);
+    let some = settings(manager.ok(fetch()).await);
+
+    assert!(setting(&all, "server.public_host").key == "server.public_host");
+    assert!(all.settings.iter().any(|s| s.key == "voice.udp_port"));
+    assert!(some.settings.iter().all(|s| s.key != "server.public_host"));
+    assert!(some.settings.iter().all(|s| s.key != "voice.udp_port"));
+    assert!(some.settings.iter().any(|s| s.key == "uploads.max_file_mb"));
+    assert!(some.settings.len() < all.settings.len());
+    // In the registry's order.
+    let order: Vec<&str> = all.settings.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(order[0], "server.public_host");
+    let error = plain.error(fetch()).await;
+    assert_eq!(code(&error), proto::ErrorCode::Forbidden);
+    let error = plain
+        .error(update(vec![set("uploads.max_file_mb", "10")]))
+        .await;
+    assert_eq!(code(&error), proto::ErrorCode::Forbidden);
+}
+
+#[tokio::test]
+async fn a_held_setting_is_locked_and_refuses_changes() {
+    // Change that must fail it: leaving out the held check in
+    // `Hosting::update`.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencord.toml");
+    let env = quiet_with(&[
+        ("OPENCORD_VOICE_UDP_PORT", "0"),
+        ("OPENCORD_UPLOADS_MAX_FILE_MB", "20"),
+    ]);
+    let handle = server::start_from(read(&path, &env)).await.unwrap();
+    let server = TestServer { handle, dir };
+    let (mut owner, _) = owner(&server).await;
+
+    let all = settings(owner.ok(fetch()).await);
+    let held = setting(&all, "uploads.max_file_mb");
+    assert_eq!(held.locked_by, "OPENCORD_UPLOADS_MAX_FILE_MB");
+    assert_eq!(held.value, "20");
+    assert_eq!(setting(&all, "plugins.max_plugins").locked_by, "");
+
+    let error = owner
+        .error(update(vec![set("uploads.max_file_mb", "10")]))
+        .await;
+
+    assert_eq!(code(&error), proto::ErrorCode::Conflict);
+    assert_eq!(
+        error.message,
+        "The largest upload is set by the server's environment (OPENCORD_UPLOADS_MAX_FILE_MB)"
+    );
+    assert_eq!(server.state().config().uploads.max_file_mb, 20);
+}
+
+#[tokio::test]
+async fn a_restart_setting_says_so_until_the_restart() {
+    // Change that must fail it: `restart_needed` comparing the resolved
+    // value with the default instead of the running one.
+    let server = TestServer::start().await;
+    let (mut owner, _) = owner(&server).await;
+
+    let all = settings(
+        owner
+            .ok(update(vec![set("plugins.max_plugins", "10")]))
+            .await,
+    );
+    let changed = setting(&all, "plugins.max_plugins");
+    assert_eq!(changed.value, "10");
+    assert!(changed.restart_needed);
+    assert_eq!(server.state().config().plugins.max_plugins, 50);
+
+    // After the restart the server runs what was saved, which is not the
+    // default: nothing to restart for.
+    owner.close().await;
+    let server = server.restart(|_| {}).await;
+    let (mut owner, _) = owner_again(&server).await;
+    let all = settings(owner.ok(fetch()).await);
+    let changed = setting(&all, "plugins.max_plugins");
+    assert_eq!(changed.value, "10");
+    assert_eq!(changed.default_value, "50");
+    assert!(!changed.restart_needed);
+
+    // Saved again as something else, then back to what runs.
+    let all = settings(
+        owner
+            .ok(update(vec![set("plugins.max_plugins", "20")]))
+            .await,
+    );
+    assert!(setting(&all, "plugins.max_plugins").restart_needed);
+    let all = settings(
+        owner
+            .ok(update(vec![set("plugins.max_plugins", "10")]))
+            .await,
+    );
+    let changed = setting(&all, "plugins.max_plugins");
+    assert_eq!(changed.value, "10");
+    assert!(!changed.restart_needed);
+}
+
+#[tokio::test]
+async fn resetting_returns_to_the_default() {
+    // Change that must fail it: saving an empty value instead of removing
+    // the saved one.
+    let server = TestServer::start().await;
+    let (mut owner, _) = owner(&server).await;
+    owner
+        .ok(update(vec![set("uploads.max_file_mb", "10")]))
+        .await;
+    assert_eq!(server.state().config().uploads.max_file_mb, 10);
+    assert_eq!(
+        server.state().attachments.max_file_bytes(),
+        10 * 1024 * 1024
+    );
+
+    let all = settings(owner.ok(update(vec![reset("uploads.max_file_mb")])).await);
+
+    let upload = setting(&all, "uploads.max_file_mb");
+    assert_eq!(upload.value, upload.default_value);
+    assert_eq!(server.state().config().uploads.max_file_mb, 4096);
+    assert!(
+        !saved(&server.handle)
+            .await
+            .contains_key("hosting.uploads.max_file_mb")
+    );
+}

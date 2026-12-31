@@ -8,16 +8,24 @@
 pub mod import;
 pub mod registry;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
+use opencord_common::permissions::Permissions;
+use opencord_proto::v1 as proto;
 use sqlx::SqlitePool;
 
-use crate::config::{Config, ConfigError};
+use crate::config::{Config, ConfigError, VoiceMode};
 use crate::db;
-use registry::{HANDLED_ELSEWHERE, RETIRED, SETTINGS, SettingDef};
+use crate::error::ApiError;
+use crate::permissions::require_base;
+use crate::state::AppState;
+use registry::{Apply, HANDLED_ELSEWHERE, Kind, RETIRED, SETTINGS, SettingDef, Who};
+
+/// The longest value the app may send for a setting.
+const MAX_VALUE_LEN: usize = 4096;
 
 /// Saved settings are `hosting.<key>` in `server_meta`.
 pub const SAVED_PREFIX: &str = "hosting.";
@@ -147,8 +155,8 @@ pub struct Hosting {
     base: Config,
     held: BTreeMap<&'static str, &'static str>,
     saved: RwLock<BTreeMap<&'static str, String>>,
-    /// Serializes changes from the app (Task 4).
-    #[expect(dead_code, reason = "Task 4's `Hosting::update` takes it")]
+    /// Held for the whole of a change from the app (`update`), so two
+    /// changes don't interleave their saves and their effects.
     change: tokio::sync::Mutex<()>,
 }
 
@@ -223,6 +231,172 @@ impl Hosting {
     /// What the setting is without a saved value.
     pub fn default_of(&self, def: &SettingDef) -> String {
         def.get(&self.base)
+    }
+}
+
+impl Hosting {
+    /// Applies `changes` for `user_id`. All of them are checked first (a
+    /// known key, the right to change it, not held by the environment, a
+    /// valid value, no key twice) and then saved in one transaction: one
+    /// refused change refuses the request. A change without a value goes
+    /// back to the default.
+    ///
+    /// At-once settings go into the running configuration; a restart
+    /// setting keeps its running value until the next start. Never takes
+    /// `state.write_lock()`: starting local voice (`place_unassigned`)
+    /// takes it.
+    pub async fn update(
+        &self,
+        state: &Arc<AppState>,
+        user_id: i64,
+        changes: &[proto::HostingChange],
+    ) -> Result<(), ApiError> {
+        let owner = require_access(state, user_id)?;
+        if changes.len() > SETTINGS.len() {
+            return Err(ApiError::invalid_argument(
+                "there are more changes than settings",
+            ));
+        }
+        let _change = self.change.lock().await;
+
+        let mut seen = BTreeSet::new();
+        let mut planned: Vec<(&'static SettingDef, Option<&str>)> = Vec::new();
+        let mut scratch = self.resolved();
+        for change in changes {
+            let def = registry::find(&change.key).ok_or_else(|| {
+                ApiError::invalid_argument(format!("there is no setting called {}", change.key))
+            })?;
+            if matches!(def.who, Who::Owner) && !owner {
+                return Err(ApiError::forbidden(format!(
+                    "only the server's owner can change {}",
+                    def.label
+                )));
+            }
+            if let Some(name) = self.held_by(def.key) {
+                return Err(ApiError::conflict(format!(
+                    "{} is set by the server's environment ({name})",
+                    def.label
+                )));
+            }
+            if let Some(value) = &change.value {
+                if value.len() > MAX_VALUE_LEN {
+                    return Err(ApiError::invalid_argument(format!(
+                        "{} is too long",
+                        def.label
+                    )));
+                }
+                def.set(&mut scratch, value)
+                    .map_err(ApiError::invalid_argument)?;
+            }
+            if !seen.insert(def.key) {
+                return Err(ApiError::invalid_argument(format!(
+                    "{} is in the request twice",
+                    def.label
+                )));
+            }
+            planned.push((def, change.value.as_deref()));
+        }
+        if planned.is_empty() {
+            return Ok(());
+        }
+
+        let mut tx = state.db.begin().await?;
+        for (def, value) in &planned {
+            db::meta::put(&mut tx, &format!("{SAVED_PREFIX}{}", def.key), *value).await?;
+        }
+        tx.commit().await?;
+        {
+            let mut saved = self.saved.write().unwrap_or_else(PoisonError::into_inner);
+            for (def, value) in &planned {
+                match value {
+                    Some(value) => saved.insert(def.key, (*value).to_owned()),
+                    None => saved.remove(def.key),
+                };
+            }
+        }
+
+        let resolved = self.resolved();
+        let mut running = (*state.config()).clone();
+        for (def, _) in &planned {
+            if matches!(def.apply, Apply::AtOnce)
+                && let Err(error) = def.set(&mut running, &def.get(&resolved))
+            {
+                tracing::warn!(key = def.key, %error, "a changed server setting was not applied");
+            }
+        }
+        state
+            .attachments
+            .set_max_file_bytes(running.max_file_bytes());
+        state.set_config(running);
+        tracing::info!(
+            user_id,
+            keys = ?planned.iter().map(|(def, _)| def.key).collect::<Vec<_>>(),
+            "server settings changed from the app"
+        );
+        Ok(())
+    }
+}
+
+/// Whether `user_id` owns the server. Refused unless they own it or hold
+/// Manage server.
+pub fn require_access(state: &AppState, user_id: i64) -> Result<bool, ApiError> {
+    let guild = state.guild();
+    if guild.is_owner(user_id) {
+        return Ok(true);
+    }
+    require_base(&guild, user_id, Permissions::MANAGE_SERVER)?;
+    Ok(false)
+}
+
+/// The settings `user_id` may change, as the app shows them: the saved
+/// or held value, the default, what holds it and whether a restart is
+/// needed. Nothing for someone who may change none.
+pub fn to_proto(state: &AppState, user_id: i64) -> proto::HostingSettings {
+    let (owner, manager) = {
+        let guild = state.guild();
+        (
+            guild.is_owner(user_id),
+            guild
+                .base_permissions(user_id)
+                .contains(Permissions::MANAGE_SERVER),
+        )
+    };
+    let hosting = &state.hosting;
+    let resolved = hosting.resolved();
+    let running = state.config();
+    let settings = SETTINGS
+        .iter()
+        .filter(|def| owner || (manager && matches!(def.who, Who::ManageServer)))
+        .map(|def| {
+            let value = def.get(&resolved);
+            let (kind, min, max) = match def.kind {
+                Kind::Bool => (proto::HostingKind::Bool, 0, 0),
+                Kind::Int { min, max } => (proto::HostingKind::Int, min, max),
+                Kind::OptionalInt { min, max } => (proto::HostingKind::OptionalInt, min, max),
+                Kind::Text { .. } => (proto::HostingKind::Text, 0, 0),
+            };
+            proto::HostingSetting {
+                key: def.key.to_owned(),
+                restart_needed: value != def.get(&running),
+                value,
+                default_value: hosting.default_of(def),
+                locked_by: hosting.held_by(def.key).unwrap_or_default().to_owned(),
+                kind: kind.into(),
+                min,
+                max,
+            }
+        })
+        .collect();
+    let embedded = state.voice_nodes.embedded().is_some();
+    proto::HostingSettings {
+        settings,
+        local_voice: Some(proto::LocalVoice {
+            running: embedded && running.voice.mode == VoiceMode::Embedded,
+            problem: String::new(),
+            music_problem: String::new(),
+            other_nodes_online: u32::try_from(state.voice_nodes.external_online())
+                .unwrap_or(u32::MAX),
+        }),
     }
 }
 

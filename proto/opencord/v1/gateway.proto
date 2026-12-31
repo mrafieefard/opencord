@@ -118,6 +118,9 @@ message Ready {
   repeated PluginChannelType plugin_channel_types = 25;
   repeated PluginActivity plugin_activities = 26;
   repeated ActivitySession activity_sessions = 27;
+  // Always true: older servers leave it false, and the app then shows no
+  // server settings.
+  bool hosting_settings = 28;
 }
 
 // Sent after the missed events have been replayed.

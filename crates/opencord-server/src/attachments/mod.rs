@@ -16,7 +16,7 @@ pub mod voice;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError, RwLock};
 
 use opencord_common::blob::BlobKey;
@@ -37,7 +37,8 @@ pub use storage::{
 #[allow(dead_code)]
 pub struct Attachments {
     temp_dir: PathBuf,
-    max_file_bytes: u64,
+    /// Changes with the setting in the app (`set_max_file_bytes`).
+    max_file_bytes: AtomicU64,
     backends: RwLock<HashMap<i64, Arc<Backend>>>,
     active: AtomicI64,
     jobs: Arc<Semaphore>, // 2 permits
@@ -58,7 +59,7 @@ impl Attachments {
         );
         Self {
             temp_dir: config.uploads_temp_dir(),
-            max_file_bytes: config.max_file_bytes(),
+            max_file_bytes: AtomicU64::new(config.max_file_bytes()),
             backends: RwLock::new(backends),
             active: AtomicI64::new(1),
             jobs: Arc::new(Semaphore::new(2)),
@@ -155,7 +156,11 @@ impl Attachments {
     }
 
     pub fn max_file_bytes(&self) -> u64 {
-        self.max_file_bytes
+        self.max_file_bytes.load(Ordering::Relaxed)
+    }
+
+    pub fn set_max_file_bytes(&self, bytes: u64) {
+        self.max_file_bytes.store(bytes, Ordering::Relaxed);
     }
 
     pub async fn lock_upload(&self, id: i64) -> OwnedMutexGuard<()> {

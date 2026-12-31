@@ -436,5 +436,6 @@ fn ready(
         } else {
             Vec::new()
         },
+        hosting_settings: true,
     }
 }

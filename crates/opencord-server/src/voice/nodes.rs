@@ -133,6 +133,11 @@ impl VoiceNodes {
         self.embedded.as_ref()
     }
 
+    /// How many external nodes are registered now.
+    pub fn external_online(&self) -> usize {
+        self.lock().external.len()
+    }
+
     /// The node serving `channel_id`, picking one if the channel has none:
     /// the node with the fewest people, then the fewest channels; ties go
     /// to the embedded node.
