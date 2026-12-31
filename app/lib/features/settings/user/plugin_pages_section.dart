@@ -56,6 +56,9 @@ class _PluginPagesSectionState extends ConsumerState<PluginPagesSection> {
           subtitle: switch (status) {
             null => 'Checking…',
             WebAreaInsideStatus(available: true, reason: null) => _usable,
+            // Switched off, pages float by choice. An unsaved press hasn't
+            // changed that yet, so the saved value decides.
+            WebAreaInsideStatus(available: true) when !saved => _usable,
             WebAreaInsideStatus(available: true, :final reason) =>
               'Some plugin pages float for now: $reason '
                   'Restart Opencord to try again.',

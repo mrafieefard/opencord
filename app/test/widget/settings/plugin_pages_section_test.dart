@@ -144,8 +144,10 @@ void main() {
 
   // Fails if pages that float after their helper failed aren't mentioned (an
   // available status' reason ignored), if the row keeps saying it when it is
-  // opened again and it no longer holds (the status not asked anew), or if
-  // the switch can't be pressed meanwhile.
+  // opened again and it no longer holds (the status not asked anew), if the
+  // switch can't be pressed meanwhile, if it is still said once the switch is
+  // saved off (the setting ignored), or if an unsaved press changes it (the
+  // draft's value used).
   testWidgets('pages_that_float_for_now_say_why', (tester) async {
     final app = await MockApp.pump(
       tester,
@@ -168,13 +170,26 @@ void main() {
       reason: 'the page helper failed.',
     );
     await reopen();
-    expect(
-      _switch(tester).subtitle,
-      'Some plugin pages float for now: the page helper failed. '
-      'Restart Opencord to try again.',
-    );
+    const floating =
+        'Some plugin pages float for now: the page helper failed. '
+        'Restart Opencord to try again.';
+    expect(_switch(tester).subtitle, floating);
     expect(_switch(tester).value, isTrue);
     expect(_switch(tester).onChanged, isNotNull);
+
+    // Off: every page floats by choice. Only a saved press counts.
+    await _press(tester);
+    expect(_switch(tester).value, isFalse);
+    expect(_switch(tester).subtitle, floating);
+    await saveSettings(tester);
+    expect(_switch(tester).subtitle, _usable);
+    await reopen();
+    expect(_switch(tester).subtitle, _usable);
+    await _press(tester);
+    expect(_switch(tester).value, isTrue);
+    expect(_switch(tester).subtitle, _usable);
+    await saveSettings(tester);
+    expect(_switch(tester).subtitle, floating);
 
     app.webAreas.insideAnswer = const WebAreaInsideStatus(available: true);
     await reopen();
