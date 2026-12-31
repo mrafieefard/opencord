@@ -366,7 +366,7 @@ class MockRepository implements OpencordRepository {
   NetworkInfo debugNetwork(String serverKey) => _server(serverKey).network;
 
   /// A notice from the server, as the owner would get one.
-  /// As if the owner (or the config file) changed private messages on
+  /// As if the owner (or the server's environment) changed private messages on
   /// [serverKey] elsewhere.
   void debugSetPrivateSettings(
     String serverKey,

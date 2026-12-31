@@ -34,7 +34,9 @@ List<SettingsPage> serverSettingsPages(
       group: 'Server',
       builder: (_) => ServerOverviewPage(serverKey: serverKey),
     ),
-  if (data.voiceEnabled && data.can(Permissions.manageServer))
+  // With voice off the page keeps its first section, to turn voice back on.
+  if ((data.voiceEnabled || data.hostingSettings) &&
+      data.can(Permissions.manageServer))
     SettingsPage(
       id: 'voice',
       label: 'Voice & video',

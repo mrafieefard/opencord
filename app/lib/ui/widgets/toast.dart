@@ -62,7 +62,10 @@ void _showToast(
         onAction: onAction,
         duration: actionLabel == null ? toastDuration : toastWithActionDuration,
         onDone: () {
-          if (_current[overlay] == entry) _current[overlay] = null;
+          // A toast another one replaced was taken out by that one: its own
+          // timer may still fire before its widget is gone.
+          if (_current[overlay] != entry) return;
+          _current[overlay] = null;
           if (entry.mounted) entry.remove();
         },
       ),

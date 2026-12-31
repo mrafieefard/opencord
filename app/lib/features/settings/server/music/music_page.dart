@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/features/settings/server/hosting/hosting_sections.dart';
 import 'package:opencord/features/settings/server/music/lavalink_section.dart';
 import 'package:opencord/features/settings/server/music/local_songs_section.dart';
 import 'package:opencord/features/settings/server/music/music_blocks_section.dart';
@@ -61,6 +62,7 @@ class ServerMusicPage extends ConsumerWidget {
             builder: (nodes) =>
                 LavalinkSection(serverKey: serverKey, nodes: nodes),
           ),
+        MusicPortSection(serverKey: serverKey),
       ],
     );
   }

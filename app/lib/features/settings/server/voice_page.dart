@@ -5,11 +5,11 @@ import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/features/settings/server/hosting/local_voice_section.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
-import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/popover.dart';
@@ -104,9 +104,19 @@ class _ServerVoicePageState extends ConsumerState<ServerVoicePage>
           ..sort((a, b) => a.position.compareTo(b.position));
     final afk = channels[_draft.afkChannelId];
     final draft = _draft;
+    final voiceEnabled =
+        ref.watch(
+          serverProvider(
+            widget.serverKey,
+          ).select((state) => state.data?.voiceEnabled),
+        ) ??
+        true;
+    // With voice off only the first section stays, to turn voice back on.
+    if (!voiceEnabled) return LocalVoiceSection(serverKey: widget.serverKey);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        LocalVoiceSection(serverKey: widget.serverKey),
         SettingsSection(
           title: 'Screen share',
           footer:
@@ -220,12 +230,6 @@ class _ServerVoicePageState extends ConsumerState<ServerVoicePage>
               ),
             ),
           ],
-        ),
-        const SizedBox(height: OcSpace.s16),
-        Text(
-          'Screen share, cameras and idle moves arrive with later versions '
-          'of voice; these settings are kept for them.',
-          style: OcText.small.copyWith(color: colors.textMuted),
         ),
       ],
     );
