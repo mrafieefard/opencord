@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/core/mock/mock_hosting.dart';
 import 'package:opencord/core/mock/mock_repository.dart';
 import 'package:opencord/core/model/hosting.dart';
 import 'package:opencord/core/providers/hosting_state.dart';
@@ -105,5 +106,17 @@ void main() {
       expect(subscription.read().value!.localVoice, isA<LocalVoice>());
       subscription.close();
     });
+  });
+
+  test('every setting in the mock can go back to its default', () {
+    final hosting = MockHosting();
+    final keys = [for (final setting in hosting.read().settings) setting.key];
+    expect(keys, isNotEmpty);
+    for (final key in keys) {
+      // A reset is refused when the default is outside the setting's own
+      // limits.
+      final after = hosting.update({key: null});
+      expect(after[key]!.value, after[key]!.defaultValue, reason: key);
+    }
   });
 }
