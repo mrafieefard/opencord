@@ -91,6 +91,7 @@ struct _OcPageTexture {
   // Raster thread only.
   GLuint name;
   int width, height;
+  bool own_storage;  // false once a GPU frame's import touched it
 };
 
 G_DEFINE_TYPE(OcPageTexture, oc_page_texture, fl_texture_gl_get_type())
@@ -127,6 +128,7 @@ static gboolean oc_page_texture_populate(FlTextureGL* texture,
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA,
                  GL_UNSIGNED_BYTE, &clear);
     self->width = self->height = 1;
+    self->own_storage = true;
   }
   std::shared_ptr<oc::Frame> frame;
   {
@@ -140,17 +142,21 @@ static gboolean oc_page_texture_populate(FlTextureGL* texture,
                                     frame->height * 4) {
       glBindTexture(GL_TEXTURE_2D, self->name);
       glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-      if (frame->width == self->width && frame->height == self->height) {
+      if (self->own_storage && frame->width == self->width &&
+          frame->height == self->height) {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, frame->width, frame->height,
                         GL_RGBA, GL_UNSIGNED_BYTE, frame->pixels.data());
       } else {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, frame->width, frame->height,
                      0, GL_RGBA, GL_UNSIGNED_BYTE, frame->pixels.data());
+        self->own_storage = true;
       }
       self->width = frame->width;
       self->height = frame->height;
     } else if (frame->dmabuf) {
-      // A texture that held an EGLImage gets new storage either way.
+      // The next frame of pixels needs new storage: writing into this one's
+      // would write into the page's own buffer, or into none if refused.
+      self->own_storage = false;
       if (oc::ImportDmabuf(*frame->dmabuf, self->name, &done.why)) {
         self->width = frame->width;
         self->height = frame->height;

@@ -15,7 +15,7 @@ namespace oc {
 struct Dmabuf;
 
 // Binds `buffer` to `name` as an EGLImage on the current (Flutter's)
-// display; false with `*why`.
+// display; false with `*why`, and then `name` may have lost its storage.
 bool ImportDmabuf(const Dmabuf& buffer, GLuint name, std::string* why);
 
 // GDK's EGL display (Flutter draws with a GdkGLContext of its view's

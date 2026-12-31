@@ -5,14 +5,25 @@
 #include <drm_fourcc.h>
 #include <epoxy/egl.h>
 
+#include <cstdio>
 #include <vector>
 
 #include "oc_compositor.h"
 
 namespace oc {
 
+namespace {
+
+std::string Failed(const char* call, unsigned error) {
+  char text[64];
+  snprintf(text, sizeof(text), "%s failed (0x%x)", call, error);
+  return text;
+}
+
+}  // namespace
+
 // Binds `buffer` to `name` as an EGLImage on the current (Flutter's)
-// display; false with `*why`.
+// display; false with `*why`, and then `name` may have lost its storage.
 bool ImportDmabuf(const oc::Dmabuf& b, GLuint name, std::string* why) {
   EGLDisplay display = eglGetCurrentDisplay();
   if (display == EGL_NO_DISPLAY) {
@@ -50,13 +61,21 @@ bool ImportDmabuf(const oc::Dmabuf& b, GLuint name, std::string* why) {
   EGLImage image = eglCreateImage(display, EGL_NO_CONTEXT,
                                   EGL_LINUX_DMA_BUF_EXT, nullptr, a.data());
   if (image == EGL_NO_IMAGE) {
-    *why = "eglCreateImage failed (0x" +
-           std::to_string(static_cast<unsigned>(eglGetError())) + ")";
+    *why = Failed("eglCreateImage", static_cast<unsigned>(eglGetError()));
     return false;
   }
   glBindTexture(GL_TEXTURE_2D, name);
+  // Errors left from before aren't this image's. Bounded: a lost context may
+  // answer with an error for ever.
+  for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {
+  }
   glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
+  const GLenum error = glGetError();
   eglDestroyImage(display, image);
+  if (error != GL_NO_ERROR) {
+    *why = Failed("glEGLImageTargetTexture2DOES", error);
+    return false;
+  }
   return true;
 }
 
