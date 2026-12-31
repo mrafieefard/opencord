@@ -186,19 +186,7 @@ async fn start_with(
         .certificates
         .serve(&state.domains.all(), crate::state::now_ms());
     state.network.restore(network_settings);
-    if let Some(bridge) = state.voice_nodes.music_bridge() {
-        let mut public = state.network.public_ips();
-        bridge.set_public_ip(public.borrow().v4.map(IpAddr::V4).or(bridge.public_ip()));
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            while public.changed().await.is_ok() {
-                let v4 = public.borrow().v4;
-                if let (Some(v4), Some(bridge)) = (v4, state.voice_nodes.music_bridge()) {
-                    bridge.set_public_ip(Some(IpAddr::V4(v4)));
-                }
-            }
-        });
-    }
+    watch_public_ip(&state);
     if let Some(events) = bridge_events {
         music::watch_bridge(&state, events);
     }
@@ -576,6 +564,28 @@ impl ServerHandle {
 
 /// The voice node inside this server, unless voice is off or on external
 /// nodes only.
+/// Tells the audio bridge, if there is one, the server's public IPv4 address
+/// as it changes. The task ends with the state.
+fn watch_public_ip(state: &Arc<AppState>) -> Option<JoinHandle<()>> {
+    let bridge = state.voice_nodes.music_bridge()?;
+    let mut public = state.network.public_ips();
+    bridge.set_public_ip(public.borrow().v4.map(IpAddr::V4).or(bridge.public_ip()));
+    // Weak: `public`'s sender lives in the state, so a strong hold would
+    // keep both alive and this task waiting forever.
+    let state = Arc::downgrade(state);
+    Some(tokio::spawn(async move {
+        while public.changed().await.is_ok() {
+            let Some(state) = state.upgrade() else {
+                return;
+            };
+            let v4 = public.borrow().v4;
+            if let (Some(v4), Some(bridge)) = (v4, state.voice_nodes.music_bridge()) {
+                bridge.set_public_ip(Some(IpAddr::V4(v4)));
+            }
+        }
+    }))
+}
+
 async fn embedded_node(
     config: &Config,
     voice_key: &ed25519_dalek::SigningKey,
@@ -718,5 +728,57 @@ async fn sweep_private_messages(state: Arc<AppState>) {
             }
             () = state.shutdown.cancelled() => return,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ed25519_dalek::SigningKey;
+    use opencord_voice::bridge::BridgeConfig;
+
+    use super::*;
+    use crate::db::test_pool;
+    use crate::guild::tests::sample_guild;
+
+    #[tokio::test]
+    async fn the_public_address_watcher_ends_with_the_state() {
+        let (pool, _dir) = test_pool().await;
+        let state = Arc::new(AppState::new(
+            Config::default(),
+            pool,
+            SnowflakeGenerator::new(0).unwrap(),
+            [0; 32],
+            sample_guild().await,
+            SigningKey::from_bytes(&[1; 32]),
+            VoiceNodes::new([0; 32]),
+        ));
+        let (node, _events) = VoiceNode::start(NodeConfig {
+            udp_port: 0,
+            public_address: None,
+            verifying_key: None,
+            heartbeat_interval: VOICE_HEARTBEAT,
+        })
+        .await
+        .unwrap();
+        let (bridge, _frames, _bridge_events) = MusicBridge::start(BridgeConfig {
+            udp_port: 0,
+            public_ip: None,
+            heartbeat: opencord_voice::bridge::HEARTBEAT,
+        })
+        .await
+        .unwrap();
+        state
+            .voice_nodes
+            .install_embedded(node.clone(), Some(bridge.clone()));
+        let watcher = watch_public_ip(&state).expect("a bridge to watch for");
+
+        drop(state);
+
+        tokio::time::timeout(Duration::from_secs(5), watcher)
+            .await
+            .expect("the watcher ended with the state")
+            .unwrap();
+        node.stop().await;
+        bridge.stop().await;
     }
 }
