@@ -187,9 +187,13 @@ class OcDialog extends StatelessWidget {
     required this.child,
     this.actions = const [],
     this.width = 440,
+    this.leading,
   });
 
   final String title;
+
+  /// Before the title, as a plugin's icon before its name.
+  final Widget? leading;
   final Widget child;
   final List<Widget> actions;
   final double width;
@@ -217,6 +221,10 @@ class OcDialog extends StatelessWidget {
                 children: [
                   Row(
                     children: [
+                      if (leading case final leading?) ...[
+                        leading,
+                        const SizedBox(width: OcSpace.s8),
+                      ],
                       Expanded(
                         child: Semantics(
                           header: true,

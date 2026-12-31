@@ -12,6 +12,7 @@ import 'package:opencord/features/chat/attachments/download.dart';
 import 'package:opencord/features/chat/hover_bar.dart';
 import 'package:opencord/features/chat/message_actions.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 
 /// Gives a message row's bubble the text selected in it, so the context
 /// menu can offer to copy just that.
@@ -323,7 +324,7 @@ class _MessageItemState extends State<MessageItem> {
               _overBar = false;
               _scheduleHide();
             },
-            child: _barFor(message),
+            child: WebAreaCover(onlyShows: true, child: _barFor(message)),
           ),
         ),
       ),

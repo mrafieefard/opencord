@@ -649,6 +649,7 @@ class TrustedServersSection extends ConsumerWidget {
                 );
                 if (!forget) return;
                 try {
+                  await ref.read(pluginWebDataProvider).clearServer(server.key);
                   await ref.read(repositoryProvider).removeServer(server.key);
                 } on RepoException catch (error) {
                   if (context.mounted) showOcToast(context, error.message);

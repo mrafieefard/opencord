@@ -311,7 +311,8 @@ final soundFromProvider = NotifierProvider<SoundFromNotifier, List<String>>(
 
 /// Which app a window share's sound starts from (§10.4): the one chosen
 /// before, if playing; else the only one playing; else none, so no app is
-/// shared by surprise.
+/// shared by surprise. A plugin's page plays as Opencord (a floating one, on
+/// Linux, as the app's id): only a choice shares it.
 String? preselectedSoundFrom(
   List<ScreenAudioApp> playing,
   List<String> before,
@@ -319,5 +320,7 @@ String? preselectedSoundFrom(
   for (final app in before) {
     if (playing.any((other) => other.name == app)) return app;
   }
-  return playing.length == 1 ? playing.single.name : null;
+  const pages = {'Opencord', 'dev.opencord.opencord'};
+  final others = playing.where((app) => !pages.contains(app.name));
+  return others.length == 1 ? others.single.name : null;
 }

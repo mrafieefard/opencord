@@ -176,6 +176,14 @@ void main() {
       'Spotify',
     );
     expect(preselectedSoundFrom([], ['Spotify']), isNull);
+    // A plugin's page plays as Opencord: not what a window share is about,
+    // unless it was chosen before.
+    for (final name in ['Opencord', 'dev.opencord.opencord']) {
+      final page = (name: name, icon: null);
+      expect(preselectedSoundFrom([page], const []), isNull);
+      expect(preselectedSoundFrom([page, firefox], const []), 'Firefox');
+      expect(preselectedSoundFrom([page, firefox], [name]), name);
+    }
   });
 
   testWidgets("a watched stream's sound has its own volume and mute", (

@@ -5,12 +5,14 @@ return {
   author = "Opencord",
   description = "Open and track support tickets.",
   license = "MIT",
-  api = 1,
+  api = 2,
+  icon = "assets/icon.png",
 
   permissions = {
     "create_channel_types",
     "send_messages",
     "read_roles",
+    "accept_uploads",
   },
 
   config = {
@@ -19,5 +21,5 @@ return {
   },
 
   server = { "server/main.luau" },
-  client = "client/main.luau",
+  web = { entry = "web/index.html" },
 }

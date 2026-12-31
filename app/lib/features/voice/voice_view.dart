@@ -111,6 +111,8 @@ class _Stage extends ConsumerStatefulWidget {
 }
 
 class _StageState extends ConsumerState<_Stage> {
+  static const double _shortTile = 110;
+
   late final VideoWantsNotifier _wants;
 
   /// Each tile on the stage, so it keeps its state and its video from the grid
@@ -202,8 +204,15 @@ class _StageState extends ConsumerState<_Stage> {
       });
     }
     final popouts = ref.watch(popoutProvider);
+    final opened = ref.watch(openActivitiesProvider);
+    // The opened activities' places: each has a row of its own in the grid.
+    final wide = {
+      for (final (index, id) in tiles.indexed)
+        if (opened.contains(id.session)) index,
+    };
     // What moves the tiles, not a resize or a pane on its way.
-    final generation = '${tiles.join(',')}|$focused|$stripHidden';
+    final generation =
+        '${tiles.join(',')}|$focused|$stripHidden|${wide.join(',')}';
     // The picture a tile shows: a camera, or a screen being watched.
     VideoFeed? videoOf(VoiceTileId id) {
       final own = id.userId == self;
@@ -370,6 +379,7 @@ class _StageState extends ConsumerState<_Stage> {
           tile,
           stripHidden: stripHidden,
           focusedAspect: focusedAspect,
+          wide: wide,
         );
         _report(List.of(wants));
         return layout;
@@ -432,13 +442,19 @@ class _StageState extends ConsumerState<_Stage> {
     Widget Function(VoiceTileId id, Size size, {bool small}) tile, {
     bool stripHidden = false,
     double focusedAspect = wideAspect,
+    Set<int> wide = const {},
   }) {
     if (focused != null) {
       final others = [
         for (final id in tiles)
           if (id != focused) id,
       ];
-      final area = const EdgeInsets.all(focusPadding).deflateSize(stage);
+      var area = const EdgeInsets.all(focusPadding).deflateSize(stage);
+      // Without a strip, an opened activity would reach under the controls.
+      if ((stripHidden || others.isEmpty) &&
+          wide.contains(tiles.indexOf(focused))) {
+        area = aboveDock(area, focusPadding);
+      }
       final layout = focusLayout(area, stripHidden ? 0 : others.length);
       // Above the others, or above the dock while it lies over the tile.
       final toggleBottom = stripHidden
@@ -492,14 +508,24 @@ class _StageState extends ConsumerState<_Stage> {
           ),
       ]);
     }
-    final area = const EdgeInsets.all(gridPadding).deflateSize(stage);
-    final layout = gridLayout(area, tiles.length);
+    var area = const EdgeInsets.all(gridPadding).deflateSize(stage);
+    if (wide.isNotEmpty) area = aboveDock(area, gridPadding);
+    final layout = gridLayout(area, tiles.length, wide: wide);
     return _group(layout.group.shift(const Offset(gridPadding, gridPadding)), [
       for (final (index, id) in tiles.indexed)
         Positioned.fromRect(
           key: ValueKey(id),
           rect: layout.tiles[index],
-          child: tile(id, layout.tiles[index].size),
+          child: tile(
+            id,
+            layout.tiles[index].size,
+            // Above a wide activity a person's tile can be too short for
+            // its full look.
+            small:
+                wide.isNotEmpty &&
+                id.session == null &&
+                layout.tiles[index].height < _shortTile,
+          ),
         ),
     ]);
   }

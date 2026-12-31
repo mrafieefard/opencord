@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 import 'dart:ui' show FlutterView;
 
@@ -22,14 +23,27 @@ import 'package:opencord/features/desktop/hotkey_binding.dart';
 import 'package:opencord/features/desktop/tray_binding.dart';
 import 'package:opencord/features/desktop/notification_binding.dart';
 import 'package:opencord/features/desktop/login_item.dart';
+import 'package:opencord_web_area/opencord_web_area.dart';
 
 /// The whole app on the mock repository, in a widget test.
 class MockApp {
-  MockApp._(this.container, this.repository, this.store);
+  MockApp._(
+    this.container,
+    this.repository,
+    this.store,
+    this.webAreas,
+    this.uploadsDir,
+  );
 
   final ProviderContainer container;
   final MockRepository repository;
   final KeyValueStore store;
+
+  /// The plugin pages' web views, played by a fake.
+  final FakeWebAreaPlatform webAreas;
+
+  /// Where plugin page uploads wait: a temporary folder per test.
+  final Directory uploadsDir;
 
   /// Wraps the whole app, for pixel checks.
   static final boundaryKey = GlobalKey();
@@ -45,6 +59,12 @@ class MockApp {
     TargetPlatform? platform,
     Set<String> mutedServers = const {},
     List<Override> overrides = const [],
+    // What the app's file picker gives plugin pages; nothing by default.
+    Future<List<String>> Function({
+      required bool multiple,
+      required List<String> accept,
+    })?
+    pickFiles,
     List<String> links = const [],
     bool withIdentity = true,
     RepoCapabilities capabilities = RepoCapabilities.everything,
@@ -70,8 +90,20 @@ class MockApp {
       identityUnavailable: identityUnavailable,
     );
     final keyValues = store ?? MemoryKeyValueStore();
+    final webAreas = FakeWebAreaPlatform();
+    final uploadsDir = Directory.systemTemp.createTempSync('plugin-uploads-');
+    addTearDown(() => uploadsDir.deleteSync(recursive: true));
     final container = ProviderContainer(
       overrides: [
+        webAppsEnvironmentProvider.overrideWithValue(
+          WebAppsEnvironment(
+            platform: webAreas,
+            uploadsDir: uploadsDir.path,
+            pickFiles:
+                pickFiles ??
+                ({required multiple, required accept}) async => const [],
+          ),
+        ),
         keyValueStoreProvider.overrideWithValue(keyValues),
         repositoryProvider.overrideWithValue(repository),
         nativeWindowProvider.overrideWithValue(
@@ -131,7 +163,7 @@ class MockApp {
     }
     await tester.pump(const Duration(seconds: 1));
     await tester.pump();
-    return MockApp._(container, repository, keyValues);
+    return MockApp._(container, repository, keyValues, webAreas, uploadsDir);
   }
 
   T read<T>(ProviderListenable<T> provider) => container.read(provider);

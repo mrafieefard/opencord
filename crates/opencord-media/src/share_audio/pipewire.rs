@@ -2,7 +2,9 @@
 //! our own, not connected to anything by the session manager, and links
 //! from the playback streams being shared into it. An entire screen shares
 //! every app's playback except Opencord's own (its process and children,
-//! and nodes named `opencord-…`); a window shares only its app's. Streams
+//! and nodes named `opencord-…`); a window shares only its app's. A plugin
+//! page's stream has neither mark, since it plays from WebKit's sandbox, and
+//! is shared as an app's: viewers are meant to hear it. Streams
 //! that start while sharing are linked as they appear; ones that end take
 //! their links with them. Devices (microphones, monitors) are never
 //! linked: only application playback streams.
@@ -785,6 +787,50 @@ mod tests {
             graph.shared_apps(&Source::Everything, opencord),
             ["Browser", "Player"]
         );
+    }
+
+    // Fails if a plugin's page is taken for Opencord's own sound: viewers
+    // are meant to hear it, and only it, of what Opencord plays. Its stream
+    // comes from WebKit's sandbox through the pulse server: the only process
+    // PipeWire names is that server's, and the name is the one the page
+    // helper gives itself.
+    #[test]
+    fn a_plugin_pages_sound_is_shared_and_opencords_is_not() {
+        let opencord = std::process::id();
+        let mut graph = graph();
+        graph.clients.insert(
+            8,
+            Client {
+                pid: Some(1),
+                name: Some("Opencord".to_owned()),
+                icon: None,
+            },
+        );
+        graph.playbacks.insert(
+            14,
+            Playback {
+                client: Some(8),
+                pid: None,
+                name: None,
+                icon: None,
+                node_name: "Opencord".to_owned(),
+            },
+        );
+        graph.ports.insert(
+            140,
+            Port {
+                node: 14,
+                output: true,
+                channel: "MONO".to_owned(),
+            },
+        );
+
+        let screen = graph.wanted(&Source::Everything, opencord);
+        let window = graph.wanted(&Source::App("Opencord".to_owned()), opencord);
+
+        assert!(screen.contains(&(140, 990)) && screen.contains(&(140, 991)));
+        assert!(!screen.iter().any(|(output, _)| [110, 130].contains(output)));
+        assert_eq!(window, HashSet::from([(140, 990), (140, 991)]));
     }
 
     #[test]

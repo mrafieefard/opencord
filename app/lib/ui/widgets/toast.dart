@@ -14,6 +14,7 @@ import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 
 /// How long a toast stays: 1.8 s (§4.12), or 5 s when it offers an action
 /// such as Undo, so there is time to reach it.
@@ -384,7 +385,11 @@ class _ToastState extends State<_Toast> with TickerProviderStateMixin {
       animation: _show,
       builder: (context, child) =>
           Opacity(opacity: _fade.value.clamp(0.0, 1.0), child: child),
-      child: MouseRegion(
+      // Plugin pages under it hide behind a picture of themselves, but
+      // keep the keys typed meanwhile.
+      child: WebAreaCover(
+        onlyShows: true,
+        child: MouseRegion(
         key: const Key('toast'),
         onEnter: (_) => _hover(true),
         onExit: (_) => _hover(false),
@@ -411,6 +416,7 @@ class _ToastState extends State<_Toast> with TickerProviderStateMixin {
             ),
           ],
         ),
+      ),
       ),
     );
     return Positioned.fill(

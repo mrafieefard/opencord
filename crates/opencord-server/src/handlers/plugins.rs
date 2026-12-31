@@ -1,5 +1,5 @@
 //! Managing plugins (design 2026-11-07 §17). Every request needs
-//! `MANAGE_PLUGINS`.
+//! `MANAGE_PLUGINS`, except `GetPluginWebApp`.
 
 use opencord_proto::v1 as proto;
 use proto::response::Result as Response;
@@ -63,6 +63,12 @@ pub async fn set_permissions(
 ) -> Result<Response, ApiError> {
     let plugin = install::set_permissions(ctx.state, ctx.user_id, request).await?;
     Ok(Response::Plugin(plugin))
+}
+
+/// `GetPluginWebApp`: any member may ask.
+pub async fn web_app(ctx: &Ctx<'_>, request: proto::GetPluginWebApp) -> Result<Response, ApiError> {
+    let app = plugins::web_app(ctx.state, &request.plugin_id).await?;
+    Ok(Response::PluginWebApp(app))
 }
 
 pub async fn set_config(

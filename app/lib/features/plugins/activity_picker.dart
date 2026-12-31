@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/features/plugins/website_agreement.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -52,11 +53,17 @@ Future<void> showActivityPicker(BuildContext context) async {
     builder: (_) => const ActivityPicker(),
   );
   if (pick == null || !context.mounted) return;
-  final repository = ProviderScope.containerOf(
-    context,
-    listen: false,
-  ).read(repositoryProvider);
+  final container = ProviderScope.containerOf(context, listen: false);
+  final repository = container.read(repositoryProvider);
   try {
+    // Its screen is agreed to before it starts: Cancel starts nothing.
+    final agreed = await agreeToWebsitesFirst(
+      context,
+      container,
+      server: pick.server,
+      pluginId: pick.activity.pluginId,
+    );
+    if (!agreed || !context.mounted) return;
     // A running one comes back as it is: the server answers with it.
     await repository.startActivity(
       pick.server,
@@ -148,7 +155,7 @@ class _ActivityPickerState extends ConsumerState<ActivityPicker> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 340),
+            constraints: const BoxConstraints(maxHeight: 330),
             child: GridView.builder(
               shrinkWrap: true,
               padding: const EdgeInsets.symmetric(vertical: OcSpace.s4),

@@ -4,6 +4,8 @@ import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/features/settings/user/app_pages.dart';
 import 'package:opencord/features/settings/user/keybinds_page.dart';
 import 'package:opencord/features/settings/user/appearance_page.dart';
+import 'package:opencord/features/settings/user/plugin_data_sections.dart';
+import 'package:opencord/features/settings/user/plugin_pages_section.dart';
 import 'package:opencord/features/settings/user/privacy_page.dart';
 import 'package:opencord/features/settings/user/profile_pages.dart';
 import 'package:opencord/features/settings/user/settings_draft.dart';
@@ -51,13 +53,20 @@ List<SettingsPage> userSettingsPages(TargetPlatform platform) {
       label: 'General',
       icon: OcIcons.palette,
       group: 'App',
-      builder: (_) => Column(
+      builder: (context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const AppearancePage(),
           if (desktop) ...[
             const SizedBox(height: OcSpace.s24),
             const WindowSection(),
+            // Only Linux has two ways to draw a plugin's page.
+            if (Theme.of(context).platform == TargetPlatform.linux) ...[
+              const SizedBox(height: OcSpace.s24),
+              const PluginPagesSection(),
+            ],
+            const SizedBox(height: OcSpace.s24),
+            const PluginStorageSection(),
             const SizedBox(height: OcSpace.s24),
             const UpdatesSection(),
           ],

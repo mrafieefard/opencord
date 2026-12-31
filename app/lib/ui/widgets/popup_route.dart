@@ -9,6 +9,7 @@ import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 import 'package:opencord/ui/widgets/pop_in.dart';
 
 /// A popup's place in the window, which can move with what it was opened
@@ -249,7 +250,7 @@ class OcPopupRoute<T> extends PopupRoute<T> {
     return themes.wrap(
       ValueListenableBuilder(
         valueListenable: _shift,
-        child: content,
+        child: WebAreaCover(inflate: popupMargin, child: content),
         builder: (context, shift, child) {
           // Callers measure in the window; the layout is in the layer.
           final by = shift - layerOrigin(context);
