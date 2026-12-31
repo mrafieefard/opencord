@@ -189,7 +189,9 @@ class X11Keymap : public HostKeymap {
   Display* display_;
   xkb_context* xkb_;
   std::vector<std::string> names_;
-  bool xkb_ready_ = false;
+#if defined(OC_HOST_XKB_X11)
+  bool xkb_ready_ = false;  // xkbcommon-x11 has set up XKB on display_
+#endif
 };
 
 #endif
