@@ -1,0 +1,133 @@
+# Opencord server configuration.
+# Every setting can also be set with the environment variable shown next to it.
+
+[server]
+# Address and port to listen on. OPENCORD_BIND
+bind = "0.0.0.0:7710"
+# Host name or IP that clients use to reach this server, used in invite links.
+# OPENCORD_PUBLIC_HOST
+public_host = "localhost"
+# Port that clients connect to, if different from the bind port (for example
+# behind port forwarding). OPENCORD_PUBLIC_PORT
+# public_port = 7710
+# Where the database and TLS certificate are kept, relative to this file.
+# OPENCORD_DATA_DIR
+data_dir = "data"
+# Name given to the server on first start. Change it later from the app.
+# OPENCORD_SERVER_NAME
+name = "Opencord"
+# The key that seals certificates, tokens, passwords and every file's key.
+# Back it up: without it, uploaded files cannot be read. To protect files
+# against a stolen disk, keep it on another disk. Default: secrets.key in
+# the data directory. OPENCORD_SECRETS_FILE
+# secrets_file = "/run/secrets/opencord-secrets.key"
+
+[tls]
+# Leave both unset to use a self-signed certificate generated on first start.
+# Clients pin its fingerprint the first time they connect.
+# OPENCORD_TLS_CERT, OPENCORD_TLS_KEY
+# cert = "/etc/letsencrypt/live/chat.example.com/fullchain.pem"
+# key = "/etc/letsencrypt/live/chat.example.com/privkey.pem"
+
+[gateway]
+# How often clients send a heartbeat. OPENCORD_HEARTBEAT_INTERVAL_MS
+heartbeat_interval_ms = 30000
+# Sign-ins allowed from one address per minute. Raise it when many people
+# share an address, at a LAN party say. OPENCORD_IDENTIFY_PER_MINUTE
+identify_per_minute = 5
+
+[log]
+# tracing filter, for example "info" or "opencord_server=debug". OPENCORD_LOG
+filter = "info"
+
+[voice]
+# Voice, video and screen share. OPENCORD_VOICE_ENABLED
+enabled = true
+# "embedded" runs the voice node inside this server. "external" uses only
+# the voice nodes listed below.
+mode = "embedded"
+# UDP port for media; forward it on your router too. OPENCORD_VOICE_UDP_PORT
+udp_port = 7711
+# Host or IP that clients send media to. "auto" uses the host they reached
+# this server with. OPENCORD_VOICE_PUBLIC_ADDRESS
+public_address = "auto"
+max_participants_per_channel = 99
+# Total upload cap in megabits per second, for home connections; 0 is no
+# cap. When it is reached, video quality drops first.
+max_egress_mbps = 0
+
+# Voice nodes on other machines (opencord-voice-node), each with its shared
+# secret in a file next to this one: make one with
+# `opencord-voice-node generate-secret voice1.secret` and give the node the
+# same file. The endpoint must match the node's own exactly.
+# [[voice.external_nodes]]
+# endpoint = "wss://voice1.example.com:7712"
+# secret_file = "voice1.secret"
+
+[music]
+# Music in voice channels, played by Lavalink nodes added in the app.
+# OPENCORD_MUSIC_ENABLED
+enabled = true
+# UDP port Lavalink sends music to; Lavalink nodes on other machines must
+# reach it. OPENCORD_MUSIC_UDP_PORT
+audio_udp_port = 7712
+# The domain Lavalink connects to: "primary", or another active domain with
+# a trusted certificate.
+bridge_domain = "primary"
+# Tracks from Lavalink's http and local sources let members make Lavalink
+# fetch any address or file; refused unless this is on.
+allow_unsafe_sources = false
+
+[uploads]
+# The largest file anyone may upload, in MB (1 MB = 1,048,576 bytes): the
+# owner's own limit and the ceiling for every role's limit. 1 to 102400.
+# OPENCORD_UPLOADS_MAX_FILE_MB
+max_file_mb = 4096
+# Where files on this server's own storage are kept. Default: "attachments"
+# in the data directory. OPENCORD_UPLOADS_LOCAL_DIR
+# local_dir = "/mnt/storage/opencord-attachments"
+
+[private_messages]
+# Relay end-to-end encrypted private messages and friend requests between
+# members. The server can't read the messages; it keeps one only until the
+# device it's for fetches it. OPENCORD_PRIVATE_ENABLED
+enabled = true
+# Days an undelivered message or friend event waits for an offline device.
+# 1 to 365. OPENCORD_PRIVATE_UNDELIVERED_DAYS
+undelivered_days = 30
+# Most events waiting for one device; past it, the oldest are dropped.
+# 100 to 100000. OPENCORD_PRIVATE_MAX_PENDING_PER_DEVICE
+max_pending_per_device = 5000
+# Days a device may stay away before the server forgets it and its waiting
+# events. 7 to 365. OPENCORD_PRIVATE_DEVICE_EXPIRY_DAYS
+device_expiry_days = 60
+
+[plugins]
+# Plugins: server Lua scripts admins install from Server settings →
+# Plugins (design 2026-11-07). OPENCORD_PLUGINS_ENABLED
+enabled = true
+# Most plugins installed at once. 1 to 200.
+max_plugins = 50
+# Largest plugin zip, in MB. 1 to 500.
+max_package_mb = 50
+# Memory each plugin's server scripts may use, in MB. 16 to 1024.
+memory_mb = 128
+# CPU time one event handler may use, in ms. 10 to 5000.
+handler_ms = 100
+# Each plugin's database, in MB. 16 to 10240.
+database_mb = 1024
+# Each plugin's files, in MB. 16 to 102400.
+files_mb = 5120
+
+[network]
+# Services that answer with the address a request came from, used to find
+# the server's public address. Empty turns detection off; the owner can
+# also turn it off in the app. OPENCORD_IP_LOOKUP_V4, OPENCORD_IP_LOOKUP_V6
+ip_lookup_v4 = "https://api.ipify.org"
+ip_lookup_v6 = "https://api6.ipify.org"
+# Tunnels and reverse proxies send plain HTTP to the main port, which takes
+# it from this machine and from trusted proxies (set in the app). These
+# addresses or ranges may send it too: in a container, the network a proxy
+# in another container comes from. Keep them private. Comma-separated in
+# OPENCORD_PLAIN_HTTP_FROM.
+plain_http_from = []

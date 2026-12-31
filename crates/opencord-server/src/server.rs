@@ -20,6 +20,7 @@ use crate::domains::{self, Domains};
 use crate::gateway::session::CloseCode;
 use crate::guild::Guild;
 use crate::handshakes::WatchedAcceptor;
+use crate::hosting::{self, Hosting, Sources};
 use crate::network::main_port::MainAcceptor;
 use crate::network::settings::NetworkSettings;
 use crate::network::{Listening, Network};
@@ -55,16 +56,74 @@ pub struct ServerHandle {
 }
 
 /// Opens the data directory (creating everything on first start) and starts
-/// listening.
+/// listening. Base = config, nothing held, no import: the saved settings
+/// apply over it.
 pub async fn start(config: Config) -> anyhow::Result<ServerHandle> {
-    let data_dir = config.server.data_dir.clone();
+    start_with(Sources::from_config(config), false).await
+}
+
+/// What `main` uses: the file and the environment, the file's moved values
+/// imported on the first start after the update.
+pub async fn start_from(sources: Sources) -> anyhow::Result<ServerHandle> {
+    start_with(sources, true).await
+}
+
+async fn start_with(sources: Sources, import: bool) -> anyhow::Result<ServerHandle> {
+    let data_dir = sources.base.server.data_dir.clone();
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("could not create {}", data_dir.display()))?;
     let pool = db::connect(&data_dir.join(db::DATABASE_FILE))
         .await
         .context("could not open the database")?;
     let ids = SnowflakeGenerator::new(0)?;
-    let bootstrap = bootstrap::initialize(&pool, &config.server.name, &ids, now_ms()).await?;
+    let bootstrap = bootstrap::initialize(&pool, &sources.first_name(), &ids, now_ms()).await?;
+    // Before the certificate: the first one is made for the file's
+    // public host.
+    let imported_before = if import {
+        Some(
+            hosting::import::run(&pool, &sources.file)
+                .await
+                .context("could not import the settings from the config file")?,
+        )
+    } else {
+        None
+    };
+    let hosting = Hosting::load(&pool, sources.base.clone(), sources.held.clone()).await?;
+    let config = hosting.resolved();
+    if imported_before == Some(true) {
+        let mut differing = hosting::import::differing(&sources.file, &sources.held, &config);
+        let mut conn = pool.acquire().await?;
+        let private_on = crate::private::OwnerSettings::load(&mut conn)
+            .await?
+            .enabled;
+        let music =
+            music::settings::MusicSettings::load(&mut conn, &config.music.bridge_domain).await?;
+        drop(conn);
+        differing.extend(hosting::import::differing_elsewhere(
+            &sources.file,
+            &sources.held,
+            &hosting::import::InUse {
+                name: &bootstrap.meta.name,
+                private_on,
+                music: &music,
+            },
+        ));
+        if !differing.is_empty() {
+            tracing::warn!(
+                keys = ?differing,
+                "the config file's values for these settings differ from the server's; \
+                 the ones set in the app are used"
+            );
+        }
+    }
+    if sources
+        .file
+        .get("voice.max_egress_mbps")
+        .and_then(toml::Value::as_integer)
+        .is_some_and(|mbps| mbps != 0)
+    {
+        tracing::warn!("voice.max_egress_mbps in the config file has no effect");
+    }
     let tls = tls::load_or_generate(&config.tls, &data_dir.join("tls"), &hostnames(&config))?;
     let voice_key = voice::keys::load_or_generate(&data_dir)?;
     let (embedded, node_events) = embedded_node(&config, &voice_key).await?;
@@ -96,6 +155,7 @@ pub async fn start(config: Config) -> anyhow::Result<ServerHandle> {
             VoiceNodes::new(embedded, tls.fingerprint),
         )
         .with_music_bridge(music_bridge)
+        .with_hosting(hosting)
         .with_domains(domains)
         .with_certificates(certificates),
     );

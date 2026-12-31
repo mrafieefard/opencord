@@ -39,6 +39,8 @@ pub enum Audience {
 pub struct AppState {
     /// Read it with `config()`; `set_config` swaps it.
     config: RwLock<Arc<Config>>,
+    /// The settings the app can change: where `config` comes from.
+    pub hosting: crate::hosting::Hosting,
     pub db: SqlitePool,
     pub ids: SnowflakeGenerator,
     pub fingerprint: Fingerprint,
@@ -103,8 +105,11 @@ impl AppState {
             crate::tls::http_client().expect("the HTTPS client builds with the ring provider"),
         );
         let private = crate::private::PrivateMessages::new(config.private_messages.enabled);
+        let hosting =
+            crate::hosting::Hosting::new(config.clone(), Default::default(), Default::default());
         Self {
             config: RwLock::new(Arc::new(config)),
+            hosting,
             db,
             ids,
             fingerprint,
@@ -135,6 +140,13 @@ impl AppState {
     #[must_use]
     pub fn with_certificates(mut self, certificates: crate::certs::Certificates) -> Self {
         self.certificates = certificates;
+        self
+    }
+
+    /// With the settings the config was resolved from.
+    #[must_use]
+    pub fn with_hosting(mut self, hosting: crate::hosting::Hosting) -> Self {
+        self.hosting = hosting;
         self
     }
 

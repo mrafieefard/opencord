@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use opencord_common::address::format_fingerprint;
 use opencord_server::cli::{self, Cli, Command, InviteCommand};
-use opencord_server::config::Config;
+use opencord_server::hosting::{Sources, resolve_offline};
 use opencord_server::server;
 use tracing::{info, warn};
 
@@ -20,17 +20,19 @@ async fn main() -> ExitCode {
 
 async fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let loaded = Config::load_or_create(&cli.config, |name| std::env::var(name).ok())?;
-    let config = loaded.config;
+    let sources = Sources::read(&cli.config, |name| std::env::var(name).ok())?;
     match cli.command.unwrap_or(Command::Run) {
         Command::Run => {
+            // The log filter may be saved in the database.
+            let config = resolve_offline(sources.clone()).await?;
             cli::init_tracing(&config.log.filter);
-            if loaded.created {
-                info!(path = %cli.config.display(), "wrote a default config file");
+            if !sources.file_found {
+                info!(path = %cli.config.display(), "no config file; using the defaults");
             }
-            serve(config).await
+            serve(sources).await
         }
         Command::Fingerprint => {
+            let config = resolve_offline(sources).await?;
             println!("{}", format_fingerprint(&cli::fingerprint(&config)?));
             Ok(())
         }
@@ -41,6 +43,7 @@ async fn run() -> anyhow::Result<()> {
                     expires_in,
                 },
         } => {
+            let config = resolve_offline(sources).await?;
             println!(
                 "{}",
                 cli::create_invite(&config, max_uses, expires_in).await?
@@ -48,15 +51,16 @@ async fn run() -> anyhow::Result<()> {
             Ok(())
         }
         Command::ResetClaimToken => {
-            println!("{}", cli::reset_claim_token(&config).await?);
+            println!("{}", cli::reset_claim_token(&sources.base).await?);
             Ok(())
         }
     }
 }
 
-async fn serve(config: Config) -> anyhow::Result<()> {
+async fn serve(sources: Sources) -> anyhow::Result<()> {
+    let handle = server::start_from(sources).await?;
+    let config = handle.state().config();
     let public_address = format!("{}:{}", config.server.public_host, config.public_port());
-    let handle = server::start(config).await?;
     info!(address = %handle.local_addr, "listening");
     info!(fingerprint = %format_fingerprint(&handle.fingerprint), "TLS certificate");
     if let Some(token) = &handle.claim_token {

@@ -21,7 +21,7 @@ use tracing_subscriber::EnvFilter;
     about = "Self-hostable Opencord community server"
 )]
 pub struct Cli {
-    /// Config file. Created with defaults if it does not exist.
+    /// Config file. Optional: without it the server starts on its defaults.
     #[arg(short, long, env = "OPENCORD_CONFIG", default_value = "opencord.toml")]
     pub config: PathBuf,
     #[command(subcommand)]

@@ -3,6 +3,7 @@
 //! whether a change needs a restart.
 
 use crate::config::{Config, VoiceMode};
+use opencord_common::upload::MAX_FILE_MB_RANGE;
 use std::net::IpAddr;
 
 /// What values a setting takes. Values travel as text.
@@ -295,15 +296,22 @@ pub static SETTINGS: &[SettingDef] = &[
         Restart,
         music.audio_udp_port as u16
     ),
-    int!(
-        "uploads.max_file_mb",
-        "The largest upload",
-        Some("OPENCORD_UPLOADS_MAX_FILE_MB"),
-        1..=102_400,
-        ManageServer,
-        AtOnce,
-        uploads.max_file_mb as u64
-    ),
+    SettingDef {
+        key: "uploads.max_file_mb",
+        label: "The largest upload",
+        env: Some("OPENCORD_UPLOADS_MAX_FILE_MB"),
+        kind: Kind::Int {
+            min: *MAX_FILE_MB_RANGE.start(),
+            max: *MAX_FILE_MB_RANGE.end(),
+        },
+        who: Who::ManageServer,
+        apply: Apply::AtOnce,
+        get: |config| config.uploads.max_file_mb.to_string(),
+        set: |config, value| {
+            config.uploads.max_file_mb = value.parse::<u64>().map_err(|error| error.to_string())?;
+            Ok(())
+        },
+    },
     int!(
         "private_messages.undelivered_days",
         "The days to keep undelivered messages",
@@ -416,7 +424,9 @@ pub const HANDLED_ELSEWHERE: &[&str] = &[
     "private_messages.enabled",
 ];
 
-/// Keys in the file that no longer do anything.
+/// Keys in the file that no longer do anything. They have no field in
+/// [`Config`]: they are taken out of the file before it is parsed, so it
+/// still loads.
 pub const RETIRED: &[&str] = &["voice.max_egress_mbps"];
 
 #[cfg(test)]
@@ -587,7 +597,6 @@ mod tests {
                 udp_port,
                 public_address,
                 max_participants_per_channel,
-                max_egress_mbps,
                 external_nodes
             ]
         ));
