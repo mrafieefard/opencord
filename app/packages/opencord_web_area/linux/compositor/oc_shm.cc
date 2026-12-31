@@ -1,6 +1,6 @@
 // Our own wl_shm, in place of libwayland's (wl_display_init_shm), because:
 // - a pool's size is capped (Limits::max_shm_bytes), and so is a buffer's
-//   pixel count (Limits::max_buffer_pixels), when they are made;
+//   pixel count (BufferPixelLimit), when they are made;
 // - the pool's file is never mapped: pixels are copied with pread(), so a
 //   client that shrinks its file can't raise SIGBUS in the app;
 // - only memory files (memfd, tmpfs) are taken, so a read never blocks;
@@ -146,7 +146,7 @@ static void PoolCreateBuffer(wl_client* client,
                            "the buffer doesn't fit its pool");
     return;
   }
-  if ((int64_t)width * height > limits.max_buffer_pixels) {
+  if ((int64_t)width * height > BufferPixelLimit(cs)) {
     wl_resource_post_error(r, WL_SHM_ERROR_INVALID_STRIDE,
                            "a %dx%d buffer is over the pixel limit", width,
                            height);

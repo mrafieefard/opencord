@@ -42,6 +42,9 @@
 //                 says each enter, leave, move and button with the surface
 //                 it is on. Destroys the popup when it is dismissed, and
 //                 unmaps the page when the right button is pressed on it
+//   draw:WxH      a page in AREA whose first buffer is WxH, whatever size it
+//                 was given (prints DRAWN); when it is given a narrower one,
+//                 it draws one more WxH buffer, late (prints LATE)
 //   wild-popup    a popup that ignores the size it was given, then keeps
 //                 drawing after its parent unmaps
 //
@@ -909,6 +912,26 @@ static void pointer(struct wl_display* display, const char* area) {
   }
 }
 
+static void draw(struct wl_display* display,
+                 const char* area,
+                 int w,
+                 int h) {
+  struct wl_surface* s;
+  make_page(display, &s, area, w, h);
+  if (wl_display_roundtrip(display) < 0) return;
+  say("DRAWN");
+  int given = configured_w;
+  while (wl_display_dispatch(display) >= 0) {
+    if (configured_w < given) {
+      wl_surface_attach(s, make_buffer(w, h, 0x90), 0, 0);
+      wl_surface_commit(s);
+      if (wl_display_roundtrip(display) < 0) return;
+      say("LATE");
+    }
+    given = configured_w;
+  }
+}
+
 static void src_target(void* d, struct wl_data_source* s, const char* m) {}
 static void src_send(void* d,
                      struct wl_data_source* s,
@@ -1114,6 +1137,7 @@ static void wild_popup(struct wl_display* display, const char* area) {
 static int legal(struct wl_display* display,
                  const char* mode,
                  const char* area) {
+  int w, h;
   if (strcmp(mode, "flood") == 0)
     flood(display, area ? area : "99");
   else if (strcmp(mode, "stale") == 0)
@@ -1144,6 +1168,8 @@ static int legal(struct wl_display* display,
     keyboard_state(display, area);
   else if (strcmp(mode, "axis") == 0 || strcmp(mode, "axis-old") == 0)
     axis(display, area);
+  else if (sscanf(mode, "draw:%dx%d", &w, &h) == 2)
+    draw(display, area, w, h);
   else if (strcmp(mode, "pointer") == 0)
     pointer(display, area);
   else if (strcmp(mode, "drag") == 0 || strcmp(mode, "drag-old") == 0)

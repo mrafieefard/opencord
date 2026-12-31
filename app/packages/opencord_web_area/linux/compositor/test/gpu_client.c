@@ -21,6 +21,7 @@
 //                back this large can take longer than the 100 ms after which
 //                frame callbacks go out anyway, and a commit made then would
 //                be held, and replaced by the next
+//   page-WxH     the same with WxH buffers
 //   page-count   12 commits of 64x32 linear buffers, each after the previous
 //                one's frame callback, the whole of commit i (from 1) in
 //                B,G,R = 10,20,20*i; "COMMITTED 12"
@@ -30,6 +31,7 @@
 // Hostile (the compositor must drop the client and go on):
 //   bad-modifier a modifier it never offered
 //   huge         a 20000x20000 buffer
+//   claim-WxH    a WxH buffer, claimed over a 64x32 one's memory
 //   plane-gap    planes 0 and 2 of a one-plane format
 //   plane-index  plane 7
 //   plane-twice  plane 0 added twice
@@ -568,6 +570,9 @@ static int hostile(struct wl_display* display,
     int fd = plane_fd(&stride, &size);
     add(p, fd, 0, 0, stride, linear);
     w = h = 20000;
+  } else if (sscanf(mode, "claim-%dx%d", &w, &h) == 2) {
+    int fd = plane_fd(&stride, &size);
+    add(p, fd, 0, 0, w * 4, linear);
   } else if (strcmp(mode, "plane-gap") == 0) {
     int fd = plane_fd(&stride, &size);
     add(p, fd, 0, 0, stride, linear);
@@ -712,12 +717,15 @@ int main(int argc, char** argv) {
     return 0;
   }
   open_gpu(node);
+  int w, h;
   if (strcmp(mode, "page") == 0)
     page(display, area, 64, 32, 0, 5, 0);
   else if (strcmp(mode, "page-tiled") == 0)
     page(display, area, 64, 32, 1, 5, 0);
   else if (strcmp(mode, "page-big") == 0)
     page(display, area, 3840, 2160, 0, 3, 1);
+  else if (sscanf(mode, "page-%dx%d", &w, &h) == 2)
+    page(display, area, w, h, 0, 3, 1);
   else if (strcmp(mode, "page-count") == 0)
     page_count(display, area, 12);
   else if (strcmp(mode, "page-serial") == 0)

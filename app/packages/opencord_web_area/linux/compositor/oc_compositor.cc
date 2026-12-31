@@ -755,6 +755,22 @@ void Compositor::expect_area(int client_id, int64_t area) {
   Flush(c);
 }
 
+// How large one of the client's buffers may be: as large as the app made
+// any page of its own, within the two limits. Popups and cursors are held to
+// the same: a client is only as large as its largest page.
+int64_t BufferPixelLimit(const ClientState* cs) {
+  const Impl* c = cs->c;
+  const Limits& limits = c->options.limits;
+  int64_t asked = 0;
+  for (int64_t area : cs->expected_areas) {
+    auto it = c->areas.find(area);
+    if (it != c->areas.end())
+      asked = std::max(asked, it->second.most_pixels);
+  }
+  return std::max(limits.max_buffer_pixels,
+                  std::min(asked, limits.max_asked_buffer_pixels));
+}
+
 void Compositor::set_size(int64_t area, int w, int h, int scale) {
   Impl* c = impl_.get();
   Area& a = c->areas[area];
@@ -765,6 +781,15 @@ void Compositor::set_size(int64_t area, int w, int h, int scale) {
   a.sized = true;
   // One output for every area: the latest scale (one window, one scale).
   c->output_scale = a.scale;
+  // Before any client hears of it. Every area's: the others draw at the
+  // output's scale too, before the app has given them theirs.
+  for (auto& [id, other] : c->areas) {
+    auto pixels = [&](int side) {
+      return (int64_t)(side + 2 * kWindowMargin) * c->output_scale;
+    };
+    other.most_pixels =
+        std::max(other.most_pixels, pixels(other.w) * pixels(other.h));
+  }
   UpdateOutputs(c);
   if (!a.toplevel) {
     RetryBindings(c, area);  // a page that asked for it, configured if bound

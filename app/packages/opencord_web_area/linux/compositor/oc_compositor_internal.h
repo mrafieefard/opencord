@@ -37,6 +37,10 @@ constexpr size_t kMaxMimeTypes = 32;
 constexpr int kMaxTransfers = 8;  // clipboard pipes at once
 constexpr int kMaxCursorPixels = 512 * 512;
 constexpr int kMaxAreaSize = 16384;
+// Logical pixels a window may add to each side of what it was given: GTK 3
+// adds none to a page, and a menu's shadow (6 in GTK's own theme; others
+// have wider ones) to a popup.
+constexpr int kWindowMargin = 64;
 
 // How much of something was used in the current second.
 struct Rate {
@@ -156,6 +160,9 @@ struct Surface {
 struct Area {
   int w = 0, h = 0, scale = 1;
   bool sized = false;
+  // The most pixels a buffer for it could need at any size and scale it was
+  // given: a client may still send one it drew for the size before.
+  int64_t most_pixels = 0;
   Surface* toplevel = nullptr;
 };
 
@@ -243,6 +250,7 @@ struct Compositor::Impl {
 ClientState* ClientOfResource(wl_resource* r);  // from its user data
 void Flush(Impl* c);
 void KillClient(ClientState* cs, const char* why);
+int64_t BufferPixelLimit(const ClientState* cs);  // width * height of one
 void ResourceDestroy(wl_client*, wl_resource* r);
 void RemoveFrom(std::vector<wl_resource*>& list, wl_resource* r);
 uint32_t NowMs();

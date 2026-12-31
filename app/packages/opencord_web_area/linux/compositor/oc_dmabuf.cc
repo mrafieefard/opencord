@@ -6,7 +6,7 @@
 //   error;
 // - planes 0..n-1 only, each set once, n the plane count of the format and
 //   modifier, which must be a pair we offered (implicit modifiers aren't);
-// - the size within max_buffer_side and max_buffer_pixels; every plane's
+// - the size within max_buffer_side and BufferPixelLimit; every plane's
 //   offset and stride inside its dmabuf, and the first plane's rows too;
 // - no flags (y-inverted or interlaced buffers aren't read back).
 // A request that breaks one is a protocol error: that client is dropped.
@@ -148,7 +148,7 @@ bool Valid(wl_resource* r,
   }
   if (width <= 0 || height <= 0 || width > limits.max_buffer_side ||
       height > limits.max_buffer_side ||
-      (int64_t)width * height > limits.max_buffer_pixels) {
+      (int64_t)width * height > BufferPixelLimit(p->owner)) {
     wl_resource_post_error(
         r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_DIMENSIONS,
         "a %dx%d GPU buffer is over the limits", width, height);

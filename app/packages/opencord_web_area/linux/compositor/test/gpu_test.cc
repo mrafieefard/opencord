@@ -401,6 +401,46 @@ bool a_hostile_dmabuf_is_refused_and_the_compositor_goes_on() {
   return true;
 }
 
+bool a_large_dmabuf_is_taken_only_as_large_as_its_page() {
+  // Mutation: dmabufs are held to max_buffer_pixels (the large page's helper
+  // is dropped), or to the ceiling alone (the small page's isn't).
+  const std::string node = DrawingNode();
+  if (node.empty())
+    return Skip("no render node (/dev/dri/renderD*)");
+  Harness h(GpuOptions(node, false));
+  h.c->set_size(80, 3072, 1728, 2);
+  Proc* p = h.Spawn(OC_GPU_CLIENT, {"page-6144x3456", "80"}, {80});
+  CHECK(p && h.WaitSaw(p, {"COMMITTED 3"}),
+        "the page sent no 6144x3456 GPU buffers");
+  CHECK(h.WaitFor([&] { return h.frames[80] >= 1; }, kEventMs) &&
+            h.seen[80].width == 6144 && h.seen[80].height == 3456 &&
+            h.seen[80].has_pixels,
+        "its frame wasn't read back");
+  // Shrunk: a buffer for the size before is still taken.
+  h.c->set_size(80, 400, 300, 1);
+  h.Pump(100);
+  CHECK(!h.Gone(p->client_id), "the page was dropped");
+  // More than its page: refused for its dimensions (error 5).
+  const struct {
+    const char* mode;
+    int w, h, scale;
+  } refused[] = {{"claim-4100x4000", 400, 300, 1},
+                 {"claim-6656x3840", 3072, 1728, 2},
+                 // The ceiling, whatever the page was given.
+                 {"claim-8192x4128", 16384, 16384, 8}};
+  int64_t area = 81;
+  for (auto& r : refused) {
+    h.c->set_size(area, r.w, r.h, r.scale);
+    Proc* bad = h.Spawn(OC_GPU_CLIENT, {r.mode, std::to_string(area)}, {area});
+    area++;
+    CHECK(bad && h.WaitSaw(bad, {"DISCONNECTED error"}), "%s: not dropped",
+          r.mode);
+    CHECK(Harness::Saw(bad, {"code 5 on zwp_linux_buffer_params_v1"}),
+          "%s: dropped for something else than its size", r.mode);
+  }
+  return true;
+}
+
 bool a_compositor_destroyed_while_a_frame_is_read_back_goes_quietly() {
   // Mutation: FreeDmabuf leaves the read-back result source attached, so a
   // later main-loop iteration runs it on the freed compositor
@@ -841,6 +881,7 @@ const std::vector<Test>& GpuTests() {
       TEST(a_dmabuf_frame_can_be_read_back_to_pixels),
       TEST(a_helper_on_another_gpu_than_the_hosts_still_draws),
       TEST(a_hostile_dmabuf_is_refused_and_the_compositor_goes_on),
+      TEST(a_large_dmabuf_is_taken_only_as_large_as_its_page),
       TEST(a_compositor_destroyed_while_a_frame_is_read_back_goes_quietly),
       TEST(copies_are_capped_across_all_clients),
       TEST(a_read_back_failure_that_isnt_the_clients_keeps_it_connected),

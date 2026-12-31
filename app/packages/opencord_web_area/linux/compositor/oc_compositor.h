@@ -56,7 +56,12 @@ namespace oc {
 struct Limits {
   int max_surfaces = 16;                   // live wl_surfaces per client
   int max_popups = 8;                      // live xdg_popups per client
-  int64_t max_buffer_pixels = 16'000'000;  // width * height of one buffer
+  // width * height of one buffer: up to the first whatever its page's size,
+  // up to the second for a client with a page the app made that large
+  // (set_size; BufferPixelLimit). The second is what one pool of
+  // max_shm_bytes holds: more could never come as shared memory.
+  int64_t max_buffer_pixels = 16'000'000;
+  int64_t max_asked_buffer_pixels = (128 << 20) / 4;
   int max_buffer_side = 16384;             // width or height of one buffer
   int64_t max_shm_bytes = 128 << 20;       // one wl_shm pool
   // Shared-memory files a client keeps open in the app: one per pool, held

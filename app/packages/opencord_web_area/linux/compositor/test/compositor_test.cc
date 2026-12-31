@@ -1267,7 +1267,124 @@ bool a_popup_that_closes_under_a_press_leaves_the_page_its_release() {
   return true;
 }
 
+// A page as large as a maximised window on a 4K screen at 125%: GTK draws
+// it at scale 2, 6144x3456 pixels a frame.
+constexpr int kLargeW = 3072, kLargeH = 1728;
+
+bool a_page_as_large_as_a_4k_screen_at_125_percent_is_shown() {
+  // Mutation: a client's buffers are held to max_buffer_pixels whatever
+  // size its page was given: the helper is dropped at its first large frame.
+  Harness h;
+  auto drawn = [&](int64_t area, int w, int hgt) {
+    return h.WaitFor(
+        [&] { return h.last_size[area] == std::make_pair(w, hgt); }, kStartMs);
+  };
+  h.c->set_size(7, kLargeW, kLargeH, 2);
+  Proc* p = h.SpawnPages({{"7", ""}});
+  CHECK(p && drawn(7, 2 * kLargeW, 2 * kLargeH),
+        "no 6144x3456 frame (the client is %s)",
+        p && h.Gone(p->client_id) ? "dropped" : "connected");
+  // Shrunk, and grown again.
+  h.c->set_size(7, 400, 300, 2);
+  CHECK(drawn(7, 800, 600), "the page never shrank");
+  h.c->set_size(7, kLargeW, kLargeH, 2);
+  CHECK(drawn(7, 2 * kLargeW, 2 * kLargeH), "the page never grew again");
+  // Back and forth, without waiting for its frames.
+  for (int i = 0; i < 12; i++) {
+    h.c->set_size(7, i % 2 ? 400 : kLargeW, i % 2 ? 300 : kLargeH, 2);
+    h.Pump(40 * (i % 5));
+  }
+  CHECK(drawn(7, 800, 600), "the page's last size is %dx%d",
+        h.last_size[7].first, h.last_size[7].second);
+  CHECK(!h.Gone(p->client_id), "the client was dropped");
+  return true;
+}
+
+bool a_large_page_follows_a_scale_another_page_was_given() {
+  // Mutation: only the area given a new scale has its limit raised: there is
+  // one output, so the other pages draw at that scale too, and the large
+  // one's helper is dropped before the app gives it its own.
+  Harness h;
+  h.c->set_size(7, kLargeW, kLargeH, 1);
+  Proc* p = h.SpawnPages({{"7", ""}});
+  CHECK(p && h.WaitFor([&] { return h.frames[7] >= 2; }, kStartMs),
+        "the page isn't drawing");
+  h.c->set_size(9, 100, 100, 2);
+  CHECK(h.WaitFor(
+            [&] {
+              return h.last_size[7] ==
+                     std::make_pair(2 * kLargeW, 2 * kLargeH);
+            },
+            kStartMs),
+        "no frame at the new scale (the client is %s)",
+        h.Gone(p->client_id) ? "dropped" : "connected");
+  // The app gives it its own, and the pages the old one back.
+  h.c->set_size(7, kLargeW, kLargeH, 2);
+  h.c->set_size(9, 100, 100, 1);
+  h.c->set_size(7, kLargeW, kLargeH, 1);
+  CHECK(h.WaitFor(
+            [&] { return h.last_size[7] == std::make_pair(kLargeW, kLargeH); },
+            kStartMs),
+        "no frame at the old scale");
+  CHECK(!h.Gone(p->client_id), "the client was dropped");
+  return true;
+}
+
+bool a_buffer_drawn_for_the_size_before_doesnt_drop_the_client() {
+  // Mutation: the limit follows the area's size of now alone: the helper is
+  // dropped for the frame it had begun when its page shrank.
+  Harness h;
+  h.c->set_size(7, kLargeW, kLargeH, 2);
+  Proc* p = h.Hostile("draw:6144x3456", 7);
+  CHECK(p && h.WaitSaw(p, {"DRAWN"}), "the page wasn't shown");
+  h.c->set_size(7, 400, 300, 1);
+  CHECK(h.WaitSaw(p, {"LATE"}, 5000), "its late buffer dropped the client");
+  h.Pump(100);
+  CHECK(!h.Gone(p->client_id), "its late buffer dropped the client");
+  return true;
+}
+
+bool a_client_that_draws_more_than_it_was_asked_for_is_dropped() {
+  // Mutation: every client may send buffers up to the ceiling
+  // (max_asked_buffer_pixels), whatever its pages were given.
+  struct Case {
+    const char* what;
+    const char* mode;
+    int w, h, scale;  // given to its area
+    bool dropped;
+  };
+  const Case cases[] = {
+      {"over the floor, in a small page", "draw:4100x4000", 400, 300, 1, true},
+      {"under the floor, in a small page", "draw:4000x3900", 400, 300, 1,
+       false},
+      {"over its page's own limit", "draw:6656x3840", kLargeW, kLargeH, 2,
+       true},
+      {"another area's size", "draw:6144x3456", 400, 300, 2, true}};
+  for (const Case& k : cases) {
+    printf("TEST %s\n", k.what);
+    Harness h;
+    h.c->set_size(9, k.scale == 2 ? kLargeW : 10, kLargeH, 1);
+    h.c->set_size(7, k.w, k.h, k.scale);
+    Proc* p = h.Hostile(k.mode, 7);
+    CHECK(p, "%s: no client", k.what);
+    CHECK(h.WaitFor(
+              [&] {
+                return h.Gone(p->client_id) || Harness::Saw(p, {"DRAWN"});
+              },
+              kEventMs),
+          "%s: the client did nothing", k.what);
+    h.Pump(200);
+    CHECK(h.Gone(p->client_id) == k.dropped, "%s: the client was %s", k.what,
+          k.dropped ? "kept" : "dropped");
+  }
+  return true;
+}
+
 const Test kTests[] = {
+    TEST(a_page_as_large_as_a_4k_screen_at_125_percent_is_shown),
+    TEST(a_large_page_follows_a_scale_another_page_was_given),
+    TEST(a_buffer_drawn_for_the_size_before_doesnt_drop_the_client),
+    TEST(a_client_that_draws_more_than_it_was_asked_for_is_dropped),
     TEST(a_press_on_a_page_that_goes_doesnt_hold_the_next_one),
     TEST(a_release_for_one_page_leaves_the_press_on_another),
     TEST(a_press_holds_the_pointer_until_every_button_is_up),

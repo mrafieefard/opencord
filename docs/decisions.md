@@ -2171,6 +2171,7 @@ On Linux a plugin page is a WebKitGTK widget laid over Flutter's drawing, so a m
 - **One helper per storage directory,** which is one per plugin and server, because two WebKit processes on one directory would corrupt it. Each page is a toplevel of its helper, matched to its area by `app_id` `opencord-area-<area>`. The compositor closes a toplevel without one.
 - **The helper doesn't get the desktop's display.** `WAYLAND_SOCKET` carries a private connection, `WAYLAND_DISPLAY` is a path that doesn't exist, `DISPLAY` is unset, and it exits if GDK isn't on Wayland. `XDG_RUNTIME_DIR` and the session bus are kept. It dies with the app.
 - **The compositor treats the helper as hostile.** Only the protocols it needs exist. Surfaces, popups, buffers, files and copies are capped. A protocol error disconnects that client, not the app. CI runs hostile clients and a hostile helper against it; the GPU-buffer cases are skipped there, as the runner has no render node.
+- **How large a buffer may be follows the size the app gave the page.** Any helper may send 16,000,000 pixels. One with a larger page may send what that page can need: its width and height with 64 logical pixels added on each side (a menu's shadow; a page itself adds none), times the scale. The largest size the page ever had counts, because the helper may still send a buffer it drew before its page shrank. The ceiling is 33,554,432 pixels, what one shared-memory pool of 128 MiB holds. The page's scale is never lowered. A page of 3072×1728 at scale 2 (a maximised window on a 4K screen at 125%) sends 6144×3456 pixels, 85 MB a frame.
 - **The choice is per plugin and server,** made when its first page opens, and holds until its last page closes, a kept one too. So turning the switch takes effect without a restart, for plugins opened afterwards. Dart asks `insideStatus` first, and `create` carries `inside` only when the switch is on and the answer is yes.
 - **`create` is answered when the helper has made the page.** The fallback reaches further, to the first frame:
   - A compositor that fails to start when a first page asks for it leaves that page and all later ones floating, and the settings row then says so.
@@ -2198,6 +2199,8 @@ On Linux a plugin page is a WebKitGTK widget laid over Flutter's drawing, so a m
 - Pages may look soft at 125% and 150% display scale.
 - A page's popups (`<select>`, the context menu) use the system's GTK look and stay inside the page's area.
 - More memory (one helper per plugin and server), and more processor work, as frames are copied.
+- A very large page moves slowly: a helper's copies are held to 1 GiB a second. An animated page of 3072×1728 at scale 2 was measured at 11.9 frames a second, and 1920×1080 at scale 2 at 31.8 (release build, without Flutter's drawing). Each copy is made on the app's main loop, which was held up for 113 ms at most by the larger page and 37 ms by the smaller one.
+- A page of more than 33,554,432 pixels stops, as its helper is disconnected: a window that fills a 5K screen at 125%, for example, or an 8K one at 125% to 175%.
 - Screen readers were not explored.
 
 Also, read from the code and not tried:
