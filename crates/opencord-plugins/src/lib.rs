@@ -15,4 +15,5 @@ pub mod signing;
 pub mod view;
 
 /// The plugin API this build provides. A manifest's `api` may be 1 to this.
-pub const API_VERSION: u32 = 1;
+/// API 2 replaced client scripts with a web app (`web/`).
+pub const API_VERSION: u32 = 2;

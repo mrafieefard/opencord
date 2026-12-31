@@ -515,6 +515,40 @@ async fn attachment_bytes_uses_the_cache_second_time() {
     assert_eq!(owner.client.media_cache_size().await.unwrap(), 0);
 }
 
+// Fails if a plugin page's read doesn't name its plugin, or is answered from
+// the cache: the server is then never asked whether the plugin may read it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_page_is_not_answered_from_the_cache() {
+    let server = TestServer::start().await;
+    let (owner, ready) = TestClient::owner(&server).await;
+    let key = server.address();
+    owner.client.media_cache_init(&[9; 32]).unwrap();
+    let message = owner
+        .client
+        .send_message_with_files(
+            &key,
+            general(&ready),
+            String::new(),
+            "n1".to_owned(),
+            vec![bytes_file("notes.txt", b"for members".to_vec())],
+        )
+        .await
+        .unwrap();
+    let id = message.attachments[0].id;
+    let mine = owner
+        .client
+        .attachment_bytes(&key, id, AttachmentVariant::Original)
+        .await
+        .unwrap();
+    assert_eq!(mine, b"for members");
+
+    let page = owner
+        .client
+        .attachment_for_page(&key, "not-installed", id)
+        .await;
+    assert!(page.is_err(), "the page got {page:?}");
+}
+
 const SECRET: &[u8] = b"GPS 52.5200N 13.4050E";
 
 /// A JPEG whose Exif holds orientation 6 and a GPS position.

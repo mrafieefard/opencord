@@ -837,10 +837,9 @@ abstract interface class CoreApi {
 
   Stream<core.ViewOutput> viewOutputStream();
 
-  Future<String> viewOpen({
+  Future<core.ViewOpen> viewOpen({
     required String serverKey,
     required int channelId,
-    required String contextJson,
   });
 
   void viewInput({required String viewId, required String json});
@@ -856,12 +855,11 @@ abstract interface class CoreApi {
 
   Future<void> endActivity({required String serverKey, required int sessionId});
 
-  Future<String> viewOpenActivity({
+  Future<core.ViewOpen> viewOpenActivity({
     required String serverKey,
     required int sessionId,
     required int channelId,
     required String activityKey,
-    required String contextJson,
   });
 
   Future<String> pluginAssetFile({
@@ -871,15 +869,63 @@ abstract interface class CoreApi {
     required String sha256,
   });
 
-  Future<String> pluginImageFile({
-    required String serverKey,
-    required String pluginId,
-    required String sourceJson,
+  Future<core.WebAppResponse> webAppFetch({
+    required String viewId,
+    required String url,
   });
 
-  Future<void> viewUpload({
+  String webAppInitScript({required String viewId, required String startJson});
+
+  Future<core.PickedFile> webAppPick({
     required String viewId,
-    required BigInt nodeId,
+    required String path,
+  });
+
+  Future<core.AgreementState> webAppAgreement({
+    required String serverKey,
+    required String pluginId,
+  });
+
+  Future<void> webAppAgree({
+    required String serverKey,
+    required String pluginId,
+  });
+
+  Future<List<core.PluginSetting>> webAppPluginSettings();
+
+  Future<void> webAppForget({
+    required String serverKey,
+    required String pluginId,
+  });
+
+  Future<void> webAppSetDialogsAllowed({
+    required String serverKey,
+    required String pluginId,
+    required bool allowed,
+  });
+
+  Future<List<core.WebStorage>> webAppStorages();
+
+  Future<void> webAppForgetStorage({required String storageId});
+
+  Future<void> webAppSaveNote({
+    required String viewId,
+    required String place,
+    required String note,
+  });
+
+  Future<String?> webAppLoadNote({
+    required String viewId,
+    required String place,
+  });
+
+  Future<void> webAppDropNote({
+    required String storageId,
+    required String place,
+  });
+
+  Future<core.UploadedFile> viewUpload({
+    required String viewId,
     required String path,
   });
 
@@ -2380,15 +2426,10 @@ class FrbCoreApi implements CoreApi {
   Stream<core.ViewOutput> viewOutputStream() => frb_views.viewOutputStream();
 
   @override
-  Future<String> viewOpen({
+  Future<core.ViewOpen> viewOpen({
     required String serverKey,
     required int channelId,
-    required String contextJson,
-  }) => frb_views.viewOpen(
-    serverKey: serverKey,
-    channelId: channelId,
-    contextJson: contextJson,
-  );
+  }) => frb_views.viewOpen(serverKey: serverKey, channelId: channelId);
 
   @override
   void viewInput({required String viewId, required String json}) =>
@@ -2418,18 +2459,16 @@ class FrbCoreApi implements CoreApi {
   }) => frb_views.endActivity(serverKey: serverKey, sessionId: sessionId);
 
   @override
-  Future<String> viewOpenActivity({
+  Future<core.ViewOpen> viewOpenActivity({
     required String serverKey,
     required int sessionId,
     required int channelId,
     required String activityKey,
-    required String contextJson,
   }) => frb_views.viewOpenActivity(
     serverKey: serverKey,
     sessionId: sessionId,
     channelId: channelId,
     activityKey: activityKey,
-    contextJson: contextJson,
   );
 
   @override
@@ -2446,22 +2485,87 @@ class FrbCoreApi implements CoreApi {
   );
 
   @override
-  Future<String> pluginImageFile({
+  Future<core.WebAppResponse> webAppFetch({
+    required String viewId,
+    required String url,
+  }) => frb_views.webAppFetch(viewId: viewId, url: url);
+
+  @override
+  String webAppInitScript({
+    required String viewId,
+    required String startJson,
+  }) => frb_views.webAppInitScript(viewId: viewId, startJson: startJson);
+
+  @override
+  Future<core.PickedFile> webAppPick({
+    required String viewId,
+    required String path,
+  }) => frb_views.webAppPick(viewId: viewId, path: path);
+
+  @override
+  Future<core.AgreementState> webAppAgreement({
     required String serverKey,
     required String pluginId,
-    required String sourceJson,
-  }) => frb_views.pluginImageFile(
+  }) => frb_views.webAppAgreement(serverKey: serverKey, pluginId: pluginId);
+
+  @override
+  Future<void> webAppAgree({
+    required String serverKey,
+    required String pluginId,
+  }) => frb_views.webAppAgree(serverKey: serverKey, pluginId: pluginId);
+
+  @override
+  Future<List<core.PluginSetting>> webAppPluginSettings() =>
+      frb_views.webAppPluginSettings();
+
+  @override
+  Future<void> webAppForget({
+    required String serverKey,
+    required String pluginId,
+  }) => frb_views.webAppForget(serverKey: serverKey, pluginId: pluginId);
+
+  @override
+  Future<void> webAppSetDialogsAllowed({
+    required String serverKey,
+    required String pluginId,
+    required bool allowed,
+  }) => frb_views.webAppSetDialogsAllowed(
     serverKey: serverKey,
     pluginId: pluginId,
-    sourceJson: sourceJson,
+    allowed: allowed,
   );
 
   @override
-  Future<void> viewUpload({
+  Future<List<core.WebStorage>> webAppStorages() => frb_views.webAppStorages();
+
+  @override
+  Future<void> webAppForgetStorage({required String storageId}) =>
+      frb_views.webAppForgetStorage(storageId: storageId);
+
+  @override
+  Future<void> webAppSaveNote({
     required String viewId,
-    required BigInt nodeId,
+    required String place,
+    required String note,
+  }) => frb_views.webAppSaveNote(viewId: viewId, place: place, note: note);
+
+  @override
+  Future<String?> webAppLoadNote({
+    required String viewId,
+    required String place,
+  }) => frb_views.webAppLoadNote(viewId: viewId, place: place);
+
+  @override
+  Future<void> webAppDropNote({
+    required String storageId,
+    required String place,
+  }) => frb_views.webAppDropNote(storageId: storageId, place: place);
+
+  @override
+  Future<core.UploadedFile> viewUpload({
+    required String viewId,
     required String path,
-  }) => frb_views.viewUpload(viewId: viewId, nodeId: nodeId, path: path);
+  }) => frb_views.viewUpload(viewId: viewId, path: path);
 
   @override
   Future<core.Channel> createPluginChannel({

@@ -93,7 +93,7 @@ fn wanted_level(settings: &AudioSettings, others: bool, talking: bool) -> Option
     let percent = settings.attenuation_percent.min(100);
     let because = (settings.attenuate_when_others_speak && others)
         || (settings.attenuate_when_i_speak && talking);
-    (percent > 0 && because).then(|| 1.0 - percent as f32 / 100.0)
+    (percent > 0 && because).then_some(1.0 - percent as f32 / 100.0)
 }
 
 #[cfg(test)]

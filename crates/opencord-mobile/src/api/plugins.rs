@@ -3,6 +3,8 @@
 //! view's batches as it pulls events and hands them to the plugin area's
 //! renderer; the renderer's inputs come back through `view_input`.
 
+use opencord_core::api::types::{CoreError, ViewOpen};
+
 use crate::MobileError;
 use crate::convert;
 use crate::ids::parse_id;
@@ -38,6 +40,10 @@ pub async fn next_view_outputs(
 
 /// Opens the plugin channel `channel_id`; the core's id for the view.
 /// `context_json` is the renderer's first `context` input, without `kind`.
+// (The `///` text above is copied into the phone's generated bindings, so
+// it stays as the phone's callers know it.) The phone doesn't run web apps
+// yet: the view's one batch says it's too old, and `context_json` isn't
+// used.
 #[uniffi::export]
 pub async fn view_open(
     server_key: String,
@@ -45,12 +51,13 @@ pub async fn view_open(
     context_json: String,
 ) -> Result<String, MobileError> {
     let channel_id = parse_id(&channel_id)?;
-    let view_id = on_runtime(move |client| async move {
-        Ok(client
-            .view_open(&server_key, channel_id, &context_json)
-            .await?)
-    })
-    .await?;
+    let _ = context_json;
+    let opened =
+        on_runtime(
+            move |client| async move { Ok(client.view_open(&server_key, channel_id).await?) },
+        )
+        .await?;
+    let view_id = view_id_of(opened)?;
     mobile()?.note_view_opened(&view_id);
     Ok(view_id)
 }
@@ -68,20 +75,30 @@ pub async fn view_open_activity(
 ) -> Result<String, MobileError> {
     let session_id = parse_id(&session_id)?;
     let channel_id = parse_id(&channel_id)?;
-    let view_id = on_runtime(move |client| async move {
+    let _ = context_json;
+    let opened = on_runtime(move |client| async move {
         Ok(client
-            .view_open_activity(
-                &server_key,
-                session_id,
-                channel_id,
-                &activity_key,
-                &context_json,
-            )
+            .view_open_activity(&server_key, session_id, channel_id, &activity_key)
             .await?)
     })
     .await?;
+    let view_id = view_id_of(opened)?;
     mobile()?.note_view_opened(&view_id);
     Ok(view_id)
+}
+
+/// The view's id. The phone's views never wait for an agreement: the core
+/// answers them before asking the server anything.
+fn view_id_of(opened: ViewOpen) -> Result<String, MobileError> {
+    match opened {
+        ViewOpen::Web { view_id, .. }
+        | ViewOpen::TooOld { view_id }
+        | ViewOpen::NeedsUpdate { view_id }
+        | ViewOpen::NoScreen { view_id } => Ok(view_id),
+        ViewOpen::NeedsAgreement { .. } => Err(MobileError::from(CoreError::InvalidInput {
+            message: "plugin web apps aren't on the phone yet".to_owned(),
+        })),
+    }
 }
 
 /// An input from the view's renderer, as JSON (the wire format).
@@ -136,10 +153,18 @@ pub async fn plugin_image_file(
 /// Uploads the file a view's picker (block `node_id`) chose; the picker
 /// hears `upload` or `upload_error` through the view. Fails only for a
 /// view that isn't open.
+// (The `///` text above is copied into the phone's generated bindings.)
+// Since web apps, the file at `path` goes to the view's server script as
+// `file_uploaded`, and `node_id` isn't used: the phone's views don't run
+// yet.
 #[uniffi::export]
 pub async fn view_upload(view_id: String, node_id: u64, path: String) -> Result<(), MobileError> {
-    on_runtime(move |client| async move { Ok(client.view_upload(&view_id, node_id, path).await?) })
-        .await
+    let _ = node_id;
+    on_runtime(move |client| async move {
+        client.view_upload(&view_id, path).await?;
+        Ok(())
+    })
+    .await
 }
 
 /// Starts a plugin's activity in the call `channel_id`, which this device

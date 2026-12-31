@@ -1,35 +1,32 @@
-//! Plugin views through the core's client, against a real server and the
-//! real client VM (plan M2 Task 15).
+//! Plugin web apps through the core's client, against a real server (web
+//! apps plan Task 4): the agreement before `OpenView`, the page's files
+//! with the content policy, and messages both ways.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use opencord_common::address::format_fingerprint;
 use opencord_core::api::types::{
-    ActivitySession, ChannelKind, CoreError, CoreEvent, CoreEventPayload, ErrorCode,
-    PluginChannelState, PluginChannelType, ReadySnapshot,
+    ActivitySession, AgreementState, ChannelKind, CoreError, CoreEvent, CoreEventPayload,
+    ErrorCode, PluginChannelState, PluginChannelType, ReadySnapshot, ViewOpen, WebAppBody,
 };
 use opencord_core::client::Client;
 use opencord_core::identity::Identity;
 use opencord_core::views::client::ViewOutput;
-use opencord_plugins::view::{Batch, CloseReason, Patch};
 use opencord_server::config::Config;
 use opencord_server::server::{self, ServerHandle};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::Digest as _;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const WAIT: Duration = Duration::from_secs(15);
 const FEATURES: [&str; 2] = ["plugin_users", "plugin_channels"];
 const ACTIVITY_FEATURES: [&str; 3] = ["plugin_users", "plugin_channels", "activities"];
-const CONTEXT: &str = r#"{"width":800,"height":600,"theme":"dark","input":"mouse",
-    "safe_area":{"top":0,"right":0,"bottom":0,"left":0},"text_scale":1}"#;
 
-/// Each view open makes the server send `opened`; each `press` is echoed
-/// as `count`, which the client adds up, so a press delivered twice shows.
-/// At start it saves a public file for the image tests. `opened` carries
-/// the activity session the server's view is in; an activity's
-/// `paint_press` is answered to every view of its session.
+/// Each view open makes the server send `opened` with the view's session
+/// (none for a channel); each `press` is answered with `count`, an
+/// activity's `paint_press` to every view of its session. At start it
+/// saves a public file for the image tests.
 const SERVER: &str = r#"
 ui.register_channel_type("desk", { name = "Desk" })
 ui.register_activity("paint", { name = "Paint" })
@@ -54,56 +51,29 @@ end)
 /// The plugin's `assets/logo.png`: not an image, but the core never looks.
 const LOGO: &[u8] = b"logo bytes";
 
-fn client_script(label: &str) -> String {
-    format!(
-        r#"
-function init() return {{ count = 0, opened = 0 }} end
-local function activity() return app.place.kind == "activity" end
-app.on("opened", function(data)
-    app.set(function(s)
-        s.opened += 1
-        s.heard = data.session
-    end)
-end)
-app.on("count", function() app.set(function(s) s.count += 1 end) end)
-local function uploaded(file)
-    app.set(function(s) s.upload = file.name .. " " .. file.size end)
-end
-local function refused(problem)
-    app.set(function(s) s.upload = "error " .. problem.message end)
-end
-function render(s)
-    local upload = s.upload and (" upload " .. s.upload) or ""
-    local place = activity() and ("activity " .. tostring(s.heard) .. " ") or ""
-    local press = activity() and "paint_press" or "press"
-    return ui.column({{}}, {{
-        ui.text({{ text = place .. "{label} count " .. s.count .. " opened " .. s.opened .. upload }}),
-        ui.button({{ text = "add", on_press = function() app.send(press, {{}}) end }}),
-        ui.file_picker({{ text = "pick", on_upload = uploaded, on_upload_error = refused }}),
-    }})
-end
-"#
-    )
+fn page(label: &str) -> String {
+    format!("<!doctype html><title>{label}</title><script src=\"app.js\"></script>")
 }
 
 fn package(version: &str, label: &str) -> Vec<u8> {
     let manifest = format!(
         r#"return {{ id = "tickets", name = "Tickets", version = "{version}", author = "A",
-            license = "MIT", api = 1,
+            license = "MIT", api = 2,
             permissions = {{ "create_channel_types", "accept_uploads", "register_activities" }},
-            server = {{ "server/main.luau" }}, client = "client/main.luau" }}"#
+            server = {{ "server/main.luau" }},
+            web = {{ entry = "web/index.html" }} }}"#
     );
     let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join("assets")).unwrap();
-    std::fs::write(dir.path().join("assets/logo.png"), LOGO).unwrap();
-    for (path, text) in [
-        ("manifest.lua", manifest),
-        ("server/main.luau", SERVER.to_owned()),
-        ("client/main.luau", client_script(label)),
+    for (path, bytes) in [
+        ("manifest.lua", manifest.into_bytes()),
+        ("server/main.luau", SERVER.as_bytes().to_vec()),
+        ("web/index.html", page(label).into_bytes()),
+        ("web/app.js", b"opencord.send('press', {});".to_vec()),
+        ("assets/logo.png", LOGO.to_vec()),
     ] {
         let path = dir.path().join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        std::fs::write(path, bytes).unwrap();
     }
     opencord_plugins::package::Package::from_dir(dir.path())
         .unwrap()
@@ -161,11 +131,6 @@ impl TestServer {
         format!("127.0.0.1:{}", self.handle.local_addr.port())
     }
 
-    /// The installed `client/main.luau` on the server's disk.
-    fn installed_client_script(&self) -> PathBuf {
-        self.installed("client/main.luau")
-    }
-
     /// A file of the installed package on the server's disk.
     fn installed(&self, path: &str) -> PathBuf {
         let plugin = self.dir.path().join("data/plugins/tickets");
@@ -182,7 +147,8 @@ struct App {
     client: Client,
     events: UnboundedReceiver<CoreEvent>,
     outputs: UnboundedReceiver<ViewOutput>,
-    batches: Vec<Batch>,
+    /// What arrived for each view, as the bridge's JSON.
+    received: Vec<(String, Value)>,
     _dir: tempfile::TempDir,
 }
 
@@ -200,7 +166,7 @@ impl App {
             client,
             events,
             outputs,
-            batches: Vec::new(),
+            received: Vec::new(),
             _dir: dir,
         }
     }
@@ -215,22 +181,6 @@ impl App {
             }
         });
         found.await.expect("no Ready")
-    }
-
-    /// Reads batches of `view` until `done` holds for them.
-    async fn until(&mut self, view: &str, what: &str, done: impl Fn(&[Batch]) -> bool) {
-        let deadline = Instant::now() + WAIT;
-        while !done(&self.batches) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let output = tokio::time::timeout(left, self.outputs.recv()).await;
-            let output = output
-                .unwrap_or_else(|_| panic!("timed out waiting for {what}: {:#?}", self.batches))
-                .expect("the output stream ended");
-            if output.view_id == view {
-                self.batches
-                    .push(serde_json::from_str(&output.json).unwrap());
-            }
-        }
     }
 
     /// Reads events until one makes `found` true.
@@ -248,63 +198,55 @@ impl App {
             .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
     }
 
-    async fn shows(&mut self, view: &str, text: &str) {
-        let what = format!("the text {text:?}");
-        self.until(view, &what, |batches| {
-            shown_text(batches) == Some(text.to_owned())
-        })
-        .await;
-    }
-
-    fn press(&self, view: &str, node: u64) {
-        let input = json!({ "kind": "event", "node": node, "event": "press", "data": {} });
-        self.client.view_input(view, &input.to_string());
-    }
-}
-
-fn ops(batches: &[Batch]) -> impl Iterator<Item = &Patch> {
-    batches.iter().flat_map(|batch| &batch.ops)
-}
-
-/// The text block's text as the last op set it.
-fn shown_text(batches: &[Batch]) -> Option<String> {
-    let mut text_node = None;
-    let mut shown = None;
-    for op in ops(batches) {
-        match op {
-            Patch::Create {
-                id, block, props, ..
-            } if block == "text" => {
-                text_node = Some(*id);
-                shown = props
-                    .get("text")
-                    .and_then(|t| t.as_str())
-                    .map(str::to_owned);
-            }
-            Patch::Props { id, set, .. } if Some(*id) == text_node => {
-                if let Some(text) = set.get("text").and_then(|t| t.as_str()) {
-                    shown = Some(text.to_owned());
-                }
-            }
-            _ => {}
+    /// Reads what arrives for `view` until `done` holds for it.
+    async fn until(&mut self, view: &str, what: &str, done: impl Fn(&[Value]) -> bool) {
+        let deadline = Instant::now() + WAIT;
+        while !done(&self.of(view)) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let output = tokio::time::timeout(left, self.outputs.recv()).await;
+            let output = output
+                .unwrap_or_else(|_| panic!("timed out waiting for {what}: {:#?}", self.received))
+                .expect("the output stream ended");
+            let json = serde_json::from_str(&output.json).unwrap();
+            self.received.push((output.view_id, json));
         }
     }
-    shown
+
+    fn of(&self, view: &str) -> Vec<Value> {
+        self.received
+            .iter()
+            .filter(|(id, _)| id == view)
+            .map(|(_, json)| json.clone())
+            .collect()
+    }
+
+    /// Waits until `view` has heard the event `name` `times` times.
+    async fn heard(&mut self, view: &str, name: &str, times: usize) {
+        let what = format!("{times} {name:?}");
+        self.until(view, &what, |seen| events(seen, name) >= times)
+            .await;
+    }
+
+    /// Takes in whatever arrived meanwhile.
+    async fn settle(&mut self) {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        while let Ok(output) = self.outputs.try_recv() {
+            let json = serde_json::from_str(&output.json).unwrap();
+            self.received.push((output.view_id, json));
+        }
+    }
+
+    fn send(&self, view: &str, name: &str) {
+        let message = json!({ "t": "send", "name": name, "data": {} });
+        self.client.view_input(view, &message.to_string());
+    }
 }
 
-fn button(batches: &[Batch]) -> u64 {
-    node(batches, "button")
-}
-
-/// The last block of `kind` created.
-fn node(batches: &[Batch], kind: &str) -> u64 {
-    ops(batches)
-        .filter_map(|op| match op {
-            Patch::Create { id, block, .. } if block == kind => Some(*id),
-            _ => None,
-        })
-        .last()
-        .unwrap_or_else(|| panic!("no {kind}"))
+/// How many `{"t":"event","name":name}` are in `seen`.
+fn events(seen: &[Value], name: &str) -> usize {
+    seen.iter()
+        .filter(|json| json["t"] == "event" && json["name"] == name)
+        .count()
 }
 
 /// A server with the tickets plugin installed by its owner, and a `desk`
@@ -374,16 +316,27 @@ async fn install(app: &App, key: &str, version: &str, label: &str) {
 }
 
 /// Opens the channel, retrying while the plugin's start hasn't finished.
-async fn open(app: &App, key: &str, channel_id: i64) -> String {
+async fn open_answer(app: &App, key: &str, channel_id: i64) -> ViewOpen {
     let deadline = Instant::now() + WAIT;
     loop {
-        match app.client.view_open(key, channel_id, CONTEXT).await {
-            Ok(view) => return view,
-            Err(CoreError::Server { .. }) if Instant::now() < deadline => {
+        match app.client.view_open(key, channel_id).await {
+            Ok(opened) => return opened,
+            Err(CoreError::Server { .. } | CoreError::InvalidInput { .. })
+                if Instant::now() < deadline =>
+            {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             Err(error) => panic!("the view didn't open: {error:?}"),
         }
+    }
+}
+
+/// Agrees to the plugin's websites and opens the channel's web app.
+async fn open(app: &App, key: &str, channel_id: i64) -> String {
+    app.client.web_app_agree(key, "tickets").unwrap();
+    match open_answer(app, key, channel_id).await {
+        ViewOpen::Web { view_id, .. } => view_id,
+        other => panic!("not a web view: {other:?}"),
     }
 }
 
@@ -410,117 +363,163 @@ async fn only_an_app_that_asks_gets_plugin_channels() {
     assert!(asking_ready.channels.iter().any(|c| c.id == channel_id));
 }
 
-// Fails if the core doesn't load the client files from the assets route,
-// start the VM, or pass its batches to `view_outputs`.
+// Review Focus 3. Fails if `OpenView` goes out before this device agreed
+// to the plugin's screen (the server would hear `view_open`), or if the
+// page isn't served from its private origin with the policy.
 #[tokio::test(flavor = "multi_thread")]
-async fn opening_a_plugin_channel_draws_its_first_tree() {
-    let (server, mut owner, channel_id) = world().await;
-
-    let view = open(&owner, &server.key(), channel_id).await;
-
-    owner.shows(&view, "v1 count 0 opened 1").await;
-    button(&owner.batches);
-}
-
-// Fails if `app.send` never becomes `SendViewEvent`, or a `ViewMessage`
-// never reaches the VM's `app.on`.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_press_reaches_the_server_and_its_answer_redraws() {
-    let (server, mut owner, channel_id) = world().await;
-    let view = open(&owner, &server.key(), channel_id).await;
-    owner.shows(&view, "v1 count 0 opened 1").await;
-
-    owner.press(&view, button(&owner.batches));
-
-    owner.shows(&view, "v1 count 1 opened 1").await;
-}
-
-// Fails if a second open fetches the files again instead of using the
-// cache by hash: the server's copy has changed under the same hash, so a
-// fetch would be refused.
-#[tokio::test(flavor = "multi_thread")]
-async fn client_files_load_once_by_hash() {
+async fn a_web_app_asks_first_then_serves_its_page() {
     let (server, mut owner, channel_id) = world().await;
     let key = server.key();
-    let first = open(&owner, &key, channel_id).await;
-    owner.shows(&first, "v1 count 0 opened 1").await;
-    owner.client.view_close(&first);
-    std::fs::write(server.installed_client_script(), client_script("changed")).unwrap();
 
-    let second = open(&owner, &key, channel_id).await;
+    let first = open_answer(&owner, &key, channel_id).await;
+    let ViewOpen::NeedsAgreement { info } = first else {
+        panic!("no agreement asked for: {first:?}");
+    };
+    assert_eq!(info.plugin_id, "tickets");
+    let asked = owner
+        .client
+        .web_app_agreement(&key, "tickets")
+        .await
+        .unwrap();
+    assert!(
+        matches!(&asked, AgreementState::NeedsAgreement { info } if info.plugin_id == "tickets"),
+        "{asked:?}"
+    );
+    owner.settle().await;
+    assert!(owner.received.is_empty(), "{:?}", owner.received);
 
-    owner.shows(&second, "v1 count 0 opened 1").await;
+    owner.client.web_app_agree(&key, "tickets").unwrap();
+    let opened = open_answer(&owner, &key, channel_id).await;
+    let ViewOpen::Web {
+        view_id,
+        storage_id,
+        origin,
+        entry_url,
+        ..
+    } = opened
+    else {
+        panic!("not a web view: {opened:?}");
+    };
+    assert!(storage_id.starts_with("tickets--"), "{storage_id}");
+    assert_eq!(origin, format!("opencord-plugin://{storage_id}"));
+    assert_eq!(entry_url, format!("{origin}/index.html"));
+    owner.heard(&view_id, "opened", 1).await;
+
+    let answer = owner
+        .client
+        .web_app_fetch(&view_id, &entry_url)
+        .await
+        .unwrap();
+    assert_eq!(answer.status, 200);
+    let header = |name: &str| {
+        answer
+            .headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.clone())
+    };
+    let policy = header("Content-Security-Policy").expect("a policy");
+    assert!(
+        policy.contains("connect-src 'self' https: wss:;"),
+        "{policy}"
+    );
+    assert_eq!(header("X-Content-Type-Options").as_deref(), Some("nosniff"));
+    let WebAppBody::File(path) = answer.body else {
+        panic!("the page isn't a file");
+    };
+    assert_eq!(std::fs::read_to_string(path).unwrap(), page("v1"));
+}
+
+// Fails if the page's `send` never becomes `SendViewEvent`, or a
+// `ViewMessage` never reaches the page as an event.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_send_reaches_the_server_and_its_answer_arrives() {
+    let (server, mut owner, channel_id) = world().await;
+    let view = open(&owner, &server.key(), channel_id).await;
+    owner.heard(&view, "opened", 1).await;
+
+    owner.send(&view, "press");
+
+    owner.heard(&view, "count", 1).await;
 }
 
 // Review Focus 4. Fails if a new session doesn't open the view again (no
-// second `opened`), if reopening starts a new VM (the count goes back to
-// 0), or if an event is delivered twice after it (the count jumps by 2).
+// second `opened`), or if an event is delivered twice after it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_new_session_reopens_open_views_keeping_state() {
+async fn a_new_session_reopens_open_views() {
     let (server, mut owner, channel_id) = world().await;
     let key = server.key();
     let view = open(&owner, &key, channel_id).await;
-    owner.shows(&view, "v1 count 0 opened 1").await;
-    owner.press(&view, button(&owner.batches));
-    owner.shows(&view, "v1 count 1 opened 1").await;
+    owner.heard(&view, "opened", 1).await;
+    owner.send(&view, "press");
+    owner.heard(&view, "count", 1).await;
 
     // A restarted server forgets every session: the core identifies anew.
     let _server = server.restart().await;
-    owner.shows(&view, "v1 count 1 opened 2").await;
-    owner.press(&view, button(&owner.batches));
+    owner.heard(&view, "opened", 2).await;
+    owner.send(&view, "press");
 
-    owner.shows(&view, "v1 count 2 opened 2").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    while let Ok(output) = owner.outputs.try_recv() {
-        owner
-            .batches
-            .push(serde_json::from_str(&output.json).unwrap());
-    }
-    assert_eq!(
-        shown_text(&owner.batches).as_deref(),
-        Some("v1 count 2 opened 2")
-    );
+    owner.heard(&view, "count", 2).await;
+    owner.settle().await;
+    assert_eq!(events(&owner.of(&view), "count"), 2);
 }
 
-// Review Focus 2, the client's half. Fails if `ViewScriptsUpdate` isn't
-// followed by loading the new files and a reload, or if the reload loses
-// the state (the count goes back to 0). The new files arrive through an
-// update installed by review; a dev push sends the same event.
+// Fails if new files (an update; a dev push sends the same event) don't
+// make the page reload, or the reloaded page is served the old files.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_dev_push_reloads_open_views_keeping_state() {
+async fn an_update_reloads_the_page_with_its_new_files() {
     let (server, mut owner, channel_id) = world().await;
     let key = server.key();
     let view = open(&owner, &key, channel_id).await;
-    owner.shows(&view, "v1 count 0 opened 1").await;
-    owner.press(&view, button(&owner.batches));
-    owner.shows(&view, "v1 count 1 opened 1").await;
+    owner.heard(&view, "opened", 1).await;
 
     install(&owner, &key, "1.0.1", "v2").await;
 
-    // The updated plugin's new VM hears `view_open` too (Claude's call 5).
-    owner.shows(&view, "v2 count 1 opened 2").await;
+    owner
+        .until(&view, "a reload", |seen| {
+            seen.iter()
+                .any(|json| json["t"] == "state" && json["state"] == "reload")
+        })
+        .await;
+    let entry = format!("opencord-plugin://{}/index.html", storage_of(&owner, &key));
+    let answer = owner.client.web_app_fetch(&view, &entry).await.unwrap();
+    let WebAppBody::File(path) = answer.body else {
+        panic!("the page isn't a file");
+    };
+    assert_eq!(std::fs::read_to_string(path).unwrap(), page("v2"));
 }
 
-// Fails if `ViewClosed` doesn't reach the renderer as a `closed` op with
-// its reason.
+fn storage_of(app: &App, key: &str) -> String {
+    app.client
+        .web_app_storages()
+        .unwrap()
+        .into_iter()
+        .find(|storage| storage.server_key == key)
+        .expect("a storage")
+        .storage_id
+}
+
+/// Waits for `view`'s closing and returns its reason.
+async fn closed(app: &mut App, view: &str) -> String {
+    let is_closed = |json: &Value| json["t"] == "state" && json["state"] == "closed";
+    app.until(view, "the view closing", |seen| seen.iter().any(is_closed))
+        .await;
+    let seen = app.of(view);
+    let last = seen.iter().find(|json| is_closed(json)).unwrap();
+    last["reason"].as_str().unwrap_or_default().to_owned()
+}
+
+// Fails if `ViewClosed` doesn't reach the app as `closed` with its reason.
 #[tokio::test(flavor = "multi_thread")]
 async fn server_closing_the_view_sends_closed() {
     let (server, mut owner, channel_id) = world().await;
     let key = server.key();
     let view = open(&owner, &key, channel_id).await;
-    owner.shows(&view, "v1 count 0 opened 1").await;
+    owner.heard(&view, "opened", 1).await;
 
     owner.client.delete_channel(&key, channel_id).await.unwrap();
 
-    owner
-        .until(&view, "a closed op", |batches| {
-            ops(batches).any(|op| {
-                *op == Patch::Closed {
-                    reason: CloseReason::ChannelDeleted,
-                }
-            })
-        })
-        .await;
+    assert_eq!(closed(&mut owner, &view).await, "channel_deleted");
 }
 
 // Fails if the core drops a plugin channel's plugin, type or state on the
@@ -670,31 +669,29 @@ async fn image_sources_become_files() {
 
 // Fails if `view_upload` doesn't upload through `CreateUpload` for the
 // view (the server refuses one with neither a channel nor a view), or
-// doesn't answer the picker with `upload`, the file's name and its size.
+// doesn't answer with the file's name and size.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_picked_file_uploads_for_the_view_and_answers_the_picker() {
+async fn a_page_uploads_a_file_for_its_view() {
     let (server, mut owner, channel_id) = world().await;
     let view = open(&owner, &server.key(), channel_id).await;
-    owner.shows(&view, "v1 count 0 opened 1").await;
-    let picker = node(&owner.batches, "file_picker");
+    owner.heard(&view, "opened", 1).await;
     let path = owner._dir.path().join("notes.txt");
     std::fs::write(&path, "hello").unwrap();
 
-    owner
+    let uploaded = owner
         .client
-        .view_upload(&view, picker, path.to_string_lossy().into_owned())
+        .view_upload(&view, path.to_string_lossy().into_owned())
         .await
         .unwrap();
 
-    owner
-        .shows(&view, "v1 count 0 opened 1 upload notes.txt 5")
-        .await;
+    assert_eq!((uploaded.name.as_str(), uploaded.size), ("notes.txt", 5));
+    // Not the bridge's temporary file: it stays.
+    assert!(path.exists());
 }
 
-// Fails if a refused upload only reaches the caller and the picker never
-// hears `upload_error` (its spinner would turn forever).
+// Fails if a refused upload reaches the caller as success.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refused_upload_answers_the_picker_with_upload_error() {
+async fn a_refused_upload_is_an_error() {
     let (server, mut owner, channel_id) = world().await;
     let key = server.key();
     owner
@@ -703,29 +700,21 @@ async fn a_refused_upload_answers_the_picker_with_upload_error() {
         .await
         .unwrap();
     let view = open(&owner, &key, channel_id).await;
-    owner.shows(&view, "v1 count 0 opened 1").await;
-    let picker = node(&owner.batches, "file_picker");
+    owner.heard(&view, "opened", 1).await;
     let path = owner._dir.path().join("run.exe");
     std::fs::write(&path, "MZ").unwrap();
 
-    owner
+    let uploaded = owner
         .client
-        .view_upload(&view, picker, path.to_string_lossy().into_owned())
-        .await
-        .unwrap();
-
-    owner
-        .until(&view, "an upload error", |batches| {
-            shown_text(batches)
-                .is_some_and(|text| text.starts_with("v1 count 0 opened 1 upload error "))
-        })
+        .view_upload(&view, path.to_string_lossy().into_owned())
         .await;
+
+    assert!(uploaded.is_err(), "{uploaded:?}");
 }
 
-// Activities (plan M3 Task 8). The tickets plugin registers `paint`; an
-// activity's view shows "activity <the session id its server view is in>"
-// before the label, and its button sends `paint_press`, which the plugin
-// answers with `ui.send_place({ session_id })`.
+// Activities. The tickets plugin registers `paint`; `opened` carries the
+// session the server's view is in, and `paint_press` is answered to every
+// view of the session.
 
 /// A server with the tickets plugin, its owner's app listing "activities";
 /// the owner's user id and the server's voice channel. Nobody is in it.
@@ -766,29 +755,36 @@ async fn start_paint(app: &App, key: &str, voice: i64) -> ActivitySession {
 }
 
 async fn open_activity(app: &App, key: &str, session: &ActivitySession) -> String {
-    app.client
-        .view_open_activity(
-            key,
-            session.id,
-            session.channel_id,
-            &session.activity_key,
-            CONTEXT,
-        )
+    app.client.web_app_agree(key, "tickets").unwrap();
+    let opened = app
+        .client
+        .view_open_activity(key, session.id, session.channel_id, &session.activity_key)
         .await
-        .unwrap()
+        .unwrap();
+    match opened {
+        ViewOpen::Web { view_id, .. } => view_id,
+        other => panic!("not a web view: {other:?}"),
+    }
 }
 
-/// Reads batches of `view` until one closes it, and returns the reason.
-async fn closed(app: &mut App, view: &str) -> CloseReason {
-    app.until(view, "a closed op", |batches| {
-        ops(batches).any(|op| matches!(op, Patch::Closed { .. }))
+/// Waits until `app` has heard of `session`, which someone else started:
+/// the answer to their start can arrive before the server's event does
+/// here, and an app only offers a session it has heard of.
+async fn hears_of(app: &mut App, session: &ActivitySession) {
+    app.hears("the session's create", |payload| {
+        matches!(payload, CoreEventPayload::ActivitySessionCreate(s) if s.id == session.id)
     })
     .await;
-    let last = app.batches.last().and_then(|batch| batch.ops.last());
-    match last {
-        Some(Patch::Closed { reason }) => *reason,
-        other => panic!("the last op isn't closed: {other:?}"),
-    }
+}
+
+/// The session the server's `opened` named, the last time.
+fn opened_in(app: &App, view: &str) -> Option<i64> {
+    app.of(view)
+        .iter()
+        .rev()
+        .find(|json| json["t"] == "event" && json["name"] == "opened")
+        // Lua's ids are decimal strings.
+        .and_then(|json| json["data"]["session"].as_str()?.parse().ok())
 }
 
 /// The owner's connection drops and the server forgets its session, as
@@ -799,12 +795,11 @@ fn lose_the_session(server: &TestServer, user_id: i64) {
 }
 
 // The owner starts and opens it alone. Fails if `start_activity` or
-// `view_open_activity` don't reach the server, if the VM's place isn't the
-// activity (the first tree has no "activity"), if the server's view isn't
-// in the started session, or if the session's create and its viewer update
-// don't reach the app.
+// `view_open_activity` don't reach the server, if the server's view isn't
+// in the started session, or if the session's create and its viewer
+// update don't reach the app.
 #[tokio::test(flavor = "multi_thread")]
-async fn starting_and_opening_an_activity_draws_it() {
+async fn starting_and_opening_an_activity_opens_it() {
     let (server, mut owner, owner_id, voice) = call_world().await;
     let key = server.key();
     owner.client.voice_join(&key, voice).await.unwrap();
@@ -812,14 +807,8 @@ async fn starting_and_opening_an_activity_draws_it() {
     let session = start_paint(&owner, &key, voice).await;
     let view = open_activity(&owner, &key, &session).await;
 
-    owner
-        .shows(
-            &view,
-            &format!("activity {} v1 count 0 opened 1", session.id),
-        )
-        .await;
-    let first = shown_text(&owner.batches[..1]).unwrap_or_default();
-    assert!(first.starts_with("activity "), "{first:?}");
+    owner.heard(&view, "opened", 1).await;
+    assert_eq!(opened_in(&owner, &view), Some(session.id));
     assert_eq!(
         (
             session.channel_id,
@@ -842,30 +831,24 @@ async fn starting_and_opening_an_activity_draws_it() {
         .await;
 }
 
-// The owner alone. Fails if the activity's `app.send` doesn't reach the
-// plugin as the view's event, or `ui.send_place({ session_id })` doesn't
-// reach the view.
+// Fails if the activity page's `send` doesn't reach the plugin as the
+// view's event, or `ui.send_place({ session_id })` doesn't reach the page.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_press_in_an_activity_reaches_its_plugin_and_back() {
+async fn a_send_in_an_activity_reaches_its_plugin_and_back() {
     let (server, mut owner, _, voice) = call_world().await;
     let key = server.key();
     owner.client.voice_join(&key, voice).await.unwrap();
     let session = start_paint(&owner, &key, voice).await;
     let view = open_activity(&owner, &key, &session).await;
-    let id = session.id;
-    owner
-        .shows(&view, &format!("activity {id} v1 count 0 opened 1"))
-        .await;
+    owner.heard(&view, "opened", 1).await;
 
-    owner.press(&view, button(&owner.batches));
+    owner.send(&view, "paint_press");
 
-    owner
-        .shows(&view, &format!("activity {id} v1 count 1 opened 1"))
-        .await;
+    owner.heard(&view, "count", 1).await;
 }
 
-// The owner, the starter, ends it. Fails if `end_activity` doesn't reach
-// the server, or `ACTIVITY_ENDED` reaches the renderer as another reason.
+// Fails if `end_activity` doesn't reach the server, or `ACTIVITY_ENDED`
+// reaches the app as another reason.
 #[tokio::test(flavor = "multi_thread")]
 async fn ending_the_activity_closes_the_view_with_its_reason() {
     let (server, mut owner, _, voice) = call_world().await;
@@ -873,21 +856,15 @@ async fn ending_the_activity_closes_the_view_with_its_reason() {
     owner.client.voice_join(&key, voice).await.unwrap();
     let session = start_paint(&owner, &key, voice).await;
     let view = open_activity(&owner, &key, &session).await;
-    owner
-        .shows(
-            &view,
-            &format!("activity {} v1 count 0 opened 1", session.id),
-        )
-        .await;
+    owner.heard(&view, "opened", 1).await;
 
     owner.client.end_activity(&key, session.id).await.unwrap();
 
-    assert_eq!(closed(&mut owner, &view).await, CloseReason::ActivityEnded);
+    assert_eq!(closed(&mut owner, &view).await, "activity_ended");
 }
 
-// The owner has it open and leaves; B stays, so the call goes on (an
-// emptied call ends the session, which closes the view as ended instead).
-// Fails if `LEFT_CALL` reaches the renderer as another reason.
+// The owner leaves; B stays, so the call goes on. Fails if `LEFT_CALL`
+// reaches the app as another reason.
 #[tokio::test(flavor = "multi_thread")]
 async fn leaving_the_call_closes_the_view() {
     let (server, mut owner, _, voice) = call_world().await;
@@ -896,68 +873,41 @@ async fn leaving_the_call_closes_the_view() {
     let _b = member_in_call(&server, &owner, "B", voice).await;
     let session = start_paint(&owner, &key, voice).await;
     let view = open_activity(&owner, &key, &session).await;
-    owner
-        .shows(
-            &view,
-            &format!("activity {} v1 count 0 opened 1", session.id),
-        )
-        .await;
+    owner.heard(&view, "opened", 1).await;
 
     owner.client.voice_leave().await.unwrap();
 
-    assert_eq!(closed(&mut owner, &view).await, CloseReason::LeftCall);
+    assert_eq!(closed(&mut owner, &view).await, "left_call");
 }
 
-// Review Focus 5's core half. The owner has it open and loses the gateway
-// session; B stays in the call, so the activity outlives the owner's voice
-// state. Fails if a new session opens the view again as a channel's (the
-// server refuses it) or not at all (no second `opened`), in another
-// session (the id shown changes), with a new VM (the count goes back to
-// 0), or if an event is delivered twice after it.
+// Review Focus 5's core half. Fails if a new session opens the view again
+// as a channel's (the server refuses it) or not at all (no second
+// `opened`), in another session, or if an event is delivered twice.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_new_session_reopens_the_activity_keeping_state() {
+async fn a_new_session_reopens_the_activity() {
     let (server, mut owner, owner_id, voice) = call_world().await;
     let key = server.key();
     owner.client.voice_join(&key, voice).await.unwrap();
     let _b = member_in_call(&server, &owner, "B", voice).await;
     let session = start_paint(&owner, &key, voice).await;
     let view = open_activity(&owner, &key, &session).await;
-    let id = session.id;
-    owner
-        .shows(&view, &format!("activity {id} v1 count 0 opened 1"))
-        .await;
-    owner.press(&view, button(&owner.batches));
-    owner
-        .shows(&view, &format!("activity {id} v1 count 1 opened 1"))
-        .await;
+    owner.heard(&view, "opened", 1).await;
+    owner.send(&view, "paint_press");
+    owner.heard(&view, "count", 1).await;
 
     lose_the_session(&server, owner_id);
 
     owner.ready().await;
-    owner
-        .shows(&view, &format!("activity {id} v1 count 1 opened 2"))
-        .await;
-    owner.press(&view, button(&owner.batches));
-    owner
-        .shows(&view, &format!("activity {id} v1 count 2 opened 2"))
-        .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    while let Ok(output) = owner.outputs.try_recv() {
-        if output.view_id == view {
-            owner
-                .batches
-                .push(serde_json::from_str(&output.json).unwrap());
-        }
-    }
-    assert_eq!(
-        shown_text(&owner.batches),
-        Some(format!("activity {id} v1 count 2 opened 2"))
-    );
+    owner.heard(&view, "opened", 2).await;
+    assert_eq!(opened_in(&owner, &view), Some(session.id));
+    owner.send(&view, "paint_press");
+    owner.heard(&view, "count", 2).await;
+    owner.settle().await;
+    assert_eq!(events(&owner.of(&view), "count"), 2);
 }
 
-// The owner has it open and loses the gateway session; B, its starter,
-// ends it meanwhile. Fails if the refused reopen (`NOT_FOUND`) ends the
-// view with an error instead of `closed` `activity_ended`.
+// B, its starter, ends it while the owner is away. Fails if the refused
+// reopen (`NOT_FOUND`) ends the view as anything but `activity_ended`.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_activity_gone_while_away_closes_the_view() {
     let (server, mut owner, owner_id, voice) = call_world().await;
@@ -965,39 +915,31 @@ async fn an_activity_gone_while_away_closes_the_view() {
     owner.client.voice_join(&key, voice).await.unwrap();
     let b = member_in_call(&server, &owner, "B", voice).await;
     let session = start_paint(&b, &key, voice).await;
+    hears_of(&mut owner, &session).await;
     let view = open_activity(&owner, &key, &session).await;
-    owner
-        .shows(
-            &view,
-            &format!("activity {} v1 count 0 opened 1", session.id),
-        )
-        .await;
+    owner.heard(&view, "opened", 1).await;
 
     lose_the_session(&server, owner_id);
     b.client.end_activity(&key, session.id).await.unwrap();
 
-    assert_eq!(closed(&mut owner, &view).await, CloseReason::ActivityEnded);
+    assert_eq!(closed(&mut owner, &view).await, "activity_ended");
 }
 
-// B starts it in the call; the owner can see the channel but isn't in the
-// call. Fails if the core doesn't send the activity's place (a channel
-// place would be refused as another error) or hides the server's code.
+// B starts it in the call; the owner isn't in the call. Fails if the core
+// doesn't send the activity's place (a channel place would be refused as
+// another error) or hides the server's code.
 #[tokio::test(flavor = "multi_thread")]
 async fn opening_without_the_call_is_refused() {
-    let (server, owner, _, voice) = call_world().await;
+    let (server, mut owner, _, voice) = call_world().await;
     let key = server.key();
     let b = member_in_call(&server, &owner, "B", voice).await;
     let session = start_paint(&b, &key, voice).await;
+    hears_of(&mut owner, &session).await;
+    owner.client.web_app_agree(&key, "tickets").unwrap();
 
     let opened = owner
         .client
-        .view_open_activity(
-            &key,
-            session.id,
-            session.channel_id,
-            &session.activity_key,
-            CONTEXT,
-        )
+        .view_open_activity(&key, session.id, session.channel_id, &session.activity_key)
         .await;
 
     assert!(

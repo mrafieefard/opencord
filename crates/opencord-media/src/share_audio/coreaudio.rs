@@ -17,6 +17,9 @@
 //! and its children for `Source::Process`. The first tap asks the user for
 //! audio capture (`NSAudioCaptureUsageDescription`); a refusal gives
 //! silence, not an error, which is only logged.
+//!
+//! A plugin's page plays from WebKit's processes, not Opencord's: a screen
+//! shares it, and a share of Opencord's own window shares only it.
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -64,6 +67,9 @@ const CHANNELS: usize = 2;
 /// Set to 1, a screen's sound keeps Opencord's own in: only for
 /// `app/tool/macos/check_v7.sh --mutation`, which must then fail.
 const INCLUDE_OPENCORD: &str = "OPENCORD_SHARE_AUDIO_INCLUDE_SELF";
+/// How the bundle IDs of WebKit's own processes begin: its web content, and
+/// the one that plays for it.
+const WEBKIT: &str = "com.apple.WebKit.";
 /// A tap silent this long while apps play is logged: it may not be allowed.
 const SILENT_FOR: Duration = Duration::from_secs(2);
 
@@ -243,6 +249,19 @@ fn opencord(process: &Process, own: i32) -> bool {
     process.pid == own || parent(process.pid) == Some(own) || responsible(process.pid) == Some(own)
 }
 
+/// Whether `process` plays Opencord's own sound (the call, the app), which
+/// a share never sends. A plugin's page plays from a process of WebKit's
+/// that Opencord is responsible for: viewers are meant to hear it, so it
+/// counts as an app's.
+fn own_sound(process: &Process, own: i32) -> bool {
+    let page = process.pid != own
+        && process
+            .bundle
+            .as_deref()
+            .is_some_and(|bundle| bundle.starts_with(WEBKIT));
+    !page && opencord(process, own)
+}
+
 /// Whether `process` is part of what `source` shares (`Everything` and
 /// `Nothing` aside).
 fn belongs(process: &Process, source: &Source) -> bool {
@@ -270,7 +289,7 @@ fn belongs(process: &Process, source: &Source) -> bool {
     }
 }
 
-/// The apps playing now, Opencord left out, each once, by the app macOS
+/// The apps playing now, Opencord's own sound left out, each once, by the app macOS
 /// holds responsible.
 pub fn apps_with_audio() -> Result<Vec<AppInfo>, CaptureError> {
     if !support().supported {
@@ -280,7 +299,7 @@ pub fn apps_with_audio() -> Result<Vec<AppInfo>, CaptureError> {
     let own = unsafe { getpid() };
     let mut apps: BTreeMap<String, AppInfo> = BTreeMap::new();
     for process in processes() {
-        if !process.playing || opencord(&process, own) {
+        if !process.playing || own_sound(&process, own) {
             continue;
         }
         let owner = responsible(process.pid).unwrap_or(process.pid);
@@ -670,7 +689,7 @@ impl Inner {
                 true,
                 listed
                     .iter()
-                    .filter(|p| !keep_own && opencord(p, own))
+                    .filter(|p| !keep_own && own_sound(p, own))
                     .map(|p| p.object)
                     .collect(),
             ),
@@ -679,7 +698,7 @@ impl Inner {
                 false,
                 listed
                     .iter()
-                    .filter(|p| !opencord(p, own) && belongs(p, &source))
+                    .filter(|p| !own_sound(p, own) && belongs(p, &source))
                     .map(|p| p.object)
                     .collect(),
             ),
@@ -820,6 +839,38 @@ mod tests {
             &me,
             &Source::App("com.example.nothing".to_owned())
         ));
+    }
+
+    // Fails if a plugin page's process is left out with Opencord's own, or
+    // if any other child of Opencord's is let in with it.
+    #[test]
+    fn a_plugin_pages_process_is_not_opencords_own_sound() {
+        // SAFETY: no arguments.
+        let own = unsafe { getpid() };
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep runs");
+        let process = |pid, bundle: Option<&str>| Process {
+            object: 0,
+            pid,
+            bundle: bundle.map(str::to_owned),
+            playing: true,
+        };
+        let pid = child.id() as i32;
+        let page = process(pid, Some("com.apple.WebKit.GPU"));
+        let checks = [
+            opencord(&page, own),
+            own_sound(&page, own),
+            belongs(&page, &Source::Process(own as u32)),
+            own_sound(&process(pid, None), own),
+            own_sound(&process(pid, Some("dev.opencord.helper")), own),
+            own_sound(&process(own, Some("com.apple.WebKit.GPU")), own),
+        ];
+        let _ = child.kill();
+        let _ = child.wait();
+
+        assert_eq!(checks, [true, false, true, true, true, true]);
     }
 
     #[test]
