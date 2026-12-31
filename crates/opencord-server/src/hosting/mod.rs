@@ -320,6 +320,11 @@ impl Hosting {
             .then_some(scratch.voice.mode == VoiceMode::Embedded)
             .filter(|_| state.config().voice.enabled);
         let turn_on = local == Some(true) && state.voice_nodes.embedded().is_none();
+        // `start_with` puts this request's ports into the running config.
+        let (voice_port, music_port) = {
+            let running = state.config();
+            (running.voice.udp_port, running.music.audio_udp_port)
+        };
         if turn_on {
             local_voice::start_with(state, &scratch)
                 .await
@@ -328,6 +333,13 @@ impl Hosting {
         if let Err(error) = save(state, &planned).await {
             if turn_on {
                 local_voice::stop(state).await;
+                // The ports are not saved: the running config goes back to
+                // the ones that are, or it would report a restart for a port
+                // nothing uses.
+                let mut running = (*state.config()).clone();
+                running.voice.udp_port = voice_port;
+                running.music.audio_udp_port = music_port;
+                state.set_config(running);
             }
             return Err(error.into());
         }

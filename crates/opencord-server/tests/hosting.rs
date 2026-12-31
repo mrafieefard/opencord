@@ -1153,6 +1153,62 @@ async fn a_taken_port_keeps_the_switch_off_and_says_why() {
 }
 
 #[tokio::test]
+async fn a_failed_save_leaves_the_running_ports_as_saved() {
+    // Change that must fail it: `Hosting::update` not putting the running
+    // ports back when the save fails after `local_voice::start_with` set
+    // them.
+    let (voice_port, music_port) = (free_udp_port(), free_udp_port());
+    let server = TestServer::start_with(|config| {
+        config.voice.udp_port = voice_port;
+        config.music.audio_udp_port = music_port;
+    })
+    .await;
+    let (mut owner, _) = owner(&server).await;
+    owner.ok(local_switch(false)).await;
+    assert!(!local_voice(&mut owner).await.running);
+
+    // Only a write of the voice port fails: the switch itself saves fine,
+    // so the failure comes after the start.
+    sqlx::query(
+        "CREATE TRIGGER refuse_voice_port BEFORE INSERT ON server_meta
+         WHEN NEW.key = 'hosting.voice.udp_port'
+         BEGIN SELECT RAISE(ABORT, 'refused for the test'); END",
+    )
+    .execute(&server.state().db)
+    .await
+    .unwrap();
+
+    let (new_voice, new_music) = (free_udp_port(), free_udp_port());
+    let error = owner
+        .error(update(vec![
+            set("voice.udp_port", &new_voice.to_string()),
+            set("music.audio_udp_port", &new_music.to_string()),
+            set("voice.local", "true"),
+        ]))
+        .await;
+
+    assert_eq!(code(&error), proto::ErrorCode::Internal);
+    assert!(!local_voice(&mut owner).await.running);
+    let config = server.state().config();
+    assert_eq!(config.voice.udp_port, voice_port);
+    assert_eq!(config.music.audio_udp_port, music_port);
+    assert!(
+        !saved(&server.handle)
+            .await
+            .contains_key("hosting.voice.udp_port")
+    );
+    let all = settings(owner.ok(fetch()).await);
+    for (key, port) in [
+        ("voice.udp_port", voice_port),
+        ("music.audio_udp_port", music_port),
+    ] {
+        let one = setting(&all, key);
+        assert_eq!(one.value, port.to_string(), "{key}");
+        assert!(!one.restart_needed, "{key}");
+    }
+}
+
+#[tokio::test]
 async fn a_taken_voice_port_does_not_stop_the_server() {
     // Changes that must fail it: returning `local_voice::start`'s error
     // from `server::start_with`; starting on the running config's port
