@@ -134,6 +134,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
           child: Semantics(
             liveRegion: true,
             child: WebAreaCover(
+              onlyShows: true,
               child: Container(
                 constraints: const BoxConstraints(minHeight: 36),
                 padding: EdgeInsets.only(

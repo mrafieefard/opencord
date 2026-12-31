@@ -228,6 +228,7 @@ class _ServerRailState extends ConsumerState<ServerRail>
               translation: const Offset(0, -0.5),
               child: IgnorePointer(
                 child: WebAreaCover(
+                  onlyShows: true,
                   child: FadeTransition(
                     key: const Key('rail-popover-fade'),
                     opacity: _opacityController,

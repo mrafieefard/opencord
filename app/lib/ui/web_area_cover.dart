@@ -13,7 +13,7 @@ import 'package:opencord_web_area/opencord_web_area.dart';
 class WebAreaCovers extends ChangeNotifier {
   final _routes = <Route<Object?>>{};
   final _popups = <Route<Object?>>{};
-  final _rects = <Object, Rect>{};
+  final _rects = <Object, ({Rect rect, bool onlyShows})>{};
   bool _notifying = false;
   bool _disposed = false;
 
@@ -25,11 +25,18 @@ class WebAreaCovers extends ChangeNotifier {
   bool get popupOpen => _popups.isNotEmpty;
 
   /// Where [WebAreaCover]s are, in global logical pixels.
-  Iterable<Rect> get rects => _rects.values;
+  Iterable<Rect> get rects => _rects.values.map((cover) => cover.rect);
 
-  /// Whether a page at [area] must hide.
-  bool covers(Rect area) =>
-      routeOpen || _rects.values.any((rect) => rect.overlaps(area));
+  /// Whether a page at [area] must hide, or, [drawnInside] Flutter, take no
+  /// input. Such a page is under a cover without hiding, so one that only
+  /// shows (a toast, a tooltip) takes nothing from it: what is typed
+  /// meanwhile still reaches the page.
+  bool covers(Rect area, {bool drawnInside = false}) =>
+      routeOpen ||
+      _rects.values.any(
+        (cover) =>
+            !(drawnInside && cover.onlyShows) && cover.rect.overlaps(area),
+      );
 
   /// Routes that draw over everything under them: every [PopupRoute] but
   /// an [OcPopupRoute], and a page that isn't opaque (the media viewer).
@@ -50,13 +57,15 @@ class WebAreaCovers extends ChangeNotifier {
     if (_routes.remove(route) || popup) _changed();
   }
 
-  /// Sets where [owner]'s cover is; null takes it away.
-  void setCover(Object owner, Rect? rect) {
-    if (_rects[owner] == rect) return;
-    if (rect == null) {
+  /// Sets where [owner]'s cover is; null takes it away. [onlyShows] as
+  /// [WebAreaCover.onlyShows].
+  void setCover(Object owner, Rect? rect, {bool onlyShows = false}) {
+    final cover = rect == null ? null : (rect: rect, onlyShows: onlyShows);
+    if (_rects[owner] == cover) return;
+    if (cover == null) {
       _rects.remove(owner);
     } else {
-      _rects[owner] = rect;
+      _rects[owner] = cover;
     }
     _changed();
   }
@@ -128,10 +137,19 @@ class WebAreaCoverObserver extends NavigatorObserver {
 /// Something Flutter draws over the app outside a route (a toast, a hover
 /// bar, a drawer): plugin pages under it hide while it's there.
 class WebAreaCover extends StatefulWidget {
-  const WebAreaCover({super.key, this.inflate = 0, required this.child});
+  const WebAreaCover({
+    super.key,
+    this.inflate = 0,
+    this.onlyShows = false,
+    required this.child,
+  });
 
   /// How far past [child] it covers: a shadow's reach.
   final double inflate;
+
+  /// It never wants the keyboard (a toast, a tooltip, a hover bar): a page
+  /// drawn inside Flutter keeps its input under it.
+  final bool onlyShows;
   final Widget child;
 
   @override
@@ -157,6 +175,7 @@ class _WebAreaCoverState extends State<WebAreaCover> {
         _covers?.setCover(
           this,
           (box.localToGlobal(Offset.zero) & box.size).inflate(widget.inflate),
+          onlyShows: widget.onlyShows,
         );
       }
       _watch();
@@ -221,7 +240,11 @@ class _CoverableWebAreaState extends State<CoverableWebArea> {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize || !box.attached) return;
     final covered =
-        _covers?.covers(box.localToGlobal(Offset.zero) & box.size) ?? false;
+        _covers?.covers(
+          box.localToGlobal(Offset.zero) & box.size,
+          drawnInside: widget.controller.surface.value is WebAreaTexture,
+        ) ??
+        false;
     final popupOpen = _covers?.popupOpen ?? false;
     if (covered != _covered || popupOpen != _popupOpen) {
       setState(() {

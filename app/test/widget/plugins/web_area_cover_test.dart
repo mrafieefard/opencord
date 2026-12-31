@@ -72,8 +72,15 @@ Finder _toast(String text) =>
 Future<MockApp> _ticketsPage(
   WidgetTester tester, [
   Size size = const Size(1440, 900),
+  WebAreaSurface? surface,
 ]) async {
-  final app = await MockApp.pump(tester, size: size);
+  // Only Linux's pages drawn by Flutter follow its focus.
+  final app = await MockApp.pump(
+    tester,
+    size: size,
+    platform: surface == null ? null : TargetPlatform.linux,
+  );
+  if (surface != null) app.webAreas.surface = surface;
   final tickets = app.repository
       .mockServer(activityServer)
       .channels
@@ -404,6 +411,82 @@ void main() {
     );
     await _pumpFor(tester);
     expect(_pages(app).single.visible, isFalse);
+    await app.dispose(tester);
+  });
+
+  // Fails if a toast over a page Flutter draws makes it give the keyboard
+  // up: what is typed while the toast shows would be lost.
+  testWidgets('a_toast_leaves_an_inside_page_its_keyboard', (tester) async {
+    final app = await _ticketsPage(
+      tester,
+      const Size(1440, 900),
+      const WebAreaTexture(7),
+    );
+    final page = _pages(app).single;
+    final node = tester
+        .widget<WebArea>(find.byType(WebArea))
+        .controller
+        .focusNode;
+    await tester.tapAt(tester.getCenter(find.byType(WebArea)));
+    await _pumpFor(tester, 200);
+    expect(node.hasPrimaryFocus, isTrue);
+    app.webAreas.calls.clear();
+
+    showOcToast(_context(tester), 'Saved');
+    await _pumpFor(tester, 300);
+    expect(
+      tester
+          .getRect(find.byType(WebArea))
+          .overlaps(tester.getRect(_toast('Saved'))),
+      isTrue,
+    );
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(page.interactive, isTrue);
+
+    await _pumpFor(tester, toastDuration.inMilliseconds + 600);
+    expect(find.text('Saved'), findsNothing);
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(
+      app.webAreas.calls.where(
+        (call) => call.startsWith('blur:') || call.startsWith('focus:'),
+      ),
+      isEmpty,
+    );
+    await app.dispose(tester);
+  });
+
+  // Fails if every cover is let through to a page Flutter draws: keys
+  // pressed in the drawer or a dialog would go to the page.
+  testWidgets('a_drawer_or_dialog_still_takes_an_inside_pages_keyboard', (
+    tester,
+  ) async {
+    final app = await _ticketsPage(
+      tester,
+      const Size(600, 800),
+      const WebAreaTexture(7),
+    );
+    final page = _pages(app).single;
+    expect(page.interactive, isTrue);
+
+    final closed = showOcDialog<void>(
+      context: _context(tester),
+      builder: (context) =>
+          const OcDialog(title: 'Over the pages', child: Text('Over')),
+    );
+    await _pumpFor(tester);
+    expect(page.interactive, isFalse);
+    Navigator.of(_context(tester), rootNavigator: true).pop();
+    await closed;
+    await _pumpFor(tester);
+    expect(page.interactive, isTrue);
+
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is OcIconButton && widget.tooltip == 'Channels',
+      ),
+    );
+    await _pumpFor(tester);
+    expect(page.interactive, isFalse);
     await app.dispose(tester);
   });
 }

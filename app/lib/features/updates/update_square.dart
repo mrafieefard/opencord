@@ -302,6 +302,7 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
           translation: const Offset(0, -0.5),
           child: IgnorePointer(
             child: WebAreaCover(
+              onlyShows: true,
               child: FadeTransition(
                 key: UpdateSquare.popoverKey,
                 opacity: _popOpacity,

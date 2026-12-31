@@ -268,7 +268,7 @@ class _MessageItemState extends State<MessageItem> {
               _overBar = false;
               _scheduleHide();
             },
-            child: WebAreaCover(child: _barFor(message)),
+            child: WebAreaCover(onlyShows: true, child: _barFor(message)),
           ),
         ),
       ),
