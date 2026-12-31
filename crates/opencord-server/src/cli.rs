@@ -10,6 +10,8 @@ use crate::bootstrap::{self, BootstrapError};
 use crate::config::Config;
 use crate::db::meta::ServerMeta;
 use crate::db::{self, invites};
+use crate::hosting::registry::{self, SETTINGS};
+use crate::hosting::{Hosting, SAVED_PREFIX, Sources, import, saved_offline};
 use crate::state::now_ms;
 use crate::tls;
 use tracing_subscriber::EnvFilter;
@@ -42,6 +44,22 @@ pub enum Command {
     /// Issue a new owner claim token. Whoever uses it becomes the owner,
     /// replacing the current one.
     ResetClaimToken,
+    /// Show or change the server's settings. A change applies when the
+    /// server starts again.
+    Setting {
+        #[command(subcommand)]
+        action: SettingCommand,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum SettingCommand {
+    /// Print every setting, its value and where the value comes from.
+    List,
+    /// Save a value for a setting.
+    Set { key: String, value: String },
+    /// Go back to the setting's default.
+    Reset { key: String },
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -90,6 +108,65 @@ pub async fn create_invite(
 pub async fn reset_claim_token(config: &Config) -> anyhow::Result<String> {
     let pool = open_database(config).await?;
     Ok(bootstrap::reset_claim_token(&pool).await?)
+}
+
+/// What `setting set` and `setting reset` print.
+pub const SAVED_MESSAGE: &str = "Saved. It applies when the server starts again.";
+
+/// One line per setting: key, value and where the value comes from. Works
+/// before the first start too.
+pub async fn list_settings(sources: &Sources) -> anyhow::Result<Vec<String>> {
+    let saved = saved_offline(sources).await?;
+    let hosting = Hosting::new(sources.base.clone(), sources.held.clone(), saved.clone());
+    let resolved = hosting.resolved();
+    Ok(SETTINGS
+        .iter()
+        .map(|def| {
+            let source = if let Some(name) = hosting.held_by(def.key) {
+                format!("environment ({name})")
+            } else if saved
+                .get(def.key)
+                .is_some_and(|value| def.set(&mut Config::default(), value).is_ok())
+            {
+                "app".to_owned()
+            } else {
+                "default".to_owned()
+            };
+            format!("{}  {}  {source}", def.key, def.get(&resolved))
+        })
+        .collect())
+}
+
+/// Saves `value` for the setting `key`, or with `None` goes back to its
+/// default. Checks it as the app does, and refuses a key the environment
+/// holds. The import from the config file runs first, so a later start
+/// doesn't bring back a value that was reset here.
+pub async fn change_setting(
+    sources: &Sources,
+    key: &str,
+    value: Option<&str>,
+) -> anyhow::Result<()> {
+    let def = registry::find(key).with_context(|| format!("there is no setting called {key}"))?;
+    if let Some(name) = sources.held.get(def.key) {
+        anyhow::bail!(
+            "{} is set by the server's environment ({name}); change it there",
+            def.label
+        );
+    }
+    if let Some(value) = value {
+        def.set(&mut Config::default(), value)
+            .map_err(anyhow::Error::msg)?;
+    }
+    let pool = open_database(&sources.base).await?;
+    let mut conn = pool.acquire().await?;
+    ServerMeta::load(&mut conn)
+        .await?
+        .ok_or(BootstrapError::NotInitialized)?;
+    drop(conn);
+    import::run(&pool, &sources.file).await?;
+    let mut conn = pool.acquire().await?;
+    db::meta::put(&mut conn, &format!("{SAVED_PREFIX}{}", def.key), value).await?;
+    Ok(())
 }
 
 /// Changes the log filter of the running server.
@@ -279,11 +356,164 @@ mod tests {
         assert_eq!(stored.max_uses, Some(2));
     }
 
+    async fn started(dir: &tempfile::TempDir) -> sqlx::SqlitePool {
+        let pool = open_database(&config(dir)).await.unwrap();
+        bootstrap::initialize(&pool, "Test", &SnowflakeGenerator::new(0).unwrap(), 0)
+            .await
+            .unwrap();
+        pool
+    }
+
+    async fn line(sources: &Sources, key: &str) -> String {
+        let prefix = format!("{key}  ");
+        list_settings(sources)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_wrong_port_can_be_reset_from_the_command_line() {
+        // Change that must fail it: `reset` deleting another key too.
+        let dir = tempfile::tempdir().unwrap();
+        started(&dir).await;
+        let sources = Sources::from_config(config(&dir));
+
+        change_setting(&sources, "voice.udp_port", Some("9999"))
+            .await
+            .unwrap();
+        change_setting(&sources, "uploads.max_file_mb", Some("5"))
+            .await
+            .unwrap();
+        assert_eq!(
+            line(&sources, "voice.udp_port").await,
+            "voice.udp_port  9999  app"
+        );
+
+        change_setting(&sources, "voice.udp_port", None)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            line(&sources, "voice.udp_port").await,
+            format!(
+                "voice.udp_port  {}  default",
+                Config::default().voice.udp_port
+            )
+        );
+        assert_eq!(
+            line(&sources, "uploads.max_file_mb").await,
+            "uploads.max_file_mb  5  app"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_refuses_a_held_or_unknown_key_and_a_bad_value() {
+        // Change that must fail it: `change_setting` skipping the registry's
+        // check of the value.
+        let dir = tempfile::tempdir().unwrap();
+        let pool = started(&dir).await;
+        let mut sources = Sources::from_config(config(&dir));
+        sources
+            .held
+            .insert("voice.udp_port", "OPENCORD_VOICE_UDP_PORT");
+
+        let held = change_setting(&sources, "voice.udp_port", Some("9000"))
+            .await
+            .unwrap_err();
+        assert!(
+            held.to_string().contains("OPENCORD_VOICE_UDP_PORT"),
+            "{held}"
+        );
+        let reset = change_setting(&sources, "voice.udp_port", None)
+            .await
+            .unwrap_err();
+        assert!(
+            reset.to_string().contains("OPENCORD_VOICE_UDP_PORT"),
+            "{reset}"
+        );
+        assert!(
+            change_setting(&sources, "voice.nonsense", Some("1"))
+                .await
+                .is_err()
+        );
+        assert!(
+            change_setting(&sources, "uploads.max_file_mb", Some("lots"))
+                .await
+                .is_err()
+        );
+        assert!(
+            change_setting(&sources, "uploads.max_file_mb", Some("0"))
+                .await
+                .is_err()
+        );
+
+        let mut conn = pool.acquire().await.unwrap();
+        assert!(
+            crate::hosting::load_saved(&mut conn)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            line(&sources, "voice.udp_port").await,
+            format!(
+                "voice.udp_port  {}  environment (OPENCORD_VOICE_UDP_PORT)",
+                Config::default().voice.udp_port
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn set_before_the_first_start_after_an_update_keeps_the_files_other_values() {
+        // Change that must fail it: `change_setting` not running the import.
+        let dir = tempfile::tempdir().unwrap();
+        let pool = started(&dir).await;
+        let mut sources = Sources::from_config(config(&dir));
+        sources
+            .file
+            .insert("voice.udp_port".to_owned(), toml::Value::Integer(9999));
+        sources
+            .file
+            .insert("uploads.max_file_mb".to_owned(), toml::Value::Integer(7));
+
+        change_setting(&sources, "voice.udp_port", None)
+            .await
+            .unwrap();
+
+        let mut conn = pool.acquire().await.unwrap();
+        assert!(import::is_imported(&mut conn).await.unwrap());
+        let saved = crate::hosting::load_saved(&mut conn).await.unwrap();
+        assert_eq!(
+            saved.get("uploads.max_file_mb").map(String::as_str),
+            Some("7")
+        );
+        assert!(!saved.contains_key("voice.udp_port"), "{saved:?}");
+        drop(conn);
+        // The next start doesn't bring the reset value back.
+        assert!(import::run(&pool, &sources.file).await.unwrap());
+        assert_eq!(
+            line(&sources, "voice.udp_port").await,
+            format!(
+                "voice.udp_port  {}  default",
+                Config::default().voice.udp_port
+            )
+        );
+    }
+
     #[tokio::test]
     async fn commands_need_a_started_server() {
         let dir = tempfile::tempdir().unwrap();
 
         assert!(create_invite(&config(&dir), None, None).await.is_err());
         assert!(reset_claim_token(&config(&dir)).await.is_err());
+        let sources = Sources::from_config(config(&dir));
+        assert!(
+            change_setting(&sources, "uploads.max_file_mb", Some("5"))
+                .await
+                .is_err()
+        );
     }
 }

@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use opencord_common::address::format_fingerprint;
-use opencord_server::cli::{self, Cli, Command, InviteCommand};
+use opencord_server::cli::{self, Cli, Command, InviteCommand, SettingCommand};
 use opencord_server::hosting::{Sources, resolve_offline};
 use opencord_server::server;
 use tracing::{info, warn};
@@ -48,6 +48,24 @@ async fn run() -> anyhow::Result<()> {
                 "{}",
                 cli::create_invite(&config, max_uses, expires_in).await?
             );
+            Ok(())
+        }
+        Command::Setting { action } => {
+            match action {
+                SettingCommand::List => {
+                    for line in cli::list_settings(&sources).await? {
+                        println!("{line}");
+                    }
+                    return Ok(());
+                }
+                SettingCommand::Set { key, value } => {
+                    cli::change_setting(&sources, &key, Some(&value)).await?;
+                }
+                SettingCommand::Reset { key } => {
+                    cli::change_setting(&sources, &key, None).await?;
+                }
+            }
+            println!("{}", cli::SAVED_MESSAGE);
             Ok(())
         }
         Command::ResetClaimToken => {

@@ -485,9 +485,10 @@ pub(crate) async fn load_saved(
         .collect())
 }
 
-/// For commands that run without the server: also before the first start,
-/// without creating a database.
-pub async fn resolve_offline(sources: Sources) -> anyhow::Result<Config> {
+/// What the database holds, by setting key; before the import has run, also
+/// what it will take from the file. Commands that run without the server
+/// use it, also before the first start and without creating a database.
+pub async fn saved_offline(sources: &Sources) -> anyhow::Result<BTreeMap<String, String>> {
     let path = sources.base.server.data_dir.join(db::DATABASE_FILE);
     let (mut saved, imported) = if path.exists() {
         let pool = db::connect(&path).await?;
@@ -511,6 +512,13 @@ pub async fn resolve_offline(sources: Sources) -> anyhow::Result<Config> {
             saved.insert(key.to_owned(), value);
         }
     }
+    Ok(saved)
+}
+
+/// For commands that run without the server: also before the first start,
+/// without creating a database.
+pub async fn resolve_offline(sources: Sources) -> anyhow::Result<Config> {
+    let saved = saved_offline(&sources).await?;
     Ok(Hosting::new(sources.base, sources.held, saved).resolved())
 }
 
