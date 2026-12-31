@@ -294,7 +294,7 @@ async fn a_channel_keeps_at_most_fifty_pins() {
         owner.ok_paced(pin(*id, true)).await;
     }
 
-    let over = owner.error(pin(ids[50], true)).await;
+    let over = owner.error_paced(pin(ids[50], true)).await;
 
     assert_eq!(code(&over), proto::ErrorCode::InvalidArgument);
 }
