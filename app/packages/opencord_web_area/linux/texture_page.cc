@@ -254,6 +254,7 @@ class Pages : public oc::TexturePages {
   }
 
   ~Pages() override {
+    g_signal_handlers_disconnect_by_data(view_, this);
     input_.reset();
     if (engine_ != nullptr) remote_engine_free(engine_);
     engine_ = nullptr;
@@ -309,6 +310,21 @@ class Pages : public oc::TexturePages {
   static void OnFrame(void* data, std::shared_ptr<oc::Frame> frame);
   static void OnClientGone(void* data, int client_id);
 
+  // The scale the window is drawn at now.
+  int Scale() const {
+    return std::max(1, gtk_widget_get_scale_factor(GTK_WIDGET(view_)));
+  }
+  // The window's scale changed. Dart has nothing to tell: each page's place
+  // in logical pixels is what it was. Hidden pages too, for when they show.
+  static void OnScaleChanged(GObject*, GParamSpec*, gpointer data) {
+    auto* self = static_cast<Pages*>(data);
+    const int scale = self->Scale();
+    for (auto& [area, page] : self->pages_) {
+      if (!page.placed || page.scale == scale) continue;
+      page.scale = scale;
+      self->compositor_->set_size(area, page.width, page.height, scale);
+    }
+  }
   Page* Find(int64_t area) {
     auto found = pages_.find(area);
     return found == pages_.end() ? nullptr : &found->second;
@@ -536,7 +552,7 @@ void Pages::place(int64_t area, double width, double height, bool visible,
                   bool interactive) {
   Page* page = Find(area);
   if (page == nullptr || !compositor_) return;
-  const int scale = std::max(1, gtk_widget_get_scale_factor(GTK_WIDGET(view_)));
+  const int scale = Scale();
   auto side = [](double v) {
     if (!std::isfinite(v)) return 1;
     return static_cast<int>(std::clamp(std::lround(v), 1L, long{kMaxSide}));
@@ -664,6 +680,7 @@ void Pages::remove_page(int64_t area) {
 }
 
 void Pages::quit() {
+  g_signal_handlers_disconnect_by_data(view_, this);
   // The window's key handlers go first: nothing is routed to a page now.
   input_.reset();
   if (engine_ == nullptr) return;
@@ -746,6 +763,8 @@ bool Pages::Start(const char* helper, const char* library, std::string* why) {
     reason += ", GPU buffers read back on " + options.render_node;
   }
   frames_line_ = imports_ ? "GPU frames" : "read-back frames: " + reason;
+  g_signal_connect(view_, "notify::scale-factor", G_CALLBACK(OnScaleChanged),
+                   this);
 
   input_ = std::make_unique<oc::HostInput>(
       view_, compositor_.get(), [this] { UpdateKeyboard(); },

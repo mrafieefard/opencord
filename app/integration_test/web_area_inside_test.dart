@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -144,15 +145,15 @@ const _appPolicy =
 
 /// A page whose colour changes every frame it draws, with a 40×20 strip at
 /// its top left of black and white columns one device pixel wide each
-/// (black first); any message from the app makes it report its scale,
-/// width and scroll position.
+/// (black first); any message from the app makes it report its scale and
+/// size, and `{t: 'still'}` keeps its colour from then on.
 const _animated = {
   '/index.html':
       '<!doctype html><html><head><meta charset="utf-8">'
       '<style>html,body{margin:0;height:100%}</style>'
       '<script src="app.js"></script></head><body></body></html>',
   '/app.js': '''
-    var n = 0, strip = null, stripRatio = 0;
+    var n = 0, strip = null, stripRatio = 0, still = false;
     function drawStrip() {
       if (!strip) {
         strip = document.createElement('canvas');
@@ -172,11 +173,12 @@ const _animated = {
     function tick() {
       n++;
       if (stripRatio !== devicePixelRatio) drawStrip();
-      document.body.style.background =
+      if (!still) document.body.style.background =
           'rgb(' + (n * 7 % 256) + ',' + (n * 13 % 256) + ',' + (n * 3 % 256) + ')';
       requestAnimationFrame(tick);
     }
-    window.onApp = function () {
+    window.onApp = function (m) {
+      if (m.t === 'still') still = true;
       ocPost({t: 'report', ratio: devicePixelRatio, width: innerWidth,
               height: innerHeight, frames: n});
     };
@@ -291,6 +293,88 @@ WebAreaController _controller(
   return controller;
 }
 
+/// Counts where the app told the native part its pages are.
+class _CountingPlatform extends ChannelWebAreaPlatform {
+  _CountingPlatform({required super.storageRoot});
+
+  int frames = 0;
+
+  @override
+  Future<void> setFrame(
+    int area,
+    Rect frame, {
+    required bool visible,
+    Rect? clip,
+    double topRadius = 0,
+    double bottomRadius = 0,
+    bool interactive = true,
+  }) {
+    frames++;
+    return super.setFrame(
+      area,
+      frame,
+      visible: visible,
+      clip: clip,
+      topRadius: topRadius,
+      bottomRadius: bottomRadius,
+      interactive: interactive,
+    );
+  }
+}
+
+/// GTK's calls that a desktop's settings and window manager make: the scale
+/// of the app's X display, changed while it runs, and its window's size.
+/// Only from GTK's thread, which Dart's is here.
+///
+/// Both draw at once ([WidgetTester.pump]), and need something drawn over
+/// the whole window, as the app has. When the window grows, Flutter 3.44
+/// waits 100 ms for its frame at the new size, and then uploads one of that
+/// size from the old frame's smaller buffer (`fl_compositor_opengl_render`,
+/// where GL contexts aren't shared, as in Xvfb): with a late frame, or an
+/// empty one, which it passes over, the app crashes, page or not.
+class _Window {
+  _Window() {
+    final context = _app.lookupFunction<Pointer Function(), Pointer Function()>(
+      'g_main_context_default',
+    )();
+    final owned = _app
+        .lookupFunction<Int Function(Pointer), int Function(Pointer)>(
+          'g_main_context_is_owner',
+        )(context);
+    if (owned == 0) fail("Dart doesn't run on GTK's thread");
+  }
+
+  final _app = DynamicLibrary.process();
+
+  Future<void> setScale(WidgetTester tester, int scale) async {
+    final display = _app.lookupFunction<Pointer Function(), Pointer Function()>(
+      'gdk_display_get_default',
+    )();
+    _app.lookupFunction<
+      Void Function(Pointer, Int),
+      void Function(Pointer, int)
+    >('gdk_x11_display_set_window_scale')(display, scale);
+    await tester.pump();
+  }
+
+  Future<void> resize(WidgetTester tester, int width, int height) async {
+    // The first of a GList of windows: the app's only one.
+    final windows = _app
+        .lookupFunction<
+          Pointer<Pointer> Function(),
+          Pointer<Pointer> Function()
+        >('gtk_window_list_toplevels')();
+    _app.lookupFunction<
+      Void Function(Pointer, Int, Int),
+      void Function(Pointer, int, int)
+    >('gtk_window_resize')(windows.value, width, height);
+    _app.lookupFunction<Void Function(Pointer), void Function(Pointer)>(
+      'g_list_free',
+    )(windows);
+    await tester.pump();
+  }
+}
+
 /// A platform with storage of its own, asking for pages inside Flutter;
 /// the package's log lines are kept for a failure's message.
 List<String> _platform() {
@@ -302,7 +386,7 @@ List<String> _platform() {
       // A helper may still hold its files for a moment.
     }
   });
-  WebAreaPlatform.instance = ChannelWebAreaPlatform(storageRoot: root.path)
+  WebAreaPlatform.instance = _CountingPlatform(storageRoot: root.path)
     ..drawInsideFlutter = true;
   final logged = <String>[];
   final before = webAreaLogger;
@@ -1245,6 +1329,93 @@ void main() {
         if (DateTime.now().isAfter(end)) fail(strip);
         await tester.pump(const Duration(milliseconds: 100));
       }
+      await controller.dispose();
+    });
+
+    // Mutation: the pages don't listen to the view's `scale-factor` → Dart
+    // has nothing new to say (the page's logical frame is the same), and the
+    // page keeps the old scale. Fails if a page open while the screen's
+    // scale changes isn't drawn at the new one, pixel for pixel, or a page
+    // hidden meanwhile isn't when it is shown again.
+    testWidgets('a_page_follows_a_change_of_the_screens_scale', (tester) async {
+      final logged = _platform();
+      final counting = WebAreaPlatform.instance as _CountingPlatform;
+      final controller = _controller(_id(42), _animated);
+      final heard = _heard(controller);
+      Widget page({bool hidden = false}) => ColoredBox(
+        color: const Color(0xff202020),
+        child: _placed(controller, hidden: hidden),
+      );
+      await tester.pumpWidget(page());
+      await _ready(tester, heard, logged);
+      _expectTexture(controller, logged);
+      final before = tester.view.devicePixelRatio;
+      final after = before == 1 ? 2.0 : 1.0;
+      final size = tester.view.physicalSize / before;
+      final window = _Window();
+      // Small, so that a frame at twice the scale is as quick as any other.
+      await window.resize(tester, 640, 400);
+      await _until(
+        tester,
+        'the small window',
+        () => tester.view.physicalSize / before == const Size(640, 400),
+        logged: logged,
+      );
+
+      // The page draws at [ratio], and Flutter draws that pixel for pixel.
+      Future<void> drawnAt(double ratio) async {
+        await _until(
+          tester,
+          'Flutter at $ratio',
+          () => tester.view.devicePixelRatio == ratio,
+          logged: logged,
+        );
+        final end = DateTime.now().add(const Duration(seconds: 20));
+        while (true) {
+          final report = await _ask(
+            tester,
+            controller,
+            heard,
+            {'t': 'ask'},
+            'report',
+            logged,
+          );
+          final drawn = await _drawn(tester);
+          final wrong = report['ratio'] != ratio
+              ? 'the page draws at ${report['ratio']}, the screen is at $ratio'
+              : drawn == null
+              ? 'nothing drawn'
+              : _stripWrong(drawn, ratio);
+          if (wrong == null) {
+            expect((report['width'], report['height']), (400, 300));
+            return;
+          }
+          if (DateTime.now().isAfter(end)) fail(wrong);
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      await drawnAt(before);
+      final told = counting.frames;
+      await window.setScale(tester, after.round());
+      await drawnAt(after);
+      expect(counting.frames, told, reason: 'Dart told it: not what is tried');
+
+      // Changed back while the page is hidden, and its picture stands still.
+      await _ask(tester, controller, heard, {'t': 'still'}, 'report', logged);
+      await tester.pumpWidget(page(hidden: true));
+      await _pumpFor(tester, const Duration(milliseconds: 500));
+      await window.setScale(tester, before.round());
+      await _pumpFor(tester, const Duration(milliseconds: 500));
+      await tester.pumpWidget(page());
+      await drawnAt(before);
+      await window.resize(tester, size.width.round(), size.height.round());
+      await _until(
+        tester,
+        'the window as it was',
+        () => tester.view.physicalSize / before == size,
+        logged: logged,
+      );
       await controller.dispose();
     });
 
