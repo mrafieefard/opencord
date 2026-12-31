@@ -167,8 +167,12 @@ fn a_screen_hears_a_plugin_page_but_not_opencords_own_sound() {
     let dir = tempfile::tempdir().expect("a folder");
     let webview = dir.path().join("msedgewebview2.exe");
     std::fs::copy(player, &webview).expect("a copy of ffplay");
-    let _tones = Killed(vec![tone(2_400), tone_from(webview.as_os_str(), 1_000)]);
+    let mut tones = Killed(vec![tone(2_400), tone_from(webview.as_os_str(), 1_000)]);
     std::thread::sleep(Duration::from_secs(1));
+    assert!(
+        matches!(tones.0[1].try_wait(), Ok(None)),
+        "a copied ffplay doesn't run: put one that needs no files beside it first on PATH"
+    );
 
     let (frames, arriving) = sync_channel(32);
     let capture = Capture::start(Source::Everything, frames).expect("the screen's sound");

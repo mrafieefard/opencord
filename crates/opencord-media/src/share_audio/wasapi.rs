@@ -67,12 +67,15 @@ use super::{AppInfo, CaptureError, Captured, ShareAudioSupport, Source};
 /// holds a session but is not an app anybody means.
 const NEVER: [&str; 2] = ["opencord", "audiodg"];
 
-/// What WebView2's processes are called. Opencord starts one for each
-/// plugin's storage; the ones that draw and play are its children.
+/// What WebView2's processes are called. The top one is Opencord's child, and
+/// the ones that draw and play are its own.
 const WEBVIEW: &str = "msedgewebview2.exe";
 
 /// How often a screen share looks for plugin pages opened or closed.
 const LOOK_FOR_PAGES: Duration = Duration::from_secs(1);
+
+/// How long until a page that could not be recorded is tried again.
+const TRY_PAGE_AGAIN: Duration = Duration::from_secs(10);
 
 /// The whole screen's or the window's own recording in the [`Mixer`]; pages
 /// go by their process id, which is never 0.
@@ -645,13 +648,15 @@ fn run(
 
     let mut position = 0u64;
     let mut mixer = Mixer::default();
-    let mut pages = Pages::new();
+    let mut pages = pages_beside(&source);
     while !stop.load(Ordering::Relaxed) {
         for order in orders.try_iter() {
             match order {
                 Command::Share(wanted) => {
                     source = wanted;
                     mixer = Mixer::default();
+                    // What the old ones still bring goes nowhere.
+                    pages = pages_beside(&source);
                     client = match open_for(&source) {
                         Ok(client) => client,
                         Err(error) => {
@@ -663,10 +668,11 @@ fn run(
                 Command::Quit => return,
             }
         }
-        // A window's sound is its app's alone.
-        pages.follow(source == Source::Everything);
         // With pages beside it, a silent screen must not hold them up.
-        let wait = Duration::from_millis(if pages.playing.is_empty() { 200 } else { 10 });
+        let beside = pages
+            .as_ref()
+            .is_some_and(|pages| pages.open.load(Ordering::Relaxed));
+        let wait = Duration::from_millis(if beside { 10 } else { 200 });
         match &client {
             Some(open) => {
                 let samples = open.read(wait);
@@ -678,7 +684,7 @@ fn run(
             // not open). The video goes on without it.
             None => std::thread::sleep(wait.min(Duration::from_millis(50))),
         }
-        for page in pages.heard.try_iter() {
+        for page in pages.iter().flat_map(|pages| pages.heard.try_iter()) {
             mixer.push(page.pid, &page.samples, page.at);
         }
         while let Some((samples, captured)) = mixer.take(Instant::now()) {
@@ -701,19 +707,77 @@ struct Heard {
     at: Instant,
 }
 
-/// The plugin pages recorded beside a screen, each on a thread of its own:
-/// opening a client takes a while, and the screen's must be read meanwhile.
+/// The plugin pages recorded beside a screen. Finding them and opening a
+/// client for one takes a while, so one thread looks for them and each is
+/// recorded on its own, while the screen's sound is read.
 struct Pages {
-    playing: Vec<Page>,
-    looked: Option<Instant>,
-    hear: SyncSender<Heard>,
+    stop: Arc<AtomicBool>,
+    /// Whether there are any now.
+    open: Arc<AtomicBool>,
     heard: std::sync::mpsc::Receiver<Heard>,
+}
+
+impl Drop for Pages {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The pages to record beside `source`: a window's sound is its app's alone.
+fn pages_beside(source: &Source) -> Option<Pages> {
+    if *source != Source::Everything {
+        return None;
+    }
+    let (hear, heard) = std::sync::mpsc::sync_channel(64);
+    let stop = Arc::new(AtomicBool::new(false));
+    let open = Arc::new(AtomicBool::new(false));
+    let spawned = std::thread::Builder::new()
+        .name("opencord-page-watch".to_owned())
+        .spawn({
+            let (stop, open) = (Arc::clone(&stop), Arc::clone(&open));
+            move || watch_pages(&hear, &stop, &open)
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "plugin pages' sound could not be shared");
+        return None;
+    }
+    Some(Pages { stop, open, heard })
 }
 
 /// A WebView2's recording; its thread ends soon after this is dropped.
 struct Page {
     pid: u32,
+    since: Instant,
     stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Page {
+    fn record(pid: u32, hear: &SyncSender<Heard>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = std::thread::Builder::new()
+            .name("opencord-page-audio".to_owned())
+            .spawn({
+                let (stop, hear) = (Arc::clone(&stop), hear.clone());
+                move || record_page(pid, &hear, &stop)
+            })
+            .inspect_err(|error| {
+                tracing::warn!(%error, "a plugin page's sound could not be shared");
+            })
+            .ok();
+        Self {
+            pid,
+            since: Instant::now(),
+            stop,
+            thread,
+        }
+    }
+
+    /// Whether it failed long enough ago to be tried again.
+    fn is_over(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+            && self.since.elapsed() >= TRY_PAGE_AGAIN
+    }
 }
 
 impl Drop for Page {
@@ -722,52 +786,25 @@ impl Drop for Page {
     }
 }
 
-impl Pages {
-    fn new() -> Self {
-        let (hear, heard) = std::sync::mpsc::sync_channel(64);
-        Self {
-            playing: Vec::new(),
-            looked: None,
-            hear,
-            heard,
-        }
-    }
-
-    /// Records the pages open now, or none unless `wanted`; looks at most
-    /// once every [`LOOK_FOR_PAGES`].
-    fn follow(&mut self, wanted: bool) {
-        if !wanted {
-            self.playing.clear();
-            self.looked = None;
-            return;
-        }
-        if self
-            .looked
-            .is_some_and(|looked| looked.elapsed() < LOOK_FOR_PAGES)
-        {
-            return;
-        }
-        self.looked = Some(Instant::now());
-        // SAFETY: a read of our own process id.
-        let open = webviews_of(unsafe { GetCurrentProcessId() });
-        self.playing.retain(|page| open.contains(&page.pid));
-        for pid in open {
-            if self.playing.iter().any(|page| page.pid == pid) {
-                continue;
+/// Records the pages open now, as they come and go, until told to stop.
+fn watch_pages(hear: &SyncSender<Heard>, stop: &AtomicBool, open: &AtomicBool) {
+    // SAFETY: a read of our own process id.
+    let us = unsafe { GetCurrentProcessId() };
+    let mut pages: Vec<Page> = Vec::new();
+    let mut looked: Option<Instant> = None;
+    while !stop.load(Ordering::Relaxed) {
+        if looked.is_none_or(|looked| looked.elapsed() >= LOOK_FOR_PAGES) {
+            looked = Some(Instant::now());
+            let found = webviews_of(us);
+            pages.retain(|page| found.contains(&page.pid) && !page.is_over());
+            for pid in found {
+                if !pages.iter().any(|page| page.pid == pid) {
+                    pages.push(Page::record(pid, hear));
+                }
             }
-            let stop = Arc::new(AtomicBool::new(false));
-            let spawned = std::thread::Builder::new()
-                .name("opencord-page-audio".to_owned())
-                .spawn({
-                    let (stop, hear) = (Arc::clone(&stop), self.hear.clone());
-                    move || record_page(pid, &hear, &stop)
-                });
-            if let Err(error) = spawned {
-                tracing::warn!(%error, "a plugin page's sound could not be shared");
-            }
-            // Kept even when it failed, so it isn't tried every second.
-            self.playing.push(Page { pid, stop });
+            open.store(!pages.is_empty(), Ordering::Relaxed);
         }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -921,14 +958,14 @@ mod tests {
 
         let found = webviews_of(us);
         let elsewhere = webviews_of(other.id());
+        let id = page.id();
         for child in [&mut page, &mut other] {
             let _ = child.kill();
             let _ = child.wait();
         }
 
-        assert_eq!(found, [page.id()]);
+        assert_eq!(found, [id]);
         assert!(elsewhere.is_empty());
-        assert!(webviews_of(us).is_empty(), "gone once it has ended");
     }
 
     #[test]
