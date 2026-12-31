@@ -209,6 +209,7 @@ fn the_message(
             state: state as i32,
         }),
         attachments: Vec::new(),
+        ..Default::default()
     }
 }
 

@@ -3,7 +3,7 @@
 # /etc/systemd/system/, set OPENCORD_PUBLIC_HOST below, then:
 #
 #   systemctl enable --now opencord-server
-#   journalctl -u opencord-server | grep claim_token
+#   journalctl -u opencord-server | grep owner_link
 #
 # Its config, database, certificate and keys live in /var/lib/opencord.
 

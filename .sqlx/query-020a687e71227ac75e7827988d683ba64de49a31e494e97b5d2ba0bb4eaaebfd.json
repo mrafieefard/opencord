@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, channel_id, author_id, content, edited_at, deleted AS \"deleted: bool\",\n                  interaction_command, interaction_user_id, command_state\n           FROM messages\n           WHERE channel_id = $1 AND id < $2 AND deleted = FALSE\n           ORDER BY id DESC\n           LIMIT $3",
+  "query": "SELECT id, channel_id, author_id, content, edited_at, deleted AS \"deleted: bool\",\n                  interaction_command, interaction_user_id, command_state,\n                  reply_to_id, pinned_at, system_kind\n           FROM messages WHERE id = $1 AND deleted = FALSE",
   "describe": {
     "columns": [
       {
@@ -101,10 +101,43 @@
             "name": "command_state"
           }
         }
+      },
+      {
+        "name": "reply_to_id",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "reply_to_id"
+          }
+        }
+      },
+      {
+        "name": "pinned_at",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "pinned_at"
+          }
+        }
+      },
+      {
+        "name": "system_kind",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "system_kind"
+          }
+        }
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 1
     },
     "nullable": [
       false,
@@ -115,8 +148,11 @@
       false,
       true,
       true,
+      false,
+      true,
+      true,
       false
     ]
   },
-  "hash": "b81138225b8669448cd83f4aa263bed5b0c8f0b9d5c2657f6b6dcf2b3d23cd43"
+  "hash": "020a687e71227ac75e7827988d683ba64de49a31e494e97b5d2ba0bb4eaaebfd"
 }

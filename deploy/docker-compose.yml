@@ -1,10 +1,10 @@
 # An Opencord server with voice. In this folder, put the name or address
 # people reach the server at in .env (it goes into invite links and the
-# certificate), then start it and read the owner claim token:
+# certificate), then start it and read the owner link:
 #
 #   echo OPENCORD_PUBLIC_HOST=chat.example.com > .env
 #   docker compose up -d
-#   docker compose logs | grep claim_token
+#   docker compose logs | grep owner_link
 #
 # Forward 7710/tcp and 7711/udp to this machine on your router
 # (docs/voice.md), and 7712/udp when Lavalink nodes on other machines play

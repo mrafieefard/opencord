@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO messages (id, channel_id, author_id, content, system_kind)\n         VALUES ($1, $2, $3, '', $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "d72350cffb94e0570db2b1b10ed37d97ff7ae09ee5610c6ee7e5a5a14b5c9167"
+}

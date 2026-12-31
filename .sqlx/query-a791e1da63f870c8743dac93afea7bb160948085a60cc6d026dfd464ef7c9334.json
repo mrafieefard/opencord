@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(DISTINCT emoji) FROM reactions WHERE message_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "COUNT(DISTINCT emoji)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a791e1da63f870c8743dac93afea7bb160948085a60cc6d026dfd464ef7c9334"
+}

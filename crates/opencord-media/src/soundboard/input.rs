@@ -1,9 +1,11 @@
-//! Files someone picks to make a sound from (plan §11.2, §11.3): MP3, WAV,
-//! FLAC, Ogg Vorbis or Opus and M4A/AAC up to 10 MB, decoded to 48 kHz mono
-//! for the trim editor. Symphonia has no Opus decoder, so Ogg Opus goes
-//! through our own reader and libopus.
+//! Files someone picks to make a sound from (plan §11.2, §11.3), decoded to
+//! 48 kHz mono for the trim editor. On a desktop that is anything with sound
+//! that FFmpeg reads, videos too, up to 10 minutes. Elsewhere it is MP3, WAV,
+//! FLAC, Ogg Vorbis or Opus and M4A/AAC up to 10 MB; Symphonia has no Opus
+//! decoder, so Ogg Opus goes through our own reader and libopus.
 
 use std::io::Cursor;
+use std::path::Path;
 
 use opencord_common::sound::MAX_INPUT_BYTES;
 use opencord_common::sound::ogg::OpusFile;
@@ -17,6 +19,48 @@ use symphonia::core::meta::MetadataOptions;
 use super::{Pcm, SoundError, decode_packets};
 use crate::audio::convert::FromDevice;
 use crate::audio::{SAMPLE_RATE, TICK};
+use crate::player::{self, PlayerError};
+
+/// The longest a file's sound may be.
+const MAX_MONO_SAMPLES: usize = 10 * 60 * SAMPLE_RATE as usize;
+
+/// The sound of the file at `path`, as 48 kHz mono.
+pub fn decode_input_file(path: &Path) -> Result<Pcm, SoundError> {
+    if !player::supported() {
+        let read = |error: std::io::Error| SoundError::Unsupported(error.to_string());
+        if std::fs::metadata(path).map_err(read)?.len() > MAX_INPUT_BYTES as u64 {
+            return Err(SoundError::TooLarge);
+        }
+        return decode_input(std::fs::read(path).map_err(read)?);
+    }
+    let mut samples = Vec::new();
+    let mut too_long = false;
+    let read = player::read_audio(path, &mut |stereo| {
+        samples.extend(
+            stereo
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[left, right]| (left + right) / 2.0),
+        );
+        too_long = samples.len() > MAX_MONO_SAMPLES;
+        if too_long {
+            return Err(PlayerError::Decode("too long".to_owned()));
+        }
+        Ok(())
+    });
+    if too_long {
+        return Err(SoundError::TooLong);
+    }
+    read.map_err(|error| SoundError::Unsupported(error.to_string()))?;
+    if samples.is_empty() {
+        return Err(SoundError::Empty);
+    }
+    Ok(Pcm {
+        channels: 1,
+        samples,
+    })
+}
 
 /// Any accepted file, as 48 kHz mono.
 pub fn decode_input(bytes: Vec<u8>) -> Result<Pcm, SoundError> {
@@ -195,6 +239,33 @@ mod tests {
         assert_eq!((pcm.channels, pcm.duration_ms()), (1, 1_000));
         // Opposite channels cancel in the downmix.
         assert!(peak(&pcm.samples) < 0.05, "{}", peak(&pcm.samples));
+    }
+
+    #[test]
+    fn a_file_is_read_as_48_khz_mono() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), wav(44_100, 2, 2.5)).unwrap();
+
+        let pcm = decode_input_file(file.path()).unwrap();
+
+        assert_eq!(pcm.channels, 1);
+        assert!(
+            pcm.duration_ms().abs_diff(2_500) <= 20,
+            "{}",
+            pcm.duration_ms()
+        );
+        assert!(peak(&pcm.samples) > 0.3);
+    }
+
+    #[test]
+    fn a_file_without_sound_is_refused() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"hello, this is not a sound").unwrap();
+
+        assert!(matches!(
+            decode_input_file(file.path()),
+            Err(SoundError::Unsupported(_))
+        ));
     }
 
     #[test]

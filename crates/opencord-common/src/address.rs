@@ -1,5 +1,6 @@
-//! Server addresses, certificate fingerprints and invite links
-//! (`opencord://host:port/invite/CODE#fp=SHA256HEX`). Without a port,
+//! Server addresses, certificate fingerprints, invite links
+//! (`opencord://host:port/invite/CODE#fp=SHA256HEX`) and owner links
+//! (`opencord://host:port?claim=TOKEN#fp=SHA256HEX`). Without a port,
 //! `opencord://` means 7710 and `opencords://` 443, where a server with a
 //! domain and a public certificate is reached.
 
@@ -9,6 +10,7 @@ pub const DEFAULT_PORT: u16 = 7710;
 /// What `opencords://` links default to: HTTPS's port.
 pub const SECURE_PORT: u16 = 443;
 pub const INVITE_CODE_MAX_LEN: usize = 32;
+pub const CLAIM_TOKEN_MAX_LEN: usize = 128;
 /// SHA-256 of the server's DER-encoded TLS certificate.
 pub type Fingerprint = [u8; 32];
 
@@ -31,6 +33,8 @@ pub enum AddressError {
     InvalidCode,
     #[error("the fingerprint must be 64 hexadecimal characters")]
     InvalidFingerprint,
+    #[error("the owner claim in the link is not valid")]
+    InvalidClaim,
 }
 
 /// `host` or `host:port`; IPv6 hosts use brackets (`[::1]:7710`).
@@ -136,14 +140,7 @@ impl InviteLink {
         if !is_valid_invite_code(code) {
             return Err(AddressError::InvalidCode);
         }
-        let fingerprint = fragment
-            .map(|fragment| {
-                fragment
-                    .strip_prefix("fp=")
-                    .ok_or(AddressError::InvalidFingerprint)
-                    .and_then(parse_fingerprint)
-            })
-            .transpose()?;
+        let fingerprint = fragment.map(fragment_fingerprint).transpose()?;
         Ok(Self {
             address: ServerAddress::parse_or(authority, default_port)?,
             code: code.to_owned(),
@@ -154,19 +151,89 @@ impl InviteLink {
 
 impl fmt::Display for InviteLink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The port only when the scheme doesn't imply it.
-        let host = self.address.link_host();
-        match self.address.port {
-            DEFAULT_PORT => write!(f, "{SCHEME}{host}")?,
-            SECURE_PORT => write!(f, "{SECURE_SCHEME}{host}")?,
-            port => write!(f, "{SCHEME}{host}:{port}")?,
-        }
+        write_server(f, &self.address)?;
         write!(f, "/invite/{}", self.code)?;
-        match &self.fingerprint {
-            Some(fingerprint) => write!(f, "#fp={}", format_fingerprint(fingerprint)),
-            None => Ok(()),
-        }
+        write_fingerprint(f, self.fingerprint.as_ref())
     }
+}
+
+/// The link a server without an owner prints: whoever adds the server with
+/// it becomes the owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerLink {
+    pub address: ServerAddress,
+    /// The one-time claim token.
+    pub claim_token: String,
+    pub fingerprint: Option<Fingerprint>,
+}
+
+impl OwnerLink {
+    /// `opencord://host[:port]?claim=TOKEN[#fp=SHA256HEX]`, with or without
+    /// a slash before the `?` (some systems add one). `None` for a link
+    /// that carries no claim.
+    pub fn parse(input: &str) -> Result<Option<Self>, AddressError> {
+        let (rest, default_port) = strip_scheme(input.trim()).ok_or(AddressError::InvalidScheme)?;
+        let (rest, fragment) = match rest.split_once('#') {
+            Some((rest, fragment)) => (rest, Some(fragment)),
+            None => (rest, None),
+        };
+        let Some((authority, query)) = rest.split_once('?') else {
+            return Ok(None);
+        };
+        let Some(claim_token) = query.strip_prefix("claim=") else {
+            return Ok(None);
+        };
+        if !is_valid_claim_token(claim_token) {
+            return Err(AddressError::InvalidClaim);
+        }
+        let authority = authority.strip_suffix('/').unwrap_or(authority);
+        if authority.contains('/') {
+            return Err(AddressError::InvalidClaim);
+        }
+        Ok(Some(Self {
+            address: ServerAddress::parse_or(authority, default_port)?,
+            claim_token: claim_token.to_owned(),
+            fingerprint: fragment.map(fragment_fingerprint).transpose()?,
+        }))
+    }
+}
+
+impl fmt::Display for OwnerLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_server(f, &self.address)?;
+        write!(f, "?claim={}", self.claim_token)?;
+        write_fingerprint(f, self.fingerprint.as_ref())
+    }
+}
+
+/// The scheme and authority: the port only when the scheme doesn't imply it.
+fn write_server(f: &mut fmt::Formatter<'_>, address: &ServerAddress) -> fmt::Result {
+    let host = address.link_host();
+    match address.port {
+        DEFAULT_PORT => write!(f, "{SCHEME}{host}"),
+        SECURE_PORT => write!(f, "{SECURE_SCHEME}{host}"),
+        port => write!(f, "{SCHEME}{host}:{port}"),
+    }
+}
+
+fn write_fingerprint(f: &mut fmt::Formatter<'_>, fingerprint: Option<&Fingerprint>) -> fmt::Result {
+    match fingerprint {
+        Some(fingerprint) => write!(f, "#fp={}", format_fingerprint(fingerprint)),
+        None => Ok(()),
+    }
+}
+
+fn fragment_fingerprint(fragment: &str) -> Result<Fingerprint, AddressError> {
+    fragment
+        .strip_prefix("fp=")
+        .ok_or(AddressError::InvalidFingerprint)
+        .and_then(parse_fingerprint)
+}
+
+/// 1 to 128 ASCII letters or digits.
+pub fn is_valid_claim_token(token: &str) -> bool {
+    (1..=CLAIM_TOKEN_MAX_LEN).contains(&token.len())
+        && token.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 /// Whether `input` starts as an Opencord link does.
@@ -411,6 +478,63 @@ mod tests {
             InviteLink::parse("opencord://host/invite/code#fp=abc"),
             Err(AddressError::InvalidFingerprint)
         );
+    }
+
+    #[test]
+    fn owner_link_round_trips() {
+        for (port, start) in [
+            (7710, "opencord://chat.example.com?"),
+            (443, "opencords://chat.example.com?"),
+            (8000, "opencord://chat.example.com:8000?"),
+        ] {
+            let link = OwnerLink {
+                address: address("chat.example.com", port),
+                claim_token: "0a1b2c".to_owned(),
+                fingerprint: Some([0xab; 32]),
+            };
+
+            let text = link.to_string();
+
+            assert_eq!(text, format!("{start}claim=0a1b2c#fp={}", "ab".repeat(32)));
+            assert_eq!(OwnerLink::parse(&text), Ok(Some(link)));
+        }
+    }
+
+    #[test]
+    fn an_owner_link_may_have_a_slash_and_no_fingerprint() {
+        let link = OwnerLink::parse("opencord://[::1]:9000/?claim=abc")
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(link.address, address("::1", 9000));
+        assert_eq!(link.claim_token, "abc");
+        assert_eq!(link.fingerprint, None);
+    }
+
+    #[test]
+    fn links_without_a_claim_are_not_owner_links() {
+        for text in [
+            "opencord://host",
+            "opencord://host/invite/code",
+            "opencord://host?other=1",
+        ] {
+            assert_eq!(OwnerLink::parse(text), Ok(None), "{text}");
+        }
+    }
+
+    #[test]
+    fn rejects_bad_owner_links() {
+        for text in [
+            "opencord://host?claim=",
+            "opencord://host?claim=a-b",
+            "opencord://host/c/1?claim=abc",
+        ] {
+            assert_eq!(
+                OwnerLink::parse(text),
+                Err(AddressError::InvalidClaim),
+                "{text}"
+            );
+        }
     }
 
     #[test]

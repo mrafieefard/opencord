@@ -139,6 +139,8 @@ enum Command {
     LevelMeter(bool),
     PlaySound(Arc<[f32]>, f32),
     PlayOwnSound(Arc<[f32]>, f32),
+    PlayPreview(Arc<[f32]>, f32),
+    StopPreview,
     StopSounds,
     CaptureTap(Option<rtrb::Producer<f32>>, bool),
     LocalMedia(Option<rtrb::Consumer<f32>>),
@@ -418,6 +420,15 @@ impl AudioEngine {
         self.command(Command::PlayOwnSound(samples, gain));
     }
 
+    /// [`Self::play_own_sound`] for a preview: it replaces the last one.
+    pub fn play_preview(&self, samples: Arc<[f32]>, gain: f32) {
+        self.command(Command::PlayPreview(samples, gain));
+    }
+
+    pub fn stop_preview(&self) {
+        self.command(Command::StopPreview);
+    }
+
     pub fn stop_sounds(&self) {
         self.command(Command::StopSounds);
     }
@@ -639,6 +650,8 @@ impl Engine {
             Command::MicTest(on) => processor.set_mic_test(on),
             Command::PlaySound(samples, gain) => processor.play_sound(samples, gain),
             Command::PlayOwnSound(samples, gain) => processor.play_own_sound(samples, gain),
+            Command::PlayPreview(samples, gain) => processor.play_preview(samples, gain),
+            Command::StopPreview => processor.stop_preview(),
             Command::StopSounds => processor.stop_sounds(),
             Command::LevelMeter(on) => self.level_meter = on,
             Command::CaptureTap(tap, silence_call) => {

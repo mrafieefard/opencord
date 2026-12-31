@@ -2,9 +2,9 @@
 
 use crate::channel::ChannelKind;
 use crate::limits::{
-    CHANNEL_NAME_MAX_CHARS, FETCH_LIMIT_DEFAULT, FETCH_LIMIT_MAX, MESSAGE_MAX_CHARS,
-    NAME_MAX_CHARS, REASON_MAX_CHARS, ROLE_NAME_MAX_CHARS, SERVER_DESCRIPTION_MAX_CHARS,
-    SERVER_NAME_MAX_CHARS, TOPIC_MAX_CHARS,
+    CHANNEL_ICON_MAX_CHARS, CHANNEL_NAME_MAX_CHARS, FETCH_LIMIT_DEFAULT, FETCH_LIMIT_MAX,
+    MESSAGE_MAX_CHARS, NAME_MAX_CHARS, REASON_MAX_CHARS, ROLE_NAME_MAX_CHARS,
+    SERVER_DESCRIPTION_MAX_CHARS, SERVER_NAME_MAX_CHARS, TOPIC_MAX_CHARS,
 };
 use crate::sound;
 
@@ -73,6 +73,22 @@ pub fn topic(input: &str) -> Result<Option<String>, ValidationError> {
     optional_text("topic", input, TOPIC_MAX_CHARS)
 }
 
+/// A channel's icon: a name from the Solar set such as `chat-dots`, or
+/// empty for the default. Only its shape is checked: apps know the set, and
+/// show the default for a name they don't.
+pub fn channel_icon(input: &str) -> Result<String, ValidationError> {
+    let shaped = input.len() <= CHANNEL_ICON_MAX_CHARS
+        && input
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !shaped {
+        return Err(ValidationError::Invalid {
+            field: "channel icon",
+        });
+    }
+    Ok(input.to_owned())
+}
+
 pub fn server_name(input: &str) -> Result<String, ValidationError> {
     single_line_name("server name", input, SERVER_NAME_MAX_CHARS)
 }
@@ -105,18 +121,27 @@ pub fn sound_name(input: &str) -> Result<String, ValidationError> {
 /// control characters, and no longer than the longest sequences. `None`
 /// clears it.
 pub fn sound_emoji(input: &str) -> Result<Option<String>, ValidationError> {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
+    if input.trim().is_empty() {
         return Ok(None);
     }
-    let field = "sound emoji";
-    let plain = trimmed
-        .chars()
-        .any(|c| c.is_alphanumeric() || c.is_whitespace() || c.is_control());
+    emoji_sequence("sound emoji", input).map(Some)
+}
+
+/// What a member reacts with: one emoji sequence, as a sound's.
+pub fn reaction_emoji(input: &str) -> Result<String, ValidationError> {
+    emoji_sequence("reaction", input)
+}
+
+fn emoji_sequence(field: &'static str, input: &str) -> Result<String, ValidationError> {
+    let trimmed = input.trim();
+    let plain = trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|c| c.is_alphanumeric() || c.is_whitespace() || c.is_control());
     if plain || trimmed.chars().count() > sound::EMOJI_MAX_CHARS {
         return Err(ValidationError::NotEmoji { field });
     }
-    Ok(Some(trimmed.to_owned()))
+    Ok(trimmed.to_owned())
 }
 
 /// 0 means the default; anything above the maximum is capped.
@@ -357,6 +382,18 @@ mod tests {
                     field: "sound emoji"
                 }),
                 "{not_emoji}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reaction_is_one_emoji_sequence() {
+        assert_eq!(reaction_emoji(" 👍 ").unwrap(), "👍");
+        for not_emoji in ["", "a", "👍 👍", "👍x"] {
+            assert_eq!(
+                reaction_emoji(not_emoji),
+                Err(ValidationError::NotEmoji { field: "reaction" }),
+                "{not_emoji:?}"
             );
         }
     }

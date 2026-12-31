@@ -166,10 +166,10 @@ audio_udp_port = $((port + 2))
 EOF
 ip netns exec "$srv" "$bin/opencord-server" -c "$lab/srv/opencord.toml" run >"$lab/server.log" 2>&1 &
 for _ in $(seq 100); do
-  grep -q 'claim_token' "$lab/server.log" 2>/dev/null && break
+  grep -q '?claim=' "$lab/server.log" 2>/dev/null && break
   sleep 0.1
 done
-claim=$(grep -o 'claim_token=[A-Za-z0-9_-]*' "$lab/server.log" | head -1 | cut -d= -f2)
+claim=$(grep -o '[?]claim=[A-Za-z0-9]*' "$lab/server.log" | head -1 | cut -d= -f2)
 [[ -n $claim ]] || { echo "the server did not start:"; cat "$lab/server.log"; exit 1; }
 invite=$("$bin/opencord-server" -c "$lab/srv/opencord.toml" invite create 2>/dev/null | tail -1)
 [[ -n $ready ]] && echo "$invite" >"$ready"

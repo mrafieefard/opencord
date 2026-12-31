@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, kind, name, topic, parent_id, position, bitrate, user_limit, text_in_voice,\n                plugin_id, type_key\n         FROM channels",
+  "query": "SELECT id, kind, name, topic, parent_id, position, bitrate, user_limit, text_in_voice,\n                plugin_id, type_key, icon\n         FROM channels",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,17 @@
             "name": "type_key"
           }
         }
+      },
+      {
+        "name": "icon",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channels",
+            "name": "icon"
+          }
+        }
       }
     ],
     "parameters": {
@@ -139,8 +150,9 @@
       false,
       false,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "5e9a1a81cbc6eb072f8c18635eeb1e49d15e1e09e64414a59c4db4e6cc9e3770"
+  "hash": "b5ee4bcadeff7a627bbb53c8e79237c55f02f801223b38fc3f5c256d1518e0ec"
 }

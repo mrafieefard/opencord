@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::BoxFuture;
 use opencord_common::address::{
-    AddressError, DEFAULT_PORT, Fingerprint, InviteLink, ServerAddress, format_fingerprint,
-    is_link, parse_fingerprint,
+    AddressError, DEFAULT_PORT, Fingerprint, InviteLink, OwnerLink, ServerAddress,
+    format_fingerprint, is_link, parse_fingerprint,
 };
 use opencord_proto::v1 as proto;
 use prost::Message as _;
@@ -569,7 +569,10 @@ impl Client {
             }
             Err(error) => return Err(error.into()),
         };
-        let claim_token = claim_token.filter(|token| !token.trim().is_empty());
+        // A token typed by hand wins over the link's.
+        let claim_token = claim_token
+            .filter(|token| !token.trim().is_empty())
+            .or(target.claim_token);
         let ready =
             connection::identify(&mut opened, &credentials, target.invite_code, claim_token)
                 .await?;
@@ -921,7 +924,19 @@ impl Client {
         content: String,
         nonce: String,
     ) -> Result<Message, CoreError> {
-        self.send_message_with_ids(key, channel_id, content, nonce, Vec::new())
+        self.send_reply(key, channel_id, content, nonce, None).await
+    }
+
+    /// [`Self::send_message`] as an answer to `reply_to_id`, if there is one.
+    pub async fn send_reply(
+        &self,
+        key: &str,
+        channel_id: i64,
+        content: String,
+        nonce: String,
+        reply_to_id: Option<i64>,
+    ) -> Result<Message, CoreError> {
+        self.send_message_with_ids(key, channel_id, content, nonce, Vec::new(), reply_to_id)
             .await
     }
 
@@ -932,12 +947,14 @@ impl Client {
         content: String,
         nonce: String,
         attachment_ids: Vec<i64>,
+        reply_to_id: Option<i64>,
     ) -> Result<Message, CoreError> {
         let request = Request::SendMessage(proto::SendMessage {
             channel_id,
             content,
             nonce,
             attachment_ids,
+            reply_to_id,
         });
         expect_message(self.request(key, request).await?)
     }
@@ -952,6 +969,21 @@ impl Client {
         nonce: String,
         files: Vec<OutgoingFile>,
     ) -> Result<Message, CoreError> {
+        self.send_reply_with_files(key, channel_id, content, nonce, files, None)
+            .await
+    }
+
+    /// [`Self::send_message_with_files`] as an answer to `reply_to_id`, if
+    /// there is one.
+    pub async fn send_reply_with_files(
+        &self,
+        key: &str,
+        channel_id: i64,
+        content: String,
+        nonce: String,
+        files: Vec<OutgoingFile>,
+        reply_to_id: Option<i64>,
+    ) -> Result<Message, CoreError> {
         upload::send(
             self,
             key,
@@ -960,6 +992,7 @@ impl Client {
             nonce,
             files,
             proto::AttachmentKind::File,
+            reply_to_id,
         )
         .await
     }
@@ -1038,6 +1071,7 @@ impl Client {
             nonce,
             vec![file],
             proto::AttachmentKind::VoiceMessage,
+            None,
         )
         .await?;
         self.inner.voice_recorder.discard(draft_id);
@@ -1169,6 +1203,40 @@ impl Client {
         expect_ack(self.request(key, request).await?)
     }
 
+    /// Adds the emoji to the message, or takes it back when this user
+    /// already used it.
+    pub async fn toggle_reaction(
+        &self,
+        key: &str,
+        message_id: i64,
+        emoji: String,
+    ) -> Result<(), CoreError> {
+        let request = Request::ToggleReaction(proto::ToggleReaction { message_id, emoji });
+        expect_ack(self.request(key, request).await?)
+    }
+
+    /// Pins the message, or lets it go. Needs Manage Messages.
+    pub async fn pin_message(
+        &self,
+        key: &str,
+        message_id: i64,
+        pinned: bool,
+    ) -> Result<(), CoreError> {
+        let request = Request::PinMessage(proto::PinMessage { message_id, pinned });
+        expect_ack(self.request(key, request).await?)
+    }
+
+    /// A channel's pinned messages, the latest pin first.
+    pub async fn fetch_pins(&self, key: &str, channel_id: i64) -> Result<Vec<Message>, CoreError> {
+        let request = Request::FetchPins(proto::FetchPins { channel_id });
+        match self.request(key, request).await? {
+            Response::Messages(list) => {
+                Ok(list.messages.into_iter().map(convert::message).collect())
+            }
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Newest first.
     pub async fn fetch_messages(
         &self,
@@ -1250,6 +1318,7 @@ impl Client {
             bitrate: changes.bitrate,
             user_limit: changes.user_limit,
             text_in_voice: changes.text_in_voice,
+            icon: changes.icon,
         });
         expect_channel(self.request(key, request).await?)
     }
@@ -2100,7 +2169,15 @@ impl Client {
         let state = expect_voice_state(self.request(key, request).await?)
             .inspect_err(|error| tracing::warn!(target: "opencord_core::voice", %channel, %error, "voice join refused"))?;
         tracing::info!(target: "opencord_core::voice", %channel, "voice joined");
-        let changed_meanwhile = !self.lock_voice().joined(key, joining).held_by(&state);
+        let (changed_meanwhile, camera_off) = {
+            let mut voice = self.lock_voice();
+            let call = voice.joined(key, joining);
+            let camera_off = call.drop_refused_camera(state.suppress, state.self_video);
+            (!call.held_by(&state), camera_off)
+        };
+        if camera_off {
+            self.end_refused_camera(key);
+        }
         self.sync_media();
         // Muted or unmuted while joining: the join carried the flags from
         // before.
@@ -2268,6 +2345,16 @@ impl Client {
                     pause = SELF_SYNC_MIN;
                     continue;
                 }
+                // The server refuses the camera here: off, not asked again.
+                Ok(Response::VoiceState(state))
+                    if self.lock_voice().calls.get_mut(key).is_some_and(|call| {
+                        call.drop_refused_camera(state.suppress, state.self_video)
+                    }) =>
+                {
+                    self.end_refused_camera(key);
+                    pause = SELF_SYNC_MIN;
+                    continue;
+                }
                 // The server holds something else: once more.
                 Ok(_) => pause,
                 Err(CoreError::Server {
@@ -2297,6 +2384,14 @@ impl Client {
             }
             tokio::time::sleep(wait).await;
             pause = (pause * 2).min(SELF_SYNC_MAX);
+        }
+    }
+
+    /// Stops the camera of `key`'s call, which its server holds off.
+    fn end_refused_camera(&self, key: &str) {
+        if let Some(media) = self.inner.media.get() {
+            let why = "Your camera was turned off: you can only listen here";
+            media.video().end_camera_in(key, why);
         }
     }
 
@@ -2668,6 +2763,13 @@ impl Client {
             .await
     }
 
+    /// Stops the preview playing on this device, if any.
+    pub fn soundboard_stop_preview(&self) {
+        if let Some(media) = self.media() {
+            media.stop_preview();
+        }
+    }
+
     pub fn soundboard_close_draft(&self, draft_id: u64) {
         self.inner.soundboard.close_draft(draft_id);
     }
@@ -2727,6 +2829,7 @@ impl Client {
                 }
             }
             CoreEventPayload::VoiceStateUpdate(state) => {
+                let mut camera_off = false;
                 {
                     let mut voice = self.lock_voice();
                     if voice.self_ids.get(key) != Some(&state.user_id) {
@@ -2742,10 +2845,7 @@ impl Client {
                                 let call = voice.calls.entry(key.clone()).or_insert_with(|| {
                                     Call::joined(channel_id, state.self_mute, state.self_deaf)
                                 });
-                                call.channel_id = channel_id;
-                                call.server_mute = state.server_mute;
-                                call.server_deaf = state.server_deaf;
-                                call.suppress = state.suppress;
+                                camera_off = call.follow(channel_id, state);
                             }
                             None if here => {
                                 voice.remove(key);
@@ -2755,6 +2855,9 @@ impl Client {
                     } else if here {
                         voice.remove(key);
                     }
+                }
+                if camera_off {
+                    self.end_refused_camera(key);
                 }
                 self.sync_media();
             }
@@ -2998,23 +3101,34 @@ struct Target {
     address: ServerAddress,
     invite_code: Option<String>,
     fingerprint: Option<Fingerprint>,
+    claim_token: Option<String>,
 }
 
-/// An invite link, a bare `opencord://` or `opencords://` link, or
-/// `host[:port]`.
+/// An invite link, an owner link, a bare `opencord://` or `opencords://`
+/// link, or `host[:port]`.
 fn parse_target(input: &str) -> Result<Target, CoreError> {
     let input = input.trim();
     if is_link(input) {
+        if let Some(link) = OwnerLink::parse(input).map_err(invalid_input)? {
+            return Ok(Target {
+                address: link.address,
+                invite_code: None,
+                fingerprint: link.fingerprint,
+                claim_token: Some(link.claim_token),
+            });
+        }
         match InviteLink::parse(input) {
             Ok(link) => Ok(Target {
                 address: link.address,
                 invite_code: Some(link.code),
                 fingerprint: link.fingerprint,
+                claim_token: None,
             }),
             Err(AddressError::NotAnInvite) => Ok(Target {
                 address: ServerAddress::parse_link(input).map_err(invalid_input)?,
                 invite_code: None,
                 fingerprint: None,
+                claim_token: None,
             }),
             Err(error) => Err(invalid_input(error)),
         }
@@ -3023,6 +3137,7 @@ fn parse_target(input: &str) -> Result<Target, CoreError> {
             address: parse_address(input)?,
             invite_code: None,
             fingerprint: None,
+            claim_token: None,
         })
     }
 }
@@ -3554,6 +3669,20 @@ mod tests {
             parse_target("opencord://host/join/x"),
             Err(CoreError::InvalidInput { .. })
         ));
+    }
+
+    #[test]
+    fn an_owner_link_carries_the_claim_token_and_fingerprint() {
+        let target = parse_target(&format!(
+            "opencord://chat.example.com?claim=abc123#fp={}",
+            "ab".repeat(32)
+        ))
+        .unwrap();
+
+        assert_eq!(target.address.to_string(), "chat.example.com:7710");
+        assert_eq!(target.claim_token.as_deref(), Some("abc123"));
+        assert_eq!(target.fingerprint, Some([0xab; 32]));
+        assert_eq!(target.invite_code, None);
     }
 
     #[test]

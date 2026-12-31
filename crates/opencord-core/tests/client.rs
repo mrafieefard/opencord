@@ -273,6 +273,76 @@ async fn members_join_by_invite_link_and_chat() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn replies_reactions_and_pins_reach_the_other_member() {
+    let server = TestServer::start().await;
+    let (owner, owner_ready, mut member, member_ready) = owner_and_member(&server).await;
+    let channel = general(&owner_ready);
+    let key = server.address();
+
+    let question = member
+        .client
+        .send_message(&key, channel, "which one?".to_owned(), "q".to_owned())
+        .await
+        .unwrap();
+    let answer = owner
+        .client
+        .send_reply(
+            &key,
+            channel,
+            "the second".to_owned(),
+            "a".to_owned(),
+            Some(question.id),
+        )
+        .await
+        .unwrap();
+    owner
+        .client
+        .toggle_reaction(&key, question.id, "👍".to_owned())
+        .await
+        .unwrap();
+    let reactions = member
+        .wait_for(|payload| match payload {
+            CoreEventPayload::MessageReactions { reactions, .. } => Some(reactions.clone()),
+            _ => None,
+        })
+        .await;
+    owner
+        .client
+        .pin_message(&key, question.id, true)
+        .await
+        .unwrap();
+    let pin = member
+        .wait_for(|payload| match payload {
+            CoreEventPayload::MessagePin {
+                message_id, pinned, ..
+            } => Some((*message_id, *pinned)),
+            _ => None,
+        })
+        .await;
+    let notice = member
+        .wait_for(|payload| match payload {
+            CoreEventPayload::MessageCreate(message) if message.is_pin_notice => {
+                Some(message.clone())
+            }
+            _ => None,
+        })
+        .await;
+    let pins = member.client.fetch_pins(&key, channel).await.unwrap();
+
+    assert_eq!(answer.reply_to_id, Some(question.id));
+    assert_eq!(reactions.len(), 1);
+    assert_eq!(reactions[0].emoji, "👍");
+    assert_eq!(reactions[0].user_ids, [owner_ready.self_user.id]);
+    assert_eq!(pin, (question.id, true));
+    assert_eq!(notice.author_id, owner_ready.self_user.id);
+    assert_eq!(notice.reply_to_id, Some(question.id));
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].id, question.id);
+    assert!(pins[0].pinned);
+    let _ = member_ready;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_connection_is_resumed_without_losing_messages() {
     let server = TestServer::start().await;
     let (owner, owner_ready, mut member, member_ready) = owner_and_member(&server).await;

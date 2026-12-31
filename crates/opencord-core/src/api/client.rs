@@ -218,10 +218,11 @@ pub async fn send_message(
     channel_id: i64,
     content: String,
     nonce: String,
+    reply_to_id: Option<i64>,
 ) -> Result<Message, CoreError> {
     on_runtime(move |client| async move {
         client
-            .send_message(&server_key, channel_id, content, nonce)
+            .send_reply(&server_key, channel_id, content, nonce, reply_to_id)
             .await
     })
     .await
@@ -241,6 +242,36 @@ pub async fn edit_message(
 pub async fn delete_message(server_key: String, message_id: i64) -> Result<(), CoreError> {
     on_runtime(move |client| async move { client.delete_message(&server_key, message_id).await })
         .await
+}
+
+/// Adds the emoji to the message, or takes it back when this user already
+/// used it. The new list arrives as a `MessageReactions` event.
+pub async fn toggle_reaction(
+    server_key: String,
+    message_id: i64,
+    emoji: String,
+) -> Result<(), CoreError> {
+    on_runtime(
+        move |client| async move { client.toggle_reaction(&server_key, message_id, emoji).await },
+    )
+    .await
+}
+
+/// Pins the message or lets it go; needs Manage Messages.
+pub async fn pin_message(
+    server_key: String,
+    message_id: i64,
+    pinned: bool,
+) -> Result<(), CoreError> {
+    on_runtime(
+        move |client| async move { client.pin_message(&server_key, message_id, pinned).await },
+    )
+    .await
+}
+
+/// A channel's pinned messages, the latest pin first.
+pub async fn fetch_pins(server_key: String, channel_id: i64) -> Result<Vec<Message>, CoreError> {
+    on_runtime(move |client| async move { client.fetch_pins(&server_key, channel_id).await }).await
 }
 
 /// Newest first; `before` pages backwards.
@@ -1714,6 +1745,13 @@ pub async fn soundboard_upload(
             .await
     })
     .await
+}
+
+/// Stops the preview playing on this device, if any.
+#[frb(sync)]
+pub fn soundboard_stop_preview() -> Result<(), CoreError> {
+    client()?.soundboard_stop_preview();
+    Ok(())
 }
 
 #[frb(sync)]

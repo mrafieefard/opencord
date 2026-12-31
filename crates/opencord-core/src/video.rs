@@ -684,6 +684,21 @@ impl Video {
         true
     }
 
+    /// Turns off the camera in `server_key`'s call because the server did,
+    /// and tells the app why.
+    pub(crate) fn end_camera_in(&self, server_key: &str, message: &str) {
+        if !self.stop_camera_in(server_key) {
+            return;
+        }
+        tell(
+            &self.events,
+            MediaEvent::CameraStopped {
+                server_key: server_key.to_owned(),
+                message: message.to_owned(),
+            },
+        );
+    }
+
     /// Publishes a picked screen in `server_key`'s call and sends it,
     /// replacing that call's share if it has one.
     pub(crate) async fn publish_screen(

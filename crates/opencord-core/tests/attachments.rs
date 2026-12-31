@@ -1042,6 +1042,46 @@ async fn a_song_dropped_twice_is_uploaded_once() {
     assert_eq!(songs[0].title, "Tone");
 }
 
+/// A file the server can't play as it is goes up as a WAV of its sound.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_videos_sound_is_converted_and_uploaded() {
+    let server = TestServer::start().await;
+    let (mut owner, ready) = TestClient::owner(&server).await;
+    let key = server.address();
+    let voice = ready
+        .channels
+        .iter()
+        .find(|channel| channel.kind == opencord_core::api::types::ChannelKind::Voice)
+        .unwrap()
+        .id;
+    owner.client.voice_join(&key, voice).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    // A WAV under a video's name: FFmpeg reads what is in it, not the name.
+    let path = dir.path().join("Clip.mkv");
+    std::fs::write(&path, wav_song()).unwrap();
+
+    owner
+        .client
+        .music_upload_song(
+            &key,
+            voice,
+            "u1".to_owned(),
+            path.to_string_lossy().into_owned(),
+            false,
+        )
+        .await
+        .unwrap();
+    song_phases(&mut owner, "u1").await;
+
+    let songs = owner
+        .client
+        .fetch_local_songs(&key, String::new(), None)
+        .await
+        .unwrap();
+    assert_eq!(songs.len(), 1);
+    assert_eq!(songs[0].title, "Clip");
+}
+
 /// A song that is not one fails with the server's reason.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_that_is_not_a_song_fails_with_the_servers_reason() {
