@@ -2,6 +2,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/model/channel.dart';
+import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/model/presence.dart';
 import 'package:opencord/core/model/server.dart';
@@ -25,6 +26,9 @@ void main() {
     final message = messageFrom(
       const core.Message(
         commandState: core.CommandRunState.answered,
+        reactions: [],
+        pinned: false,
+        isPinNotice: false,
         id: 10,
         channelId: 2,
         authorId: 7,
@@ -49,11 +53,67 @@ void main() {
     expect(message.nonce, 'n1');
   });
 
+  test('replies, reactions and pins are kept, and own reactions told', () {
+    final message = messageFrom(
+      core.Message(
+        commandState: core.CommandRunState.answered,
+        id: 10,
+        channelId: 2,
+        authorId: 7,
+        content: 'hi',
+        createdAtMs: 1760000000000,
+        attachments: const [],
+        replyToId: 4,
+        reactions: [
+          core.Reaction(emoji: '👍', userIds: Int64List.fromList([7, 9])),
+          core.Reaction(emoji: '🎉', userIds: Int64List.fromList([9])),
+        ],
+        pinned: true,
+        isPinNotice: false,
+      ),
+      selfId: 7,
+    );
+
+    expect(message.replyToId, 4);
+    expect(message.pinned, isTrue);
+    expect(message.systemEvent, isNull);
+    expect(message.reactions.map((r) => r.emoji), ['👍', '🎉']);
+    expect(message.reactions.map((r) => r.userIds), [
+      [7, 9],
+      [9],
+    ]);
+    expect(message.reactions.map((r) => r.me), [true, false]);
+  });
+
+  test('a pin notice is a system event', () {
+    final message = messageFrom(
+      const core.Message(
+        commandState: core.CommandRunState.answered,
+        id: 11,
+        channelId: 2,
+        authorId: 7,
+        content: '',
+        createdAtMs: 1760000000000,
+        attachments: [],
+        replyToId: 10,
+        reactions: [],
+        pinned: false,
+        isPinNotice: true,
+      ),
+    );
+
+    expect(message.systemEvent, SystemEvent.messagePinned);
+    expect(message.isSystem, isTrue);
+  });
+
   test('a time no date can hold is kept to the furthest one', () {
     // A server can send anything; one bad value must not stop its events.
     final message = messageFrom(
       const core.Message(
         commandState: core.CommandRunState.answered,
+        reactions: [],
+        pinned: false,
+        isPinNotice: false,
         id: 10,
         channelId: 2,
         authorId: 7,
@@ -69,6 +129,7 @@ void main() {
   test('channels keep their kind, place and overwrites', () {
     final channel = channelFrom(
       const core.Channel(
+        icon: '',
         bitrate: 0,
         userLimit: 0,
         textInVoice: false,
@@ -530,6 +591,7 @@ void main() {
   test('voice channels keep their bitrate, user limit and voice chat', () {
     final channel = channelFrom(
       const core.Channel(
+        icon: '',
         id: 3,
         kind: core.ChannelKind.voice,
         name: 'Lounge',

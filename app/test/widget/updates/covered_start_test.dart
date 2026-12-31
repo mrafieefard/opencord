@@ -15,7 +15,7 @@ import 'package:opencord/features/updates/restart_handoff.dart';
 import 'package:opencord/features/updates/restart_note.dart';
 import 'package:opencord/features/updates/update_cover.dart';
 import 'package:opencord/features/updates/update_service.dart';
-import 'package:opencord/features/updates/update_square.dart';
+import 'package:opencord/features/updates/update_button.dart';
 
 import '../../support/app.dart';
 import '../../support/fake_updates.dart';
@@ -172,7 +172,7 @@ void main() {
     }
     // Nothing waits: the rail gives the square's room back.
     await tester.pump(const Duration(seconds: 1));
-    expect(find.byKey(UpdateSquare.floatKey), findsNothing);
+    expect(find.byKey(UpdateButton.key_), findsNothing);
     await app.dispose(tester);
   });
 
@@ -234,7 +234,7 @@ void main() {
     expect(app.read(updateReadyProvider), '0.0.2-beta.6');
     expect(app.read(updateCoverControllerProvider).showing, isFalse);
     expect(absorbing(), findsNothing, reason: 'taps reach the app');
-    expect(find.byKey(UpdateSquare.floatKey), findsOneWidget);
+    expect(find.byKey(UpdateButton.key_), findsOneWidget);
     expect(files.restart.existsSync(), isFalse);
     await app.dispose(tester);
   });

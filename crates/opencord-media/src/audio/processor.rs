@@ -307,6 +307,14 @@ impl Processor {
         self.playback.play_own_sound(samples, gain);
     }
 
+    pub fn play_preview(&mut self, samples: Arc<[f32]>, gain: f32) {
+        self.playback.play_preview(samples, gain);
+    }
+
+    pub fn stop_preview(&mut self) {
+        self.playback.stop_preview();
+    }
+
     pub fn stop_sounds(&mut self) {
         self.playback.stop_sounds();
     }

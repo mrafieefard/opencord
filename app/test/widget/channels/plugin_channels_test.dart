@@ -125,16 +125,9 @@ void main() {
     );
     expect(ticketsRowFinder, findsOneWidget);
 
-    // Verify unread dot or mention badge is never shown on a plugin channel
+    // Verify a count badge is never shown on a plugin channel
     expect(
       find.descendant(of: ticketsRowFinder, matching: find.byType(UnreadBadge)),
-      findsNothing,
-    );
-    expect(
-      find.descendant(
-        of: ticketsRowFinder,
-        matching: find.byType(MentionBadge),
-      ),
       findsNothing,
     );
 

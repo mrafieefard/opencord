@@ -167,6 +167,16 @@ async fn events_until_created(client: &mut TestClient, marker: i64) -> Vec<Event
 
 // --- The migration -----------------------------------------------------
 
+/// The names of `table`'s columns, in order.
+async fn columns(pool: &SqlitePool, table: &str) -> Vec<String> {
+    sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT name FROM pragma_table_info('{table}') ORDER BY cid"
+    )))
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
 /// Each row of `table`, as text, with the columns `columns` (all of them
 /// when empty), sorted.
 async fn rows(pool: &SqlitePool, table: &str, columns: &[&str]) -> Vec<String> {
@@ -278,8 +288,12 @@ async fn the_rebuild_keeps_channels_overwrites_and_messages() {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
     let channels_before = rows(&pool, "channels", &OLD_CHANNEL_COLUMNS).await;
+    // A later migration may add columns to these tables; the rows keep
+    // what they had.
+    let mut kept_columns = Vec::new();
     let mut kept_before = Vec::new();
     for table in KEPT {
+        kept_columns.push(columns(&pool, table).await);
         kept_before.push(rows(&pool, table, &[]).await);
     }
 
@@ -289,8 +303,9 @@ async fn the_rebuild_keeps_channels_overwrites_and_messages() {
         rows(&pool, "channels", &OLD_CHANNEL_COLUMNS).await,
         channels_before
     );
-    for (table, before) in KEPT.iter().zip(&kept_before) {
-        assert_eq!(&rows(&pool, table, &[]).await, before, "{table}");
+    for ((table, before), names) in KEPT.iter().zip(&kept_before).zip(&kept_columns) {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        assert_eq!(&rows(&pool, table, &names).await, before, "{table}");
     }
     assert_eq!(
         rows(&pool, "channels", &["plugin_id", "type_key"]).await,

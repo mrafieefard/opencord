@@ -147,11 +147,11 @@ class _PortRow extends StatelessWidget {
       MappingState.mapped => 'Router: forwarded',
       MappingState.failed => 'Router: ${port.mappingError}',
     };
-    final (icon, fill) = switch (port.state) {
-      PortState.listening => (OcIcons.check, 1.0),
-      PortState.free || PortState.off => (OcIcons.remove, 1.0),
-      PortState.inUse || PortState.notPermitted => (OcIcons.warning, 0.0),
-      PortState.unknown => (OcIcons.info, 0.0),
+    final icon = switch (port.state) {
+      PortState.listening => OcIcons.check,
+      PortState.free || PortState.off => OcIcons.remove,
+      PortState.inUse || PortState.notPermitted => OcIcons.warning,
+      PortState.unknown => OcIcons.info,
     };
     return SettingsRow(
       title: '${port.purpose.label} · $protocol$number',
@@ -159,7 +159,7 @@ class _PortRow extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: OcSize.iconRow, fill: fill, color: colors.text),
+          Icon(icon, size: OcSize.iconRow, color: colors.text),
           const SizedBox(width: OcSpace.s8),
           Text(
             port.state.label,

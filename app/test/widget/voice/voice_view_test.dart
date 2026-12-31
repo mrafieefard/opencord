@@ -1,6 +1,8 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/providers/voice_cues.dart';
@@ -68,6 +70,23 @@ Future<void> _joinGeneral(WidgetTester tester) async {
   await _pumpFor(tester, const Duration(milliseconds: 300));
 }
 
+/// Flips "Hide non-video participants", in the dock's More menu.
+Future<void> _toggleNonVideo(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byKey(ShellKeys.dock),
+      matching: find.bySemanticsLabel('More options'),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(find.text('Hide non-video participants'));
+  await tester.pump();
+  // A switch leaves its menu open.
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
 void main() {
   testWidgets('a joined voice channel shows a tile per person and screen', (
     tester,
@@ -89,7 +108,7 @@ void main() {
     final app = await MockApp.pump(tester);
     await _joinGeneral(tester);
 
-    await tester.tap(find.byTooltip('Hide non-video participants'));
+    await _toggleNonVideo(tester);
     await _pumpFor(tester, const Duration(milliseconds: 300));
 
     // Priya's camera and Tomás's screen; nobody else.
@@ -98,7 +117,7 @@ void main() {
     expect(_tileOf(_tomas, screen: true), findsOneWidget);
     expect(_tileOf(_tomas), findsNothing);
 
-    await tester.tap(find.byTooltip('Show non-video participants'));
+    await _toggleNonVideo(tester);
     await _pumpFor(tester, const Duration(milliseconds: 300));
     expect(_inView(find.byType(VoiceTileView)), findsNWidgets(6));
     await app.dispose(tester);
@@ -140,8 +159,8 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets("in a call, the chat's button leads the control bar, past a "
-      'divider; before joining it is in the header', (tester) async {
+  testWidgets("the chat's button is in the header, before joining and in a "
+      'call', (tester) async {
     final app = await MockApp.pump(tester);
     final voice = _voiceChannel(app);
     final header = find.byType(ChatHeader);
@@ -156,31 +175,14 @@ void main() {
 
     expect(
       find.descendant(of: header, matching: find.byType(VoiceChatButton)),
-      findsNothing,
+      findsOneWidget,
     );
-    final chat = find.descendant(
-      of: find.byType(VoiceControlBar),
-      matching: find.byType(VoiceChatButton),
-    );
-    expect(chat, findsOneWidget);
     expect(
-      tester.getCenter(chat).dx,
-      lessThan(tester.getCenter(_control('Mute')).dx),
-    );
-    final divider = find.descendant(
-      of: find.byType(VoiceControlBar),
-      matching: find.byWidgetPredicate(
-        (widget) => widget is Container && widget.constraints?.maxWidth == 1,
+      find.descendant(
+        of: find.byType(VoiceControlBar),
+        matching: find.byType(VoiceChatButton),
       ),
-    );
-    expect(divider, findsOneWidget);
-    expect(
-      tester.getCenter(divider).dx,
-      greaterThan(tester.getCenter(chat).dx),
-    );
-    expect(
-      tester.getCenter(divider).dx,
-      lessThan(tester.getCenter(_control('Mute')).dx),
+      findsNothing,
     );
     await app.dispose(tester);
   });
@@ -290,24 +292,28 @@ void main() {
     final gridWidth = tester.getSize(_tileOf(_priya)).width;
 
     await tester.tap(_tileOf(_priya));
-    await tester.pump();
+    await _pumpFor(tester, const Duration(milliseconds: 700));
 
     expect(tester.getSize(_tileOf(_priya)).width, greaterThan(gridWidth));
-    // Five share the 768 inside the stage's padding, 8 apart.
-    expect(tester.getSize(_tileOf(_mira)).width, moreOrLessEquals(147.2));
+    // The strip's tiles: 8 apart, in the width the focused one has.
+    expect(tester.getSize(_tileOf(_mira)).width, moreOrLessEquals(121.6));
     expect(tester.widget<VoiceTileView>(_tileOf(_priya)).focused, isTrue);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
+    await _pumpFor(tester, const Duration(milliseconds: 700));
 
-    expect(tester.getSize(_tileOf(_priya)).width, gridWidth);
-    expect(tester.getSize(_tileOf(_mira)).width, gridWidth);
+    expect(
+      tester.getSize(_tileOf(_priya)).width,
+      moreOrLessEquals(gridWidth, epsilon: 1),
+    );
+    expect(
+      tester.getSize(_tileOf(_mira)).width,
+      moreOrLessEquals(gridWidth, epsilon: 1),
+    );
     await app.dispose(tester);
   });
 
-  testWidgets('the control bar mutes, turns the camera on and deafens', (
-    tester,
-  ) async {
+  testWidgets('the control bar mutes and turns the camera on', (tester) async {
     final app = await MockApp.pump(tester);
     await _joinGeneral(tester);
 
@@ -320,10 +326,6 @@ void main() {
     expect(app.read(voiceSessionProvider).camera, isTrue);
     expect(tester.widget<VoiceTileView>(_tileOf(1000)).camera, isTrue);
 
-    await tester.tap(_control('Deafen'));
-    await tester.pump();
-    expect(app.read(voiceSessionProvider).deafened, isTrue);
-    expect(tester.widget<VoiceTileView>(_tileOf(1000)).deafened, isTrue);
     await app.dispose(tester);
   });
 
@@ -333,7 +335,7 @@ void main() {
     final app = await MockApp.pump(tester);
     await _joinGeneral(tester);
 
-    await tester.tap(_inView(find.text('Disconnect')));
+    await tester.tap(_inView(find.bySemanticsLabel('Disconnect')));
     await tester.pump();
 
     expect(app.read(voiceSessionProvider).connected, isFalse);
@@ -446,7 +448,15 @@ void main() {
         isTrue,
       );
 
-      await tester.tap(_inView(find.widgetWithText(OcButton, 'Stop watching')));
+      // Nothing lies on the stream: its menu stops watching.
+      expect(find.widgetWithText(OcButton, 'Stop watching'), findsNothing);
+      expect(_inView(find.text('LIVE')), findsNothing);
+      await tester.tap(
+        _tileOf(_tomas, screen: true),
+        buttons: kSecondaryButton,
+      );
+      await _pumpFor(tester, const Duration(milliseconds: 300));
+      await tester.tap(find.text('Stop watching'));
       await _pumpFor(tester, const Duration(milliseconds: 300));
 
       expect(app.repository.watched, isEmpty);

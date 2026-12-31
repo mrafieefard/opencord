@@ -105,12 +105,12 @@ class CompactMessage extends StatelessWidget {
     );
     return AnimatedContainer(
       duration: OcMotion.of(context).hover,
-      margin: EdgeInsets.only(top: first ? OcSpace.s16 : 0),
+      margin: EdgeInsets.only(top: MessageItem.gapAbove(first)),
       padding: EdgeInsets.fromLTRB(
         OcSpace.s16,
-        first ? OcSpace.s4 : 2,
+        first ? OcSpace.s8 : OcSpace.s4,
         OcSpace.s16,
-        2,
+        OcSpace.s4,
       ),
       decoration: BoxDecoration(
         color: highlighted
@@ -185,6 +185,7 @@ class CompactMessage extends StatelessWidget {
                           serverKey: serverKey,
                           message: message,
                           senderName: author,
+                          onSelectionChanged: onSelectionChanged,
                         ),
                       ),
                     if (message.uploads.isNotEmpty)
@@ -318,7 +319,6 @@ class _Retry extends StatelessWidget {
           Icon(
             OcIcons.error,
             size: 14,
-            fill: 0,
             color: colors.text,
             semanticLabel: 'Not sent',
           ),

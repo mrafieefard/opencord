@@ -117,8 +117,8 @@ $env:OPENCORD_SERVER_NAME = $Name
 
 Write-Host ''
 Write-Host 'Then, in this order:'
-Write-Host "  1. On this PC, open Opencord, Add server, address $($Address):$Port, and"
-Write-Host '     paste the owner claim token this prints below.'
+Write-Host '  1. On this PC, open Opencord, Add server, and paste the owner_link='
+Write-Host '     link this prints below.'
 Write-Host '  2. Copy the invite= link it prints once the server has an owner, and'
 Write-Host '     add the server with it on the Mac and on the Linux machine.'
 Write-Host '  3. All three join the same voice channel. Both directions, then each'

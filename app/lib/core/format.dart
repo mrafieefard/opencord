@@ -138,6 +138,7 @@ String previewText(
   String content, {
   required String? Function(int id) user,
   required String? Function(int id) channel,
+  String? Function(int id)? role,
 }) {
   final fences = findFences(content);
   final buffer = StringBuffer();
@@ -160,6 +161,7 @@ String previewText(
     text,
     user: (id, _) => '@${user(id) ?? 'unknown'}',
     channel: (id, _) => '#${channel(id) ?? 'unknown'}',
+    role: (id, _) => '@${role?.call(id) ?? 'unknown'}',
   ).replaceAll(_quote, '');
   return text.replaceAll(_space, ' ').trim();
 }

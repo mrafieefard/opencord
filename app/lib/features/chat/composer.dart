@@ -14,7 +14,9 @@ import 'package:opencord/core/model/commands.dart';
 import 'package:opencord/core/format.dart';
 import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/model/permissions.dart';
+import 'package:opencord/core/providers/mention_rules.dart';
 import 'package:opencord/core/providers/providers.dart';
+import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/chat/attachments/staged_tiles.dart';
 import 'package:opencord/features/chat/attachments/summary.dart';
@@ -30,6 +32,7 @@ import 'package:opencord/features/chat/suggestions.dart';
 import 'package:opencord/features/chat/voice/mic_button.dart';
 import 'package:opencord/features/chat/voice/recording_bar.dart';
 import 'package:opencord/features/chat/voice/voice_recorder_state.dart';
+import 'package:opencord/ui/emoji/emoji_text.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -38,6 +41,7 @@ import 'package:opencord/ui/widgets/measured_height.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
 import 'package:opencord/ui/widgets/popover.dart';
 import 'package:opencord/ui/widgets/toast.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// How often "typing" is sent while typing (§6).
 const typingInterval = Duration(seconds: 8);
@@ -113,7 +117,7 @@ class _ComposerState extends ConsumerState<Composer> {
   @override
   void initState() {
     super.initState();
-    _text = TextEditingController(
+    _text = EmojiTextController(
       text: ref.read(composerProvider(_channel)).draft,
     );
     _text.addListener(_onChanged);
@@ -129,6 +133,22 @@ class _ComposerState extends ConsumerState<Composer> {
       oldWidget.controller.detachComposer(_requestFocus);
       widget.controller.attachComposer(_requestFocus);
     }
+  }
+
+  Size? _window;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The popup's width and height are measured from the field as it was:
+    // measure again once the field has its new place.
+    final window = MediaQuery.sizeOf(context);
+    if (_window != null && _window != window) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    }
+    _window = window;
   }
 
   @override
@@ -157,6 +177,7 @@ class _ComposerState extends ConsumerState<Composer> {
             next.draft,
             members: _memberNames(data),
             channels: _channelNames(data),
+            roles: mentionableRoles(data, widget.channel.channel),
           )
         : next.draft;
     if (text != _text.text) {
@@ -235,7 +256,13 @@ class _ComposerState extends ConsumerState<Composer> {
     if (token?.start != _dismissedAt) _dismissedAt = null;
     final listed = token == null || _dismissedAt != null
         ? const <Suggestion>[]
-        : commands ?? suggest(data!, channel!, token);
+        : commands ??
+              suggest(
+                data!,
+                channel!,
+                token,
+                skinTone: ref.read(skinToneProvider),
+              );
     _groups = commands == null || listed.isEmpty
         ? const []
         : groupCommands(listed.cast<CommandSuggestion>(), data!);
@@ -488,6 +515,7 @@ class _ComposerState extends ConsumerState<Composer> {
       text,
       members: _memberNames(data),
       channels: _channelNames(data),
+      roles: mentionableRoles(data, widget.channel.channel),
     );
     final editing = state.editing;
     if (editing != null) {
@@ -690,6 +718,7 @@ class _ComposerState extends ConsumerState<Composer> {
                 messageSummary(about),
                 user: (id) => data.authorOf(id).name,
                 channel: (id) => data.channels[id]?.name,
+                role: (id) => data.roles[id]?.name,
               ),
               onTap: () => widget.controller.jumpToMessage(about.id),
               onClose: _composer.cancel,
@@ -736,13 +765,17 @@ class _ComposerState extends ConsumerState<Composer> {
               icon: OcIcons.mood,
               tooltip: 'Emoji',
               onPressed: () async {
-                final emoji = await showEmojiPicker(
+                var picked = false;
+                await showEmojiPicker(
                   context,
                   anchor: globalRectOf(context),
+                  onPicked: (emoji) {
+                    if (!mounted) return;
+                    picked = true;
+                    _insert(emoji);
+                  },
                 );
-                if (emoji == null || !mounted) return;
-                _focus.requestFocus();
-                _insert(emoji);
+                if (picked && mounted) _focus.requestFocus();
               },
             ),
           ),
@@ -844,6 +877,7 @@ class _ComposerState extends ConsumerState<Composer> {
                 context,
                 'Message #$channelName',
               ),
+              contextMenuBuilder: ocTextMenu,
             ),
           ),
         ),
@@ -852,7 +886,9 @@ class _ComposerState extends ConsumerState<Composer> {
   }
 
   String get _popupTitle => switch (_suggestions.firstOrNull) {
-    MemberSuggestion() => 'Members',
+    MemberSuggestion() ||
+    EveryoneSuggestion() ||
+    RoleSuggestion() => 'Mentions',
     ChannelSuggestion() => 'Channels',
     EmojiSuggestion() => 'Emoji',
     CommandSuggestion() || ChoiceSuggestion() || null => '',
@@ -868,8 +904,9 @@ class _ComposerState extends ConsumerState<Composer> {
 
   /// It never reaches past the top of the window.
   double _roomAbove() {
-    final top = _frame?.localToGlobal(Offset.zero).dy;
-    if (top == null) return PopupMetrics.cap;
+    final at = _frame?.localToGlobal(Offset.zero).dy;
+    if (at == null) return PopupMetrics.cap;
+    final top = at - layerOrigin(context).dy;
     return math.min(PopupMetrics.cap, top - 2 * PopupMetrics.gap);
   }
 }

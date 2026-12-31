@@ -4,18 +4,18 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'package:opencord/features/updates/update_square.dart';
-import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_springs.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/theme/oc_update_colors.dart';
 
-/// The square, as the rail's float is.
+/// The square in the middle, as the rail's float is wide; and the button
+/// the circle opens from.
 const _square = OcFloats.rail;
 const _half = _square / 2;
+const _button = 28.0;
 
 /// How much the square grows on its way to the middle.
 const _grown = 1.2;
@@ -83,6 +83,9 @@ class UpdateCoverController extends ChangeNotifier {
   Rect _home = Rect.zero;
   Future<void>? _captionIn;
 
+  /// The wave's progress at which the circle reaches the middle.
+  double _whiteWave = _whiteAt;
+
   /// Plays steps 1–2: the square at [squareRect] (global) glides to the
   /// middle, growing, then the wave covers the window and the caption
   /// comes in. Completes once everything has landed, or the cover is
@@ -103,10 +106,12 @@ class UpdateCoverController extends ChangeNotifier {
       await _run(springs.fade.animateTo(1, duration: _reducedFade));
       return;
     }
+    // The circle starts from nothing, as it ends in nothing.
+    final size = _box?.call()?.size;
     springs
       ..fade.value = 1
-      ..glide.value = 0
-      ..wave.value = 0
+      ..glide.value = 1
+      ..wave.value = size == null ? 0 : _gone(size)
       ..white.value = 0
       ..caption.value = 0
       ..fold.value = 0;
@@ -114,16 +119,18 @@ class UpdateCoverController extends ChangeNotifier {
     _ringShown = false;
     _white = false;
     _captioned = false;
+    _whiteWave = _whiteAt;
+    if (size != null) {
+      // The middle's icon turns on once the circle has reached it.
+      final reach = (_middle(size) - _home.center).distance;
+      final end = _farCorner(size);
+      final start = _button / 2;
+      _whiteWave = ((reach - start) / (end - start)).clamp(_whiteAt, 0.9);
+    }
     notifyListeners();
 
-    // 1. Lift out and glide to the middle, growing.
-    await _run(
-      OcSprings.simulate(springs.glide, spring: OcSprings.snappy, to: 1),
-    );
-    if (_springs == null) return;
-
-    // 2. The wave covers the window; the square turns white and the
-    // caption comes in on the way.
+    // The circle opens from the button and covers the window; the icon in
+    // the middle turns on once it has reached it, and the caption follows.
     _waveShown = true;
     _ringShown = true;
     _covering = true;
@@ -199,28 +206,28 @@ class UpdateCoverController extends ChangeNotifier {
     );
     if (_springs == null) return;
 
-    // 6. The wave pulls back into the square as it loses its white, then
-    // the square glides home.
+    // 6. The icon in the middle fades and the circle closes back onto the
+    // button.
     unawaited(
       _run(OcSprings.simulate(springs.white, spring: OcSprings.smooth, to: 0)),
     );
     _white = false;
+    // It goes on shrinking past the button's size, to nothing.
+    final size = _box?.call()?.size;
+    final gone = size == null ? -1.0 : _gone(size);
     await _run(
       OcSprings.simulate(
         springs.wave,
         spring: OcSprings.smoothFor(_waveBack),
-        to: 0,
+        to: gone,
       ),
     );
     if (_springs == null) return;
     _waveShown = false;
     notifyListeners();
-    await _run(
-      OcSprings.simulate(springs.glide, spring: OcSprings.snappy, to: 0),
-    );
     if (_springs == null || !updated) return;
 
-    // 7. It folds away.
+    // 7. The button folds away.
     await _wait(_beforeFold);
     if (_springs == null) return;
     onFold?.call();
@@ -291,6 +298,25 @@ class UpdateCoverController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Where the icon and the caption sit: the window's middle, a little up.
+  Offset _middle(Size size) => Offset(size.width / 2, size.height / 2 - _raise);
+
+  /// How far the circle opening from the button must reach to cover [size].
+  double _farCorner(Size size) {
+    final from = _home.center;
+    return math.sqrt(
+          math.pow(math.max(from.dx, size.width - from.dx), 2) +
+              math.pow(math.max(from.dy, size.height - from.dy), 2),
+        ) +
+        _past;
+  }
+
+  /// The wave's value at which the circle is nothing.
+  double _gone(Size size) {
+    const start = _button / 2;
+    return -start / (_farCorner(size) - start);
+  }
+
   Rect _local(Rect global) {
     final box = _box?.call();
     if (box == null || !box.hasSize) return global;
@@ -304,7 +330,7 @@ class UpdateCoverController extends ChangeNotifier {
     final springs = _springs;
     if (springs == null || !_covering) return;
     final x = springs.wave.value;
-    if (!_white && x >= _whiteAt) {
+    if (!_white && x >= _whiteWave) {
       _white = true;
       springs.whiteDone = _run(
         OcSprings.simulate(springs.white, spring: OcSprings.smooth, to: 1),
@@ -463,35 +489,33 @@ class _UpdateCoverState extends State<UpdateCover>
     final controller = widget.controller;
     final springs = controller._springs;
     if (!controller._shown || springs == null) return const SizedBox.shrink();
-    final center = Offset(size.width / 2, size.height / 2 - _raise);
-    final start = _square / 2 * _grown;
-    final end =
-        math.sqrt(
-          math.pow(math.max(center.dx, size.width - center.dx), 2) +
-              math.pow(math.max(center.dy, size.height - center.dy), 2),
-        ) +
-        _past;
-    final wave = springs.wave.value;
-    final radius = start + (end - start) * wave;
-    final glide = springs.glide.value;
+    final middle = controller._middle(size);
     final home = controller._home.center;
-    final squareCenter = Offset.lerp(home, center, glide)!;
+    final start = _button / 2;
+    final end = controller._farCorner(size);
+    final wave = springs.wave.value;
+    final radius = math.max(0.0, start + (end - start) * wave);
+    final white = springs.white.value.clamp(0.0, 1.0);
+    final fold = springs.fold.value.clamp(0.0, 1.0);
     final caption = springs.caption.value;
     final captionShift =
         (controller._captionEntering ? _captionRise : _captionDrop) *
         (1 - caption);
+    // The button, drawn here while the real one is held: it gives way to
+    // the circle as it opens, and comes back as the circle closes.
+    final button = (1 - wave * 4).clamp(0.0, 1.0) * (1 - fold);
     return AbsorbPointer(
       child: Opacity(
         opacity: springs.fade.value.clamp(0.0, 1.0),
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            if (controller._waveShown)
+            if (controller._waveShown && radius > 0)
               Positioned.fill(
                 child: CustomPaint(
                   key: UpdateCover.waveKey,
                   painter: UpdateWavePainter(
-                    center: center,
+                    center: home,
                     radius: radius,
                     ring: controller._ringShown
                         ? (
@@ -503,19 +527,44 @@ class _UpdateCoverState extends State<UpdateCover>
                 ),
               ),
             Positioned(
-              left: squareCenter.dx - _half,
-              top: squareCenter.dy - _half,
+              left: home.dx - _button / 2,
+              top: home.dy - _button / 2,
+              width: _button,
+              height: _button,
+              child: Opacity(
+                opacity: button,
+                child: Transform.scale(
+                  scale: 1 - fold,
+                  child: Icon(
+                    OcIcons.download,
+                    size: 16,
+                    // White on the circle, green on its own.
+                    color: Color.lerp(
+                      UpdateColors.button,
+                      UpdateColors.onFill,
+                      (radius / start).clamp(0.0, 1.0),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: middle.dx - _half,
+              top: middle.dy - _half,
               width: _square,
               height: _square,
-              child: Transform.scale(
-                scale: 1 + (_grown - 1) * glide,
-                child: _Square(springs: springs, icon: controller._icon),
+              child: Opacity(
+                opacity: white,
+                child: Transform.scale(
+                  scale: _grown,
+                  child: _Square(springs: springs, icon: controller._icon),
+                ),
               ),
             ),
             Positioned(
               left: 0,
               right: 0,
-              top: center.dy + _captionBelow,
+              top: middle.dy + _captionBelow,
               child: Opacity(
                 key: UpdateCover.captionKey,
                 opacity: caption.clamp(0.0, 1.0),
@@ -545,62 +594,24 @@ class _Square extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.oc;
-    final white = springs.white.value.clamp(0.0, 1.0);
-    final fold = springs.fold.value.clamp(0.0, 1.0);
     final check = springs.check.value;
     final checking = icon == OcIcons.check;
-    return Align(
-      alignment: Alignment.topCenter,
-      // Clipped only while it folds: the clip would cut its shadow square.
-      child: ClipRect(
-        clipBehavior: fold > 0 ? Clip.hardEdge : Clip.none,
-        child: Align(
-          alignment: Alignment.topCenter,
-          heightFactor: 1 - fold,
-          child: Opacity(
-            opacity: 1 - fold,
-            child: Container(
-              key: UpdateCover.squareKey,
-              width: _square,
-              height: _square,
-              decoration: BoxDecoration(
-                color: Color.lerp(
-                  colors.sidebar,
-                  UpdateColors.onFillFloat,
-                  white,
-                ),
-                border: Border.all(
-                  color: colors.border.withValues(
-                    alpha: colors.border.a * (1 - white),
-                  ),
-                ),
-                borderRadius: BorderRadius.circular(OcFloats.radius),
-                boxShadow: [
-                  for (final shadow in OcShadows.float(colors))
-                    shadow.copyWith(
-                      color: shadow.color.withValues(
-                        alpha: shadow.color.a * (1 - white),
-                      ),
-                    ),
-                ],
-              ),
-              alignment: Alignment.center,
-              child: UpdateTileFace(
-                color: Color.lerp(
-                  UpdateTileFace.restColor(colors),
-                  UpdateColors.onFillTile,
-                  white,
-                )!,
-                wash: UpdateColors.washRest * (1 - white),
-                icon: icon,
-                white: white,
-                iconScale: checking ? _checkFrom + (1 - _checkFrom) * check : 1,
-                arrowOpacity: checking ? check.clamp(0.0, 1.0) : 1,
-              ),
-            ),
-          ),
-        ),
+    return Container(
+      key: UpdateCover.squareKey,
+      width: _square,
+      height: _square,
+      decoration: BoxDecoration(
+        color: UpdateColors.onFillFloat,
+        borderRadius: BorderRadius.circular(OcFloats.radius),
+      ),
+      alignment: Alignment.center,
+      child: UpdateTileFace(
+        color: UpdateColors.onFillTile,
+        wash: 0,
+        icon: icon,
+        white: 1,
+        iconScale: checking ? _checkFrom + (1 - _checkFrom) * check : 1,
+        arrowOpacity: checking ? check.clamp(0.0, 1.0) : 1,
       ),
     );
   }

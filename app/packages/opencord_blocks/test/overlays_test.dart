@@ -29,7 +29,9 @@ void main() {
     // in-tree modal (nothing shows: the tickets example's New ticket sheet
     // was empty on the phone), on a sheet or on a card.
     for (final (width, shape) in [(360.0, 'sheet'), (800.0, 'card')]) {
-      testWidgets('a_named_modal_shows_its_content_as_a_$shape', (tester) async {
+      testWidgets('a_named_modal_shows_its_content_as_a_$shape', (
+        tester,
+      ) async {
         final controller = _showWithModals(
           nodes: [
             create(1, 'box', props: {'background': 'surface'}),
@@ -62,7 +64,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Open New Ticket'), findsOneWidget);
         expect(find.text('Tickets'), findsOneWidget);
-        expect(tester.getSize(find.text('Open New Ticket')).height, greaterThan(0));
+        expect(
+          tester.getSize(find.text('Open New Ticket')).height,
+          greaterThan(0),
+        );
       });
     }
 

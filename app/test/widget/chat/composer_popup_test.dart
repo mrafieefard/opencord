@@ -450,7 +450,7 @@ void main() {
     final app = await _openChat(tester);
 
     for (final (text, title) in [
-      ('hi @', 'MEMBERS'),
+      ('hi @', 'MENTIONS'),
       ('hi #', 'CHANNELS'),
       ('hi :smi', 'EMOJI'),
     ]) {

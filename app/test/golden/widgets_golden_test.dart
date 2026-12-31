@@ -95,8 +95,6 @@ void main() {
                   SizedBox(width: 8),
                   UnreadBadge(count: 12, muted: true),
                   SizedBox(width: 8),
-                  MentionBadge(),
-                  SizedBox(width: 8),
                   LivePill(),
                   SizedBox(width: 8),
                   ConnectionDot(connected: true),

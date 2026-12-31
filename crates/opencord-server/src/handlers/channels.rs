@@ -74,6 +74,7 @@ pub async fn create(ctx: &Ctx<'_>, request: proto::CreateChannel) -> Result<Resp
         user_limit: 0,
         text_in_voice: true,
         plugin,
+        icon: String::new(),
     };
     channels::insert(
         &mut *ctx.state.db.acquire().await?,
@@ -132,6 +133,13 @@ pub async fn update(ctx: &Ctx<'_>, request: proto::UpdateChannel) -> Result<Resp
             Some(topic) => validation::topic(topic)?,
             None => channel.topic.clone(),
         };
+        let icon = match &request.icon {
+            Some(_) if channel.kind == ChannelKind::Category => {
+                return Err(ApiError::invalid_argument("a category has no icon"));
+            }
+            Some(icon) => validation::channel_icon(icon)?,
+            None => channel.icon.clone(),
+        };
         let parent_id = match request.parent_id {
             None => channel.parent_id,
             Some(0) => None,
@@ -167,6 +175,7 @@ pub async fn update(ctx: &Ctx<'_>, request: proto::UpdateChannel) -> Result<Resp
         Channel {
             name,
             topic,
+            icon,
             parent_id,
             bitrate: request.bitrate.unwrap_or(channel.bitrate),
             user_limit: request.user_limit.unwrap_or(channel.user_limit),

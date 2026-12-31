@@ -5,12 +5,19 @@ import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/key_hint.dart';
+import 'package:opencord/ui/widgets/state_icon.dart';
 
 /// Hit area and icon size (§2.3).
 enum OcIconButtonSize {
   normal(OcSize.hitDefault, OcSize.iconButton),
   compact(OcSize.hitCompact, OcSize.iconRow),
   voice(OcSize.hitVoice, 22),
+
+  /// The user panel's mute, deafen and settings.
+  panel(32, 20),
+
+  /// As tall as a one-line text field, for a tile beside one.
+  field(39, OcSize.iconButton),
 
   /// Fits a 28 px bar, like an opened activity's when it is narrow.
   bar(22, 16);
@@ -45,6 +52,8 @@ class OcIconButton extends StatelessWidget {
     this.showTooltip = true,
     this.iconSize,
     this.pressedScale = 1.0,
+    this.borderRadius,
+    this.fill,
   });
 
   final IconData icon;
@@ -57,6 +66,11 @@ class OcIconButton extends StatelessWidget {
   final OcIconButtonSize size;
   final double? iconSize;
   final double pressedScale;
+
+  /// For a button joined to a neighbour: its corners in place of the circle,
+  /// and its background, given whether the pointer or focus is on it.
+  final BorderRadius? borderRadius;
+  final Color Function(bool lit)? fill;
   final bool active;
   final OcActiveStyle activeStyle;
 
@@ -119,11 +133,16 @@ class OcIconButton extends StatelessWidget {
           curve: OcMotion.curve,
           width: size.extent,
           height: size.extent,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: background),
-          child: Icon(
+          decoration: BoxDecoration(
+            borderRadius:
+                borderRadius ?? BorderRadius.circular(size.extent / 2),
+            color: fill?.call(state.active) ?? background,
+          ),
+          child: StateIcon(
             active ? (activeIcon ?? icon) : icon,
             size: iconSize ?? size.iconSize,
             color: foreground,
+            hovered: enabled && state.hovered,
           ),
         );
         if (pressedScale == 1.0) return child;

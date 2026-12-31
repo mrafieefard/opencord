@@ -11,6 +11,7 @@ import 'package:opencord/features/shell/desktop_shell.dart';
 import 'package:opencord/features/voice/user_audio_controls.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
+import 'package:opencord/ui/widgets/rolling_text.dart';
 
 import '../../support/app.dart';
 
@@ -51,6 +52,13 @@ Future<void> _closeMenu(WidgetTester tester) async {
   await _pumpFor(tester, const Duration(milliseconds: 300));
 }
 
+/// The volume's figure, which rolls from one number to the next.
+Finder _rolling(String text) => _inMenu(
+  find.byWidgetPredicate(
+    (widget) => widget is RollingText && widget.text == text,
+  ),
+);
+
 void main() {
   testWidgets(
     "someone's volume, Mute and Mute soundboard work here and are kept",
@@ -60,14 +68,14 @@ void main() {
       await _openMenu(tester, _inSidebar('Mira Okafor'));
 
       expect(_inMenu(find.text('User volume')), findsOneWidget);
-      expect(_inMenu(find.text('100%')), findsOneWidget);
+      expect(_rolling('100%'), findsOneWidget);
       await tester.tap(_inMenu(find.text('Mute')));
       await tester.pump();
       // The toggles leave the menu open, like Discord's.
       expect(find.byType(OcMenuPanel), findsOneWidget);
       tester.widget<Slider>(_inMenu(find.byType(Slider))).onChanged!(150);
       await tester.pump();
-      expect(_inMenu(find.text('150%')), findsOneWidget);
+      expect(_rolling('150%'), findsOneWidget);
       await tester.tap(_inMenu(find.text('Mute soundboard')));
       await tester.pump();
 
@@ -190,6 +198,8 @@ void main() {
     await _openMenu(tester, _inSidebar('Jonas Weber'));
     await tester.tap(_inMenu(find.text('Server mute')));
     await _pumpFor(tester, const Duration(milliseconds: 300));
+    // A toggle leaves the menu open.
+    await _closeMenu(tester);
     expect(
       find.descendant(
         of: find.byKey(DesktopShell.sidebarKey),
@@ -209,6 +219,7 @@ void main() {
     );
     await tester.tap(_inMenu(find.text('Server deafen')));
     await _pumpFor(tester, const Duration(milliseconds: 300));
+    await _closeMenu(tester);
     expect(
       find.descendant(
         of: find.byKey(DesktopShell.sidebarKey),

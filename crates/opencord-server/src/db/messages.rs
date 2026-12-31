@@ -14,6 +14,12 @@ pub struct MessageRow {
     pub interaction_user_id: Option<i64>,
     /// `CommandState` in the protocol.
     pub command_state: i64,
+    /// The message this one answers.
+    pub reply_to_id: Option<i64>,
+    /// When it was pinned, if it is.
+    pub pinned_at: Option<i64>,
+    /// `SystemKind` in the protocol; 0 for a message.
+    pub system_kind: i64,
 }
 
 /// The command a message is the result of.
@@ -36,8 +42,90 @@ pub async fn insert(
     channel_id: i64,
     author_id: i64,
     content: &str,
+    reply_to_id: Option<i64>,
 ) -> Result<(), sqlx::Error> {
-    insert_result(conn, id, channel_id, author_id, content, None).await
+    sqlx::query!(
+        "INSERT INTO messages (id, channel_id, author_id, content, reply_to_id)
+         VALUES ($1, $2, $3, $4, $5)",
+        id,
+        channel_id,
+        author_id,
+        content,
+        reply_to_id
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// A notice in the history: `kind` is a `SystemKind`, `author_id` who caused it.
+pub async fn insert_system(
+    conn: &mut SqliteConnection,
+    id: i64,
+    channel_id: i64,
+    author_id: i64,
+    kind: i32,
+) -> Result<(), sqlx::Error> {
+    let kind = i64::from(kind);
+    sqlx::query!(
+        "INSERT INTO messages (id, channel_id, author_id, content, system_kind)
+         VALUES ($1, $2, $3, '', $4)",
+        id,
+        channel_id,
+        author_id,
+        kind
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// `None` unpins.
+pub async fn set_pinned(
+    conn: &mut SqliteConnection,
+    id: i64,
+    pinned_at: Option<i64>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE messages SET pinned_at = $1 WHERE id = $2",
+        pinned_at,
+        id
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn count_pinned(
+    conn: &mut SqliteConnection,
+    channel_id: i64,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT COUNT(*) FROM messages
+         WHERE channel_id = $1 AND pinned_at IS NOT NULL AND deleted = FALSE",
+        channel_id
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Most recently pinned first.
+pub async fn pinned(
+    conn: &mut SqliteConnection,
+    channel_id: i64,
+) -> Result<Vec<MessageRow>, sqlx::Error> {
+    sqlx::query_as!(
+        MessageRow,
+        r#"SELECT id, channel_id, author_id, content, edited_at, deleted AS "deleted: bool",
+                  interaction_command, interaction_user_id, command_state,
+                  reply_to_id, pinned_at, system_kind
+           FROM messages
+           WHERE channel_id = $1 AND pinned_at IS NOT NULL AND deleted = FALSE
+           ORDER BY pinned_at DESC, id DESC"#,
+        channel_id
+    )
+    .fetch_all(conn)
+    .await
 }
 
 /// A message, or a command's public result with the command run.
@@ -75,7 +163,8 @@ pub async fn find(conn: &mut SqliteConnection, id: i64) -> Result<Option<Message
     sqlx::query_as!(
         MessageRow,
         r#"SELECT id, channel_id, author_id, content, edited_at, deleted AS "deleted: bool",
-                  interaction_command, interaction_user_id, command_state
+                  interaction_command, interaction_user_id, command_state,
+                  reply_to_id, pinned_at, system_kind
            FROM messages WHERE id = $1 AND deleted = FALSE"#,
         id
     )
@@ -154,7 +243,8 @@ pub async fn list(
     sqlx::query_as!(
         MessageRow,
         r#"SELECT id, channel_id, author_id, content, edited_at, deleted AS "deleted: bool",
-                  interaction_command, interaction_user_id, command_state
+                  interaction_command, interaction_user_id, command_state,
+                  reply_to_id, pinned_at, system_kind
            FROM messages
            WHERE channel_id = $1 AND id < $2 AND deleted = FALSE
            ORDER BY id DESC

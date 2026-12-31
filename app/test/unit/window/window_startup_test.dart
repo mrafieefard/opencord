@@ -35,7 +35,7 @@ void main() {
       window.configuredBackground,
       UpdateColors.windowBackground.toARGB32(),
     );
-    expect(window.configuredBackground, 0xFF4D55D6);
+    expect(window.configuredBackground, 0xFF268A63);
   });
 
   test('a_covered_start_is_never_hidden_in_the_tray', () async {

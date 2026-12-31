@@ -37,6 +37,9 @@ dependencies:
   # uses it too, from milestone 4.
   opencord_plugin_host:
     path: packages/opencord_plugin_host
+  # The check box, radio dot and slider the app's own controls draw with.
+  opencord_blocks:
+    path: packages/opencord_blocks
   # A plugin's web app in the system's web view (web apps plan Task 3).
   opencord_web_area:
     path: packages/opencord_web_area
@@ -82,7 +85,7 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
-  # Material Symbols Rounded is the only icon family (desktop UI plan §2.3);
+  # Solar is the only icon family (desktop UI plan §2.3, D103);
   # the Material Icons font is left out so nothing can fall back to it.
   uses-material-design: false
 
@@ -107,6 +110,14 @@ flutter:
     - family: JetBrainsMono
       fonts:
         - asset: assets/fonts/JetBrainsMono-Regular.ttf
-    - family: MaterialSymbolsRounded
+    # Every emoji, on every system (tool/build_emoji_font.sh).
+    - family: Twemoji
       fonts:
-        - asset: assets/fonts/MaterialSymbolsRounded.ttf
+        - asset: assets/fonts/Twemoji.ttf
+    - family: Solar
+      fonts:
+        - asset: assets/fonts/Solar.ttf
+    # The icons a channel can be given (tool/build_channel_icons.py).
+    - family: SolarChannels
+      fonts:
+        - asset: assets/fonts/SolarChannels.ttf

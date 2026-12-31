@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/providers/providers.dart';
@@ -96,16 +97,34 @@ Future<void> _tapTop(WidgetTester tester, Finder tile) =>
 Rect _lerpMove(Rect from, Rect to, int ms) =>
     Rect.lerp(from, to, OcSpring.move.valueAt(Duration(milliseconds: ms)))!;
 
+/// Flips "Hide non-video participants", in the dock's More menu.
+Future<void> _toggleNonVideo(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byKey(ShellKeys.dock),
+      matching: find.bySemanticsLabel('More options'),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(find.text('Hide non-video participants'));
+  await tester.pump();
+  // A switch leaves its menu open.
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
 void main() {
   group('grid_is_16_by_10_in_at_most_1040', () {
-    // measure.json's `tiles` for the prototype's 6 tiles.
+    // The prototype's 6 tiles, 32 px higher now the dock floats over the
+    // stage and takes 64 px less of it than the old control bar.
     const widths = <(Size, List<double>)>[
-      (Size(1440, 900), [387, 333, 760, 318]),
-      (Size(1280, 800), [387, 316.3, 600, 251.3]),
-      (Size(1180, 800), [387, 203.4, 500, 477.3]),
-      (Size(1100, 800), [387, 297.2, 692, 289.7]),
-      (Size(980, 800), [387, 169.6, 572, 544.8]),
-      (Size(759, 700), [91, 256.5, 647, 270.9]),
+      (Size(1440, 900), [387, 301, 760, 318]),
+      (Size(1280, 800), [387, 284.3, 600, 251.3]),
+      (Size(1180, 800), [387, 171.4, 500, 477.3]),
+      (Size(1100, 800), [387, 265.2, 692, 289.7]),
+      (Size(980, 800), [387, 137.6, 572, 544.8]),
+      (Size(759, 700), [91, 224.5, 647, 270.9]),
     ];
     for (final (size, tiles) in widths) {
       testWidgets('6 tiles at ${size.width}', (tester) async {
@@ -122,9 +141,7 @@ void main() {
 
     testWidgets('2 tiles are at most 520 wide in all', (tester) async {
       final app = await _onStage(tester, size: const Size(1440, 900));
-      final prefs = find.byTooltip('Hide non-video participants');
-
-      await tester.tap(prefs);
+      await _toggleNonVideo(tester);
       await _settle(tester);
 
       expect(find.byType(VoiceTileView), findsNWidgets(2));
@@ -334,19 +351,19 @@ void main() {
       final group = tester.getRect(find.byKey(ShellKeys.tiles));
       expect(
         group,
-        rectMoreOrLessEquals(const Rect.fromLTWH(383, 101, 608, 682)),
+        rectMoreOrLessEquals(const Rect.fromLTWH(383, 101, 608, 618)),
       );
       expect(
         tester.getRect(_tile(_priya)),
         rectMoreOrLessEquals(
-          Rect.fromLTRB(group.left, group.top, group.right, group.bottom - 84),
+          // 16:9, with no video, in the middle of the 534 above the strip.
+          Rect.fromLTWH(group.left, group.top + 96, group.width, 342),
         ),
       );
       final strip = tester.getRect(_tile(_mira));
       expect(strip.bottom, group.bottom);
       expect(strip.height, 76);
-      // Five shares the width: (608 - 4 × 8) / 5.
-      expect(strip.width, moreOrLessEquals(115.2));
+      expect(strip.width, moreOrLessEquals(121.6));
       expect(strip.left, moreOrLessEquals(group.left));
 
       // In the strip: no prompt, no LIVE, a 36 avatar, a pill at 4, 4.
@@ -377,23 +394,21 @@ void main() {
       await app.dispose(tester);
     });
 
-    testWidgets('few share at most 200 each, centred', (tester) async {
+    testWidgets('few keep their shape, centred', (tester) async {
       final app = await _onStage(tester);
-      await tester.tap(find.byTooltip('Hide non-video participants'));
+      await _toggleNonVideo(tester);
       await _settle(tester);
       await tester.tap(_tile(_priya));
       await _settle(tester);
 
       final group = tester.getRect(find.byKey(ShellKeys.tiles));
       final strip = tester.getRect(_tile(_tomas, screen: true));
-      expect(strip.width, 200);
+      expect(strip.width, moreOrLessEquals(strip.height * 1.6));
       expect(strip.center.dx, moreOrLessEquals(group.center.dx));
       await app.dispose(tester);
     });
 
-    testWidgets('too many to share the width scroll, at 96 each', (
-      tester,
-    ) async {
+    testWidgets('too many to fit scroll, keeping their shape', (tester) async {
       final app = await _onStage(tester, size: const Size(980, 800));
       await _goLive(tester);
       await _settle(tester);
@@ -401,8 +416,8 @@ void main() {
       await tester.tap(_tile(_priya));
       await _settle(tester);
 
-      // Six others in 580: 6 × 96 + 5 × 8 = 616.
-      expect(tester.getSize(_tile(_mira)).width, 96);
+      // Six others in 580: 6 × 121.6 + 5 × 8 = 769.6.
+      expect(tester.getSize(_tile(_mira)).width, moreOrLessEquals(121.6));
       final strip = tester.state<ScrollableState>(
         find.descendant(
           of: find.byKey(ShellKeys.tiles),
@@ -410,7 +425,7 @@ void main() {
         ),
       );
       expect(strip.position.axisDirection, AxisDirection.right);
-      expect(strip.position.maxScrollExtent, moreOrLessEquals(36));
+      expect(strip.position.maxScrollExtent, moreOrLessEquals(189.6));
       await app.dispose(tester);
     });
   });
@@ -428,7 +443,7 @@ void main() {
     // The first frame is still in the old place, though layout has moved on.
     final focusedTo = tester.getRect(_flip(focused));
     final otherTo = tester.getRect(_flip(other));
-    expect(focusedTo.height, greaterThan(500));
+    expect(focusedTo.height, greaterThan(300));
     expect(
       tester.getRect(focused),
       rectMoreOrLessEquals(focusedFrom, epsilon: 0.01),
@@ -516,24 +531,22 @@ void main() {
     await app.dispose(tester);
   });
 
-  group('contents_fade_back_on_a_big_change', () {
-    testWidgets('a big resize fades them back', (tester) async {
+  group('tiles_grow_in_sight', () {
+    testWidgets('a big resize hides nothing', (tester) async {
       final app = await _onStage(tester);
       final tile = _tile(_priya);
+      final small = tester.getSize(tile);
       await tester.tap(tile);
       await tester.pump();
-      expect(_contents(tester, tile), 0);
-      await tester.pump(const Duration(milliseconds: 70));
-      expect(_contents(tester, tile), 0);
-      await tester.pump(const Duration(milliseconds: 70));
-      expect(
-        _contents(tester, tile),
-        moreOrLessEquals(Curves.easeOut.transform(0.5)),
-      );
-      await tester.pump(const Duration(milliseconds: 70));
       expect(_contents(tester, tile), 1);
-
-      // The frame itself never fades.
+      await tester.pump(const Duration(milliseconds: 40));
+      // Laid out at the size it has on the way.
+      expect(tester.getSize(tile).height, greaterThan(small.height));
+      expect(
+        tester.getSize(tile).height,
+        lessThan(tester.getSize(_flip(tile)).height),
+      );
+      expect(_contents(tester, tile), 1);
       expect(_box(tester, tile).opacity, 1);
       await _settle(tester);
       await app.dispose(tester);
@@ -694,7 +707,7 @@ void main() {
   group('a_new_tile_arrives_and_the_others_move', () {
     testWidgets('a camera turned on, with only cameras shown', (tester) async {
       final app = await _onStage(tester);
-      await tester.tap(find.byTooltip('Hide non-video participants'));
+      await _toggleNonVideo(tester);
       await _settle(tester);
       final priya = _tile(_priya);
       final from = tester.getRect(priya);
@@ -772,12 +785,12 @@ void main() {
       expect(tester.renderObject(texture), same(surface));
     }
 
-    // Focused it fits; in the grid it fills.
+    // It fills its tile, which shown large has the camera's shape.
     FittedBox fitted() => tester.widget<FittedBox>(
       find.descendant(of: mira, matching: find.byType(FittedBox)),
     );
     expect(tester.widget<VoiceTileView>(mira).focused, isTrue);
-    expect(fitted().fit, BoxFit.contain);
+    expect(fitted().fit, BoxFit.cover);
     await tester.tap(mira);
     await _settle(tester);
     expect(fitted().fit, BoxFit.cover);
@@ -812,7 +825,7 @@ void main() {
     expect(
       tester.getRect(find.byKey(ShellKeys.tiles)),
       rectMoreOrLessEquals(
-        const Rect.fromLTWH(387, 316.3, 600, 251.3),
+        const Rect.fromLTWH(387, 284.3, 600, 251.3),
         epsilon: 1,
       ),
     );

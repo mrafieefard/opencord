@@ -36,6 +36,7 @@ cpal = { version = "0.18.2", features = ["pipewire"] }
 data-encoding = "2.11.1"
 ebur128 = "0.1.10"
 ed25519-dalek = "3.0.0"
+flacenc = { version = "0.5.1", default-features = false }
 ffmpeg-next = { version = "9.0.0", default-features = false, features = ["codec", "format", "software-scaling"] }
 # The backend `zip`'s "deflate" feature already builds, so there is one copy.
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }

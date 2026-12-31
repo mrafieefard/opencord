@@ -53,6 +53,10 @@ typedef MockViewFactory = MockViewScript Function(String viewId);
 /// little simulated life, plus debug triggers for edge states. Everything
 /// lives in memory.
 class MockRepository implements OpencordRepository {
+  /// False plays a server from before channel icons, which drops them.
+  @visibleForTesting
+  bool keepsChannelIcons = true;
+
   MockRepository({
     DateTime Function()? clock,
     Random? random,
@@ -566,21 +570,23 @@ class MockRepository implements OpencordRepository {
     r'^(?:opencord(s)?://)([^/:#\s]+)(?::(\d+))?/invite/([A-Za-z0-9]+)(?:#fp=([0-9a-fA-F]{64}))?$',
     caseSensitive: false,
   );
+  static final _ownerLink = RegExp(
+    r'^(?:opencord(s)?://)([^/:#?\s]+)(?::(\d+))?/?\?claim=([A-Za-z0-9]+)(?:#fp=([0-9a-fA-F]{64}))?$',
+    caseSensitive: false,
+  );
   static final _address = RegExp(
     r'^(?:opencord(s)?://)?([A-Za-z0-9.-]+)(?::(\d{1,5}))?/?$',
     caseSensitive: false,
   );
 
   @override
-  Future<AddServerResult> addServer(
-    String linkOrAddress, {
-    String? claimToken,
-  }) async {
+  Future<AddServerResult> addServer(String linkOrAddress) async {
     await _latency(500);
     final input = linkOrAddress.trim();
     final invite = _invite.firstMatch(input);
     final address = _address.firstMatch(input);
-    final match = invite ?? address;
+    final ownerLink = _ownerLink.firstMatch(input);
+    final match = invite ?? ownerLink ?? address;
     if (match == null) {
       throw const RepoException(
         RepoErrorKind.invalidArgument,
@@ -601,12 +607,11 @@ class MockRepository implements OpencordRepository {
         'Could not connect: connection refused.',
       );
     }
-    final linkFingerprint = invite?.group(5)?.toLowerCase();
+    final linkFingerprint = (invite ?? ownerLink)?.group(5)?.toLowerCase();
     if (linkFingerprint == null && !_trusted.contains(key)) {
       return ServerNeedsTrust(address: key, fingerprint: fakeFingerprint(key));
     }
-    final owner = claimToken != null && claimToken.trim().isNotEmpty;
-    final server = _newServer(key, owner: owner);
+    final server = _newServer(key, owner: ownerLink != null);
     _world.servers.add(server);
     _emit(const ServersChanged());
     _connect(server);
@@ -1045,6 +1050,7 @@ class MockRepository implements OpencordRepository {
     int? bitrate,
     int? userLimit,
     bool? textInVoice,
+    String? icon,
   }) async {
     final server = _server(serverKey);
     _require(server, Permissions.manageChannels);
@@ -1073,6 +1079,7 @@ class MockRepository implements OpencordRepository {
       bitrate: bitrate,
       userLimit: userLimit,
       textInVoice: textInVoice,
+      icon: keepsChannelIcons ? icon : null,
     );
     server.channels[channelId] = updated;
     _emit(ChannelUpserted(serverKey, updated));
@@ -1678,6 +1685,20 @@ class MockRepository implements OpencordRepository {
     await _latency();
     server.voiceSettings = settings;
     _emit(VoiceSettingsChanged(serverKey, settings));
+    // As the server: the AFK channel's people can only listen.
+    for (final MapEntry(key: channelId, value: participants)
+        in server.voice.entries) {
+      var changed = false;
+      for (final (index, participant) in participants.indexed) {
+        final next = _settled(server, channelId, participant);
+        if (next == participant) continue;
+        participants[index] = next;
+        changed = true;
+      }
+      if (changed) {
+        _emit(VoiceChanged(serverKey, channelId, List.of(participants)));
+      }
+    }
   }
 
   // Lavalink nodes ----------------------------------------------------------------
@@ -3643,11 +3664,15 @@ class MockRepository implements OpencordRepository {
     final index = old.indexWhere((p) => p.userId == server.selfId);
     final before = index == -1 ? joining : old.removeAt(index);
     participants.add(
-      before.copyWith(
-        muted: muted,
-        deafened: deafened,
-        screensharing: false,
-        screenPaused: false,
+      _settled(
+        server,
+        channelId,
+        before.copyWith(
+          muted: muted,
+          deafened: deafened,
+          screensharing: false,
+          screenPaused: false,
+        ),
       ),
     );
     _calls[serverKey] = channelId;
@@ -3657,13 +3682,37 @@ class MockRepository implements OpencordRepository {
     _leftCall(server, from, server.selfId);
   }
 
+  /// [participant] as [channelId] allows: suppressed in the AFK channel,
+  /// with the camera and screen share off.
+  VoiceParticipant _settled(
+    MockServer server,
+    int channelId,
+    VoiceParticipant participant,
+  ) {
+    final afk = server.voiceSettings.afkChannelId == channelId;
+    if (!afk) return participant.copyWith(suppressed: false);
+    final own = participant.userId == server.selfId;
+    if (own && participant.screensharing) _endScreenShare(server.key);
+    if (own && participant.camera) {
+      _selfVoice = _selfVoice.copyWith(camera: false);
+      _emit(OwnCameraChanged(server.key, null));
+    }
+    return participant.copyWith(
+      suppressed: true,
+      camera: false,
+      cameraPaused: false,
+      screensharing: false,
+      screenPaused: false,
+    );
+  }
+
   void _addSelf(
     MockServer server,
     int channelId,
     List<VoiceParticipant> participants,
     VoiceParticipant self,
   ) {
-    participants.add(self);
+    participants.add(_settled(server, channelId, self));
     // Last in the map: the call joined last.
     _calls
       ..remove(server.key)
@@ -3691,11 +3740,14 @@ class MockRepository implements OpencordRepository {
       final speakers = <int>{
         for (final participant in participants)
           if (!participant.muted &&
+              !participant.suppressed &&
+              server.voiceSettings.afkChannelId != call.channel &&
               !participant.deafened &&
               participant.userId != server.selfId &&
               _random.nextDouble() < 0.45)
             participant.userId,
         if (self != null &&
+            !self.suppressed &&
             !self.muted &&
             !self.deafened &&
             _random.nextDouble() < 0.25)
@@ -4454,10 +4506,12 @@ class MockRepository implements OpencordRepository {
     final id = ++_nextDraft;
     final draft = SoundDraft(
       id: id,
-      duration: const Duration(seconds: 8),
+      duration: const Duration(seconds: 48),
       waveform: [
-        for (var i = 0; i < 600; i++)
-          (0.2 + 0.8 * ((i * 37) % 100) / 100) * (i % 150 < 120 ? 1 : 0.1),
+        for (var i = 0; i < 4800; i++)
+          (0.2 + 0.8 * ((i * 37) % 100) / 100) *
+              (i % 310 < 240 ? 1 : 0.08) *
+              (0.45 + 0.55 * sin(i / 90).abs()),
       ],
     );
     _drafts[id] = draft;
@@ -4507,6 +4561,9 @@ class MockRepository implements OpencordRepository {
   }
 
   @override
+  void stopSoundPreview() => soundsPreviewed.add('stop');
+
+  @override
   void closeSoundDraft(int draftId) => _drafts.remove(draftId);
 
   @override
@@ -4551,6 +4608,7 @@ class MockRepository implements OpencordRepository {
     String content, {
     required String nonce,
     required List<StagedFile> files,
+    int? replyToId,
   }) async {
     final server = _server(serverKey);
     _require(server, Permissions.sendMessages, channelId);
@@ -4641,7 +4699,11 @@ class MockRepository implements OpencordRepository {
         content: content,
         createdAt: now,
         attachments: attachments,
+        replyToId: replyToId,
       );
+      for (final (i, attachment) in attachments.indexed) {
+        _uploaded[(serverKey, attachment.id)] = files[i];
+      }
       server.messages[channelId]!.add(message);
       _emit(MessageCreated(serverKey, message));
       return message;
@@ -4659,6 +4721,9 @@ class MockRepository implements OpencordRepository {
 
   /// Staged files removed, for tests.
   final discardedStaged = <String>[];
+
+  /// What each attachment sent in this run was made from, to hand back.
+  final _uploaded = <(String, int), StagedFile>{};
 
   @override
   Future<void> stageUpload(
@@ -4709,7 +4774,21 @@ class MockRepository implements OpencordRepository {
     bool thumbnail = false,
   }) async {
     await _latency(40);
-    return mockGreyPngBytes;
+    final uploaded = _uploaded[(serverKey, attachmentId)];
+    if (uploaded?.bytes case final bytes?) return bytes;
+    if (uploaded?.path case final path?) return File(path).readAsBytes();
+    // The mock's own messages hold no files: stand-ins by their type.
+    final text = _world.servers
+        .where((server) => server.key == serverKey)
+        .expand((server) => server.messages.values)
+        .expand((messages) => messages)
+        .expand((message) => message.attachments)
+        .any(
+          (attachment) =>
+              attachment.id == attachmentId &&
+              attachment.contentType.startsWith('text/'),
+        );
+    return text ? mockTextBytes : mockGreyPngBytes;
   }
 
   @override

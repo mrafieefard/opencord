@@ -1,7 +1,7 @@
 // Screenshots of the app on the mock world, for the README and for showing
 // it off. Skipped unless OPENCORD_SHOWCASE names a folder to write them to:
 //
-//   OPENCORD_SHOWCASE=$PWD/../docs/images flutter test test/showcase
+//   OPENCORD_SHOWCASE=$PWD/../.github/images flutter test test/showcase
 import 'dart:io';
 import 'dart:ui' show ImageByteFormat;
 
@@ -108,7 +108,7 @@ void main() {
       ),
     );
     await _settle(tester);
-    await tester.tap(find.text('Appearance'));
+    await tester.tap(find.text('General'));
     await _settle(tester);
     await _shoot(tester, 'settings');
     await app.dispose(tester);

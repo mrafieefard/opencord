@@ -162,6 +162,29 @@ void main() {
     });
   });
 
+  group('centredTile', () {
+    test('as wide as a tall area, in its middle', () {
+      expect(
+        centredTile(const Rect.fromLTWH(0, 0, 608, 598)),
+        const Rect.fromLTWH(0, 128, 608, 342),
+      );
+    });
+
+    test('as tall as a wide area, in its middle', () {
+      expect(
+        centredTile(const Rect.fromLTWH(0, 0, 1000, 450)),
+        const Rect.fromLTWH(100, 0, 800, 450),
+      );
+    });
+  });
+
+  test('centredTile takes the shape it is given', () {
+    expect(
+      centredTile(const Rect.fromLTWH(0, 0, 1000, 600), 4 / 3),
+      const Rect.fromLTWH(100, 0, 800, 600),
+    );
+  });
+
   // An opened activity is a page, not a picture: it has no shape of its
   // own, so it takes the stage's whole width.
   group('gridLayout with opened activities', () {
@@ -245,13 +268,15 @@ void main() {
 
       expect(layout.large, const Rect.fromLTWH(0, 0, 608, 598));
       expect(layout.strip, const Rect.fromLTWH(0, 606, 608, 76));
-      expect(layout.stripTile.width, closeTo(115.2, 0.001));
+      expect(layout.stripTile.width, closeTo(121.6, 0.001));
       expect(layout.stripTile.height, 76);
     });
 
-    test('strip tiles are at most 200 and at least 96', () {
-      expect(focusLayout(area, 1).stripTile.width, 200);
-      expect(focusLayout(area, 20).stripTile.width, 96);
+    test('strip tiles are 16:10 however many there are', () {
+      for (final others in [1, 5, 20]) {
+        final tile = focusLayout(area, others).stripTile;
+        expect(tile.width / tile.height, closeTo(1.6, 0.001));
+      }
     });
 
     test('without others there is no strip', () {

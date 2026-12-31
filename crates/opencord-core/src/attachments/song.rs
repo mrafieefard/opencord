@@ -1,6 +1,7 @@
 //! Songs dropped on the music player (design 2026-10-24). A file the server
 //! already has, by its SHA-256, is queued at once; another is uploaded
-//! first, with `MusicUploadProgress` events and a way to cancel it.
+//! first, with `MusicUploadProgress` events and a way to cancel it. What the
+//! server can't play, a video say, has its sound converted here first.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +13,7 @@ use proto::request::Kind as Request;
 use proto::response::Result as Response;
 use sha2::{Digest, Sha256};
 
+use super::convert_song::{self, Converted};
 use super::upload::{PROGRESS_EVERY, Report, cancel_uploads, upload_one};
 use crate::api::types::{
     CoreError, CoreEventPayload, ErrorCode, MusicPlacement, OutgoingFile, UploadPhase,
@@ -84,29 +86,22 @@ async fn queue(
     play_now: bool,
     created: &Mutex<Vec<i64>>,
 ) -> Result<(), CoreError> {
-    let (sha256, size) = hash(path.clone()).await?;
-    report.sized(size);
-    let result_id = match find(report, &sha256, size).await? {
-        Some(result_id) => result_id,
-        None => {
-            let file = OutgoingFile {
-                path: Some(path),
-                bytes: None,
-                filename: report.filename.clone(),
-                staged_id: None,
-            };
-            upload_one(file, proto::AttachmentKind::Music, report, created).await?;
-            // Kept on the server now: nothing to cancel any more.
-            created
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clear();
-            find(report, &sha256, size)
-                .await?
-                .ok_or_else(|| CoreError::InvalidInput {
-                    message: "The server didn't keep the song".to_owned(),
-                })?
+    let result_id = if convert_song::needed(Path::new(&path)) {
+        let wav = blocking(move || convert_song::to_wav(Path::new(&path))).await?;
+        match send(report, path_of(&wav), wav.filename(), created).await {
+            // Too big as WAV: the same sound, smaller.
+            Err(CoreError::Server {
+                code: ErrorCode::FileTooLarge,
+                ..
+            }) => {
+                let flac = blocking(move || convert_song::to_flac(&wav)).await?;
+                send(report, path_of(&flac), flac.filename(), created).await?
+            }
+            sent => sent?,
         }
+    } else {
+        let filename = report.filename.clone();
+        send(report, path, filename, created).await?
     };
     let placement = if play_now {
         MusicPlacement::Now
@@ -125,6 +120,53 @@ async fn queue(
         )
         .await?;
     Ok(())
+}
+
+fn path_of(converted: &Converted) -> String {
+    converted.path.to_string_lossy().into_owned()
+}
+
+/// Runs `work` off the async runtime.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
+) -> Result<T, CoreError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| CoreError::InvalidInput {
+            message: error.to_string(),
+        })?
+}
+
+/// Has the server keep the file at `path` as `filename`, unless it already
+/// does; a search result for it.
+async fn send(
+    report: &SongReport<'_>,
+    path: String,
+    filename: String,
+    created: &Mutex<Vec<i64>>,
+) -> Result<String, CoreError> {
+    let (sha256, size) = hash(path.clone()).await?;
+    report.sized(size);
+    if let Some(result_id) = find(report, &sha256, size).await? {
+        return Ok(result_id);
+    }
+    let file = OutgoingFile {
+        path: Some(path),
+        bytes: None,
+        filename,
+        staged_id: None,
+    };
+    upload_one(file, proto::AttachmentKind::Music, report, created).await?;
+    // Kept on the server now: nothing to cancel any more.
+    created
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    find(report, &sha256, size)
+        .await?
+        .ok_or_else(|| CoreError::InvalidInput {
+            message: "The server didn't keep the song".to_owned(),
+        })
 }
 
 /// The file's SHA-256 and size, read off the async runtime.

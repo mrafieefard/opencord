@@ -174,7 +174,9 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets('speaking while a sound plays shows both rings', (tester) async {
+  testWidgets('speaking while a sound plays shows the sound ring in the list', (
+    tester,
+  ) async {
     final app = await MockApp.pump(tester);
     await _joinGeneral(tester);
     final channel = app.read(voiceSessionProvider).channelId!;
@@ -193,7 +195,7 @@ void main() {
     app.container.read(speakingProvider(_dev).notifier).set({_mira});
     await _pumpFor(tester, const Duration(milliseconds: 100));
 
-    // In the sidebar: the solid speaking ring inside the dashed one.
+    // In the sidebar: the sound's ring takes the speaking ring's place.
     final row = find.descendant(
       of: find.byKey(DesktopShell.sidebarKey),
       matching: find.byWidgetPredicate(
@@ -208,7 +210,7 @@ void main() {
           (widget) => widget is OcAvatar && widget.speaking,
         ),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     // On the tile: the dashed ring outside, the speaking border inside.
     final tile = find.byWidgetPredicate(
@@ -266,9 +268,12 @@ void main() {
       ),
     );
     await _pumpFor(tester, const Duration(milliseconds: 300));
-    await tester.tap(_inSettings(find.text('Sounds')).first);
+    await tester.tap(_inSettings(find.text('Voice & Video')).first);
     await _pumpFor(tester, const Duration(milliseconds: 300));
 
+    // Under the voice settings, further down the page.
+    await tester.ensureVisible(_inSettings(find.text('Mute all soundboards')));
+    await tester.pump();
     await tester.tap(_inSettings(find.text('Mute all soundboards')));
     await _pumpFor(tester, const Duration(milliseconds: 300));
     // Waits for the save bar, as every client setting does.

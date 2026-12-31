@@ -316,6 +316,8 @@ pub struct Channel {
     pub type_key: Option<String>,
     /// Plugin channels only.
     pub plugin_state: Option<PluginChannelState>,
+    /// The Solar icon shown instead of the kind's; empty for none.
+    pub icon: String,
 }
 
 /// Absent fields stay unchanged. An empty topic clears it; `parent_id` 0
@@ -329,6 +331,8 @@ pub struct ChannelChanges {
     pub bitrate: Option<u32>,
     pub user_limit: Option<u32>,
     pub text_in_voice: Option<bool>,
+    /// Empty goes back to the default.
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,6 +358,22 @@ pub struct Message {
     pub command_state: CommandRunState,
     /// In the order they were attached.
     pub attachments: Vec<Attachment>,
+    /// The message this one answers.
+    pub reply_to_id: Option<i64>,
+    /// In the order each emoji was first used.
+    pub reactions: Vec<Reaction>,
+    pub pinned: bool,
+    /// The notice left when someone pins a message: it has no author text,
+    /// and `reply_to_id` is the pinned message.
+    pub is_pin_notice: bool,
+}
+
+/// One emoji on a message, and who used it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reaction {
+    pub emoji: String,
+    /// In the order they reacted.
+    pub user_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -738,6 +758,17 @@ pub enum CoreEventPayload {
     MessageDelete {
         channel_id: i64,
         message_id: i64,
+    },
+    /// The whole list after a change.
+    MessageReactions {
+        channel_id: i64,
+        message_id: i64,
+        reactions: Vec<Reaction>,
+    },
+    MessagePin {
+        channel_id: i64,
+        message_id: i64,
+        pinned: bool,
     },
     ChannelCreate(Channel),
     ChannelUpdate(Channel),

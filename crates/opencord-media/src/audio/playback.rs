@@ -180,6 +180,8 @@ struct Sound {
     /// Played by this device alone, a voice cue or a preview: heard while
     /// deafened too.
     own: bool,
+    /// A preview: the next one replaces it, and it can be stopped.
+    preview: bool,
     /// Its next 10 ms; silence past its end.
     tick: [f32; TICK],
 }
@@ -464,10 +466,23 @@ impl Playback {
         self.push_sound(samples, gain, false);
     }
 
-    /// Plays a sound of this device's own, a voice cue or a preview, mono
-    /// at 48 kHz, at `gain` (0–1). Heard while deafened too.
+    /// Plays a sound of this device's own, a voice cue, mono at 48 kHz, at
+    /// `gain` (0–1). Heard while deafened too.
     pub fn play_own_sound(&mut self, samples: Arc<[f32]>, gain: f32) {
         self.push_sound(samples, gain, true);
+    }
+
+    /// [`Self::play_own_sound`] for a preview: it replaces the last one.
+    pub fn play_preview(&mut self, samples: Arc<[f32]>, gain: f32) {
+        self.stop_preview();
+        self.push_sound(samples, gain, true);
+        if let Some(sound) = self.sounds.last_mut() {
+            sound.preview = true;
+        }
+    }
+
+    pub fn stop_preview(&mut self) {
+        self.sounds.retain(|sound| !sound.preview);
     }
 
     fn push_sound(&mut self, samples: Arc<[f32]>, gain: f32, own: bool) {
@@ -476,6 +491,7 @@ impl Playback {
             position: 0,
             gain: gain.clamp(0.0, 1.0),
             own,
+            preview: false,
             tick: [0.0; TICK],
         });
     }
@@ -1051,6 +1067,18 @@ mod tests {
         // The short one ended while deafened; the long one plays on to its
         // end at 100 ms.
         assert_eq!(after, [0.25, 0.25, 0.25, 0.25, 0.25, 0.0]);
+    }
+
+    #[test]
+    fn a_preview_replaces_the_last_one_and_stops_alone() {
+        let mut playback = Playback::new();
+        let tone = || -> Arc<[f32]> { Arc::from(vec![0.25; 4_800]) };
+        playback.play_sound(tone(), 1.0);
+        playback.play_preview(tone(), 1.0);
+        playback.play_preview(tone(), 1.0);
+        assert_eq!(playback.sounds.len(), 2);
+        playback.stop_preview();
+        assert_eq!(playback.sounds.len(), 1);
     }
 
     #[test]

@@ -6,8 +6,8 @@ import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 
-/// A row of choices where one is picked, shown inverted (§5.3 "active
-/// toggle"): expiry times, use limits, settings with a few values.
+/// A row of views or filters where one is picked, shown inverted (§5.3
+/// "active toggle"). A choice of a value is an `OcRadioGroup`.
 class ChoiceChips<T> extends StatelessWidget {
   const ChoiceChips({
     super.key,

@@ -10,6 +10,7 @@ import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// The identity lives in the system keyring; when that cannot be reached
 /// (none on the bus, or its unlock prompt dismissed), nothing else can
@@ -77,6 +78,7 @@ class _KeyringUnavailableViewState
                         style: OcText.body.copyWith(
                           color: colors.textSecondary,
                         ),
+                        contextMenuBuilder: ocTextMenu,
                       ),
                       const SizedBox(height: OcSpace.s8),
                       Text(

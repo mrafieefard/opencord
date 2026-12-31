@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:opencord/features/channels/notify_menu.dart';
 import 'package:opencord/features/members/member_avatar.dart';
 import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/model/misc.dart';
@@ -9,6 +10,7 @@ import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
+import 'package:opencord/core/settings/voice_view_prefs.dart';
 import 'package:opencord/features/channels/channel_row.dart';
 import 'package:opencord/features/members/member_actions.dart';
 import 'package:opencord/features/shell/navigation.dart';
@@ -17,9 +19,10 @@ import 'package:opencord/features/soundboard/soundboard_ring.dart';
 import 'package:opencord/features/voice/voice_controls.dart';
 import 'package:opencord/features/voice/voice_focus.dart';
 import 'package:opencord/features/voice/voice_layout.dart';
-import 'package:opencord/features/settings/server_settings.dart';
+import 'package:opencord/features/settings/channel_settings.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
+import 'package:opencord/ui/motion/oc_animated_size.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
@@ -41,15 +44,15 @@ class VoiceChannelRow extends ConsumerWidget {
     super.key,
     required this.serverKey,
     required this.channel,
-    this.reorderIndex,
+    this.dragHeader,
   });
 
   final String serverKey;
   final Channel channel;
 
-  /// Its place among the channels that reorder by dragging, for people
-  /// who may reorder them. Only its own line drags, not who is in it.
-  final int? reorderIndex;
+  /// Makes its own line draggable, for people who may move channels. Only
+  /// the line drags, not who is in it: they drag to other channels.
+  final Widget Function(Widget header)? dragHeader;
 
   void _move(BuildContext context, WidgetRef ref, VoiceMemberDrag drag) {
     final member = ref
@@ -62,6 +65,13 @@ class VoiceChannelRow extends ConsumerWidget {
       ref: ref,
       serverKey: serverKey,
     ).moveTo(member, channel.id);
+  }
+
+  /// Opens its chat in the main view, without joining the call.
+  void _openChat(WidgetRef ref) {
+    ref.read(navigationProvider.notifier).openChannel(serverKey, channel.id);
+    ref.read(memberPanelProvider.notifier).close();
+    ref.read(voiceViewPrefsProvider.notifier).showChat();
   }
 
   Future<void> _join(BuildContext context, WidgetRef ref) async {
@@ -87,10 +97,14 @@ class VoiceChannelRow extends ConsumerWidget {
     final muted = ref.watch(
       notificationPrefsProvider.select((p) => p.muted(serverKey, channel.id)),
     );
-    final strong = selected || (read.unread > 0 && !muted);
     // Phase 1 servers have no voice: the channel shows, but only opens a
     // note that it is coming (Phase 1 §9.3).
     final voice = ref.read(repositoryProvider).capabilities.voice;
+    final canEdit = ref.watch(
+      serverProvider(
+        serverKey,
+      ).select((s) => s.data != null && canEditChannel(s.data!, channel.id)),
+    );
     return DragTarget<VoiceMemberDrag>(
       onWillAcceptWithDetails: (details) =>
           details.data.targets.contains(channel.id),
@@ -103,10 +117,10 @@ class VoiceChannelRow extends ConsumerWidget {
             ref,
             participants: participants.length,
             selected: selected,
-            strong: strong,
             read: read,
             muted: muted,
             voice: voice,
+            canEdit: canEdit,
             dropping: dropping.isNotEmpty,
           ),
           for (final participant in participants)
@@ -125,10 +139,10 @@ class VoiceChannelRow extends ConsumerWidget {
     WidgetRef ref, {
     required int participants,
     required bool selected,
-    required bool strong,
     required ReadState read,
     required bool muted,
     required bool voice,
+    required bool canEdit,
     required bool dropping,
   }) {
     final colors = context.oc;
@@ -141,70 +155,47 @@ class VoiceChannelRow extends ConsumerWidget {
       onSecondaryTap: (position) => _showMenu(context, ref, position),
       semanticLabel: voice
           ? '${channel.name}, voice, $participants connected'
+                '${channel.userLimit > 0 ? ', limit ${channel.userLimit}' : ''}'
                 '${read.unread > 0 ? ', ${read.unread} unread' : ''}'
           : '${channel.name}, voice, coming soon',
       selected: selected,
       cursor: SystemMouseCursors.basic,
-      builder: (context, state) => AnimatedContainer(
-        duration: OcMotion.of(context).hover,
-        height: 36,
-        margin: const EdgeInsets.fromLTRB(8, 0, 8, 2),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: selected || dropping
-              ? colors.selected
-              : state.active
-              ? colors.hover
-              : null,
-          borderRadius: BorderRadius.circular(10),
-          border: dropping ? Border.all(color: colors.text) : null,
-        ),
-        child: Row(
-          children: [
-            Icon(
-              OcIcons.volumeUp,
-              size: 18,
-              color: selected ? colors.text : colors.textSecondary,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: EllipsisText(
-                channel.name,
-                style: OcText.body.copyWith(
-                  fontWeight: strong ? FontWeight.w600 : FontWeight.w500,
-                  color: strong ? colors.text : colors.textSecondary,
-                ),
-              ),
-            ),
-            if (read.mentions > 0) ...[
-              const MentionBadge(),
-              const SizedBox(width: 4),
-            ],
-            if (read.unread > 0) ...[
-              UnreadBadge(count: read.unread, muted: muted),
-              const SizedBox(width: 4),
-            ],
-            if (!voice)
-              Text(
+      builder: (context, state) => ChannelRowView(
+        kind: ChannelKind.voice,
+        icon: channel.icon,
+        name: channel.name,
+        unread: read.unread,
+        mentions: read.mentions,
+        muted: muted,
+        selected: selected,
+        hovered: state.active,
+        dropping: dropping,
+        // Its text chat, when it has one (Phase 2 §12).
+        onChat: voice && channel.textInVoice ? () => _openChat(ref) : null,
+        onSettings: canEdit
+            ? () => openChannelSettings(context, ref, serverKey, channel.id)
+            : null,
+        // Who is in it shows below; a count only against a limit (§4.2).
+        trailing: !voice
+            ? Text(
                 'Soon',
                 style: OcText.small.copyWith(color: colors.textMuted),
               )
-            else if (participants > 0)
-              Text(
-                '$participants',
-                style: OcText.meta.copyWith(
-                  fontSize: 12.5,
-                  color: colors.textMuted,
-                ),
-              ),
-          ],
-        ),
+            : channel.userLimit > 0
+            // Gives its place to the row's buttons: on hover, and for
+            // people who can edit the channel whenever the gear shows.
+            ? OcAnimatedSize(
+                duration: OcMotion.of(context).hover,
+                curve: OcMotion.curve,
+                alignment: Alignment.centerRight,
+                child: state.active || (selected && canEdit)
+                    ? const SizedBox.shrink()
+                    : LimitBadge(count: participants, limit: channel.userLimit),
+              )
+            : null,
       ),
     );
-    return switch (reorderIndex) {
-      final index? => ReorderableDragStartListener(index: index, child: header),
-      null => header,
-    };
+    return dragHeader?.call(header) ?? header;
   }
 
   Future<void> _showMenu(BuildContext context, WidgetRef ref, Offset position) {
@@ -231,6 +222,15 @@ class VoiceChannelRow extends ConsumerWidget {
               .read(navigationProvider.notifier)
               .openChannel(serverKey, channel.id),
         ),
+        if (ref.read(repositoryProvider).capabilities.voice &&
+            channel.textInVoice)
+          OcMenuItem(
+            label: 'Open chat',
+            icon: OcIcons.chat,
+            onSelected: () => _openChat(ref),
+          ),
+        if (channel.textInVoice)
+          notifyMenu(ref, serverKey, channel: channel.id),
         OcMenuItem(
           label: 'Copy link',
           icon: OcIcons.link,
@@ -246,13 +246,8 @@ class VoiceChannelRow extends ConsumerWidget {
           OcMenuItem(
             label: 'Edit channel',
             icon: OcIcons.edit,
-            onSelected: () => showServerSettings(
-              context,
-              ref,
-              serverKey: serverKey,
-              page: 'channels',
-              channel: channel.id,
-            ),
+            onSelected: () =>
+                openChannelSettings(context, ref, serverKey, channel.id),
           ),
           OcMenuItem(
             label: 'Delete channel',
@@ -364,6 +359,9 @@ class _Participant extends ConsumerWidget {
       builder: (context, hover) => Container(
         height: 30,
         margin: const EdgeInsets.fromLTRB(42, 0, 16, 0),
+        // The picture and the badges keep off the hover background's
+        // rounded ends.
+        padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
           color: hover.active ? colors.hover : null,
           borderRadius: BorderRadius.circular(10),
@@ -377,37 +375,57 @@ class _Participant extends ConsumerWidget {
                 userId: participant.userId,
                 name: name,
                 size: 22,
-                speaking: speaking,
+                // The soundboard's ring takes its place.
+                speaking: speaking && sound == null,
               ),
             ),
             const SizedBox(width: 8),
-            Flexible(
-              child: EllipsisText(
-                name,
-                style: OcText.small.copyWith(
-                  fontSize: 13,
-                  color: speaking ? colors.text : colors.textSecondary,
-                ),
+            // The name and the sound playing take the free space, so the
+            // badges after them sit at the end of the row.
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: EllipsisText(
+                      name,
+                      style: OcText.small.copyWith(
+                        fontSize: 13,
+                        color: speaking ? colors.text : colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                  if (sound?.emoji case final emoji?)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: ExcludeSemantics(
+                        child: Text(
+                          emoji,
+                          style: const TextStyle(
+                            fontFamily: OcText.emojiFamily,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-            if (sound?.emoji case final emoji?)
-              Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: ExcludeSemantics(
-                  child: Text(emoji, style: const TextStyle(fontSize: 13)),
-                ),
-              ),
-            const Spacer(),
-            for (final icon in [
-              if (mutedHere) OcIcons.volumeOff,
-              if (participant.muted || participant.serverMuted) OcIcons.micOff,
+            // A moderator's mute or deafen is red, apart from their own.
+            for (final (icon, byServer) in [
+              if (mutedHere) (OcIcons.volumeOff, false),
+              if (participant.muted || participant.serverMuted)
+                (OcIcons.micOff, participant.serverMuted),
               if (participant.deafened || participant.serverDeafened)
-                OcIcons.headsetOff,
-              if (participant.camera) OcIcons.videocam,
+                (OcIcons.headsetOff, participant.serverDeafened),
+              if (participant.camera) (OcIcons.videocam, false),
             ])
               Padding(
                 padding: const EdgeInsets.only(left: 4),
-                child: Icon(icon, size: 16, color: colors.textMuted),
+                child: Icon(
+                  icon,
+                  size: 16,
+                  color: byServer ? colors.recording : colors.textMuted,
+                ),
               ),
             if (participant.screensharing) ...[
               const SizedBox(width: 4),

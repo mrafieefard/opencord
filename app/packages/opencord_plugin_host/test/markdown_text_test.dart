@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord_plugin_host/opencord_plugin_host.dart';
 
-const _style = TextStyle(fontFamily: 'Inter', fontSize: 14, color: Color(0xFFE6E6EA));
+const _style = TextStyle(
+  fontFamily: 'Inter',
+  fontSize: 14,
+  color: Color(0xFFE6E6EA),
+);
 const _link = Color(0xFF7C8CFF);
 const _code = Color(0xFF26262C);
 
@@ -69,7 +73,10 @@ void main() {
   // Fails if a paragraph's text isn't drawn.
   testWidgets('a paragraph is drawn', (tester) async {
     await _pump(tester, 'Hello there');
-    expect(find.textContaining('Hello there', findRichText: true), findsOneWidget);
+    expect(
+      find.textContaining('Hello there', findRichText: true),
+      findsOneWidget,
+    );
   });
 
   // Fails if bold, italic or strike lose their style.
@@ -81,7 +88,9 @@ void main() {
   });
 
   // Fails if inline code isn't monospace on the code background.
-  testWidgets('inline code is monospace on the code background', (tester) async {
+  testWidgets('inline code is monospace on the code background', (
+    tester,
+  ) async {
     await _pump(tester, 'run `make all` now');
     final style = _styleOf(tester, 'make all');
     expect(style.fontFamily, 'JetBrainsMono');
@@ -89,14 +98,18 @@ void main() {
   });
 
   // Fails if a fenced block isn't drawn monospace in a box of its own.
-  testWidgets('a fenced code block is monospace in its own box', (tester) async {
+  testWidgets('a fenced code block is monospace in its own box', (
+    tester,
+  ) async {
     await _pump(tester, 'Before\n```dart\nfinal x = 1;\n```');
     expect(_styleOf(tester, 'final x = 1;').fontFamily, 'JetBrainsMono');
     final box = tester.widget<DecoratedBox>(
-      find.ancestor(
-        of: find.textContaining('final x = 1;', findRichText: true),
-        matching: find.byType(DecoratedBox),
-      ).first,
+      find
+          .ancestor(
+            of: find.textContaining('final x = 1;', findRichText: true),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
     );
     expect((box.decoration as BoxDecoration).color, _code);
   });
@@ -105,10 +118,12 @@ void main() {
   testWidgets('a quote has a bar on its left', (tester) async {
     await _pump(tester, '> wise words');
     final box = tester.widget<DecoratedBox>(
-      find.ancestor(
-        of: find.textContaining('wise words', findRichText: true),
-        matching: find.byType(DecoratedBox),
-      ).first,
+      find
+          .ancestor(
+            of: find.textContaining('wise words', findRichText: true),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
     );
     final border = (box.decoration as BoxDecoration).border! as Border;
     expect(border.left.width, greaterThan(0));
@@ -120,9 +135,15 @@ void main() {
   // colour, so it looks like plain text), or the desktop's now is.
   testWidgets('links are underlined only when asked', (tester) async {
     await _pump(tester, 'see https://opencord.dev ok');
-    expect(_styleOf(tester, 'https://opencord.dev').decoration, isNot(TextDecoration.underline));
+    expect(
+      _styleOf(tester, 'https://opencord.dev').decoration,
+      isNot(TextDecoration.underline),
+    );
     await _pump(tester, 'see https://opencord.dev ok', underlineLinks: true);
-    expect(_styleOf(tester, 'https://opencord.dev').decoration, TextDecoration.underline);
+    expect(
+      _styleOf(tester, 'https://opencord.dev').decoration,
+      TextDecoration.underline,
+    );
   });
 
   testWidgets('tapping a link calls onLink with its url', (tester) async {
@@ -147,7 +168,9 @@ void main() {
 
   // Fails if a mention shows its raw token, or a name the callback didn't
   // give.
-  testWidgets('mentions show names, and unknown when there is none', (tester) async {
+  testWidgets('mentions show names, and unknown when there is none', (
+    tester,
+  ) async {
     await _pump(
       tester,
       'hi <@42> and <@7> in <#5> and <#6>',
@@ -163,7 +186,9 @@ void main() {
   });
 
   for (final brightness in Brightness.values) {
-    testWidgets('one message with every construct (${brightness.name})', (tester) async {
+    testWidgets('one message with every construct (${brightness.name})', (
+      tester,
+    ) async {
       tester.view.physicalSize = const Size(400, 360);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);

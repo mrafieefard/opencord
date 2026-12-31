@@ -549,6 +549,23 @@ impl TestClient {
         }
     }
 
+    /// Like [`Self::error`], but waits out the rate limit first, for a
+    /// request that must fail for another reason after many paced ones.
+    pub async fn error_paced(&mut self, kind: proto::request::Kind) -> proto::Error {
+        loop {
+            match self.request(kind.clone()).await {
+                proto::response::Result::Error(error)
+                    if error.code == proto::ErrorCode::RateLimited as i32 =>
+                {
+                    let wait = error.retry_after_ms.unwrap_or(100);
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                }
+                proto::response::Result::Error(error) => return error,
+                result => panic!("expected an error, got {result:?}"),
+            }
+        }
+    }
+
     /// Skips events until `pick` returns something.
     pub async fn wait_for<T>(
         &mut self,

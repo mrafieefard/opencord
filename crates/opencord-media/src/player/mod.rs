@@ -4,13 +4,15 @@
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod decode;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+mod extract;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod ffmpeg;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod sync;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod tempo;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub use self::ffmpeg::*;
+pub use self::{extract::*, ffmpeg::*};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod unsupported;

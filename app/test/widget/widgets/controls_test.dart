@@ -264,10 +264,7 @@ void main() {
   });
 
   testWidgets('badge_is_18_tall', (tester) async {
-    await pumpThemed(
-      tester,
-      const Column(children: [UnreadBadge(count: 1), MentionBadge()]),
-    );
+    await pumpThemed(tester, const Column(children: [UnreadBadge(count: 1)]));
 
     final unread = tester.widget<Container>(
       find.descendant(
@@ -287,32 +284,6 @@ void main() {
     );
     expect(unreadText.style?.fontSize, 11);
     expect(unreadText.style?.fontWeight, FontWeight.w600);
-
-    final mention = tester.widget<Container>(
-      find.descendant(
-        of: find.byType(MentionBadge),
-        matching: find.byType(Container),
-      ),
-    );
-    expect(tester.getSize(find.byType(MentionBadge)).height, 18);
-    expect(mention.constraints?.minWidth, 18);
-    expect(mention.padding, const EdgeInsets.symmetric(horizontal: 5));
-    expect(
-      (mention.decoration! as BoxDecoration).borderRadius,
-      BorderRadius.circular(9),
-    );
-
-    // In a row, as everywhere it's used: the "@" and its padding, not a circle.
-    await pumpThemed(tester, const Row(children: [MentionBadge()]));
-    expect(tester.getSize(find.byType(MentionBadge)).width, closeTo(21, 1));
-    final mentionText = tester.widget<Text>(
-      find.descendant(
-        of: find.byType(MentionBadge),
-        matching: find.byType(Text),
-      ),
-    );
-    expect(mentionText.style?.fontSize, 11);
-    expect(mentionText.style?.fontWeight, FontWeight.w600);
   });
 
   testWidgets('initials_follow_the_spec', (tester) async {

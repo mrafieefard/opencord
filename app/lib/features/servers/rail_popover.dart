@@ -134,7 +134,7 @@ class RailPopover extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colors = context.oc;
+    final colors = context.oc.raised;
 
     final String name;
     final String? subtitle;

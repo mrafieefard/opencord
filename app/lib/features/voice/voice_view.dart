@@ -8,26 +8,26 @@ import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/settings/voice_view_prefs.dart';
-import 'package:opencord/features/members/member_actions.dart';
 import 'package:opencord/features/plugins/activity_tile.dart';
 import 'package:opencord/features/voice/voice_controls.dart';
-import 'package:opencord/features/music/music_stage.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/features/shell/side_slot.dart';
+import 'package:opencord/features/popout/popout_session.dart';
 import 'package:opencord/features/voice/voice_focus.dart';
+import 'package:opencord/features/voice/strip_toggle.dart';
 import 'package:opencord/features/voice/voice_layout.dart';
-import 'package:opencord/features/voice/user_audio_controls.dart';
 import 'package:opencord/features/voice/voice_tile.dart';
+import 'package:opencord/features/voice/voice_tile_menu.dart';
 import 'package:opencord/ui/motion/flip_box.dart';
 import 'package:opencord/ui/motion/oc_spring.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
-import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/popover.dart';
 import 'package:opencord/core/repository/repository.dart';
-import 'package:opencord/ui/theme/oc_icons.dart';
+import 'package:opencord/ui/widgets/channel_glyph.dart';
+import 'package:opencord/core/model/channel_kind.dart';
 
 /// The main area for a voice channel (§4.10): its tiles and controls once
 /// connected, a prompt to join before. Runs on mock data in Phase 1.
@@ -55,17 +55,24 @@ class VoiceView extends ConsumerWidget {
     if (!connected) {
       return _JoinPrompt(channel: channel, participants: participants);
     }
-    final chat = ref.watch(
-      serverProvider(channel.server).select(
-        (state) => state.data?.channels[channel.channel]?.textInVoice ?? false,
-      ),
-    );
     final stage = _Stage(channel: channel, participants: participants);
+    // Focus mode with the others hidden: the large tile goes on down to the
+    // dock's middle, which then lies over it.
+    final underDock =
+        ref.watch(voiceStripHiddenProvider(channel)) &&
+        ref.watch(voiceFocusProvider(channel)) != null;
     Widget content = Stack(
       children: [
-        // The stage has the whole page, under what floats on it (§5.14). Laid
+        // The stage has the page down to the dock's strip (§5.14), which stays
+        // empty while the dock is hidden, so no tile moves when it shows. Laid
         // out at the width main ends at, it ignores a pane on its way (§4.4).
-        Positioned.fill(
+        Positioned(
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: underDock
+              ? VoiceDock.bottomGap + VoiceDock.height / 2 - focusPadding
+              : VoiceDock.bottomGap + VoiceDock.height,
           child: KeyedSubtree(
             key: ShellKeys.stage,
             child: MainInnerWidth(child: stage),
@@ -74,10 +81,10 @@ class VoiceView extends ConsumerWidget {
         Positioned(
           left: 0,
           right: 0,
-          bottom: dockBottom,
+          bottom: VoiceDock.bottomGap,
           child: Align(
             alignment: Alignment.bottomCenter,
-            child: VoiceControlBar(channel: channel, chat: chat),
+            child: VoiceControlBar(channel: channel),
           ),
         ),
       ],
@@ -178,12 +185,6 @@ class _StageState extends ConsumerState<_Stage> {
       final tile? when tiles.contains(tile) => tile,
       _ => null,
     };
-    // Expand (Phase 3 §19.7): the music in the middle, the tiles below.
-    final music =
-        ref.watch(musicExpandedProvider) &&
-            ref.watch(musicConfiguredProvider(channel.server))
-        ? MusicStage(channel: channel)
-        : null;
     final byUser = {
       for (final participant in participants) participant.userId: participant,
     };
@@ -193,6 +194,16 @@ class _StageState extends ConsumerState<_Stage> {
     final viewers = ref.watch(ownStreamViewersProvider);
     final wants = <VideoWant>[];
     _tileKeys.removeWhere((id, _) => !tiles.contains(id));
+    final stripHidden = ref.watch(voiceStripHiddenProvider(channel));
+    // Leaving focus mode brings the others back for next time.
+    if (stripHidden && focused == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ref.read(voiceStripHiddenProvider(channel).notifier).show();
+        }
+      });
+    }
+    final popouts = ref.watch(popoutProvider);
     final opened = ref.watch(openActivitiesProvider);
     // The opened activities' places: each has a row of its own in the grid.
     final wide = {
@@ -201,7 +212,41 @@ class _StageState extends ConsumerState<_Stage> {
     };
     // What moves the tiles, not a resize or a pane on its way.
     final generation =
-        '${tiles.join(',')}|$focused|${music != null}|${wide.join(',')}';
+        '${tiles.join(',')}|$focused|$stripHidden|${wide.join(',')}';
+    // The picture a tile shows: a camera, or a screen being watched.
+    VideoFeed? videoOf(VoiceTileId id) {
+      final own = id.userId == self;
+      final watched =
+          id.screen &&
+          !own &&
+          streams.values.any(
+            (stream) =>
+                stream.userId == id.userId &&
+                stream.channelId == channel.channel &&
+                watching.contains(stream.key),
+          );
+      return switch (id) {
+        (screen: false, :final userId, session: _) => feeds.of(
+          userId,
+          self: self,
+        ),
+        _ when own => ownShare?.preview,
+        (screen: true, :final userId, session: _) when watched =>
+          feeds.screens[userId],
+        _ => null,
+      };
+    }
+
+    // The shape of the video shown large, or a camera's without one.
+    final focusedVideo = focused == null || focused.session != null
+        ? null
+        : videoOf(focused);
+    final focusedAspect =
+        focusedVideo == null ||
+            focusedVideo.width <= 0 ||
+            focusedVideo.height <= 0
+        ? wideAspect
+        : focusedVideo.width / focusedVideo.height;
     Widget tile(VoiceTileId id, Size size, {bool small = false}) {
       if (sessions[id.session] case final session?) {
         return FlipBox(
@@ -219,6 +264,7 @@ class _StageState extends ConsumerState<_Stage> {
         );
       }
       final participant = byUser[id.userId];
+      final member = members[id.userId];
       final own = id.userId == self;
       final stream = id.screen && !own
           ? streams.values
@@ -230,16 +276,16 @@ class _StageState extends ConsumerState<_Stage> {
                 .firstOrNull
           : null;
       final watched = stream != null && watching.contains(stream.key);
-      final video = switch (id) {
-        (screen: false, :final userId, session: _) => feeds.of(
-          userId,
-          self: self,
-        ),
-        _ when own => ownShare?.preview,
-        (screen: true, :final userId, session: _) when watched =>
-          feeds.screens[userId],
-        _ => null,
-      };
+      final request = PopoutRequest(
+        server: channel.server,
+        channel: channel.channel,
+        userId: id.userId,
+        name: serverData?.authorOf(id.userId).name ?? 'Someone',
+        screen: id.screen,
+      );
+      // Its picture is in a window of its own: none is asked for here.
+      final poppedOut = popouts.containsKey(request.windowId);
+      final video = poppedOut ? null : videoOf(id);
       if (video != null) {
         wants.add(
           VideoWant(
@@ -254,6 +300,8 @@ class _StageState extends ConsumerState<_Stage> {
         key: _tileKeys.putIfAbsent(id, GlobalKey.new),
         generation: generation,
         arriveDelay: FlipBox.stagger(tiles.indexOf(id)),
+        // A camera or a screen grows as it is: never hidden to be resized.
+        resizes: true,
         child: VoiceTileView(
           key: ValueKey(id),
           userId: id.userId,
@@ -266,6 +314,8 @@ class _StageState extends ConsumerState<_Stage> {
           deafened:
               participant != null &&
               (participant.deafened || participant.serverDeafened),
+          serverMuted: participant?.serverMuted ?? false,
+          serverDeafened: participant?.serverDeafened ?? false,
           mutedHere: id.screen
               ? watched && streamMutedHere.contains(id.userId)
               : mutedHere.contains(id.userId),
@@ -279,37 +329,19 @@ class _StageState extends ConsumerState<_Stage> {
           focused: id == focused,
           small: small,
           onTap: () => ref.read(focus.notifier).toggle(id),
-          onSecondaryTap: switch (members[id.userId]) {
-            // A watched stream: its sound, and stopping (§10.5).
-            final _? when id.screen && watched => (position) => showOcMenu(
-              context: context,
-              position: position,
-              entries: [
-                if (stream.hasAudio)
-                  OcMenuCustom(
-                    (_) => StreamAudioControls(
-                      serverKey: channel.server,
-                      userId: id.userId,
-                    ),
-                  ),
-                if (stream.hasAudio) const OcMenuDivider(),
-                OcMenuItem(
-                  label: 'Stop watching',
-                  icon: OcIcons.visibilityOff,
-                  onSelected: () {
-                    ref.read(focus.notifier).clear();
-                    ref.read(watchingProvider.notifier).unwatch(stream.key);
-                  },
-                ),
-              ],
-            ),
-            final member? => (position) => MemberActions(
-              context: context,
-              ref: ref,
-              serverKey: channel.server,
-            ).showMenu(member, position),
-            null => null,
-          },
+          onSecondaryTap: voiceTileMenu(
+            context: context,
+            ref: ref,
+            server: channel.server,
+            channel: channel.channel,
+            userId: id.userId,
+            name: author?.name ?? 'Someone',
+            screen: id.screen,
+            member: member,
+            stream: stream,
+            watched: watched,
+            stoppedWatching: () => ref.read(focus.notifier).clear(),
+          ),
           onWatch: stream != null && !watched
               ? () => watchStream(
                   context,
@@ -323,11 +355,9 @@ class _StageState extends ConsumerState<_Stage> {
                   },
                 )
               : null,
-          onStopWatching: watched
-              ? () {
-                  ref.read(focus.notifier).clear();
-                  ref.read(watchingProvider.notifier).unwatch(stream.key);
-                }
+          watching: watched,
+          onBringBack: poppedOut
+              ? () => ref.read(popoutProvider.notifier).close(request.windowId)
               : null,
           viewers: id.screen && own && ownShare != null ? viewers.length : null,
           onViewers: () => _showViewers(context, viewers, serverData),
@@ -335,7 +365,7 @@ class _StageState extends ConsumerState<_Stage> {
       );
     }
 
-    if (tiles.isEmpty && videoOnly && music == null) {
+    if (tiles.isEmpty && videoOnly) {
       _report(const []);
       return const _NoVideo();
     }
@@ -347,7 +377,8 @@ class _StageState extends ConsumerState<_Stage> {
           tiles,
           focused,
           tile,
-          music: music,
+          stripHidden: stripHidden,
+          focusedAspect: focusedAspect,
           wide: wide,
         );
         _report(List.of(wants));
@@ -409,27 +440,46 @@ class _StageState extends ConsumerState<_Stage> {
     List<VoiceTileId> tiles,
     VoiceTileId? focused,
     Widget Function(VoiceTileId id, Size size, {bool small}) tile, {
-    Widget? music,
+    bool stripHidden = false,
+    double focusedAspect = wideAspect,
     Set<int> wide = const {},
   }) {
-    if (focused != null || music != null) {
+    if (focused != null) {
       final others = [
         for (final id in tiles)
-          if (id != focused || music != null) id,
+          if (id != focused) id,
       ];
       var area = const EdgeInsets.all(focusPadding).deflateSize(stage);
       // Without a strip, an opened activity would reach under the controls.
-      if (others.isEmpty && wide.contains(tiles.indexOf(focused!))) {
+      if ((stripHidden || others.isEmpty) &&
+          wide.contains(tiles.indexOf(focused))) {
         area = aboveDock(area, focusPadding);
       }
-      final layout = focusLayout(area, others.length);
+      final layout = focusLayout(area, stripHidden ? 0 : others.length);
+      // Above the others, or above the dock while it lies over the tile.
+      final toggleBottom = stripHidden
+          ? layout.large.bottom - VoiceDock.height / 2 - tileGap
+          : layout.large.bottom - tileGap;
+      // A person or a screen keeps its shape; an activity's app has the room
+      // to itself.
+      final large = focused.session == null
+          ? centredTile(layout.large, focusedAspect)
+          : layout.large;
       return _group(const Offset(focusPadding, focusPadding) & area, [
-        Positioned.fromRect(
-          rect: layout.large,
-          child: music ?? tile(focused!, layout.large.size),
+        Positioned.fromRect(rect: large, child: tile(focused, large.size)),
+        // Along the page's whole bottom, past the stage's edges, and under
+        // the button.
+        Positioned(
+          key: const ValueKey('dock-shade'),
+          left: -focusPadding,
+          right: -focusPadding,
+          bottom: -(VoiceDock.bottomGap + VoiceDock.height / 2),
+          height: DockShade.height,
+          child: DockShade(shown: stripHidden),
         ),
-        if (others.isNotEmpty)
+        if (others.isNotEmpty && !stripHidden)
           Positioned.fromRect(
+            key: const ValueKey('strip'),
             rect: layout.strip,
             child: _Strip(
               children: [
@@ -440,6 +490,20 @@ class _StageState extends ConsumerState<_Stage> {
                     child: tile(id, layout.stripTile, small: true),
                   ),
               ],
+            ),
+          ),
+        if (others.isNotEmpty)
+          Positioned(
+            key: const ValueKey('strip-toggle'),
+            left: 0,
+            right: 0,
+            top: toggleBottom - StripToggle.height,
+            height: StripToggle.height,
+            child: StripToggle(
+              hidden: stripHidden,
+              onPressed: ref
+                  .read(voiceStripHiddenProvider(widget.channel).notifier)
+                  .toggle,
             ),
           ),
       ]);
@@ -615,6 +679,7 @@ class _JoinPromptState extends ConsumerState<_JoinPrompt>
       serverProvider(channel.server).select((state) => state.data),
     );
     final name = data?.channels[channel.channel]?.name ?? '';
+    final icon = data?.channels[channel.channel]?.icon ?? '';
     final canJoin =
         data?.permissionsIn(channel.channel).has(Permissions.connect) ?? false;
     final extra = participants.length - _JoinPrompt._shownAvatars;
@@ -644,7 +709,7 @@ class _JoinPromptState extends ConsumerState<_JoinPrompt>
                 ),
                 child: Center(
                   child: Icon(
-                    OcIcons.volumeUp,
+                    channelIcon(ChannelKind.voice, icon),
                     size: 20,
                     color: colors.textSecondary,
                   ),
@@ -758,13 +823,22 @@ class _ComingSoon extends ConsumerWidget {
         channel.server,
       ).select((state) => state.data?.channels[channel.channel]?.name),
     );
+    final icon = ref.watch(
+      serverProvider(
+        channel.server,
+      ).select((state) => state.data?.channels[channel.channel]?.icon ?? ''),
+    );
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(OcSpace.s24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(OcIcons.volumeUp, size: 40, color: colors.textMuted),
+            Icon(
+              channelIcon(ChannelKind.voice, icon),
+              size: 40,
+              color: colors.textMuted,
+            ),
             const SizedBox(height: OcSpace.s12),
             Text(
               name ?? '',

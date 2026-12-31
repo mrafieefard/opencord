@@ -68,8 +68,8 @@ void main() {
   // Fails if a known name has no glyph, or an unknown one gets one.
   testWidgets('icon is the plugin glyph, null for an unknown name', (tester) async {
     final host = _host(AreaChannel());
-    expect(host.icon('add')?.codePoint, 0xe145);
-    expect(host.icon('add')?.fontFamily, 'MaterialSymbolsRounded');
+    expect(host.icon('add')?.codePoint, 0xe001);
+    expect(host.icon('add')?.fontFamily, 'Solar');
     expect(host.icon('no_such_icon'), isNull);
   });
 

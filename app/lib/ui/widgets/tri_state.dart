@@ -17,8 +17,9 @@ enum TriState {
   final IconData icon;
 }
 
-/// Deny · Inherit · Allow as ✕ / – / ✓, the chosen segment inverted
-/// (§8.2). [enabled] says which segments can be chosen.
+/// Deny · Inherit · Allow as ✕ / – / ✓ in one joined group (§8.2): a chosen
+/// Deny or Allow is inverted, so what is set stands out from what is
+/// inherited. [enabled] says which segments can be chosen.
 class TriStateControl extends StatelessWidget {
   const TriStateControl({
     super.key,
@@ -35,54 +36,70 @@ class TriStateControl extends StatelessWidget {
   /// What the control is about, for screen readers.
   final String? label;
 
+  static const double _radius = 8;
+
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
+    Color fill(TriState state) =>
+        state == TriState.inherit ? colors.selected : colors.accent;
     return Container(
-      padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(_radius),
         border: Border.all(color: colors.border),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final state in TriState.values)
-            Opacity(
-              opacity: onChanged == null || enabled.contains(state) ? 1 : 0.35,
-              child: Hoverable(
-                onTap: onChanged == null || !enabled.contains(state)
-                    ? null
-                    : () => onChanged!(state),
-                semanticLabel: label == null
-                    ? state.label
-                    : '${state.label} $label',
-                selected: state == value,
-                focusRadius: BorderRadius.circular(7),
-                builder: (context, hover) {
-                  final chosen = state == value;
-                  return AnimatedContainer(
-                    duration: OcMotion.of(context).hover,
-                    width: 30,
-                    height: 24,
-                    decoration: BoxDecoration(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(_radius - 1),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final state in TriState.values) ...[
+              if (state.index > 0)
+                SizedBox(
+                  width: 1,
+                  height: 28,
+                  child: ColoredBox(color: colors.border),
+                ),
+              Opacity(
+                opacity: onChanged == null || enabled.contains(state)
+                    ? 1
+                    : 0.35,
+                child: Hoverable(
+                  onTap: onChanged == null || !enabled.contains(state)
+                      ? null
+                      : () => onChanged!(state),
+                  semanticLabel: label == null
+                      ? state.label
+                      : '${state.label} $label',
+                  selected: state == value,
+                  focusRadius: BorderRadius.circular(_radius - 1),
+                  builder: (context, hover) {
+                    final chosen = state == value;
+                    return AnimatedContainer(
+                      duration: OcMotion.of(context).hover,
+                      width: 34,
+                      height: 28,
                       color: chosen
-                          ? colors.accent
+                          ? fill(state)
                           : hover.active
                           ? colors.hover
-                          : null,
-                      borderRadius: BorderRadius.circular(7),
-                    ),
-                    child: Icon(
-                      state.icon,
-                      size: 16,
-                      color: chosen ? colors.onAccent : colors.textSecondary,
-                    ),
-                  );
-                },
+                          : fill(state).withValues(alpha: 0),
+                      child: Icon(
+                        state.icon,
+                        size: 16,
+                        color: !chosen
+                            ? colors.textMuted
+                            : state == TriState.inherit
+                            ? colors.text
+                            : colors.onAccent,
+                      ),
+                    );
+                  },
+                ),
               ),
-            ),
-        ],
+            ],
+          ],
+        ),
       ),
     );
   }

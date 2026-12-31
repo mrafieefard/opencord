@@ -299,7 +299,7 @@ abstract interface class OpencordRepository {
 
   List<ServerSummary> get servers;
 
-  Future<AddServerResult> addServer(String linkOrAddress, {String? claimToken});
+  Future<AddServerResult> addServer(String linkOrAddress);
 
   Future<void> trustFingerprint(String address, String fingerprint);
 
@@ -362,7 +362,8 @@ abstract interface class OpencordRepository {
 
   /// Changes what is given; a [parentId] of 0 moves the channel out of
   /// its category, an empty [topic] clears it. [bitrate] (bits per
-  /// second), [userLimit] and [textInVoice] are for voice channels.
+  /// second), [userLimit] and [textInVoice] are for voice channels. An
+  /// empty [icon] goes back to the kind's or the plugin's own.
   Future<Channel> updateChannel(
     String serverKey,
     int channelId, {
@@ -372,6 +373,7 @@ abstract interface class OpencordRepository {
     int? bitrate,
     int? userLimit,
     bool? textInVoice,
+    String? icon,
   });
 
   Future<void> deleteChannel(String serverKey, int channelId);
@@ -926,8 +928,7 @@ abstract interface class OpencordRepository {
   void setUserLocalMute(String serverKey, int userId, bool muted);
 
   /// Server mute and deafen: for everyone, until lifted. Needs Mute or
-  /// Deafen members in their channel and to outrank them (but not on
-  /// yourself).
+  /// Deafen members in their channel, whatever either one's rank.
   Future<void> serverMuteMember(String serverKey, int userId, bool muted);
 
   Future<void> serverDeafenMember(String serverKey, int userId, bool deafened);
@@ -991,6 +992,9 @@ abstract interface class OpencordRepository {
     String? emoji,
   });
 
+  /// Stops the preview playing here, if any.
+  void stopSoundPreview();
+
   void closeSoundDraft(int draftId);
 
   // Media uploads and storage (Phase 4) --------------------------------------
@@ -1001,6 +1005,7 @@ abstract interface class OpencordRepository {
     String content, {
     required String nonce,
     required List<StagedFile> files,
+    int? replyToId,
   });
 
   void cancelSend(String serverKey, String nonce);

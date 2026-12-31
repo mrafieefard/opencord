@@ -5,6 +5,7 @@ import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_media_colors.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
+import 'package:opencord/ui/widgets/oc_slider.dart';
 
 /// `00:15`, or `1:02:03` past an hour, as Telegram's player shows times.
 String playerClock(int ms) {
@@ -114,6 +115,7 @@ class VideoBar extends StatelessWidget {
                       muted ? 'Unmute' : 'Mute',
                       onToggleMute,
                     ),
+                    const SizedBox(width: 6),
                     SizedBox(
                       width: 75,
                       child: _slider(
@@ -195,6 +197,7 @@ class VideoBar extends StatelessWidget {
                 child: Row(
                   children: [
                     Text(playerClock(positionMs), style: time),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: _slider(
                         context,
@@ -207,6 +210,7 @@ class VideoBar extends StatelessWidget {
                         onChangeEnd: onSeekEnd,
                       ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
                       '-${playerClock(max(0, durationMs - positionMs))}',
                       style: time,
@@ -249,23 +253,13 @@ class VideoBar extends StatelessWidget {
     ValueChanged<double>? onChangeEnd,
   }) {
     final colors = context.oc;
-    return SliderTheme(
-      data: SliderTheme.of(context).copyWith(
-        trackHeight: 2,
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-        overlayShape: SliderComponentShape.noOverlay,
-        activeTrackColor: colors.text,
-        inactiveTrackColor: colors.textSecondary.withValues(alpha: 0.4),
-        thumbColor: colors.text,
-      ),
-      child: Slider(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        value: value.clamp(0, max),
-        max: max,
-        onChangeStart: onChangeStart,
-        onChanged: onChanged,
-        onChangeEnd: onChangeEnd,
-      ),
+    return OcSlider.compact(
+      value: value,
+      max: max,
+      track: colors.textSecondary.withValues(alpha: 0.4),
+      onChangeStart: onChangeStart,
+      onChanged: onChanged,
+      onChangeEnd: onChangeEnd,
     );
   }
 }

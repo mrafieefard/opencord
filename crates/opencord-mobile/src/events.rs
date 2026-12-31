@@ -567,7 +567,10 @@ pub(crate) fn core_event(event: CoreEvent) -> Option<MobileEvent> {
         | CoreEventPayload::PluginRemove { .. }
         | CoreEventPayload::PluginReviewUpdate(_)
         | CoreEventPayload::PluginReviewRemove { .. }
-        | CoreEventPayload::PluginLogAppend { .. } => return None,
+        | CoreEventPayload::PluginLogAppend { .. }
+        // The phone doesn't show reactions or pins yet.
+        | CoreEventPayload::MessageReactions { .. }
+        | CoreEventPayload::MessagePin { .. } => return None,
     })
 }
 
@@ -680,6 +683,10 @@ mod tests {
                 command: None,
                 command_user_id: None,
                 command_state: core::CommandRunState::Answered,
+                reply_to_id: None,
+                reactions: Vec::new(),
+                pinned: false,
+                is_pin_notice: false,
                 attachments: Vec::new(),
             }),
         }

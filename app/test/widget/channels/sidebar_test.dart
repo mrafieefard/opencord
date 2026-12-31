@@ -35,6 +35,13 @@ int channelId(MockApp app, String name) => app
     .firstWhere((channel) => channel.name == name)
     .id;
 
+/// The menu's volume slider for [label].
+Finder _volume(String label) => find.byWidgetPredicate(
+  (widget) =>
+      widget.runtimeType.toString() == 'VolumeSlider' &&
+      (widget as dynamic).label == label,
+);
+
 void main() {
   group('server rail', () {
     testWidgets(
@@ -67,7 +74,9 @@ void main() {
         buttons: kSecondaryButton,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Mute notifications'));
+      await tester.tap(find.text('Notifications'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Only mentions'));
       await tester.pumpAndSettle();
 
       expect(
@@ -118,7 +127,7 @@ void main() {
       await app.dispose(tester);
     });
 
-    testWidgets('rows show the last message, its time and the badges', (
+    testWidgets('rows show the name and the badges, not the last message', (
       tester,
     ) async {
       final app = await MockApp.pump(tester);
@@ -127,10 +136,10 @@ void main() {
       final help = row(tester, 'help');
 
       expect(
-        general.preview,
-        'Priya Shah: Thanks @Alex Rivera! Shorter is better.',
+        find.textContaining('Shorter is better'),
+        findsNothing,
+        reason: 'one line, as a voice channel',
       );
-      expect(general.time, matches(RegExp(r'^\d\d:\d\d$')));
       expect(general.unread, greaterThan(0));
       expect(general.mentions, greaterThan(0));
       expect(help.unread, 0);
@@ -225,6 +234,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Do not disturb'));
       await tester.pumpAndSettle();
+      // The choices leave their menu open.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
 
       expect(muted, 1);
       expect(app.read(selfPresenceProvider), SelfPresence.doNotDisturb);
@@ -240,16 +252,21 @@ void main() {
       tester,
     ) async {
       final app = await MockApp.pump(tester);
+      // The menu lists what the provider holds when it opens.
+      await app.read(audioDeviceListProvider.notifier).refresh();
+      await tester.pumpAndSettle();
 
       await tester.tap(find.bySemanticsLabel('Input options'));
+      await tester.pumpAndSettle();
+      expect(_volume('Input volume'), findsOneWidget);
+      expect(find.text('Output device'), findsNothing);
+      expect(_volume('Output volume'), findsNothing);
+      // The devices are a submenu of "Input device".
+      await tester.tap(find.text('Input device'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('USB headset microphone'));
       await tester.pump();
 
-      expect(find.text('INPUT DEVICE'), findsOneWidget);
-      expect(find.text('INPUT VOLUME'), findsOneWidget);
-      expect(find.text('OUTPUT DEVICE'), findsNothing);
-      expect(find.text('OUTPUT VOLUME'), findsNothing);
       expect(
         app.read(audioSettingsProvider).inputDevice,
         'mock:usb-microphone',
@@ -265,10 +282,10 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Output options'));
       await tester.pumpAndSettle();
 
-      expect(find.text('OUTPUT DEVICE'), findsOneWidget);
-      expect(find.text('OUTPUT VOLUME'), findsOneWidget);
-      expect(find.text('INPUT DEVICE'), findsNothing);
-      expect(find.text('INPUT MODE'), findsNothing);
+      expect(find.text('Output device'), findsOneWidget);
+      expect(_volume('Output volume'), findsOneWidget);
+      expect(find.text('Input device'), findsNothing);
+      expect(find.text('Noise suppression'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await app.dispose(tester);

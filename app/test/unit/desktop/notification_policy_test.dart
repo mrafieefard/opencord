@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/app_settings.dart';
+import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/desktop/notification_policy.dart';
 
 const _self = 1000;
@@ -21,14 +22,15 @@ Message _message(String content, {int author = 1001, bool system = false}) =>
 NotifyAs _notify(
   Message message, {
   AppSettings? settings,
-  bool muted = false,
+  NotifyLevel level = NotifyLevel.all,
   bool focused = false,
   SelfPresence presence = SelfPresence.online,
 }) => notifyAs(
   message: message,
   selfId: _self,
   settings: settings ?? _settings,
-  muted: muted,
+  level: level,
+  mentioned: message.content.contains('<@$_self>'),
   windowFocused: focused,
   presence: presence,
 );
@@ -49,18 +51,17 @@ void main() {
   });
 
   test('mentions only keeps mentions', () {
-    final settings = _settings.copyWith(mentionsOnly: true);
+    const level = NotifyLevel.mentions;
 
-    expect(_notify(_message('hello'), settings: settings), NotifyAs.none);
-    expect(
-      _notify(_message('<@$_self> look'), settings: settings),
-      NotifyAs.mention,
-    );
+    expect(_notify(_message('hello'), level: level), NotifyAs.none);
+    expect(_notify(_message('<@$_self> look'), level: level), NotifyAs.mention);
   });
 
-  test('muted channels notify only when they mention you', () {
-    expect(_notify(_message('hello'), muted: true), NotifyAs.none);
-    expect(_notify(_message('<@$_self>'), muted: true), NotifyAs.mention);
+  test('"nothing" is silent even for mentions', () {
+    expect(
+      _notify(_message('<@$_self>'), level: NotifyLevel.none),
+      NotifyAs.none,
+    );
   });
 
   test('turning notifications off or do not disturb silences them', () {
@@ -87,6 +88,8 @@ void main() {
       message: message,
       selfId: _self,
       settings: settings ?? _settings,
+      level: NotifyLevel.all,
+      mentioned: message.content.contains('<@$_self>'),
       windowFocused: focused,
       presence: presence,
     );

@@ -68,6 +68,9 @@ pub fn route(kind: &Kind) -> Option<Route> {
         ),
         Kind::MessageDelete(event) => to("message_delete", ReadMessages, Some(event.channel_id)),
         Kind::TypingStart(event) => to("typing_start", ReadMessages, Some(event.channel_id)),
+        // Plugins don't see reactions or pins yet; a pin's notice reaches
+        // them as the message_create it is.
+        Kind::MessageReactions(_) | Kind::MessagePin(_) => None,
 
         Kind::ChannelCreate(event) => to(
             "channel_create",

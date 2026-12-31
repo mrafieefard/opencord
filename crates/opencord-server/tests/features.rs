@@ -40,6 +40,7 @@ fn send(channel_id: i64, content: &str) -> Request {
         content: content.to_owned(),
         nonce: format!("nonce-{content}"),
         attachment_ids: Vec::new(),
+        reply_to_id: None,
     })
 }
 
@@ -886,6 +887,70 @@ async fn channels_can_be_organized() {
     assert_eq!(renamed.topic, None);
     assert_eq!(orphan.name, "rust-lang");
     assert_eq!(code(&forbidden), proto::ErrorCode::Forbidden);
+}
+
+#[tokio::test]
+async fn managers_give_channels_an_icon_and_take_it_back() {
+    let Pair {
+        mut owner,
+        mut member,
+        server: _server,
+        ..
+    } = owner_and_member().await;
+    let text = channel(owner.ok(create_text_channel("news")).await);
+    let category = channel(
+        owner
+            .ok(Request::CreateChannel(proto::CreateChannel {
+                kind: proto::ChannelKind::Category as i32,
+                name: "Projects".to_owned(),
+                topic: None,
+                parent_id: None,
+                plugin_id: None,
+                type_key: None,
+            }))
+            .await,
+    );
+    let change = |channel_id: i64, icon: &str| {
+        Request::UpdateChannel(proto::UpdateChannel {
+            channel_id,
+            icon: Some(icon.to_owned()),
+            ..Default::default()
+        })
+    };
+
+    let set = channel(owner.ok(change(text.id, "chat-dots")).await);
+    let seen = member
+        .wait_for(|event| match event {
+            Event::ChannelUpdate(update) if update.channel.as_ref()?.id == text.id => {
+                update.channel.clone()
+            }
+            _ => None,
+        })
+        .await;
+    let kept = channel(
+        owner
+            .ok(Request::UpdateChannel(proto::UpdateChannel {
+                channel_id: text.id,
+                name: Some("announcements".to_owned()),
+                ..Default::default()
+            }))
+            .await,
+    );
+    let badly_named = owner.error(change(text.id, "../Chat Dots")).await;
+    let too_long = owner.error(change(text.id, &"a".repeat(65))).await;
+    let on_category = owner.error(change(category.id, "chat-dots")).await;
+    let forbidden = member.error(change(text.id, "bell")).await;
+    let cleared = channel(owner.ok(change(text.id, "")).await);
+
+    assert_eq!(text.icon, "");
+    assert_eq!(set.icon, "chat-dots");
+    assert_eq!(seen.icon, "chat-dots");
+    assert_eq!(kept.icon, "chat-dots");
+    assert_eq!(code(&badly_named), proto::ErrorCode::InvalidArgument);
+    assert_eq!(code(&too_long), proto::ErrorCode::InvalidArgument);
+    assert_eq!(code(&on_category), proto::ErrorCode::InvalidArgument);
+    assert_eq!(code(&forbidden), proto::ErrorCode::Forbidden);
+    assert_eq!(cleared.icon, "");
 }
 
 #[tokio::test]

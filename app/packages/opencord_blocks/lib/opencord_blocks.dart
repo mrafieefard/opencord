@@ -16,5 +16,8 @@ export 'src/controller.dart'
         SoundEffect;
 export 'src/host.dart';
 export 'src/node.dart';
+export 'src/pill_slider.dart';
+export 'src/radio_dot.dart';
 export 'src/theme.dart';
+export 'src/tick_box.dart';
 export 'src/view.dart' show BlocksView;

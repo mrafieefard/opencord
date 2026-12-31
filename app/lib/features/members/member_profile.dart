@@ -21,6 +21,7 @@ import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/popover.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
 import 'package:opencord/ui/widgets/toast.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// Opens a member's profile (§4.8): from the member panel, an avatar, a
 /// name or a mention.
@@ -72,7 +73,6 @@ class MemberProfileDialog extends ConsumerWidget {
       return OcDialog(
         title: 'Member',
         width: width,
-        showClose: true,
         child: const Text('This member is not on the server any more.'),
       );
     }
@@ -119,15 +119,26 @@ class MemberProfileDialog extends ConsumerWidget {
                         presence: presence,
                         ringColor: colors.elevated,
                       ),
-                      if (member.id != data.self.id)
-                        Positioned(
-                          top: 0,
-                          right: 0,
-                          child: _MoreMenuButton(
-                            member: member,
-                            serverName: data.info.name,
-                          ),
+                      Positioned(
+                        top: 0,
+                        right: 0,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (member.id != data.self.id)
+                              _MoreMenuButton(
+                                member: member,
+                                serverName: data.info.name,
+                              ),
+                            OcIconButton(
+                              icon: OcIcons.close,
+                              size: OcIconButtonSize.compact,
+                              tooltip: 'Close',
+                              onPressed: () => Navigator.maybePop(context),
+                            ),
+                          ],
                         ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: OcSpace.s12),
@@ -159,6 +170,7 @@ class MemberProfileDialog extends ConsumerWidget {
                             child: SelectableText(
                               member.user.fingerprint.replaceAll('-', ' '),
                               style: OcText.mono.copyWith(color: colors.text),
+                              contextMenuBuilder: ocTextMenu,
                             ),
                           ),
                           OcIconButton(

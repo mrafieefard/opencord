@@ -5,12 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/features/chat/attachments/media_viewer.dart';
 import 'package:opencord/features/media_window/media_viewer_session.dart';
+import 'package:opencord/features/popout/popout_session.dart';
+import 'package:opencord/features/popout/popout_window.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 
-/// The app's views (D86): the main window's, and while it is open the
-/// media viewer's own window, a second view on the same engine. Sits under
-/// the app's provider scope, so both views share it.
+/// The app's views (D86): the main window's, and while they are open the
+/// media viewer's own window and the pop-out windows of members of a call,
+/// more views on the same engine. Sits under the app's provider scope, so
+/// all of them share it.
 class AppViews extends StatefulWidget {
   const AppViews({super.key, required this.app, this.findView});
 
@@ -57,11 +60,19 @@ class _AppViewsState extends State<AppViews> with WidgetsBindingObserver {
           mediaViewerProvider.select((session) => session?.viewId),
         );
         final viewer = viewId == null ? null : _find(viewId);
+        final popouts = ref.watch(popoutProvider);
         return ViewCollection(
           views: [
             View(view: implicit, child: widget.app),
             if (viewer != null)
               View(view: viewer, child: const MediaViewerWindow()),
+            for (final session in popouts.values)
+              if (_find(session.viewId) case final view?)
+                View(
+                  key: ValueKey(session.id),
+                  view: view,
+                  child: PopoutWindow(session: session),
+                ),
           ],
         );
       },

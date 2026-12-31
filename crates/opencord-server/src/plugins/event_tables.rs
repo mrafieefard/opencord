@@ -491,6 +491,7 @@ mod tests {
                 plugin_id: None,
                 type_key: None,
                 plugin_state: proto::PluginChannelState::Unspecified as i32,
+                icon: String::new(),
             }),
         });
         let res = payload(&create, &guild);

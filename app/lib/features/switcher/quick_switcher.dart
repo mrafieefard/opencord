@@ -18,6 +18,8 @@ import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/channel_glyph.dart';
 import 'package:opencord/ui/widgets/key_hint.dart';
+import 'package:opencord/ui/widgets/oc_icon_button.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// Opens the quick switcher (§4.9) and goes where the user picks.
 Future<void> showQuickSwitcher(BuildContext context, WidgetRef ref) async {
@@ -29,7 +31,7 @@ Future<void> showQuickSwitcher(BuildContext context, WidgetRef ref) async {
     barrierColor: colors.scrim,
     transitionDuration: OcMotion.of(context).dialog,
     pageBuilder: (context, animation, secondaryAnimation) =>
-        const QuickSwitcher(),
+        const OcRaised(child: QuickSwitcher()),
     transitionBuilder: (context, animation, secondaryAnimation, child) {
       final curved = CurvedAnimation(parent: animation, curve: Curves.easeOut);
       return FadeTransition(
@@ -224,7 +226,17 @@ class _QuickSwitcherState extends ConsumerState<QuickSwitcher> {
                         prefixIconConstraints: const BoxConstraints(
                           minWidth: 48,
                         ),
+                        suffixIcon: Padding(
+                          padding: const EdgeInsets.only(right: OcSpace.s12),
+                          child: OcIconButton(
+                            icon: OcIcons.close,
+                            size: OcIconButtonSize.compact,
+                            tooltip: 'Close',
+                            onPressed: () => Navigator.maybePop(context),
+                          ),
+                        ),
                       ),
+                      contextMenuBuilder: ocTextMenu,
                     ),
                   ),
                   Divider(height: 1, color: colors.border),
@@ -350,7 +362,7 @@ class _ResultRow extends StatelessWidget {
     final colors = context.oc;
     final (Widget leading, String subtitle) = switch (item) {
       SwitcherChannel(:final channel, :final serverName) => (
-        ChannelGlyph(kind: channel.kind, size: 30),
+        ChannelGlyph(kind: channel.kind, icon: channel.icon, size: 30),
         serverName,
       ),
       SwitcherServer(:final serverKey, :final name) => (

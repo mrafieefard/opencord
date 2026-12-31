@@ -10,12 +10,12 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/popover.dart';
 import 'package:opencord/ui/widgets/settings.dart';
 
-/// Server settings → Voice & video (Phase 2 plan §5.2): the screen share
+/// Server settings → Voice & Video (Phase 2 plan §5.2): the screen share
 /// cap, cameras, the voice bitrate cap and the AFK channel.
 class ServerVoicePage extends ConsumerStatefulWidget {
   const ServerVoicePage({super.key, required this.serverKey});
@@ -115,7 +115,7 @@ class _ServerVoicePageState extends ConsumerState<ServerVoicePage>
           children: [
             SettingsField(
               title: 'Highest resolution',
-              child: ChoiceChips<ScreenShareResolution>(
+              child: OcRadioGroup<ScreenShareResolution>(
                 options: [
                   for (final resolution in ScreenShareResolution.values)
                     (resolution, resolution.label),
@@ -127,7 +127,7 @@ class _ServerVoicePageState extends ConsumerState<ServerVoicePage>
             ),
             SettingsField(
               title: 'Highest frame rate',
-              child: ChoiceChips<int>(
+              child: OcRadioGroup<int>(
                 options: [
                   for (final fps in VoiceSettings.fpsChoices) (fps, '$fps fps'),
                 ],
@@ -209,7 +209,7 @@ class _ServerVoicePageState extends ConsumerState<ServerVoicePage>
             ),
             SettingsField(
               title: 'Move idle people after',
-              child: ChoiceChips<Duration>(
+              child: OcRadioGroup<Duration>(
                 options: [
                   for (final timeout in VoiceSettings.afkTimeoutChoices)
                     (timeout, '${timeout.inMinutes} min'),

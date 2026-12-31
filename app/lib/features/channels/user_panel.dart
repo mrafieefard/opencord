@@ -4,13 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/features/members/member_avatar.dart';
+import 'package:opencord/core/model/presence.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/chat/composer.dart';
 import 'package:opencord/features/settings/user_settings.dart';
 import 'package:opencord/features/shell/navigation.dart';
-import 'package:opencord/features/voice/input_level_meter.dart';
+import 'package:opencord/features/soundboard/soundboard_ring.dart';
+import 'package:opencord/features/voice/voice_options_menu.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -21,7 +23,6 @@ import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/popover.dart';
-import 'package:opencord/ui/widgets/section_label.dart';
 import 'package:opencord/ui/widgets/ellipsis_text.dart';
 
 /// The user panel (§4.2): who you are, how you appear, and mute, deafen and
@@ -41,6 +42,7 @@ class UserPanel extends ConsumerWidget {
     final presence = ref.watch(selfPresenceProvider);
     final voice = ref.watch(voiceSessionProvider);
     final session = ref.read(voiceSessionProvider.notifier);
+    final afk = ref.watch(inAfkChannelProvider);
     final resting = ref.watch(restingComposerHeightProvider);
     return Container(
       height: resting != null
@@ -53,7 +55,7 @@ class UserPanel extends ConsumerWidget {
           Expanded(
             child: Hoverable(
               // The panel's context: the menu opens above the panel.
-              onTap: () => _choosePresence(context, ref, presence),
+              onTap: () => _choosePresence(context, ref),
               semanticLabel: '$name, ${presence.label}. Change status',
               builder: (context, state) => AnimatedContainer(
                 duration: OcMotion.of(context).hover,
@@ -64,13 +66,12 @@ class UserPanel extends ConsumerWidget {
                 ),
                 child: Row(
                   children: [
-                    OcAvatar(
+                    _SelfAvatar(
                       id: self?.id ?? name,
                       name: name,
                       image: server == null
                           ? null
                           : avatarImage(ref, server, self?.user.avatarHash),
-                      size: 32,
                       presence: presence.shown,
                       ringColor: state.active ? colors.hover : colors.sidebar,
                     ),
@@ -109,30 +110,46 @@ class UserPanel extends ConsumerWidget {
           ),
           _SplitButton(
             side: AudioSide.input,
-            button: OcIconButton(
-              icon: OcIcons.mic,
+            button: (options, radius, fill) => OcIconButton(
+              onSecondaryTap: options,
+              borderRadius: radius,
+              fill: fill,
+              icon: afk ? OcIcons.micOff : OcIcons.mic,
               activeIcon: OcIcons.micOff,
-              tooltip: voice.muted ? 'Unmute' : 'Mute',
-              active: voice.muted,
-              size: OcIconButtonSize.compact,
-              onPressed: session.toggleMute,
+              tooltip: afk
+                  ? afkHint
+                  : voice.muted
+                  ? 'Unmute'
+                  : 'Mute',
+              active: !afk && voice.muted,
+              // One colour at rest, hovered and muted: only the shape and the
+              // background change.
+              color: colors.text,
+              size: OcIconButtonSize.panel,
+              onPressed: afk ? null : session.toggleMute,
             ),
           ),
           _SplitButton(
             side: AudioSide.output,
-            button: OcIconButton(
+            button: (options, radius, fill) => OcIconButton(
+              onSecondaryTap: options,
+              borderRadius: radius,
+              fill: fill,
               icon: OcIcons.headphones,
               activeIcon: OcIcons.headsetOff,
               tooltip: voice.deafened ? 'Undeafen' : 'Deafen',
               active: voice.deafened,
-              size: OcIconButtonSize.compact,
+              // One colour at rest, hovered and muted: only the shape and the
+              // background change.
+              color: colors.text,
+              size: OcIconButtonSize.panel,
               onPressed: session.toggleDeafen,
             ),
           ),
           OcIconButton(
             icon: OcIcons.settings,
             tooltip: 'User settings',
-            size: OcIconButtonSize.compact,
+            size: OcIconButtonSize.panel,
             onPressed: () => showUserSettings(context),
           ),
         ],
@@ -140,11 +157,7 @@ class UserPanel extends ConsumerWidget {
     );
   }
 
-  Future<void> _choosePresence(
-    BuildContext context,
-    WidgetRef ref,
-    SelfPresence current,
-  ) {
+  Future<void> _choosePresence(BuildContext context, WidgetRef ref) {
     final rect = globalRectOf(context);
     return showOcMenu(
       context: context,
@@ -158,7 +171,7 @@ class UserPanel extends ConsumerWidget {
         for (final presence in SelfPresence.values)
           OcMenuItem(
             label: presence.label,
-            checked: presence == current,
+            watchChecked: (ref) => presence == ref.watch(selfPresenceProvider),
             onSelected: () =>
                 ref.read(selfPresenceProvider.notifier).choose(presence),
           ),
@@ -167,45 +180,169 @@ class UserPanel extends ConsumerWidget {
   }
 }
 
+/// Your picture, ringed while the call hears you, or in blue while your
+/// soundboard sound plays. Apart from the panel, which it would otherwise
+/// rebuild many times a second.
+class _SelfAvatar extends ConsumerWidget {
+  const _SelfAvatar({
+    required this.id,
+    required this.name,
+    required this.image,
+    required this.presence,
+    required this.ringColor,
+  });
+
+  final Object id;
+  final String name;
+  final ImageProvider? image;
+  final Presence presence;
+  final Color ringColor;
+
+  static const double _size = 38;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // The call's server, which need not be the one on screen.
+    final call = ref.watch(
+      voiceSessionProvider.select((s) => s.connected ? s.serverKey : null),
+    );
+    final me = call == null
+        ? null
+        : ref.watch(serverProvider(call).select((s) => s.data?.self.id));
+    final speaking =
+        call != null &&
+        me != null &&
+        ref.watch(speakingProvider(call).select((ids) => ids.contains(me)));
+    final sounding =
+        call != null && me != null && playingSound(ref, call, me) != null;
+    return OcAvatar(
+      id: id,
+      name: name,
+      image: image,
+      size: _size,
+      presence: presence,
+      ringColor: ringColor,
+      // The soundboard's ring takes the speaking ring's place, under the
+      // presence badge like it.
+      speaking: speaking || sounding,
+      speakingColor: sounding ? context.oc.soundboardRing : null,
+    );
+  }
+}
+
 /// A button with a small chevron that opens its side's quick audio menu
-/// (§4.2): the microphone's, or the speakers'.
-class _SplitButton extends StatelessWidget {
+/// (§4.2): the microphone's, or the speakers'. They look apart until the
+/// pointer is on either, or the menu shows: then they join, the one under the
+/// pointer the brighter. A right-click on the button opens the menu too.
+class _SplitButton extends ConsumerStatefulWidget {
   const _SplitButton({required this.side, required this.button});
 
   final AudioSide side;
-  final Widget button;
+
+  /// Builds the button, given what its right-click does and, while joined,
+  /// its corners and background.
+  final Widget Function(
+    ValueChanged<Offset> options,
+    BorderRadius? radius,
+    Color Function(bool lit)? fill,
+  )
+  button;
+
+  @override
+  ConsumerState<_SplitButton> createState() => _SplitButtonState();
+}
+
+class _SplitButtonState extends ConsumerState<_SplitButton> {
+  /// The menu opens from the chevron however it was asked for.
+  final _chevron = GlobalKey();
+  bool _hovered = false;
+  bool _open = false;
+
+  static const _corner = Radius.circular(8);
+
+  /// What of the pair opens the menu: the chevron, and the button by its
+  /// right-click.
+  List<OpenerZone> _openers(BuildContext chevron) {
+    final pair = globalRectOf(context);
+    final options = globalRectOf(chevron);
+    final main = Rect.fromLTRB(pair.left, pair.top, options.left, pair.bottom);
+    return [(rect: main, primary: false), (rect: options, primary: true)];
+  }
+
+  Future<void> _show() async {
+    final chevron = _chevron.currentContext;
+    if (_open || chevron == null) return;
+    setState(() => _open = true);
+    try {
+      await showQuickAudioMenu(
+        chevron,
+        ref,
+        widget.side,
+        openers: _openers(chevron),
+      );
+    } finally {
+      if (mounted) setState(() => _open = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        button,
-        Builder(
-          builder: (context) => Hoverable(
-            onTap: () => showQuickAudioMenu(context, side),
-            semanticLabel: switch (side) {
+    final colors = context.oc;
+    final motion = OcMotion.of(context);
+    final joined = _hovered || _open;
+    final lit = Color.lerp(colors.selected, colors.text, 0.12)!;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 1,
+        children: [
+          widget.button(
+            (_) => _show(),
+            joined ? const BorderRadius.horizontal(left: _corner) : null,
+            joined ? (on) => on ? lit : colors.selected : null,
+          ),
+          Hoverable(
+            key: _chevron,
+            onTap: _show,
+            semanticLabel: switch (widget.side) {
               AudioSide.input => 'Input options',
               AudioSide.output => 'Output options',
             },
             focusRadius: BorderRadius.circular(6),
-            builder: (context, state) => Container(
+            builder: (context, state) => AnimatedContainer(
+              duration: motion.hover,
+              curve: OcMotion.curve,
               width: 14,
-              height: 28,
+              height: OcIconButtonSize.panel.extent,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: state.active ? context.oc.selected : null,
-                borderRadius: BorderRadius.circular(6),
+                color: state.active
+                    ? lit
+                    : joined
+                    ? colors.selected
+                    : colors.selected.withValues(alpha: 0),
+                borderRadius: joined
+                    ? const BorderRadius.horizontal(right: _corner)
+                    : BorderRadius.circular(6),
               ),
-              child: Icon(
-                OcIcons.expandMore,
-                size: 12,
-                color: state.active ? context.oc.text : context.oc.textMuted,
+              child: AnimatedRotation(
+                turns: _open ? 0.5 : 0,
+                duration: motion.hover,
+                curve: OcMotion.curve,
+                child: Icon(
+                  OcIcons.expandMore,
+                  size: 14,
+                  color: joined || state.active
+                      ? colors.text
+                      : colors.textMuted,
+                ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -213,299 +350,26 @@ class _SplitButton extends StatelessWidget {
 /// Which quick audio menu: the microphone's or the speakers'.
 enum AudioSide { input, output }
 
-/// The quick audio menu (§4.2, §17.1): one side's devices and volume, and
-/// for the microphone its input mode, without opening settings.
-Future<void> showQuickAudioMenu(BuildContext context, AudioSide side) {
-  // Devices plugged in since voice last looked.
-  ProviderScope.containerOf(
-    context,
-    listen: false,
-  ).read(audioDeviceListProvider.notifier).refresh();
-  return showPopover<void>(
+/// The quick audio menu (§4.2, §17.1): one side's device and volume, and for
+/// the microphone its noise suppression and level, without opening settings.
+Future<void> showQuickAudioMenu(
+  BuildContext context,
+  WidgetRef ref,
+  AudioSide side, {
+  List<OpenerZone>? openers,
+}) {
+  final anchor = globalRectOf(context);
+  return showOcMenu(
     context: context,
-    anchor: globalRectOf(context),
-    side: PopoverSide.above,
-    padding: const EdgeInsets.all(OcSpace.s12),
-    builder: (context) => SizedBox(
-      width: 280,
-      child: switch (side) {
-        AudioSide.input => const _InputMenu(),
-        AudioSide.output => const _OutputMenu(),
-      },
-    ),
+    // Below the button, so the menu lines up with its edge; with no room
+    // there it goes above.
+    position: anchor.bottomCenter,
+    anchor: anchor,
+    openers: openers,
+    width: 260,
+    entries: switch (side) {
+      AudioSide.input => microphoneEntries(context, ref),
+      AudioSide.output => speakerEntries(context, ref),
+    },
   );
-}
-
-class _InputMenu extends ConsumerWidget {
-  const _InputMenu();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final audio = ref.watch(audioSettingsProvider);
-    final devices = ref.watch(audioDeviceListProvider);
-    final update = ref.read(audioSettingsProvider.notifier).update;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SectionLabel('Input device'),
-        _DeviceList(
-          choices: [
-            for (final (device, label) in deviceChoices(devices.inputs))
-              (
-                label: label,
-                chosen: audio.inputDevice == device?.id,
-                choose: () => update((a) => a.withInput(device)),
-              ),
-          ],
-        ),
-        const SizedBox(height: OcSpace.s10),
-        const SectionLabel('Input mode'),
-        const SizedBox(height: OcSpace.s4),
-        Row(
-          children: [
-            for (final mode in InputMode.values)
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: mode == InputMode.values.first ? OcSpace.s6 : 0,
-                  ),
-                  child: _ModeButton(
-                    label: mode.label,
-                    active: audio.inputMode == mode,
-                    onTap: () => update((a) => a.copyWith(inputMode: mode)),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: OcSpace.s10),
-        _Volume(
-          label: 'Input volume',
-          value: audio.inputVolume,
-          onChanged: (value) => update((a) => a.copyWith(inputVolume: value)),
-        ),
-        const InputLevelMeter(),
-      ],
-    );
-  }
-}
-
-class _OutputMenu extends ConsumerWidget {
-  const _OutputMenu();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final audio = ref.watch(audioSettingsProvider);
-    final devices = ref.watch(audioDeviceListProvider);
-    final update = ref.read(audioSettingsProvider.notifier).update;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SectionLabel('Output device'),
-        _DeviceList(
-          choices: [
-            for (final (device, label) in deviceChoices(devices.outputs))
-              (
-                label: label,
-                chosen: audio.outputDevice == device?.id,
-                choose: () => update((a) => a.withOutput(device)),
-              ),
-          ],
-        ),
-        const SizedBox(height: OcSpace.s10),
-        _Volume(
-          label: 'Output volume',
-          value: audio.outputVolume,
-          onChanged: (value) => update((a) => a.copyWith(outputVolume: value)),
-        ),
-      ],
-    );
-  }
-}
-
-/// A device list four rows tall at most; a system with more scrolls it.
-class _DeviceList extends StatefulWidget {
-  const _DeviceList({required this.choices});
-
-  final List<({String label, bool chosen, VoidCallback choose})> choices;
-
-  static const rowHeight = 30.0;
-  static const rowsShown = 4;
-
-  @override
-  State<_DeviceList> createState() => _DeviceListState();
-}
-
-class _DeviceListState extends State<_DeviceList> {
-  final _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final choices = widget.choices;
-    return SizedBox(
-      height:
-          _DeviceList.rowHeight *
-          choices.length.clamp(1, _DeviceList.rowsShown),
-      child: Scrollbar(
-        controller: _scroll,
-        thumbVisibility: choices.length > _DeviceList.rowsShown,
-        child: ListView(
-          controller: _scroll,
-          padding: EdgeInsets.zero,
-          itemExtent: _DeviceList.rowHeight,
-          children: [
-            for (final choice in choices)
-              _Choice(
-                label: choice.label,
-                chosen: choice.chosen,
-                onTap: choice.choose,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Choice extends StatelessWidget {
-  const _Choice({
-    required this.label,
-    required this.chosen,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool chosen;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.oc;
-    return Hoverable(
-      onTap: onTap,
-      semanticLabel: label,
-      selected: chosen,
-      focusRadius: BorderRadius.circular(6),
-      builder: (context, state) => Container(
-        height: 30,
-        padding: const EdgeInsets.symmetric(horizontal: OcSpace.s8),
-        decoration: BoxDecoration(
-          color: state.active ? colors.selected : null,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: OcText.small.copyWith(
-                  color: chosen ? colors.text : colors.textSecondary,
-                ),
-              ),
-            ),
-            if (chosen)
-              Icon(OcIcons.check, size: OcSize.iconInline, color: colors.text),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ModeButton extends StatelessWidget {
-  const _ModeButton({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.oc;
-    return Hoverable(
-      onTap: onTap,
-      semanticLabel: label,
-      selected: active,
-      focusRadius: BorderRadius.circular(8),
-      builder: (context, state) => AnimatedContainer(
-        duration: OcMotion.of(context).hover,
-        height: 30,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: active
-              ? colors.accent
-              : state.active
-              ? colors.selected
-              : colors.hover,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          label,
-          style: OcText.small.copyWith(
-            fontWeight: FontWeight.w600,
-            color: active ? colors.onAccent : colors.text,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Volume extends StatelessWidget {
-  const _Volume({
-    required this.label,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final String label;
-  final int value;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.oc;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(child: SectionLabel(label)),
-            Text(
-              '$value%',
-              style: OcText.small.copyWith(color: colors.textSecondary),
-            ),
-          ],
-        ),
-        SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 3,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-          ),
-          child: Slider(
-            value: value.toDouble(),
-            max: AudioSettings.maxVolume.toDouble(),
-            divisions: AudioSettings.maxVolume,
-            semanticFormatterCallback: (value) => '${value.round()}%',
-            onChanged: (value) => onChanged(value.round()),
-          ),
-        ),
-      ],
-    );
-  }
 }

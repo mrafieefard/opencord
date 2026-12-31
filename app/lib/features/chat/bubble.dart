@@ -6,6 +6,7 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 final _parsed = <String, List<MdBlock>>{};
 
@@ -53,15 +54,11 @@ class _SelectableMessageTextState extends State<SelectableMessageText> {
     super.dispose();
   }
 
-  /// The row's own context menu shows instead (see `MessageItem`). A null
-  /// builder is not an option: SelectableRegion still calls it.
-  static Widget _noMenu(BuildContext context, SelectableRegionState state) =>
-      const SizedBox.shrink();
-
   @override
   Widget build(BuildContext context) => SelectionArea(
     focusNode: _focus,
-    contextMenuBuilder: _noMenu,
+    // The row's own menu shows instead (see `MessageItem`).
+    contextMenuBuilder: ocNoTextMenu,
     onSelectionChanged: (content) {
       // The space kept for the time is a placeholder character.
       final text = content?.plainText.replaceAll('\uFFFC', '').trim();
@@ -107,7 +104,11 @@ class ReactionChip extends StatelessWidget {
           children: [
             Text(
               reaction.emoji,
-              style: const TextStyle(fontSize: 13, height: 1),
+              style: const TextStyle(
+                fontFamily: OcText.emojiFamily,
+                fontSize: 13,
+                height: 1,
+              ),
             ),
             const SizedBox(width: 5),
             Text(

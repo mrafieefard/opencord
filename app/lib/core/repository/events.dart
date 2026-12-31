@@ -64,6 +64,34 @@ final class MessageUpdated extends RepoEvent {
   final Message message;
 }
 
+/// The reactions on a message changed; [reactions] is the whole list.
+final class MessageReactionsChanged extends RepoEvent {
+  const MessageReactionsChanged(
+    super.serverKey,
+    this.channelId,
+    this.messageId,
+    this.reactions,
+  );
+
+  final int channelId;
+  final int messageId;
+  final List<Reaction> reactions;
+}
+
+/// A message was pinned or unpinned.
+final class MessagePinChanged extends RepoEvent {
+  const MessagePinChanged(
+    super.serverKey,
+    this.channelId,
+    this.messageId,
+    this.pinned,
+  );
+
+  final int channelId;
+  final int messageId;
+  final bool pinned;
+}
+
 final class MessageDeleted extends RepoEvent {
   const MessageDeleted(super.serverKey, this.channelId, this.messageId);
 

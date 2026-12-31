@@ -116,6 +116,7 @@ async fn ids_are_strings_in_every_payload() {
             content: "hello event".to_owned(),
             nonce: String::new(),
             attachment_ids: vec![],
+            reply_to_id: None,
         }))
         .await;
 
@@ -168,6 +169,7 @@ async fn ids_are_strings_in_every_payload() {
             bitrate: None,
             user_limit: None,
             text_in_voice: None,
+            icon: None,
         }))
         .await;
 

@@ -8,6 +8,7 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
+import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
 import 'package:opencord/ui/widgets/popover.dart';
@@ -27,10 +28,12 @@ final class _More extends _Choice {
 }
 
 /// Opens the quick reaction pill by [anchor] (§4.5); "more" swaps it for
-/// the full picker. Returns the chosen emoji.
-Future<String?> pickReaction(
+/// the full picker. One from the pill closes it; the picker stays open and
+/// hands over each choice.
+Future<void> pickReaction(
   BuildContext context, {
   required Rect anchor,
+  required ValueChanged<String> onPicked,
 }) async {
   final choice = await showPopover<_Choice>(
     context: context,
@@ -44,12 +47,11 @@ Future<String?> pickReaction(
   );
   switch (choice) {
     case _Picked(:final emoji):
-      return emoji;
+      onPicked(emoji);
     case _More():
-      if (!context.mounted) return null;
-      return showEmojiPicker(context, anchor: anchor);
+      if (!context.mounted) return;
+      await showEmojiPicker(context, anchor: anchor, onPicked: onPicked);
     case null:
-      return null;
   }
 }
 
@@ -67,7 +69,11 @@ class QuickReactions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.oc;
-    final emoji = frequentEmoji(ref.watch(emojiUsageProvider));
+    final tone = ref.watch(skinToneProvider);
+    final emoji = [
+      for (final char in frequentEmoji(ref.watch(emojiUsageProvider)))
+        tonedChar(char, tone),
+    ];
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -75,7 +81,7 @@ class QuickReactions extends ConsumerWidget {
           Hoverable(
             autofocus: index == 0,
             onTap: () {
-              ref.read(emojiUsageProvider.notifier).use(char);
+              ref.read(emojiUsageProvider.notifier).use(baseChar(char));
               onPicked(char);
             },
             semanticLabel: 'React with ${emojiForChar(char)?.name ?? char}',
@@ -91,7 +97,13 @@ class QuickReactions extends ConsumerWidget {
                   color: state.active ? colors.hover : null,
                   borderRadius: BorderRadius.circular(OcRadius.menu),
                 ),
-                child: Text(char, style: const TextStyle(fontSize: 22)),
+                child: Text(
+                  char,
+                  style: const TextStyle(
+                    fontFamily: OcText.emojiFamily,
+                    fontSize: 22,
+                  ),
+                ),
               ),
             ),
           ),

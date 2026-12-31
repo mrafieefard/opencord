@@ -13,8 +13,17 @@ use crate::api::types::{CoreError, SoundDraft, SoundSelection, SoundboardSound};
 use crate::client::Client;
 use crate::convert;
 
-/// Slices in a draft's waveform: enough for a wide editor.
-const WAVEFORM_BUCKETS: usize = 600;
+/// Slices in a draft's waveform: one per 10 ms, so the editor can zoom in,
+/// and at least enough for a wide one.
+const WAVEFORM_SLICE_MS: u32 = 10;
+const WAVEFORM_MIN: usize = 600;
+const WAVEFORM_MAX: usize = 24_000;
+
+fn waveform_buckets(duration_ms: u32) -> usize {
+    usize::try_from(duration_ms / WAVEFORM_SLICE_MS)
+        .unwrap_or(WAVEFORM_MAX)
+        .clamp(WAVEFORM_MIN, WAVEFORM_MAX)
+}
 
 impl Soundboard {
     /// Decodes the file at `path` for the trim editor.
@@ -22,13 +31,13 @@ impl Soundboard {
         let pcm = self
             .runtime
             .spawn_blocking(move || {
-                let bytes = std::fs::read(&path).map_err(|error| invalid(error.to_string()))?;
-                input::decode_input(bytes).map_err(|error| invalid(error.to_string()))
+                input::decode_input_file(std::path::Path::new(&path))
+                    .map_err(|error| invalid(error.to_string()))
             })
             .await
             .map_err(|error| invalid(error.to_string()))??;
-        let waveform = audio::waveform(&pcm, WAVEFORM_BUCKETS);
         let duration_ms = pcm.duration_ms();
+        let waveform = audio::waveform(&pcm, waveform_buckets(duration_ms));
         let mut state = self.lock();
         state.next_draft += 1;
         let draft_id = state.next_draft;
@@ -53,7 +62,7 @@ impl Soundboard {
         let window = self.window(&selection).await?;
         let gain = f32_percent(selection.volume) * self.lock().listening.volume;
         if let Some(media) = client.media() {
-            media.preview(Arc::from(window.samples), gain);
+            media.preview_replacing(Arc::from(window.samples), gain);
         }
         Ok(())
     }

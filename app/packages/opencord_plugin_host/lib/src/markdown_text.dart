@@ -17,6 +17,7 @@ class MarkdownText extends StatefulWidget {
     required this.codeBackground,
     this.userName,
     this.channelName,
+    this.roleName,
     this.onLink,
     this.underlineLinks = false,
   });
@@ -31,6 +32,8 @@ class MarkdownText extends StatefulWidget {
 
   /// A channel's name; null shows `#unknown`.
   final String? Function(int id)? channelName;
+
+  final String? Function(int id)? roleName;
 
   final void Function(String url)? onLink;
 
@@ -101,6 +104,10 @@ class _MarkdownTextState extends State<MarkdownText> {
             text: '@${widget.userName?.call(userId) ?? 'unknown'}',
             style: mention,
           ),
+          MdRoleMention(:final roleId) => TextSpan(
+            text: '@${widget.roleName?.call(roleId) ?? 'unknown'}',
+            style: mention,
+          ),
           MdChannelMention(:final channelId) => TextSpan(
             text: '#${widget.channelName?.call(channelId) ?? 'unknown'}',
             style: mention,
@@ -125,10 +132,7 @@ class _MarkdownTextState extends State<MarkdownText> {
         MdQuote(:final inlines) => DecoratedBox(
           decoration: BoxDecoration(
             border: Border(
-              left: BorderSide(
-                color: muted ?? widget.linkColor,
-                width: 2,
-              ),
+              left: BorderSide(color: muted ?? widget.linkColor, width: 2),
             ),
           ),
           child: Padding(

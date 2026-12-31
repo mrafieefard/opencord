@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -95,6 +97,7 @@ class MusicPanel extends ConsumerWidget {
                   icon: OcIcons.close,
                   tooltip: 'Close',
                   size: OcIconButtonSize.compact,
+                  iconSize: 16,
                   onPressed: onClose,
                 ),
               ],
@@ -113,7 +116,7 @@ class MusicPanel extends ConsumerWidget {
   }
 }
 
-/// "⋯": Stop player, Music settings, Expand.
+/// "⋯": Stop player and Upload music, then Music settings.
 class _PanelMenu extends ConsumerWidget {
   const _PanelMenu({required this.channel});
 
@@ -122,7 +125,10 @@ class _PanelMenu extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final access = ref.watch(musicAccessProvider(channel));
-    final expanded = ref.watch(musicExpandedProvider);
+    // Servers from before uploaded songs can't take them.
+    final takesSongs =
+        ref.watch(musicSettingsProvider(channel.server)).value?.localSongs ??
+        true;
     final settings =
         access.permissions.has(Permissions.musicManage) || access.manageServer;
     return Builder(
@@ -130,6 +136,7 @@ class _PanelMenu extends ConsumerWidget {
         icon: OcIcons.moreHoriz,
         tooltip: 'More',
         size: OcIconButtonSize.compact,
+        iconSize: 16,
         onPressed: () => showOcMenu(
           context: button,
           position: globalRectOf(button).bottomLeft.translate(0, 4),
@@ -147,7 +154,15 @@ class _PanelMenu extends ConsumerWidget {
                     )
                   : null,
             ),
-            if (settings)
+            OcMenuItem(
+              label: 'Upload music',
+              icon: OcIcons.upload,
+              onSelected: access.canAdd && takesSongs
+                  ? () => unawaited(pickSongs(context, ref, channel))
+                  : null,
+            ),
+            if (settings) ...[
+              const OcMenuDivider(),
               OcMenuItem(
                 label: 'Music settings',
                 icon: OcIcons.settings,
@@ -158,12 +173,7 @@ class _PanelMenu extends ConsumerWidget {
                   page: 'music',
                 ),
               ),
-            OcMenuItem(
-              label: expanded ? 'Collapse' : 'Expand',
-              icon: expanded ? OcIcons.closeFullscreen : OcIcons.openInFull,
-              onSelected: () =>
-                  ref.read(musicExpandedProvider.notifier).set(!expanded),
-            ),
+            ],
           ],
         ),
       ),

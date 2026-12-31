@@ -1,10 +1,7 @@
 # Windows check scripts
 
 The Windows half of `app/tool/`: the acceptance checks that can only run on
-Windows, and the pieces they share. See
-[docs/plans/windows.md](../../../docs/plans/windows.md) for the plan they
-belong to, and [platforms.md](../../../docs/plans/platforms.md) §3 for who
-owns what.
+Windows, and the pieces they share.
 
 They are **PowerShell 7** (`pwsh`), not Windows PowerShell 5.1 and not bash:
 Git Bash's `python3` and `setsid` are unreliable here, so the Linux scripts'
@@ -39,7 +36,7 @@ pwsh -File app/tool/windows/check_m5.ps1
 | `host_lan_server.ps1` | W8 step 1: a real server on the LAN for the call between this PC, the Linux machine and the Mac — the LAN address in the invite link, the two firewall rules, and a database that survives the call. Only for the case where this PC hosts; neither plan says which machine does, and the Linux machine is the better default. Not a check; it measures nothing. |
 | `check_receive_video.ps1` | W4: a voicebot's camera and screen shown in the app, drawn, the right colours, focus mode, and hidden tiles that stop receiving. **Exits 2 when only the screen half did not come** — see below. |
 | `window_ui.ps1` | Drives a real Opencord window from the command line: its style bits and rect, the actual mouse and keyboard, screenshots and single pixels, the notification area and the menus it opens. Dot-source it. `Test-OcDesktopUsable` and `Hide-OcTerminal` are the two guards every caller needs — see below. |
-| `check_window_chrome.ps1` | The app's own title bar (D83, and §1 of [check-windows.md](../../../docs/plans/check-windows.md)): no system frame, maximise and restore, Aero Snap to the sides, dragging and double-clicking the header, the edges resizing. It saves the caption buttons at rest and hovered for a person to judge. **Exits 2 on a locked workstation** — see below. |
+| `check_window_chrome.ps1` | The app's own title bar (D83): no system frame, maximise and restore, Aero Snap to the sides, dragging and double-clicking the header, the edges resizing. It saves the caption buttons at rest and hovered for a person to judge. **Exits 2 on a locked workstation** — see below. |
 
 A check exits 0 when it passed and 1 when it failed. Several also exit **2**,
 for a result that proves nothing either way:

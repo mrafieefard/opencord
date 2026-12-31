@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/model/message.dart';
+import 'package:opencord/core/providers/mention_rules.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/app_settings.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
+import 'package:opencord/features/channels/notify_menu.dart';
 import 'package:opencord/features/chat/attachments/summary.dart';
 import 'package:opencord/features/chat/message_actions.dart';
 import 'package:opencord/features/desktop/notification_policy.dart';
@@ -32,11 +34,21 @@ final notificationBindingProvider = Provider<void>((ref) {
     final settings = ref.read(appSettingsProvider);
     final focused = ref.read(windowStatusProvider).focused;
     final presence = ref.read(selfPresenceProvider);
+    final level = ref
+        .read(notificationPrefsProvider)
+        .level(
+          server,
+          message.channelId,
+          fallback: defaultNotifyLevel(settings),
+        );
+    final mentioned = mentionsMe(message, data);
     if (!urgent &&
         wantsAttention(
           message: message,
           selfId: data.self.id,
           settings: settings,
+          level: level,
+          mentioned: mentioned,
           windowFocused: focused,
           presence: presence,
         )) {
@@ -47,9 +59,8 @@ final notificationBindingProvider = Provider<void>((ref) {
       message: message,
       selfId: data.self.id,
       settings: settings,
-      muted: ref
-          .read(notificationPrefsProvider)
-          .muted(server, message.channelId),
+      level: level,
+      mentioned: mentioned,
       windowFocused: focused,
       presence: presence,
     );
@@ -64,6 +75,7 @@ final notificationBindingProvider = Provider<void>((ref) {
       messageSummary(message),
       user: (id) => data.authorOf(id).name,
       channel: (id) => data.channels[id]?.name,
+      role: (id) => data.roles[id]?.name,
     );
     unawaited(
       service.show(

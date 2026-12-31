@@ -17,6 +17,29 @@ List<Message> reducePins(
       final others = pins.where((pin) => pin.id != message.id);
       if (message.pinned) return sortPins([...others, message]);
       return others.length == pins.length ? pins : others.toList();
+    // A new pin needs the message itself; the notifier reloads for that.
+    case MessagePinChanged(
+          channelId: final pinnedIn,
+          :final messageId,
+          pinned: false,
+        )
+        when pinnedIn == channelId:
+      if (!pins.any((pin) => pin.id == messageId)) return pins;
+      return [
+        for (final pin in pins)
+          if (pin.id != messageId) pin,
+      ];
+    case MessageReactionsChanged(
+          channelId: final reactedIn,
+          :final messageId,
+          :final reactions,
+        )
+        when reactedIn == channelId:
+      if (!pins.any((pin) => pin.id == messageId)) return pins;
+      return [
+        for (final pin in pins)
+          pin.id == messageId ? pin.copyWith(reactions: reactions) : pin,
+      ];
     case MessageDeleted(channelId: final deletedIn, :final messageId)
         when deletedIn == channelId:
       if (!pins.any((pin) => pin.id == messageId)) return pins;

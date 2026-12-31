@@ -26,6 +26,8 @@ export interface ColorTokens {
   voice: string;
   warning: string;
   recording: string;
+  /** Someone is live: a stream or a call. */
+  live: string;
 }
 
 export type ColorToken = Exclude<keyof ColorTokens, 'avatarShades'>;
@@ -36,7 +38,7 @@ const dark: ColorTokens = {
   sidebar: '#121214',
   chat: '#0E0E10',
   surface: '#18181B',
-  elevated: '#1F1F23',
+  elevated: '#1B1C1F',
   hover: '#1C1C20',
   selected: '#27272C',
   border: '#222226',
@@ -54,6 +56,7 @@ const dark: ColorTokens = {
   voice: '#4C8DFF',
   warning: '#F5C451',
   recording: '#F2555A',
+  live: '#24804A',
 };
 
 const light: ColorTokens = {
@@ -79,6 +82,7 @@ const light: ColorTokens = {
   voice: '#2F6FEB',
   warning: '#8A6100',
   recording: '#DC3E42',
+  live: '#3DBE6E',
 };
 
 export const tokens: Record<Scheme, ColorTokens> = { dark, light };

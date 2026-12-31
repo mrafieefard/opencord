@@ -17,6 +17,9 @@ message Request {
     DeleteMessage delete_message = 3;
     FetchMessages fetch_messages = 4;
     StartTyping start_typing = 5;
+    ToggleReaction toggle_reaction = 6;
+    PinMessage pin_message = 7;
+    FetchPins fetch_pins = 8;
 
     CreateChannel create_channel = 10;
     UpdateChannel update_channel = 11;
@@ -264,6 +267,8 @@ message SendMessage {
   // Client-chosen, echoed on the created message.
   string nonce = 3;
   repeated int64 attachment_ids = 4;
+  // Answers this message, in the same channel.
+  optional int64 reply_to_id = 5;
 }
 
 // -> message. Authors can only edit their own messages.
@@ -284,6 +289,23 @@ message FetchMessages {
   optional int64 before = 2;
   // 1 to 100. 0 means the default of 50.
   uint32 limit = 3;
+}
+
+// -> ack. Adds the caller's reaction, or takes it away if they have it.
+message ToggleReaction {
+  int64 message_id = 1;
+  string emoji = 2;
+}
+
+// -> ack. Needs Manage Messages; a pin also leaves a notice in the channel.
+message PinMessage {
+  int64 message_id = 1;
+  bool pinned = 2;
+}
+
+// -> messages. Most recently pinned first.
+message FetchPins {
+  int64 channel_id = 1;
 }
 
 // -> ack
@@ -312,6 +334,8 @@ message UpdateChannel {
   optional uint32 bitrate = 5;
   optional uint32 user_limit = 6;
   optional bool text_in_voice = 7;
+  // A Solar icon name; empty goes back to the default.
+  optional string icon = 8;
 }
 
 // -> ack

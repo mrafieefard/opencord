@@ -81,13 +81,6 @@ void main() {
     );
   });
 
-  test('search keeps matching members and their sections', () {
-    expect(describe(memberSections(data, everyone, presence, query: 'en')), [
-      'Offline — 1',
-      'Lena',
-    ]);
-  });
-
   test('a large offline section starts collapsed', () {
     final crowd = [
       ...everyone,

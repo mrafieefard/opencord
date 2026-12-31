@@ -64,7 +64,7 @@ void main() {
       final decoration = panelContainer.decoration! as BoxDecoration;
       expect(decoration.color, OcColors.dark.elevated);
       expect(decoration.borderRadius, BorderRadius.circular(10));
-      expect(decoration.border, Border.all(color: OcColors.dark.border));
+      expect(decoration.border, Border.all(color: OcColors.dark.raised.border));
       expect(decoration.boxShadow, OcShadows.menu(OcColors.dark));
 
       // Item 1
@@ -75,7 +75,7 @@ void main() {
               matching: find.byWidgetPredicate(
                 (w) =>
                     w is Container &&
-                    w.constraints?.maxHeight == 32 &&
+                    w.constraints?.minHeight == 32 &&
                     w.decoration is BoxDecoration &&
                     (w.decoration as BoxDecoration).borderRadius ==
                         BorderRadius.circular(6),
@@ -86,7 +86,7 @@ void main() {
 
       expect(itemContainers.isNotEmpty, isTrue);
       final item1Container = itemContainers.first;
-      expect(item1Container.constraints?.maxHeight, 32);
+      expect(item1Container.constraints?.minHeight, 32);
       expect(
         item1Container.padding,
         const EdgeInsets.symmetric(horizontal: 10),
@@ -360,7 +360,10 @@ void main() {
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('More'));
+      // Right opens the submenu from the item the keys stand on; Left,
+      // from inside it, closes it alone.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
       expect(find.text('SubAction'), findsOneWidget);
 

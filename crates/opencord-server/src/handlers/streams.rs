@@ -10,6 +10,7 @@ use super::{Ctx, ack};
 use crate::error::ApiError;
 use crate::permissions::require_channel;
 use crate::state::Audience;
+use crate::voice::states;
 use crate::voice::streams::{self, Stream, check_quality, check_source};
 
 pub async fn create(ctx: &Ctx<'_>, request: proto::CreateStream) -> Result<Response, ApiError> {
@@ -26,6 +27,9 @@ pub async fn create(ctx: &Ctx<'_>, request: proto::CreateStream) -> Result<Respo
             .is_some_and(|vs| vs.channel_id == request.channel_id);
         if !in_channel {
             return Err(ApiError::voice_not_connected("you are"));
+        }
+        if states::is_afk(&guild, request.channel_id) {
+            return Err(ApiError::forbidden(states::AFK_ONLY_LISTENS));
         }
         require_channel(
             &guild,

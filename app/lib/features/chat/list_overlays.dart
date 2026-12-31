@@ -25,7 +25,7 @@ class JumpToBottomButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.oc;
+    final colors = context.oc.raised;
     final motion = OcMotion.of(context);
     return IgnorePointer(
       ignoring: !visible,

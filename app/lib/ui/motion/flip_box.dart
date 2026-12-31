@@ -14,11 +14,16 @@ import 'package:opencord/ui/theme/oc_motion.dart';
 /// opening just puts it in its new place. Layout is final at once: only what's
 /// painted moves. It measures in `paint`, so its first frame is already in the
 /// old place. Under reduced motion it never moves.
+///
+/// With [resizes], a change of size is laid out, not painted as a scale: the
+/// child is as big as it looks at every step, so live video is never stretched
+/// or hidden on the way. Its constraints must then be tight.
 class FlipBox extends SingleChildRenderObjectWidget {
   const FlipBox({
     super.key,
     required this.generation,
     this.arriveDelay = Duration.zero,
+    this.resizes = false,
     super.child,
   });
 
@@ -36,10 +41,14 @@ class FlipBox extends SingleChildRenderObjectWidget {
   /// How long it waits, unseen, before arriving.
   final Duration arriveDelay;
 
+  /// The child grows and shrinks by layout.
+  final bool resizes;
+
   @override
   RenderFlipBox createRenderObject(BuildContext context) => RenderFlipBox(
     generation: generation,
     arriveDelay: arriveDelay,
+    resizes: resizes,
     reduced: MediaQuery.disableAnimationsOf(context),
   );
 
@@ -48,6 +57,7 @@ class FlipBox extends SingleChildRenderObjectWidget {
     renderObject
       ..newGeneration(generation)
       ..arriveDelay = arriveDelay
+      ..resizes = resizes
       ..reduced = MediaQuery.disableAnimationsOf(context);
   }
 }
@@ -124,6 +134,7 @@ class RenderFlipBox extends RenderProxyBox {
     required this.generation,
     required this.arriveDelay,
     required this.reduced,
+    this._resizes = false,
   });
 
   // From the prototype's playTiles(), as §5.14 gives them.
@@ -144,6 +155,14 @@ class RenderFlipBox extends RenderProxyBox {
   bool reduced;
 
   Object generation;
+
+  bool _resizes;
+  bool get resizes => _resizes;
+  set resizes(bool value) {
+    if (value == _resizes) return;
+    _resizes = value;
+    markNeedsLayout();
+  }
 
   /// Set from the widget: moving is what a new [generation] is for.
   void newGeneration(Object value) {
@@ -171,6 +190,7 @@ class RenderFlipBox extends RenderProxyBox {
   RenderFlipBoxContents? _contents;
 
   late final Ticker _ticker = Ticker((_) {
+    if (resizes) markNeedsLayout();
     markNeedsPaint();
     _contents?.markNeedsPaint();
   }, debugLabel: 'FlipBox');
@@ -193,6 +213,52 @@ class RenderFlipBox extends RenderProxyBox {
   void dispose() {
     _ticker.dispose();
     super.dispose();
+  }
+
+  /// How big the child is on the way, when [resizes].
+  Size _sizeAt(Duration now) {
+    // A move takes off in paint, after this. Until it has, the child keeps
+    // the size it's seen at, so it's never scaled from its new one.
+    final before = _generationChanged && !reduced ? _place : null;
+    final from = before != null && _takesOff(before.size) ? before.size : size;
+    final flight = _flight;
+    if (flight == null || flight.isDone(now)) return from;
+    return Size(
+      math.max(0, from.width * flight.scaleX(now)),
+      math.max(0, from.height * flight.scaleY(now)),
+    );
+  }
+
+  /// Whether [_move] will have something to do for a box that was [before]
+  /// in size.
+  bool _takesOff(Size before) =>
+      !before.isEmpty &&
+      (_flight != null ||
+          (before.width / size.width - 1).abs() >= _tinyScale ||
+          (before.height / size.height - 1).abs() >= _tinyScale);
+
+  @override
+  void performLayout() {
+    if (!resizes) {
+      super.performLayout();
+      return;
+    }
+    assert(constraints.isTight, 'A resizing FlipBox needs a given size.');
+    size = constraints.biggest;
+    child?.layout(
+      BoxConstraints.tight(
+        _sizeAt(SchedulerBinding.instance.currentFrameTimeStamp),
+      ),
+      parentUsesSize: true,
+    );
+  }
+
+  /// What paint still has to scale the child by to look [scale] of [size]:
+  /// all of it, or nothing when layout has already given it that size.
+  static double _paintScale(double scale, double size, double? laidOut) {
+    if (laidOut == null || laidOut <= 0) return scale;
+    final left = scale * size / laidOut;
+    return (left - 1).abs() < 1e-6 ? 1 : left;
   }
 
   void _takeOff(Rect place, Duration now) {
@@ -261,7 +327,8 @@ class RenderFlipBox extends RenderProxyBox {
       scaleYSpeed:
           (flight?.scaleYSpeed(now) ?? 0) * before.height / place.height,
     );
-    if ((scaleX - 1).abs() > _bigScale || (scaleY - 1).abs() > _bigScale) {
+    if (!resizes &&
+        ((scaleX - 1).abs() > _bigScale || (scaleY - 1).abs() > _bigScale)) {
       _resized = now;
     }
   }
@@ -272,8 +339,11 @@ class RenderFlipBox extends RenderProxyBox {
     final moving = _flight;
     _transform = moving == null
         ? Matrix4.identity()
-        : (Matrix4.diagonal3Values(moving.scaleX(now), moving.scaleY(now), 1)
-            ..setTranslationRaw(moving.dx(now), moving.dy(now), 0));
+        : (Matrix4.diagonal3Values(
+            _paintScale(moving.scaleX(now), size.width, child?.size.width),
+            _paintScale(moving.scaleY(now), size.height, child?.size.height),
+            1,
+          )..setTranslationRaw(moving.dx(now), moving.dy(now), 0));
 
     if (_fadingIn case final start?) {
       _opacity = _fade(now - start, Duration.zero, _arriveFade);

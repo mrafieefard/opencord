@@ -25,6 +25,7 @@ class OcAvatar extends StatelessWidget {
     this.inverted = false,
     this.presence,
     this.speaking = false,
+    this.speakingColor,
     this.ringColor,
     this.image,
     this.backgroundColor,
@@ -45,6 +46,9 @@ class OcAvatar extends StatelessWidget {
 
   /// A 2 px ring in the text color (§5.3).
   final bool speaking;
+
+  /// The speaking ring in another color, like the soundboard's blue.
+  final Color? speakingColor;
 
   /// The color behind the avatar, used for the presence badge's ring.
   final Color? ringColor;
@@ -95,7 +99,7 @@ class OcAvatar extends StatelessWidget {
       foregroundDecoration: speaking
           ? ShapeDecoration(
               shape: shape.copyWith(
-                side: BorderSide(color: colors.text, width: 2),
+                side: BorderSide(color: speakingColor ?? colors.text, width: 2),
               ),
             )
           : null,

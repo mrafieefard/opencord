@@ -34,9 +34,10 @@ void SetLaunchAtLogin(bool enabled) {
   RegCloseKey(key);
 }
 
-// Caption buttons are 46 x 32 logical pixels at the top right (§3.1).
-constexpr int kCaptionWidth = 46;
-constexpr int kCaptionHeight = 32;
+// Caption buttons are 32 wide and as high as the title bar, 40 logical
+// pixels, at the top right (§3.1).
+constexpr int kCaptionWidth = 32;
+constexpr int kCaptionHeight = 40;
 constexpr UINT_PTR kViewSubclassId = 1;
 
 std::wstring Utf16FromUtf8(const std::string& text) {

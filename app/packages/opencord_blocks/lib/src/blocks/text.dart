@@ -87,6 +87,7 @@ class _TextBlockWidgetState extends State<_TextBlockWidget> {
         textAlign: align,
         textDirection: direction,
         maxLines: maxLines,
+        contextMenuBuilder: b.theme.textMenu,
       );
     }
 

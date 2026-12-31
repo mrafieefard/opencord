@@ -301,7 +301,6 @@ class CheckHistoryDialog extends ConsumerWidget {
     final colors = context.oc;
     return OcDialog(
       title: 'Checks of ${domain.hostname}',
-      showClose: true,
       width: 520,
       child: FutureBuilder<List<DomainCheck>>(
         future: ref.read(repositoryProvider).domainChecks(serverKey, domain.id),

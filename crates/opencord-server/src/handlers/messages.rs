@@ -13,6 +13,7 @@ use super::{Ctx, ack};
 use crate::attachments::http::attachment_to_proto;
 use crate::db::attachments;
 use crate::db::messages::{self, MessageRow};
+use crate::db::reactions::{self, Toggled};
 use crate::error::ApiError;
 use crate::guild::Channel;
 use crate::permissions::require_channel;
@@ -98,9 +99,26 @@ pub async fn send(ctx: &Ctx<'_>, request: proto::SendMessage) -> Result<Response
         }
     }
 
+    if let Some(target) = request.reply_to_id {
+        let mut conn = ctx.state.db.acquire().await?;
+        let replied = messages::find(&mut conn, target)
+            .await?
+            .filter(|row| row.channel_id == request.channel_id && row.system_kind == 0)
+            .ok_or_else(|| ApiError::invalid_argument("the message you reply to is gone"))?;
+        drop(replied);
+    }
+
     let id = ctx.state.ids.next_id();
     let mut tx = ctx.state.db.begin().await?;
-    messages::insert(&mut tx, id, request.channel_id, ctx.user_id, &content).await?;
+    messages::insert(
+        &mut tx,
+        id,
+        request.channel_id,
+        ctx.user_id,
+        &content,
+        request.reply_to_id,
+    )
+    .await?;
     if !ids.is_empty()
         && !attachments::mark_sent(&mut tx, ids, id, ctx.user_id, request.channel_id).await?
     {
@@ -120,6 +138,10 @@ pub async fn send(ctx: &Ctx<'_>, request: proto::SendMessage) -> Result<Response
         nonce: (!request.nonce.is_empty()).then_some(request.nonce),
         interaction: None,
         attachments: message_attachments,
+        reply_to_id: request.reply_to_id,
+        reactions: Vec::new(),
+        pinned: false,
+        system: proto::SystemKind::None as i32,
     };
     ctx.state.broadcast(
         Event::MessageCreate(proto::MessageCreate {
@@ -141,7 +163,7 @@ pub async fn edit(ctx: &Ctx<'_>, request: proto::EditMessage) -> Result<Response
         existing.channel_id,
         Permissions::VIEW_CHANNEL,
     )?;
-    if existing.author_id != ctx.user_id {
+    if existing.author_id != ctx.user_id || existing.system_kind != 0 {
         return Err(ApiError::forbidden("you can only edit your own messages"));
     }
 
@@ -159,6 +181,7 @@ pub async fn edit(ctx: &Ctx<'_>, request: proto::EditMessage) -> Result<Response
     let edited_at = now_ms();
     messages::update_content(&mut conn, existing.id, &content, edited_at).await?;
     let message_attachments = files.iter().map(attachment_to_proto).collect();
+    let mut held = reactions::for_messages(&mut conn, &[existing.id]).await?;
     let message = to_proto(
         MessageRow {
             content,
@@ -166,6 +189,7 @@ pub async fn edit(ctx: &Ctx<'_>, request: proto::EditMessage) -> Result<Response
             ..existing
         },
         message_attachments,
+        held.remove(&existing.id).unwrap_or_default(),
     );
     ctx.state.broadcast(
         Event::MessageUpdate(proto::MessageUpdate {
@@ -216,9 +240,19 @@ pub async fn fetch(ctx: &Ctx<'_>, request: proto::FetchMessages) -> Result<Respo
     let mut conn = ctx.state.db.acquire().await?;
     let rows = messages::list(&mut conn, request.channel_id, before, limit).await?;
 
+    Ok(Response::Messages(proto::MessageList {
+        messages: with_extras(&mut conn, rows).await?,
+    }))
+}
+
+/// Rows with their files and reactions, in the order given.
+async fn with_extras(
+    conn: &mut sqlx::SqliteConnection,
+    rows: Vec<MessageRow>,
+) -> Result<Vec<proto::Message>, ApiError> {
     let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
     let mut files: HashMap<i64, Vec<proto::Attachment>> = HashMap::new();
-    for file in attachments::for_messages(&mut conn, &ids).await? {
+    for file in attachments::for_messages(conn, &ids).await? {
         if let Some(message_id) = file.message_id {
             files
                 .entry(message_id)
@@ -226,15 +260,138 @@ pub async fn fetch(ctx: &Ctx<'_>, request: proto::FetchMessages) -> Result<Respo
                 .push(attachment_to_proto(&file));
         }
     }
+    let mut held = reactions::for_messages(conn, &ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let atts = files.remove(&row.id).unwrap_or_default();
+            let react = held.remove(&row.id).unwrap_or_default();
+            to_proto(row, atts, react)
+        })
+        .collect())
+}
 
+/// The most messages one channel keeps pinned.
+pub const MAX_PINS: i64 = 50;
+
+/// Adds the reaction, or takes it back when the user already made it.
+pub async fn toggle_reaction(
+    ctx: &Ctx<'_>,
+    request: proto::ToggleReaction,
+) -> Result<Response, ApiError> {
+    let emoji = validation::reaction_emoji(&request.emoji)?;
+    let mut conn = ctx.state.db.acquire().await?;
+    let existing = messages::find(&mut conn, request.message_id)
+        .await?
+        .filter(|row| row.system_kind == 0)
+        .ok_or_else(|| ApiError::not_found("message"))?;
+    // Reacting is a small way of speaking: it takes the right to send.
+    require_message_channel(
+        ctx,
+        existing.channel_id,
+        Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
+    )?;
+    match reactions::toggle(&mut conn, existing.id, ctx.user_id, &emoji, now_ms()).await? {
+        Toggled::Full => {
+            return Err(ApiError::invalid_argument(
+                "this message has the most different reactions it can hold",
+            ));
+        }
+        Toggled::Added | Toggled::Removed => {}
+    }
+    let mut held = reactions::for_messages(&mut conn, &[existing.id]).await?;
+    ctx.state.broadcast(
+        Event::MessageReactions(proto::MessageReactions {
+            channel_id: existing.channel_id,
+            message_id: existing.id,
+            reactions: reactions_to_proto(held.remove(&existing.id).unwrap_or_default()),
+        }),
+        Audience::Channel(existing.channel_id),
+    );
+    Ok(ack())
+}
+
+/// Pins a message, or lets it go. A pin leaves a notice in the history; an
+/// unpin leaves none.
+pub async fn pin_message(ctx: &Ctx<'_>, request: proto::PinMessage) -> Result<Response, ApiError> {
+    let mut conn = ctx.state.db.acquire().await?;
+    let existing = messages::find(&mut conn, request.message_id)
+        .await?
+        .filter(|row| row.system_kind == 0)
+        .ok_or_else(|| ApiError::not_found("message"))?;
+    require_message_channel(
+        ctx,
+        existing.channel_id,
+        Permissions::VIEW_CHANNEL | Permissions::MANAGE_MESSAGES,
+    )?;
+    if existing.pinned_at.is_some() == request.pinned {
+        return Ok(ack());
+    }
+
+    let mut notice = None;
+    let mut tx = conn.begin().await?;
+    if request.pinned {
+        if messages::count_pinned(&mut tx, existing.channel_id).await? >= MAX_PINS {
+            return Err(ApiError::invalid_argument(format!(
+                "a channel keeps at most {MAX_PINS} pinned messages"
+            )));
+        }
+        messages::set_pinned(&mut tx, existing.id, Some(now_ms())).await?;
+        let id = ctx.state.ids.next_id();
+        messages::insert_system(
+            &mut tx,
+            id,
+            existing.channel_id,
+            ctx.user_id,
+            proto::SystemKind::Pinned as i32,
+        )
+        .await?;
+        notice = Some(id);
+    } else {
+        messages::set_pinned(&mut tx, existing.id, None).await?;
+    }
+    tx.commit().await?;
+
+    ctx.state.broadcast(
+        Event::MessagePin(proto::MessagePin {
+            channel_id: existing.channel_id,
+            message_id: existing.id,
+            pinned: request.pinned,
+        }),
+        Audience::Channel(existing.channel_id),
+    );
+    if let Some(id) = notice {
+        let message = proto::Message {
+            id,
+            channel_id: existing.channel_id,
+            author_id: ctx.user_id,
+            created_at_ms: snowflake::timestamp_ms(id),
+            reply_to_id: Some(existing.id),
+            system: proto::SystemKind::Pinned as i32,
+            ..Default::default()
+        };
+        ctx.state.broadcast(
+            Event::MessageCreate(proto::MessageCreate {
+                message: Some(message),
+            }),
+            Audience::Channel(existing.channel_id),
+        );
+    }
+    Ok(ack())
+}
+
+/// A channel's pinned messages, the latest pin first.
+pub async fn fetch_pins(ctx: &Ctx<'_>, request: proto::FetchPins) -> Result<Response, ApiError> {
+    refuse_plugin_channel(require_channel(
+        &ctx.state.guild(),
+        ctx.user_id,
+        request.channel_id,
+        Permissions::VIEW_CHANNEL | Permissions::READ_HISTORY,
+    )?)?;
+    let mut conn = ctx.state.db.acquire().await?;
+    let rows = messages::pinned(&mut conn, request.channel_id).await?;
     Ok(Response::Messages(proto::MessageList {
-        messages: rows
-            .into_iter()
-            .map(|row| {
-                let atts = files.remove(&row.id).unwrap_or_default();
-                to_proto(row, atts)
-            })
-            .collect(),
+        messages: with_extras(&mut conn, rows).await?,
     }))
 }
 
@@ -285,7 +442,17 @@ pub(crate) fn refuse_plugin_channel(channel: &Channel) -> Result<(), ApiError> {
     }
 }
 
-fn to_proto(row: MessageRow, attachments: Vec<proto::Attachment>) -> proto::Message {
+fn reactions_to_proto(held: Vec<(String, Vec<i64>)>) -> Vec<proto::Reaction> {
+    held.into_iter()
+        .map(|(emoji, user_ids)| proto::Reaction { emoji, user_ids })
+        .collect()
+}
+
+fn to_proto(
+    row: MessageRow,
+    attachments: Vec<proto::Attachment>,
+    reactions: Vec<(String, Vec<i64>)>,
+) -> proto::Message {
     proto::Message {
         id: row.id,
         channel_id: row.channel_id,
@@ -302,5 +469,9 @@ fn to_proto(row: MessageRow, attachments: Vec<proto::Attachment>) -> proto::Mess
                 state: row.command_state as i32,
             }),
         attachments,
+        reply_to_id: row.reply_to_id,
+        reactions: reactions_to_proto(reactions),
+        pinned: row.pinned_at.is_some(),
+        system: row.system_kind as i32,
     }
 }

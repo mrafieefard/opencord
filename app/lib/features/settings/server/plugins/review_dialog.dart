@@ -19,6 +19,7 @@ import 'package:opencord/ui/widgets/badges.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
+import 'package:opencord/ui/widgets/oc_checkbox.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
@@ -612,15 +613,7 @@ class _ReviewDialogState extends ConsumerState<ReviewDialog> {
                       setState(() => _licenseAccepted = !_licenseAccepted),
                   builder: (context, state) => Row(
                     children: [
-                      Icon(
-                        _licenseAccepted
-                            ? OcIcons.checkBox
-                            : OcIcons.checkBoxOutlineBlank,
-                        size: 18,
-                        color: _licenseAccepted
-                            ? colors.text
-                            : colors.textMuted,
-                      ),
+                      OcCheckbox(value: _licenseAccepted),
                       const SizedBox(width: OcSpace.s8),
                       Expanded(
                         child: Text(

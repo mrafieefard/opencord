@@ -40,9 +40,9 @@ flutter:
     - family: JetBrainsMono
       fonts:
         - asset: packages/opencord_plugin_host/fonts/JetBrainsMono-Regular.ttf
-    - family: MaterialSymbolsRounded
+    - family: Solar
       fonts:
-        - asset: packages/opencord_plugin_host/fonts/MaterialSymbolsRounded.ttf
+        - asset: packages/opencord_plugin_host/fonts/Solar.ttf
 
   module:
     androidX: true

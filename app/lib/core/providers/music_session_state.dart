@@ -203,18 +203,6 @@ final rightPanelModeProvider =
       RightPanelModeNotifier.new,
     );
 
-/// The music panel shows in the voice view's main area (§19.7).
-class MusicExpandedNotifier extends Notifier<bool> {
-  @override
-  bool build() => false;
-
-  void set(bool expanded) => state = expanded;
-}
-
-final musicExpandedProvider = NotifierProvider<MusicExpandedNotifier, bool>(
-  MusicExpandedNotifier.new,
-);
-
 /// Sources members can search on a server now: enabled and offered.
 List<String> searchableSources(MusicSettings settings) => [
   for (final source in musicSources)

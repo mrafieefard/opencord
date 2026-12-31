@@ -1,11 +1,12 @@
 //! AFK moves (Phase 2 plan §12): someone who has not spoken, and whose
 //! device reports no keyboard or mouse input, for the server's AFK timeout
-//! is moved to the AFK channel, where they are suppressed. Someone
+//! is moved to the AFK channel, where they are suppressed and their camera
+//! goes off. Someone
 //! streaming is never moved.
 
 use std::time::{Duration, Instant};
 
-use super::states::{Activity, VoiceState, suppressed};
+use super::states::{Activity, VoiceState, settled};
 use super::{announce, send_server_update, server_update};
 use crate::state::AppState;
 
@@ -44,11 +45,13 @@ pub fn move_idle(state: &AppState, now: Instant) {
             .collect();
         let mut moves = Vec::new();
         for current in idle {
-            let moved = VoiceState {
-                channel_id: afk,
-                suppress: suppressed(&guild, current.user_id, afk),
-                ..current.clone()
-            };
+            let moved = settled(
+                &guild,
+                VoiceState {
+                    channel_id: afk,
+                    ..current.clone()
+                },
+            );
             let Some(update) = server_update(state, &guild, &voice, &moved) else {
                 continue;
             };

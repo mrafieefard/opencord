@@ -7,9 +7,12 @@ import 'package:opencord/features/chat/composer.dart';
 import 'package:opencord/features/chat/composer_state.dart';
 import 'package:opencord/features/chat/message_item.dart';
 import 'package:opencord/features/chat/popup/composer_popup.dart';
+import 'package:opencord/features/shell/desktop_shell.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
+import 'package:opencord/ui/widgets/toast.dart';
 
 import '../../support/app.dart';
 import '../../support/fake_view.dart';
@@ -103,6 +106,62 @@ void main() {
     expect(direction(), TextDirection.ltr);
     await _type(tester, '');
     expect(direction(), isNull);
+    await app.dispose(tester);
+  });
+
+  testWidgets('a_toast_sits_above_the_composer_float', (tester) async {
+    final app = await MockApp.pump(tester);
+    await _open(tester, app, 'general');
+    showOcToast(tester.element(find.byType(Composer)), 'Copied');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    final float = tester.getRect(find.byKey(ShellKeys.composer));
+    final pill = tester.getRect(find.byKey(const Key('toast-pill')));
+    final close = tester.getRect(find.byKey(const Key('toast-close')));
+    expect(pill.bottom, float.top - toastGap);
+    expect((close.left + pill.right) / 2, closeTo(float.center.dx, 0.5));
+    await _pumpFor(tester, const Duration(seconds: 3));
+    await app.dispose(tester);
+  });
+
+  testWidgets('every_page_shows_toasts_at_the_same_height', (tester) async {
+    final app = await MockApp.pump(tester);
+
+    /// Where the toast shows, from the window's bottom, and how far its
+    /// middle is from the main panel's.
+    Future<(double, double)> toastOn(void Function() go) async {
+      go();
+      await _pumpFor(tester, const Duration(milliseconds: 300));
+      showOcToast(tester.element(find.byType(DesktopShell)), 'Copied');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      final close = tester.getRect(find.byKey(const Key('toast-close')));
+      final pill = tester.getRect(find.byKey(const Key('toast-pill')));
+      final main = tester.getRect(find.byKey(ShellKeys.main));
+      await _pumpFor(tester, const Duration(seconds: 3));
+      final toast = close.expandToInclude(pill);
+      return (900 - toast.bottom, toast.center.dx - main.center.dx);
+    }
+
+    final text = await toastOn(
+      () => app
+          .read(navigationProvider.notifier)
+          .openChannel(_server, _channelId(app, 'general')),
+    );
+    final voice = await toastOn(
+      () => app
+          .read(navigationProvider.notifier)
+          .openChannel(_server, _channelId(app, 'General')),
+    );
+    final home = await toastOn(
+      () => app.read(navigationProvider.notifier).openHome(),
+    );
+
+    expect(find.byType(Composer), findsNothing);
+    expect(text.$2, closeTo(0, 0.5));
+    expect(voice, text);
+    expect(home, text);
     await app.dispose(tester);
   });
 

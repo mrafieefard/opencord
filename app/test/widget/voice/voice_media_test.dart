@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/ui/widgets/toast.dart';
 import 'package:opencord/core/mock/mock_repository.dart';
 import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/providers/providers.dart';
@@ -226,11 +227,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     app.repository.debugDeviceFellBack(output: true, device: 'Built-in');
     await _settle(tester);
+    // The toast changes its words in turn: out, resize, in.
+    await _pumpFor(tester, const Duration(milliseconds: 600));
 
     expect(
       find.text('Microphone and speaker unavailable. Using Built-in.'),
       findsOneWidget,
     );
+    expect(find.text('Microphone unavailable. Using Built-in.'), findsNothing);
     await _pumpFor(tester, const Duration(seconds: 3));
     await app.dispose(tester);
   });
@@ -286,7 +290,7 @@ void main() {
     app.repository.debugSpokeWhileMuted();
     await _settle(tester);
     expect(find.text("You're muted"), findsOneWidget);
-    await tester.tap(find.text('Unmute'));
+    await tester.tap(find.byKey(toastActionKey('Unmute')));
     await _settle(tester);
 
     expect(app.read(voiceSessionProvider).muted, isFalse);
@@ -338,22 +342,23 @@ void main() {
 
     app.repository.debugInputLevel(-30);
     await _settle(tester);
-    final fill = tester.widget<FractionallySizedBox>(
-      find.descendant(
-        of: find.byType(InputLevelMeter),
-        matching: find.byType(FractionallySizedBox),
+    final half = find.descendant(
+      of: find.byType(InputLevelMeter),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.value == '50%',
       ),
     );
+    final heard = half.evaluate().length;
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
     expect(opened, isTrue);
-    expect(fill.widthFactor, closeTo(0.5, 0.01), reason: '-30 dBFS of 60');
+    expect(heard, 1);
     expect(app.repository.levelMeterOn, isFalse);
     await app.dispose(tester);
   });
 
-  testWidgets('device lists show four at a time and scroll the rest', (
+  testWidgets('long device lists stay in the window and scroll the rest', (
     tester,
   ) async {
     final app = await MockApp.pump(tester, size: const Size(1280, 640));
@@ -368,22 +373,35 @@ void main() {
       ],
     );
 
-    for (final (side, first, last) in [
-      ('Input options', 'Microphone 0', 'Microphone 11'),
-      ('Output options', 'Speaker 0', 'Speaker 11'),
+    // The menu lists what the provider already holds when it opens.
+    await app.read(audioDeviceListProvider.notifier).refresh();
+    await tester.pumpAndSettle();
+
+    for (final (side, submenu, first, last) in [
+      ('Input options', 'Input device', 'Microphone 0', 'Microphone 11'),
+      ('Output options', 'Output device', 'Speaker 0', 'Speaker 11'),
     ]) {
       await tester.tap(find.bySemanticsLabel(side));
       await tester.pumpAndSettle();
-      final list = find.ancestor(
-        of: find.text(first),
-        matching: find.byType(ListView),
-      );
+      // The devices are a submenu of the item that names the chosen one.
+      await tester.tap(find.text(submenu));
+      await tester.pumpAndSettle();
+      final list = find
+          .ancestor(
+            of: find.text(first),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first;
       final overflow = tester.takeException();
 
       expect(overflow, isNull);
-      expect(tester.getSize(list).height, 4 * 30, reason: side);
-      expect(find.text(last).hitTestable(), findsNothing, reason: side);
-      await tester.drag(find.text(first), const Offset(0, -2000));
+      // The menu holds to the window and scrolls the rest.
+      expect(tester.getSize(list).height, lessThan(640), reason: side);
+      await tester.dragUntilVisible(
+        find.text(last),
+        list,
+        const Offset(0, -100),
+      );
       await tester.pumpAndSettle();
       expect(find.text(last).hitTestable(), findsOneWidget, reason: side);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

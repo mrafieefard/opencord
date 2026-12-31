@@ -14,7 +14,6 @@ import 'package:opencord/features/music/music_panel.dart';
 import 'package:opencord/features/music/now_playing_card.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/shell/pane_switch.dart';
-import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/ui/widgets/panel_header.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
@@ -23,7 +22,6 @@ import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
-import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
 import 'package:opencord/ui/widgets/ellipsis_text.dart';
 
@@ -39,15 +37,7 @@ class MemberPanel extends ConsumerStatefulWidget {
 }
 
 class _MemberPanelState extends ConsumerState<MemberPanel> {
-  final _search = TextEditingController();
-  String _query = '';
   bool _offlineExpanded = false;
-
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +77,6 @@ class _MemberPanelState extends ConsumerState<MemberPanel> {
             data,
             members,
             presence,
-            query: _query,
             voiceChannelOf: voiceChannelOf,
             offlineExpanded: _offlineExpanded,
             inVoice: musicChannel != null && musicChannel.server == server
@@ -150,29 +139,12 @@ class _MemberPanelState extends ConsumerState<MemberPanel> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const NowPlayingCard(),
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: SizedBox(
-                      key: ShellKeys.memSearch,
-                      height: 36,
-                      child: OcTextField(
-                        controller: _search,
-                        hint: 'Search members',
-                        prefixIcon: OcIcons.search,
-                        radius: OcRadius.searchPill,
-                        semanticLabel: 'Search members',
-                        onChanged: (value) => setState(() => _query = value),
-                      ),
-                    ),
-                  ),
                   Expanded(
                     child: entries.isEmpty
                         ? Padding(
                             padding: const EdgeInsets.all(OcSpace.s24),
                             child: Text(
-                              _query.trim().isEmpty
-                                  ? 'No one is here yet.'
-                                  : 'No members match "${_query.trim()}".',
+                              'No one is here yet.',
                               textAlign: TextAlign.center,
                               style: OcText.small.copyWith(
                                 color: colors.textMuted,

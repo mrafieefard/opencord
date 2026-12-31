@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,7 +5,8 @@ import 'package:opencord/features/window/native_window.dart';
 import 'package:opencord/features/window/window_mode.dart';
 import 'package:opencord/features/window/window_providers.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
-import 'package:opencord/ui/theme/oc_motion.dart';
+import 'package:opencord/ui/theme/oc_window_colors.dart';
+import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 
 enum ButtonSide { left, right }
@@ -19,13 +18,18 @@ class LinuxWindowButtons extends ConsumerWidget {
     super.key,
     required this.side,
     this.extent = defaultExtent,
+    this.height,
   });
 
   final ButtonSide side;
   final double extent;
 
-  /// The hit area of one button; the round button itself is 24 px.
-  static const double defaultExtent = 36;
+  /// The buttons' height when it is not [extent]: the title bar's, so they
+  /// reach its top.
+  final double? height;
+
+  /// The hit area of one button: the square, with no room around it.
+  static const double defaultExtent = windowButtonSize;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -42,6 +46,7 @@ class LinuxWindowButtons extends ConsumerWidget {
         for (final button in buttons)
           GnomeWindowButton(
             extent: extent,
+            slot: height == null ? null : Size(extent, height!),
             glyph: switch (button) {
               WindowButton.minimize => WindowGlyph.minimize,
               WindowButton.maximize =>
@@ -112,18 +117,40 @@ enum WindowGlyph {
   final String label;
 }
 
-/// One GNOME-style round window button (§3.1).
+/// A window button's side: its hover square fills all of it, so buttons
+/// touch, the same on every desktop.
+const double windowButtonSize = 32;
+
+/// One window button: its glyph alone, and a square filling its
+/// whole [extent] behind it, on hover and press, on Linux and on Windows
+/// alike (§3.1). [extent] is its hit area on Linux; Windows gives it a [slot] of its own, where the runner
+/// knows the maximize button's place, and reports its hover as [native].
 class GnomeWindowButton extends StatelessWidget {
   const GnomeWindowButton({
     super.key,
     required this.glyph,
     required this.onPressed,
     this.extent = LinuxWindowButtons.defaultExtent,
+    this.slot,
+    this.cursor = SystemMouseCursors.click,
+    this.native = CaptionHover.none,
+    this.focused = true,
   });
 
   final WindowGlyph glyph;
   final VoidCallback onPressed;
   final double extent;
+
+  /// The hit area when it is not a square of [extent].
+  final Size? slot;
+
+  final MouseCursor cursor;
+
+  /// Hover and press as the runner reports them (Windows' maximize button).
+  final CaptionHover native;
+
+  /// Whether the window has focus; the glyph dims when it has not.
+  final bool focused;
 
   @override
   Widget build(BuildContext context) {
@@ -134,29 +161,33 @@ class GnomeWindowButton extends StatelessWidget {
       child: Hoverable(
         onTap: onPressed,
         semanticLabel: glyph.label,
-        focusRadius: BorderRadius.circular(12),
+        cursor: cursor,
+        focusRadius: BorderRadius.zero,
         builder: (context, state) {
-          final background = state.pressed
-              ? colors.accent
-              : state.hovered
-              ? colors.selected
-              : colors.hover;
-          return SizedBox.square(
-            dimension: extent,
-            child: Center(
-              child: AnimatedContainer(
-                duration: OcMotion.of(context).hover,
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: background,
-                ),
-                child: CustomPaint(
-                  painter: _GlyphPainter(
-                    glyph,
-                    state.pressed ? colors.onAccent : colors.text,
-                  ),
+          final pressed = state.pressed || native == CaptionHover.pressed;
+          final hovered = state.hovered || native == CaptionHover.hover;
+          // Closing goes Windows' red, the same on every desktop.
+          final close = glyph == WindowGlyph.close;
+          final background = pressed
+              ? (close ? WindowColors.closePressed : colors.accent)
+              : hovered
+              ? (close ? WindowColors.closeHover : colors.hover)
+              : null;
+          return SizedBox(
+            width: slot?.width ?? extent,
+            height: slot?.height ?? extent,
+            child: Container(
+              color: background,
+              child: CustomPaint(
+                painter: _GlyphPainter(
+                  glyph,
+                  close && (pressed || hovered)
+                      ? WindowColors.onClose
+                      : pressed
+                      ? colors.onAccent
+                      : focused
+                      ? colors.text
+                      : colors.textSecondary,
                 ),
               ),
             ),
@@ -167,7 +198,8 @@ class GnomeWindowButton extends StatelessWidget {
   }
 }
 
-/// GNOME's symbolic window icons, drawn at 16 px inside the 24 px button.
+/// The window icons, drawn about the centre of the square: each fits the
+/// same 9 px box, so a minus, a box and a cross sit in the same place.
 class _GlyphPainter extends CustomPainter {
   const _GlyphPainter(this.glyph, this.color);
 
@@ -186,8 +218,8 @@ class _GlyphPainter extends CustomPainter {
     switch (glyph) {
       case WindowGlyph.minimize:
         canvas.drawLine(
-          c + const Offset(-half, half - 1),
-          c + const Offset(half, half - 1),
+          c + const Offset(-half, 0),
+          c + const Offset(half, 0),
           paint,
         );
       case WindowGlyph.maximize:
@@ -216,9 +248,17 @@ class _GlyphPainter extends CustomPainter {
           paint,
         );
       case WindowGlyph.close:
-        final d = half * math.cos(math.pi / 4) * 1.3;
-        canvas.drawLine(c + Offset(-d, -d), c + Offset(d, d), paint);
-        canvas.drawLine(c + Offset(d, -d), c + Offset(-d, d), paint);
+        const d = half - 0.5;
+        canvas.drawLine(
+          c + const Offset(-d, -d),
+          c + const Offset(d, d),
+          paint,
+        );
+        canvas.drawLine(
+          c + const Offset(d, -d),
+          c + const Offset(-d, d),
+          paint,
+        );
     }
   }
 
@@ -227,14 +267,17 @@ class _GlyphPainter extends CustomPainter {
       old.glyph != glyph || old.color != color;
 }
 
-/// Windows 10/11 caption buttons (§3.1): 46 × 32 px, flush with the top
-/// right corner, Segoe Fluent Icons glyphs. Closing hovers inverted instead
-/// of red, to keep the app monochrome.
+/// Windows' caption buttons (§3.1): three 32 px wide buttons as high as the
+/// title bar, flush with the top right corner, where the runner answers for the maximize button (snap
+/// layouts), each with the same square button as Linux's. Closing hovers like
+/// the others.
 class WindowsCaptionButtons extends ConsumerWidget {
   const WindowsCaptionButtons({super.key});
 
   /// Space a header keeps free for the buttons.
-  static const double reserved = 138;
+  static const double reserved = 3 * windowButtonSize;
+
+  static const Size slot = Size(windowButtonSize, OcFloats.titleBar);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -243,91 +286,29 @@ class WindowsCaptionButtons extends ConsumerWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _CaptionButton(
-          glyph: '\uE921',
-          label: 'Minimize',
+        GnomeWindowButton(
+          glyph: WindowGlyph.minimize,
+          slot: slot,
+          cursor: SystemMouseCursors.basic,
           focused: status.focused,
           onPressed: window.minimize,
         ),
-        _CaptionButton(
-          glyph: status.maximized ? '\uE923' : '\uE922',
-          label: status.maximized ? 'Restore' : 'Maximize',
+        GnomeWindowButton(
+          glyph: status.maximized ? WindowGlyph.restore : WindowGlyph.maximize,
+          slot: slot,
+          cursor: SystemMouseCursors.basic,
           focused: status.focused,
           native: ref.watch(maximizeHoverProvider),
           onPressed: window.toggleMaximize,
         ),
-        _CaptionButton(
-          glyph: '\uE8BB',
-          label: 'Close',
+        GnomeWindowButton(
+          glyph: WindowGlyph.close,
+          slot: slot,
+          cursor: SystemMouseCursors.basic,
           focused: status.focused,
-          close: true,
           onPressed: window.close,
         ),
       ],
-    );
-  }
-}
-
-class _CaptionButton extends StatelessWidget {
-  const _CaptionButton({
-    required this.glyph,
-    required this.label,
-    required this.focused,
-    required this.onPressed,
-    this.close = false,
-    this.native = CaptionHover.none,
-  });
-
-  final String glyph;
-  final String label;
-  final bool focused;
-  final bool close;
-  final VoidCallback onPressed;
-
-  /// Hover and press as the runner reports them (the maximize button).
-  final CaptionHover native;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.oc;
-    return Hoverable(
-      onTap: onPressed,
-      semanticLabel: label,
-      cursor: SystemMouseCursors.basic,
-      focusRadius: BorderRadius.zero,
-      builder: (context, state) {
-        final pressed = state.pressed || native == CaptionHover.pressed;
-        final hovered = state.hovered || native == CaptionHover.hover;
-        final inverted = close && (pressed || hovered);
-        final background = inverted
-            ? colors.accent
-            : pressed
-            ? colors.selected
-            : hovered
-            ? colors.hover
-            : null;
-        return Container(
-          width: 46,
-          height: 32,
-          color: background,
-          alignment: Alignment.center,
-          child: ExcludeSemantics(
-            child: Text(
-              glyph,
-              style: TextStyle(
-                fontFamily: 'Segoe Fluent Icons',
-                fontFamilyFallback: const ['Segoe MDL2 Assets'],
-                fontSize: 10,
-                color: inverted
-                    ? colors.onAccent
-                    : focused
-                    ? colors.text
-                    : colors.textSecondary,
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 }

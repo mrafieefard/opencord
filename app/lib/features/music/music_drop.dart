@@ -1,9 +1,11 @@
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/format.dart';
 import 'package:opencord/core/model/attachment.dart';
+import 'package:opencord/core/model/media_files.dart';
 import 'package:opencord/core/model/music_session.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
@@ -22,6 +24,45 @@ import 'package:opencord/ui/widgets/toast.dart';
 const tooOld =
     'This server runs an older Opencord that can’t take uploaded '
     'songs yet. Its owner can update it.';
+
+/// Queues the files at [paths] that have sound, and says which don't.
+void addSongs(
+  BuildContext context,
+  WidgetRef ref,
+  MusicChannel channel,
+  List<String> paths, {
+  bool playNow = false,
+}) {
+  final refused = ref
+      .read(musicUploadsProvider(channel).notifier)
+      .drop(paths, playNow: playNow);
+  if (refused.isEmpty) return;
+  showOcToast(
+    context,
+    refused.length == 1
+        ? '${refused.single.split(RegExp(r'[/\\]')).last} isn’t a sound or '
+              'video file'
+        : '${refused.length} files aren’t sound or video files',
+  );
+}
+
+/// Asks for files and queues them.
+Future<void> pickSongs(
+  BuildContext context,
+  WidgetRef ref,
+  MusicChannel channel,
+) async {
+  final files = await openFiles(
+    acceptedTypeGroups: [
+      XTypeGroup(
+        label: 'Audio and video',
+        extensions: soundMediaExtensions.toList(),
+      ),
+    ],
+  );
+  if (files.isEmpty || !context.mounted) return;
+  addSongs(context, ref, channel, [for (final file in files) file.path]);
+}
 
 /// Song files dragged onto the music player (design 2026-10-24): queued
 /// last, or played at once when dropped on the cover below it (the one
@@ -67,18 +108,9 @@ class _MusicDropZoneState extends ConsumerState<MusicDropZone> {
       return;
     }
     final playNow = access.canManageQueue && _onCover(details.globalPosition);
-    final refused = ref
-        .read(musicUploadsProvider(widget.channel).notifier)
-        .drop([for (final file in details.files) file.path], playNow: playNow);
-    if (refused.isNotEmpty) {
-      showOcToast(
-        context,
-        refused.length == 1
-            ? '${refused.single.split(RegExp(r'[/\\]')).last} isn’t a song '
-                  'file the music player takes'
-            : '${refused.length} files aren’t songs the music player takes',
-      );
-    }
+    addSongs(context, ref, widget.channel, [
+      for (final file in details.files) file.path,
+    ], playNow: playNow);
   }
 
   @override
@@ -187,7 +219,7 @@ class MusicUploadRow extends ConsumerWidget {
   final MusicUpload upload;
 
   String get _status => switch (upload.phase) {
-    UploadPhase.preparing => 'Checking…',
+    UploadPhase.preparing => 'Preparing…',
     UploadPhase.uploading =>
       '${formatFileSize(upload.sentBytes)} of ${formatFileSize(upload.totalBytes)}',
     UploadPhase.processing => 'The server is checking it…',

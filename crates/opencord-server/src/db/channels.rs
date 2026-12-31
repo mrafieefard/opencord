@@ -16,6 +16,8 @@ pub struct ChannelRow {
     /// changed after the channel is made.
     pub plugin_id: Option<String>,
     pub type_key: Option<String>,
+    /// A Solar icon name; empty for the kind's own.
+    pub icon: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +33,7 @@ pub async fn list(conn: &mut SqliteConnection) -> Result<Vec<ChannelRow>, sqlx::
     sqlx::query_as!(
         ChannelRow,
         "SELECT id, kind, name, topic, parent_id, position, bitrate, user_limit, text_in_voice,
-                plugin_id, type_key
+                plugin_id, type_key, icon
          FROM channels"
     )
     .fetch_all(conn)
@@ -56,8 +58,8 @@ pub async fn insert(
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "INSERT INTO channels (id, kind, name, topic, parent_id, position, created_at,
-                               bitrate, user_limit, text_in_voice, plugin_id, type_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                               bitrate, user_limit, text_in_voice, plugin_id, type_key, icon)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         channel.id,
         channel.kind,
         channel.name,
@@ -69,7 +71,8 @@ pub async fn insert(
         channel.user_limit,
         channel.text_in_voice,
         channel.plugin_id,
-        channel.type_key
+        channel.type_key,
+        channel.icon
     )
     .execute(conn)
     .await?;
@@ -79,8 +82,8 @@ pub async fn insert(
 pub async fn update(conn: &mut SqliteConnection, channel: &ChannelRow) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "UPDATE channels SET name = $1, topic = $2, parent_id = $3, position = $4,
-                             bitrate = $5, user_limit = $6, text_in_voice = $7
-         WHERE id = $8",
+                             bitrate = $5, user_limit = $6, text_in_voice = $7, icon = $8
+         WHERE id = $9",
         channel.name,
         channel.topic,
         channel.parent_id,
@@ -88,6 +91,7 @@ pub async fn update(conn: &mut SqliteConnection, channel: &ChannelRow) -> Result
         channel.bitrate,
         channel.user_limit,
         channel.text_in_voice,
+        channel.icon,
         channel.id
     )
     .execute(conn)

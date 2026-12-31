@@ -287,6 +287,7 @@ pub async fn execute(ctx: &Ctx<'_>, request: proto::ExecuteCommand) -> Result<Re
                             state: proto::CommandState::Answered as i32,
                         }),
                         attachments: Vec::new(),
+                        ..Default::default()
                     };
                     ctx.state.broadcast(
                         Event::MessageCreate(proto::MessageCreate {
@@ -464,6 +465,7 @@ async fn post_reply(
             state,
         }),
         attachments: Vec::new(),
+        ..Default::default()
     };
     ctx.state.broadcast(
         Event::MessageCreate(proto::MessageCreate {

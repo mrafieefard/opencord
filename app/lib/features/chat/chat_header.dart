@@ -6,12 +6,13 @@ import 'package:opencord/core/format.dart';
 import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
-import 'package:opencord/core/settings/local_prefs.dart';
-import 'package:opencord/core/settings/voice_view_prefs.dart';
 import 'package:opencord/features/channels/channel_row.dart';
+import 'package:opencord/features/channels/notify_menu.dart';
 import 'package:opencord/features/chat/pinned_bar.dart';
 import 'package:opencord/features/chat/typing_dots.dart';
+import 'package:opencord/features/settings/channel_settings.dart';
 import 'package:opencord/features/voice/voice_controls.dart';
+import 'package:opencord/features/shell/expanded_page.dart';
 import 'package:opencord/features/voice/voice_focus.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/features/shell/side_slot.dart';
@@ -35,15 +36,11 @@ class ChatHeader extends ConsumerWidget {
     required this.channel,
     required this.onJumpTo,
     this.onOpenSidebar,
-    this.voiceChatAlone = false,
   });
 
   /// Null while no channel is open.
   final ChannelRef? channel;
 
-  /// A voice channel's chat shows without its tiles, the window being too
-  /// narrow for both (Phase 2 §12).
-  final bool voiceChatAlone;
   final ValueChanged<int> onJumpTo;
   final VoidCallback? onOpenSidebar;
 
@@ -61,13 +58,13 @@ class ChatHeader extends ConsumerWidget {
               open.server,
             ).select((state) => state.data?.channels[open.channel]),
           );
-    final pins = ref.read(repositoryProvider).capabilities.pins;
     return ValueListenableBuilder<double>(
       valueListenable:
           ShellMetrics.maybeOf(context)?.notch ??
           const AlwaysStoppedAnimation(0.0),
       builder: (context, notch, row) => PanelHeader(
         key: ShellKeys.hd,
+        onDoubleTap: ref.read(pageExpandedProvider.notifier).toggle,
         padding: EdgeInsets.only(
           left: onOpenSidebar != null ? OcFloats.gap : OcSpace.s16,
           right: OcFloats.gap + _notchClearance * notch / OcFloats.notch,
@@ -96,51 +93,24 @@ class ChatHeader extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             spacing: 2,
             children: [
-              if (open != null && target != null && target.kind.isTextLike) ...[
-                OcIconButton(
-                  icon: OcIcons.search,
-                  tooltip: 'Search in channel',
-                  onPressed: () => showOcToast(
-                    context,
-                    'Search is coming in a later version.',
-                  ),
-                ),
-                if (pins)
-                  Builder(
-                    builder: (context) => OcIconButton(
-                      icon: OcIcons.pushPin,
-                      tooltip: 'Pinned messages',
-                      onPressed: () => showPopover<void>(
-                        context: context,
-                        anchor: globalRectOf(context),
-                        alignEnd: true,
-                        padding: const EdgeInsets.all(OcSpace.s8),
-                        builder: (popover) => PinnedList(
-                          channel: open,
-                          onJumpTo: (id) {
-                            Navigator.pop(popover);
-                            onJumpTo(id);
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
               if (open != null &&
                   target != null &&
                   target.kind == ChannelKind.voice &&
                   ref.read(repositoryProvider).capabilities.voice)
-                _VoiceViewButtons(
-                  channel: open,
-                  chat: target.textInVoice,
-                  chatAlone: voiceChatAlone,
-                ),
+                _LargeActivityButtons(channel: open),
+              // A voice channel's text chat, when it has one (§5.3).
+              if (open != null &&
+                  target != null &&
+                  target.kind == ChannelKind.voice &&
+                  target.textInVoice &&
+                  ref.read(repositoryProvider).capabilities.voice)
+                VoiceChatButton(channel: open),
               if (open != null && target != null)
                 Builder(
                   builder: (context) => OcIconButton(
                     icon: OcIcons.moreVert,
                     tooltip: 'More',
-                    onPressed: () => _showMore(context, ref, open),
+                    onPressed: () => _showMore(context, ref, open, target),
                   ),
                 ),
             ],
@@ -150,24 +120,41 @@ class ChatHeader extends ConsumerWidget {
     );
   }
 
-  /// §4.3's More menu. Channel settings joins it with the settings pages
-  /// (step 11); notification settings are mute and unmute for now.
-  void _showMore(BuildContext context, WidgetRef ref, ChannelRef channel) {
-    final muted = ref
-        .read(notificationPrefsProvider)
-        .channelMuted(channel.server, channel.channel);
-    final rect = globalRectOf(context);
+  /// §4.3's More menu: what there is to see, the channel's own choices, then
+  /// its settings.
+  void _showMore(
+    BuildContext context,
+    WidgetRef ref,
+    ChannelRef channel,
+    Channel target,
+  ) {
+    final button = globalRectOf(context);
+    final data = ref.read(serverProvider(channel.server)).data;
+    final pins =
+        target.kind.isTextLike &&
+        ref.read(repositoryProvider).capabilities.pins;
+    // Only where the channel list stands beside the page has it room to give.
+    final canExpand = onOpenSidebar == null;
+    final expanded = ref.read(pageExpandedProvider);
+    final page = target.kind.isTextLike ? 'chat' : 'view';
     showOcMenu(
       context: context,
-      position: Offset(rect.right, rect.bottom + OcSpace.s4),
+      position: Offset(button.right, button.bottom + OcSpace.s4),
       entries: [
-        OcMenuItem(
-          label: muted ? 'Unmute channel' : 'Mute channel',
-          icon: muted ? OcIcons.notifications : OcIcons.notificationsOff,
-          onSelected: () => ref
-              .read(notificationPrefsProvider.notifier)
-              .toggleChannel(channel.server, channel.channel),
-        ),
+        if (pins)
+          OcMenuItem(
+            label: 'Pinned messages',
+            icon: OcIcons.pushPin,
+            onSelected: () => _showPins(context, button, channel),
+          ),
+        if (canExpand)
+          OcMenuItem(
+            label: expanded ? 'Collapse $page' : 'Expand $page',
+            icon: expanded ? OcIcons.closeFullscreen : OcIcons.openInFull,
+            onSelected: ref.read(pageExpandedProvider.notifier).toggle,
+          ),
+        if (pins || canExpand) const OcMenuDivider(),
+        notifyMenu(ref, channel.server, channel: channel.channel),
         OcMenuItem(
           label: 'Copy link',
           icon: OcIcons.link,
@@ -185,7 +172,37 @@ class ChatHeader extends ConsumerWidget {
               .read(activityProvider(channel.server).notifier)
               .markRead(channel.channel),
         ),
+        if (data != null && canEditChannel(data, channel.channel)) ...[
+          const OcMenuDivider(),
+          OcMenuItem(
+            label: 'Channel settings',
+            icon: OcIcons.settings,
+            onSelected: () => openChannelSettings(
+              context,
+              ref,
+              channel.server,
+              channel.channel,
+            ),
+          ),
+        ],
       ],
+    );
+  }
+
+  /// The pinned messages, under the More [button] that asked for them.
+  void _showPins(BuildContext context, Rect button, ChannelRef channel) {
+    showPopover<void>(
+      context: context,
+      anchor: button,
+      alignEnd: true,
+      padding: const EdgeInsets.all(OcSpace.s8),
+      builder: (popover) => PinnedList(
+        channel: channel,
+        onJumpTo: (id) {
+          Navigator.pop(popover);
+          onJumpTo(id);
+        },
+      ),
     );
   }
 }
@@ -279,50 +296,6 @@ class _Title extends ConsumerWidget {
   }
 }
 
-/// A voice channel's view choices (Phase 2 §12): tiles only for people
-/// with video, and its chat while the call's control bar, which has the
-/// chat's button, is not on screen: before joining, or with the chat shown
-/// alone in a narrow window.
-class _VoiceViewButtons extends ConsumerWidget {
-  const _VoiceViewButtons({
-    required this.channel,
-    required this.chat,
-    required this.chatAlone,
-  });
-
-  final ChannelRef channel;
-
-  /// The channel's text chat is on (§5.3).
-  final bool chat;
-  final bool chatAlone;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final prefs = ref.watch(voiceViewPrefsProvider);
-    final notifier = ref.read(voiceViewPrefsProvider.notifier);
-    final inCall = ref.watch(
-      voiceCallsProvider.select(
-        (calls) => calls.inChannel(channel.server, channel.channel) != null,
-      ),
-    );
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (!chatAlone) _LargeActivityButtons(channel: channel),
-        OcIconButton(
-          icon: prefs.hideNonVideo ? OcIcons.videocamOff : OcIcons.videocam,
-          tooltip: prefs.hideNonVideo
-              ? 'Show non-video participants'
-              : 'Hide non-video participants',
-          active: prefs.hideNonVideo,
-          onPressed: notifier.toggleHideNonVideo,
-        ),
-        if (chat && (chatAlone || !inCall)) VoiceChatButton(channel: channel),
-      ],
-    );
-  }
-}
-
 /// Back to grid and Close for the activity shown large on the stage. Its
 /// tile has no bar of its own: the plugin's page fills it and takes every
 /// press, and would be drawn over anything of the app's put on top.
@@ -335,12 +308,7 @@ class _LargeActivityButtons extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final focus = voiceFocusProvider(channel);
     final session = ref.watch(focus)?.session;
-    // Music expanded takes the stage's large place instead.
-    final musicLarge =
-        ref.watch(musicExpandedProvider) &&
-        ref.watch(musicConfiguredProvider(channel.server));
     if (session == null ||
-        musicLarge ||
         !ref.watch(
           activitySessionsProvider(
             channel.server,

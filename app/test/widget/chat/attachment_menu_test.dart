@@ -71,7 +71,7 @@ void main() {
     final app = await MockApp.pump(tester);
     await _open(tester, app, 'design-review');
 
-    await tester.drag(find.byType(MessageList), const Offset(0, -200));
+    await tester.drag(find.byType(MessageList), const Offset(0, -400));
     await _pumpFor(tester, const Duration(milliseconds: 300));
 
     await _rightClick(tester, find.byType(VoiceBubble));
@@ -80,6 +80,35 @@ void main() {
     expect(panels, hasLength(1));
     expect(panels.single.first, 'Save voice message as…');
     expect(panels.single, isNot(contains('Copy text')));
+    await app.dispose(tester);
+  });
+
+  testWidgets('text selected in a file’s preview can be copied from its '
+      'menu', (tester) async {
+    final app = await MockApp.pump(tester);
+    await _open(tester, app, 'design-review');
+
+    await tester.drag(find.byType(MessageList), const Offset(0, -300));
+    await _pumpFor(tester, const Duration(milliseconds: 300));
+    final title = tester.getRect(find.textContaining('# Theme cards'));
+    final drag = await tester.startGesture(
+      title.topLeft + const Offset(1, 6),
+      kind: PointerDeviceKind.mouse,
+    );
+    await drag.moveTo(title.topLeft + const Offset(200, 6));
+    await drag.up();
+    await _pumpFor(tester, const Duration(milliseconds: 100));
+
+    await tester.tapAt(
+      title.topLeft + const Offset(40, 6),
+      buttons: kSecondaryMouseButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await _pumpFor(tester, const Duration(milliseconds: 200));
+
+    final panels = _panels(tester);
+    expect(panels, hasLength(1));
+    expect(panels.single, containsAll(['Save file as…', 'Copy selection']));
     await app.dispose(tester);
   });
 

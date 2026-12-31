@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/logs/app_log.dart';
@@ -17,6 +18,9 @@ const prepareFeature = 'prepare';
 /// The most of a prepare's `.error` file that goes into the session log.
 const _errorLineLimit = 500;
 
+/// The debug build's way to show the update square without an update.
+const fakeUpdateEnv = 'OPENCORD_FAKE_UPDATE';
+
 /// The version of the update waiting to be switched to, or null: what the
 /// square and the Settings row show.
 final updateReadyProvider = NotifierProvider<UpdateReadyNotifier, String?>(
@@ -24,8 +28,10 @@ final updateReadyProvider = NotifierProvider<UpdateReadyNotifier, String?>(
 );
 
 class UpdateReadyNotifier extends Notifier<String?> {
+  /// In a debug build `OPENCORD_FAKE_UPDATE=<version>` starts with an update
+  /// waiting, to work on the square.
   @override
-  String? build() => null;
+  String? build() => kDebugMode ? Platform.environment[fakeUpdateEnv] : null;
 
   void set(String? version) => state = version;
 }

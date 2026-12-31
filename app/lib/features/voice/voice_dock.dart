@@ -1,31 +1,32 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/voice_view_prefs.dart';
 import 'package:opencord/features/plugins/activity_picker.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
+import 'package:opencord/features/soundboard/soundboard_menu.dart';
 import 'package:opencord/features/soundboard/soundboard_picker.dart';
 import 'package:opencord/features/voice/camera_menu.dart';
 import 'package:opencord/features/voice/voice_controls.dart';
-import 'package:opencord/features/voice/voice_layout.dart';
+import 'package:opencord/features/voice/voice_options_menu.dart';
 import 'package:opencord/ui/motion/oc_spring.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
-import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/badges.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/key_hint.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
+import 'package:opencord/ui/widgets/oc_menu.dart';
+import 'package:opencord/ui/widgets/popover.dart';
+import 'package:opencord/ui/widgets/state_icon.dart';
 
 /// Scope and activity notifier for the voice dock (§5.14).
 ///
@@ -45,6 +46,7 @@ class VoiceDockActivityNotifier extends ChangeNotifier {
   bool _pointerOnDock = false;
   bool _dockFocused = false;
   int _popupCount = 0;
+  bool _disposed = false;
 
   bool get visible => _visible;
   bool get pointerOnDock => _pointerOnDock;
@@ -68,7 +70,8 @@ class VoiceDockActivityNotifier extends ChangeNotifier {
   }
 
   void setPointerOnDock(bool onDock) {
-    if (_pointerOnDock == onDock) return;
+    // A part leaving with the whole view says so after this is gone.
+    if (_disposed || _pointerOnDock == onDock) return;
     _pointerOnDock = onDock;
     if (onDock) {
       _cancelHideTimer();
@@ -125,6 +128,7 @@ class VoiceDockActivityNotifier extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _cancelHideTimer();
     super.dispose();
   }
@@ -197,18 +201,24 @@ class _VoiceDockActivityScopeState extends State<VoiceDockActivityScope> {
   }
 }
 
-/// The voice dock (§5.14): floats inside the voice view, 14 above its bottom edge.
+/// The voice dock (§5.14): separate floating containers inside the voice view,
+/// [VoiceDock.bottomGap] above its bottom edge. The tiles keep out of that
+/// strip whether the dock shows or not.
 ///
 /// Hides after 2.5 s of inactivity unless held by hover, focus, or open popup.
 class VoiceDock extends ConsumerStatefulWidget {
-  const VoiceDock({super.key, required this.channel, this.chat = false});
+  const VoiceDock({super.key, required this.channel});
+
+  static const double height = 52, bottomGap = 12;
 
   final ChannelRef channel;
-  final bool chat;
 
   @override
   ConsumerState<VoiceDock> createState() => _VoiceDockState();
 }
+
+/// The dock's menus that a chevron opens.
+enum _DockMenu { voice, camera }
 
 class _VoiceDockState extends ConsumerState<VoiceDock>
     with TickerProviderStateMixin {
@@ -216,6 +226,9 @@ class _VoiceDockState extends ConsumerState<VoiceDock>
   late final AnimationController _opacityController;
   VoiceDockActivityNotifier? _activity;
   bool _lastVisible = false;
+
+  /// Whose chevron is turned.
+  _DockMenu? _openMenu;
 
   @override
   void initState() {
@@ -299,30 +312,13 @@ class _VoiceDockState extends ConsumerState<VoiceDock>
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.oc;
     final platform = Theme.of(context).platform;
     final session = ref.read(voiceSessionProvider.notifier);
     final voice = ref.watch(voiceSessionProvider);
     final capabilities = ref.watch(repositoryProvider).capabilities;
     final visible = _activity?.visible ?? true;
-    // The Activities button (§15.2): this server has a registered activity
-    // and the member may start one in the call's channel.
-    final callServer = voice.serverKey;
-    final callChannel = voice.channelId;
-    final activities =
-        capabilities.activities &&
-        callServer != null &&
-        callChannel != null &&
-        ref.watch(
-          serverProvider(callServer).select(
-            (server) =>
-                (server.data?.pluginActivities.isNotEmpty ?? false) &&
-                (server.data
-                        ?.permissionsIn(callChannel)
-                        .has(Permissions.startActivities) ??
-                    false),
-          ),
-        );
+    final activities = watchCanStartActivity(ref);
+    final afk = ref.watch(inAfkChannelProvider);
 
     return IgnorePointer(
       ignoring: !visible,
@@ -341,197 +337,312 @@ class _VoiceDockState extends ConsumerState<VoiceDock>
           onExit: (_) => _activity?.setPointerOnDock(false),
           child: Focus(
             onFocusChange: (f) => _activity?.setDockFocused(f),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final maxW = math.max(0.0, constraints.maxWidth - 24);
-                return Container(
-                  key: ShellKeys.dock,
-                  height: dockHeight,
-                  constraints: BoxConstraints(maxWidth: maxW),
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    color: colors.sidebar,
-                    borderRadius: BorderRadius.circular(31),
-                    border: Border.all(color: colors.border, width: 1),
-                    boxShadow: OcShadows.menu(colors),
-                  ),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.all(7),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final voiceWidth = _DockGroup.widthOf([
+                    _DockSplitButton.width,
+                    if (capabilities.camera) _DockSplitButton.width,
+                  ]);
+                  final toolsWidth = _DockGroup.widthOf([
+                    if (capabilities.screenShare) _DockButton.extent,
+                    if (activities) _DockButton.extent,
+                    if (capabilities.soundboard) _DockButton.extent,
+                    _DockButton.extent,
+                  ]);
+                  // The tools go as one container where there is no room for
+                  // it: the dock never scrolls.
+                  final tools =
+                      voiceWidth +
+                          toolsWidth +
+                          _DisconnectButton.width +
+                          2 * _dockGap <=
+                      constraints.maxWidth;
+                  // Shrinks only where even the rest is too wide.
+                  return FittedBox(
+                    fit: BoxFit.scaleDown,
                     child: Row(
+                      key: ShellKeys.dock,
                       mainAxisSize: MainAxisSize.min,
+                      spacing: _dockGap,
                       children: [
-                        if (widget.chat) ...[
-                          VoiceChatButton(channel: widget.channel, round: true),
-                          const SizedBox(width: 10),
-                          Container(width: 1, height: 28, color: colors.border),
-                          const SizedBox(width: 10),
-                        ],
-                        _DockRoundButton(
-                          icon: OcIcons.mic,
-                          activeIcon: OcIcons.micOff,
-                          tooltip: voice.muted ? 'Unmute' : 'Mute',
-                          shortcut: appShortcut(
-                            LogicalKeyboardKey.keyM,
-                            platform,
-                            shift: true,
-                          ),
-                          active: voice.muted,
-                          onPressed: session.toggleMute,
-                        ),
-                        if (capabilities.camera) ...[
-                          const SizedBox(width: 10),
-                          Builder(
-                            builder: (btnContext) => _DockRoundButton(
-                              icon: OcIcons.videocamOff,
-                              activeIcon: OcIcons.videocam,
-                              tooltip: voice.camera
-                                  ? 'Turn off camera'
-                                  : 'Turn on camera',
-                              active: voice.camera,
-                              onPressed: () => toggleCamera(context, ref),
-                              onSecondaryTap: (offset) async {
-                                final activity = _activity;
-                                activity?.hold();
-                                try {
-                                  await showCameraMenu(context, ref, offset);
-                                } finally {
-                                  activity?.release();
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                        if (capabilities.screenShare) ...[
-                          const SizedBox(width: 10),
-                          Builder(
-                            builder: (btnContext) => _DockRoundButton(
-                              icon: OcIcons.screenShare,
-                              tooltip: voice.screensharing
-                                  ? 'Screen share options'
-                                  : 'Share your screen',
-                              active: voice.screensharing,
-                              onPressed: () async {
-                                final activity = _activity;
-                                activity?.hold();
-                                try {
-                                  final box =
-                                      btnContext.findRenderObject()
-                                          as RenderBox?;
-                                  final rect = box == null || !box.attached
-                                      ? null
-                                      : box.localToGlobal(Offset.zero) &
-                                            box.size;
-                                  await screenshareControl(
-                                    context,
-                                    ref,
-                                    anchor: rect,
-                                  );
-                                } finally {
-                                  activity?.release();
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                        if (capabilities.soundboard) ...[
-                          const SizedBox(width: 10),
-                          Builder(
-                            builder: (btnContext) => _DockRoundButton(
-                              icon: OcIcons.musicNote,
-                              tooltip: 'Soundboard',
+                        _DockGroup(
+                          children: [
+                            _DockSplitButton(
+                              icon: afk ? OcIcons.micOff : OcIcons.mic,
+                              activeIcon: voice.deafened
+                                  ? OcIcons.headsetOff
+                                  : OcIcons.micOff,
+                              hint: afk ? afkHint : null,
+                              tooltip: voice.deafened
+                                  ? 'Undeafen'
+                                  : voice.muted
+                                  ? 'Unmute'
+                                  : 'Mute',
                               shortcut: appShortcut(
-                                LogicalKeyboardKey.keyB,
+                                LogicalKeyboardKey.keyM,
                                 platform,
                                 shift: true,
                               ),
-                              active: false,
-                              onPressed: () async {
-                                final activity = _activity;
-                                activity?.hold();
-                                try {
-                                  final box =
-                                      btnContext.findRenderObject()
-                                          as RenderBox?;
-                                  final rect = box == null || !box.attached
-                                      ? Rect.zero
-                                      : box.localToGlobal(Offset.zero) &
-                                            box.size;
-                                  await showSoundboardPicker(
-                                    context,
-                                    anchor: rect,
-                                  );
-                                } finally {
-                                  activity?.release();
-                                }
-                              },
+                              active: !afk && voice.muted,
+                              onPressed: afk ? null : session.toggleMute,
+                              optionsLabel: 'Voice options',
+                              open: _openMenu == _DockMenu.voice,
+                              onOptions: _showVoiceOptions,
                             ),
-                          ),
-                        ],
-                        if (activities) ...[
-                          const SizedBox(width: 10),
-                          Builder(
-                            builder: (btnContext) => _DockRoundButton(
-                              icon: OcIcons.extension,
-                              tooltip: 'Activities',
-                              active: false,
-                              onPressed: () async {
-                                final activity = _activity;
-                                activity?.hold();
-                                try {
-                                  final box =
-                                      btnContext.findRenderObject()
-                                          as RenderBox?;
-                                  final rect = box == null || !box.attached
-                                      ? Rect.zero
-                                      : box.localToGlobal(Offset.zero) &
-                                            box.size;
-                                  await showActivityPicker(
-                                    context,
-                                    anchor: rect,
-                                  );
-                                } finally {
-                                  activity?.release();
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                        const SizedBox(width: 10),
-                        _DockRoundButton(
-                          icon: OcIcons.headphones,
-                          activeIcon: OcIcons.headsetOff,
-                          tooltip: voice.deafened ? 'Undeafen' : 'Deafen',
-                          shortcut: appShortcut(
-                            LogicalKeyboardKey.keyD,
-                            platform,
-                            shift: true,
-                          ),
-                          active: voice.deafened,
-                          onPressed: session.toggleDeafen,
+                            if (capabilities.camera)
+                              _DockSplitButton(
+                                icon: OcIcons.videocamOff,
+                                activeIcon: OcIcons.videocam,
+                                tooltip: voice.camera
+                                    ? 'Turn off camera'
+                                    : 'Turn on camera',
+                                hint: afk && !voice.camera ? afkHint : null,
+                                active: voice.camera,
+                                onPressed: afk && !voice.camera
+                                    ? null
+                                    : () => toggleCamera(context, ref),
+                                optionsLabel: 'Camera options',
+                                open: _openMenu == _DockMenu.camera,
+                                onOptions: _showCameraOptions,
+                              ),
+                          ],
                         ),
-                        const SizedBox(width: 16),
-                        _DisconnectPill(
+                        if (tools)
+                          _DockGroup(
+                            children: [
+                              if (capabilities.screenShare)
+                                Builder(
+                                  builder: (button) => _DockButton(
+                                    icon: OcIcons.screenShare,
+                                    tooltip: voice.screensharing
+                                        ? 'Screen share options'
+                                        : 'Share your screen',
+                                    active: voice.screensharing,
+                                    hint: afk ? afkHint : null,
+                                    onPressed: afk
+                                        ? null
+                                        : () => _held(
+                                            () => screenshareControl(
+                                              context,
+                                              ref,
+                                              anchor: _popupAnchor(button),
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              if (activities)
+                                _DockButton(
+                                  icon: OcIcons.activity,
+                                  tooltip: 'Activities',
+                                  hint: afk ? afkHint : null,
+                                  onPressed: afk
+                                      ? null
+                                      : () => _held(
+                                          () => showActivityPicker(context),
+                                        ),
+                                ),
+                              if (capabilities.soundboard)
+                                Builder(
+                                  builder: (button) => _DockButton(
+                                    icon: OcIcons.speaker,
+                                    tooltip: 'Soundboard',
+                                    shortcut: appShortcut(
+                                      LogicalKeyboardKey.keyB,
+                                      platform,
+                                      shift: true,
+                                    ),
+                                    hint: afk
+                                        ? afkHint
+                                        : voice.deafened
+                                        ? 'Undeafen to use the soundboard'
+                                        : null,
+                                    onSecondary: () => _held(
+                                      () => _showDockMenu(
+                                        button,
+                                        soundboardMenuEntries(),
+                                        width: 240,
+                                      ),
+                                    ),
+                                    onPressed: afk || voice.deafened
+                                        ? null
+                                        : () => _held(
+                                            () => showSoundboardPicker(
+                                              context,
+                                              anchor: _popupAnchor(button),
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              Builder(
+                                builder: (button) => _DockButton(
+                                  icon: OcIcons.moreHoriz,
+                                  tooltip: 'More options',
+                                  onPressed: () => _showMore(button),
+                                ),
+                              ),
+                            ],
+                          ),
+                        _DisconnectButton(
                           onPressed: () => leaveVoice(context, ref),
                         ),
                       ],
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
         ),
       ),
     );
   }
+
+  /// Keeps the dock up while what [show] opens is open.
+  Future<void> _held(Future<void> Function() show) async {
+    final activity = _activity;
+    activity?.hold();
+    try {
+      await show();
+    } finally {
+      activity?.release();
+    }
+  }
+
+  /// [_held], with [menu]'s chevron turned meanwhile.
+  Future<void> _turned(_DockMenu menu, Future<void> Function() show) async {
+    if (_openMenu != null) return;
+    setState(() => _openMenu = menu);
+    try {
+      await _held(show);
+    } finally {
+      if (mounted) setState(() => _openMenu = null);
+    }
+  }
+
+  /// The button's place, raised so that what opens from it clears the dock.
+  Rect _popupAnchor(BuildContext button) {
+    final rect = globalRectOf(button);
+    return Rect.fromLTRB(
+      rect.left,
+      rect.top - _popupLift,
+      rect.right,
+      rect.bottom,
+    );
+  }
+
+  Future<void> _showDockMenu(
+    BuildContext button,
+    List<OcMenuEntry> entries, {
+    double? width,
+    List<OpenerZone>? openers,
+  }) {
+    final anchor = _popupAnchor(button);
+    return showOcMenu(
+      context: context,
+      // Below the button, so the menu lines up with its edge; with no room
+      // there it goes above.
+      position: anchor.bottomCenter,
+      anchor: anchor,
+      openers: openers,
+      entries: entries,
+      width: width,
+    );
+  }
+
+  /// What the chevron and the right-click of Mute open.
+  Future<void> _showVoiceOptions(BuildContext button) => _turned(
+    _DockMenu.voice,
+    () => _showDockMenu(
+      button,
+      voiceOptionEntries(button, ref),
+      width: 260,
+      openers: _DockSplitButton.openers(button),
+    ),
+  );
+
+  /// What the chevron and the right-click of Camera open.
+  Future<void> _showCameraOptions(BuildContext button) =>
+      _turned(_DockMenu.camera, () async {
+        final cameras = await cameraEntries(context, ref);
+        if (!mounted || !button.mounted) return;
+        await _showDockMenu(button, openers: _DockSplitButton.openers(button), [
+          cameraDeviceItem(cameras),
+          const OcMenuDivider(),
+          voiceSettingsItem(context),
+        ]);
+      });
+
+  Future<void> _showMore(BuildContext button) => _held(
+    () => _showDockMenu(button, [
+      OcMenuItem(
+        label: 'Hide non-video participants',
+        toggle: true,
+        watchChecked: (ref) => ref.watch(
+          voiceViewPrefsProvider.select((prefs) => prefs.hideNonVideo),
+        ),
+        onSelected: ref
+            .read(voiceViewPrefsProvider.notifier)
+            .toggleHideNonVideo,
+      ),
+    ]),
+  );
 }
 
+/// How much higher than its button a dock popup keeps clear of.
+const double _popupLift = 10;
+
+/// Between the dock's containers.
+const double _dockGap = 8;
+
+/// The corners of the containers and Disconnect, and of the buttons inside a
+/// container, which sit 6 within it.
+const double _dockRadius = 16, _buttonRadius = 10;
+
+/// The icons stand on their container, with no plate behind them at rest.
+const double _iconSize = 22, _chevronSize = 16;
+
+/// One of the dock's containers: buttons that belong together.
+class _DockGroup extends StatelessWidget {
+  const _DockGroup({required this.children});
+
+  final List<Widget> children;
+
+  static const double _padding = 5, _gap = 4;
+
+  /// How wide one holding buttons of [widths] is: its border and padding on
+  /// both sides, the buttons and the gaps.
+  static double widthOf(List<double> widths) =>
+      widths.fold(2 * (_padding + 1), (sum, width) => sum + width) +
+      _gap * (widths.length - 1);
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.oc;
+    return Container(
+      height: VoiceDock.height,
+      padding: const EdgeInsets.all(_padding),
+      decoration: BoxDecoration(
+        color: colors.sidebar,
+        borderRadius: const BorderRadius.all(Radius.circular(_dockRadius)),
+        border: Border.all(color: colors.border, width: 1),
+        boxShadow: OcShadows.menu(colors),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: _gap,
+        children: children,
+      ),
+    );
+  }
+}
+
+/// Shows and hides a voice channel's chat, from its header.
 class VoiceChatButton extends ConsumerWidget {
-  const VoiceChatButton({super.key, required this.channel, this.round = false});
+  const VoiceChatButton({super.key, required this.channel});
 
   final ChannelRef channel;
-  final bool round;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -555,23 +666,15 @@ class VoiceChatButton extends ConsumerWidget {
       (false, 0) => 'Show chat',
       (false, final count) => 'Show chat, $count unread',
     };
-    final button = round
-        ? _DockRoundButton(
-            icon: OcIcons.chat,
-            tooltip: tooltip,
-            active: open,
-            onPressed: toggle,
-          )
-        : OcIconButton(
-            icon: OcIcons.chat,
-            tooltip: tooltip,
-            active: open,
-            onPressed: toggle,
-          );
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        button,
+        OcIconButton(
+          icon: OcIcons.chat,
+          tooltip: tooltip,
+          active: open,
+          onPressed: toggle,
+        ),
         if (!open && unread > 0)
           Positioned(
             right: 0,
@@ -583,66 +686,285 @@ class VoiceChatButton extends ConsumerWidget {
   }
 }
 
-class _DockRoundButton extends StatelessWidget {
-  const _DockRoundButton({
+/// The tooltip of a dock button, above the dock rather than over its edge.
+class _DockTooltip extends StatelessWidget {
+  const _DockTooltip({required this.message, required this.child});
+
+  final String message;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: message,
+    excludeFromSemantics: true,
+    preferBelow: false,
+    verticalOffset: VoiceDock.height / 2 + 8,
+    child: child,
+  );
+}
+
+/// A dock button and the chevron beside it. They look apart until the
+/// pointer is on either, or the options show: then they join, the one under
+/// the pointer the brighter. The chevron opens the button's options, and so
+/// does a right-click on either.
+class _DockSplitButton extends StatefulWidget {
+  const _DockSplitButton({
     required this.icon,
-    this.activeIcon,
+    required this.activeIcon,
     required this.tooltip,
     this.shortcut,
-    this.active = false,
+    required this.active,
     required this.onPressed,
-    this.onSecondaryTap,
+    this.hint,
+    required this.optionsLabel,
+    required this.open,
+    required this.onOptions,
   });
 
   final IconData icon;
-  final IconData? activeIcon;
+  final IconData activeIcon;
   final String tooltip;
   final SingleActivator? shortcut;
   final bool active;
+
+  /// Null while the button can't be used; [hint] says why. Its options
+  /// still open.
   final VoidCallback? onPressed;
-  final ValueChanged<Offset>? onSecondaryTap;
+  final String? hint;
+  final String optionsLabel;
+
+  /// Its options show: the chevron is turned.
+  final bool open;
+
+  /// Given the pair, for the options to open from.
+  final ValueChanged<BuildContext> onOptions;
+
+  static const double _chevronWidth = 22;
+  static const double width = _DockButton.extent + 1 + _chevronWidth;
+
+  /// What of the pair opens its options: the chevron, and the button by its
+  /// right-click.
+  static List<OpenerZone> openers(BuildContext pair) {
+    final rect = globalRectOf(pair);
+    final main = Rect.fromLTWH(
+      rect.left,
+      rect.top,
+      _DockButton.extent,
+      rect.height,
+    );
+    final chevron = Rect.fromLTRB(
+      rect.right - _chevronWidth,
+      rect.top,
+      rect.right,
+      rect.bottom,
+    );
+    return [(rect: main, primary: false), (rect: chevron, primary: true)];
+  }
+
+  @override
+  State<_DockSplitButton> createState() => _DockSplitButtonState();
+}
+
+class _DockSplitButtonState extends State<_DockSplitButton> {
+  bool _hovered = false;
+
+  void _options() => widget.onOptions(context);
 
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
     final motion = OcMotion.of(context);
-    final message = shortcut == null
-        ? tooltip
-        : '$tooltip (${shortcutLabel(shortcut!, Theme.of(context).platform)})';
+    final active = widget.active;
+    final shortcut = widget.shortcut;
+    final enabled = widget.onPressed != null;
+    final message =
+        widget.hint ??
+        (shortcut == null
+            ? widget.tooltip
+            : '${widget.tooltip} (${shortcutLabel(shortcut, Theme.of(context).platform)})');
+
+    final joined = _hovered || widget.open;
+    // Brighter than the other buttons' hover, to stand out from its pair.
+    final lit = Color.lerp(colors.selected, colors.text, 0.12)!;
+    const corner = Radius.circular(_buttonRadius);
+    final inner = joined ? Radius.zero : corner;
+    final left = BorderRadius.horizontal(left: corner, right: inner);
+    final right = BorderRadius.horizontal(left: inner, right: corner);
+
+    Widget half({
+      required BorderRadius radius,
+      required double width,
+      required Color fill,
+      required Color edge,
+      required Widget child,
+    }) => AnimatedContainer(
+      duration: motion.hover,
+      curve: OcMotion.curve,
+      width: width,
+      height: _DockButton.extent,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: radius,
+        border: Border.all(color: edge),
+      ),
+      child: child,
+    );
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 1,
+        children: [
+          _DockTooltip(
+            message: message,
+            child: Hoverable(
+              onTap: widget.onPressed,
+              onSecondaryTap: (_) => _options(),
+              semanticLabel: widget.tooltip,
+              button: true,
+              selected: active ? true : null,
+              focusRadius: left,
+              builder: (_, state) {
+                final fill = active
+                    ? (state.active
+                          ? Color.lerp(colors.accent, colors.onAccent, 0.12)!
+                          : colors.accent)
+                    : state.active
+                    ? lit
+                    : joined
+                    ? colors.selected
+                    : colors.selected.withValues(alpha: 0);
+                return half(
+                  radius: left,
+                  width: _DockButton.extent,
+                  fill: fill,
+                  edge: fill,
+                  child: StateIcon(
+                    active ? widget.activeIcon : widget.icon,
+                    size: _iconSize,
+                    color: active
+                        ? colors.onAccent
+                        : (enabled ? colors.text : colors.textMuted),
+                    hovered: enabled && state.hovered,
+                  ),
+                );
+              },
+            ),
+          ),
+          _DockTooltip(
+            message: widget.optionsLabel,
+            child: Hoverable(
+              onTap: _options,
+              onSecondaryTap: (_) => _options(),
+              semanticLabel: widget.optionsLabel,
+              button: true,
+              focusRadius: right,
+              builder: (_, state) {
+                final fill = state.active
+                    ? lit
+                    : joined
+                    ? colors.selected
+                    : colors.selected.withValues(alpha: 0);
+                return half(
+                  radius: right,
+                  width: _DockSplitButton._chevronWidth,
+                  fill: fill,
+                  edge: fill,
+                  child: AnimatedRotation(
+                    turns: widget.open ? 0.5 : 0,
+                    duration: motion.hover,
+                    curve: OcMotion.curve,
+                    child: Icon(
+                      OcIcons.expandLess,
+                      size: _chevronSize,
+                      color: joined || state.active
+                          ? colors.text
+                          : colors.textMuted,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DockButton extends StatelessWidget {
+  const _DockButton({
+    required this.icon,
+    required this.tooltip,
+    this.shortcut,
+    this.active = false,
+    required this.onPressed,
+    this.onSecondary,
+    this.hint,
+  });
+
+  static const double extent = 40;
+
+  final IconData icon;
+  final String tooltip;
+  final SingleActivator? shortcut;
+  final bool active;
+
+  /// Null while the button can't be used; [hint] says why.
+  final VoidCallback? onPressed;
+
+  /// What a right-click does, usable or not.
+  final VoidCallback? onSecondary;
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.oc;
+    final motion = OcMotion.of(context);
+    final message =
+        hint ??
+        (shortcut == null
+            ? tooltip
+            : '$tooltip (${shortcutLabel(shortcut!, Theme.of(context).platform)})');
 
     final button = Hoverable(
       onTap: onPressed,
-      onSecondaryTap: onSecondaryTap,
+      onSecondaryTap: onSecondary == null ? null : (_) => onSecondary!(),
       semanticLabel: tooltip,
       button: true,
       selected: active ? true : null,
-      focusRadius: BorderRadius.circular(24),
+      focusRadius: BorderRadius.circular(_buttonRadius),
       builder: (context, state) {
         final background = active
             ? (state.active
                   ? Color.lerp(colors.accent, colors.onAccent, 0.12)!
                   : colors.accent)
-            : (state.active ? colors.selected : colors.surface);
-        final borderColor = active
-            ? colors.accent
-            : (state.active ? colors.selected : colors.border);
-        final foreground = active ? colors.onAccent : colors.text;
+            : (state.active
+                  ? colors.selected
+                  : colors.selected.withValues(alpha: 0));
+        final foreground = active
+            ? colors.onAccent
+            : (onPressed == null ? colors.textMuted : colors.text);
 
         final circle = AnimatedContainer(
           duration: motion.hover,
           curve: OcMotion.curve,
-          width: 48,
-          height: 48,
+          width: extent,
+          height: extent,
           decoration: BoxDecoration(
-            shape: BoxShape.circle,
+            borderRadius: BorderRadius.circular(_buttonRadius),
             color: background,
-            border: Border.all(color: borderColor, width: 1),
+            border: Border.all(color: background, width: 1),
           ),
           child: Center(
-            child: Icon(
-              active ? (activeIcon ?? icon) : icon,
-              size: 20,
+            child: StateIcon(
+              icon,
+              size: _iconSize,
               color: foreground,
+              hovered: onPressed != null && state.hovered,
             ),
           ),
         );
@@ -656,59 +978,53 @@ class _DockRoundButton extends StatelessWidget {
       },
     );
 
-    return Tooltip(message: message, excludeFromSemantics: true, child: button);
+    return _DockTooltip(message: message, child: button);
   }
 }
 
-class _DisconnectPill extends StatelessWidget {
-  const _DisconnectPill({required this.onPressed});
+class _DisconnectButton extends StatelessWidget {
+  const _DisconnectButton({required this.onPressed});
 
   final VoidCallback onPressed;
+
+  static const double width = 64;
+  static const _radius = BorderRadius.all(Radius.circular(_dockRadius));
 
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
     final motion = OcMotion.of(context);
-    return Hoverable(
-      onTap: onPressed,
-      semanticLabel: 'Disconnect',
-      button: true,
-      focusRadius: BorderRadius.circular(24),
-      builder: (context, state) {
-        final background = state.active
-            ? Color.lerp(colors.accent, colors.onAccent, 0.12)!
-            : colors.accent;
-        return AnimatedScale(
+    return _DockTooltip(
+      message: 'Disconnect',
+      child: Hoverable(
+        onTap: onPressed,
+        semanticLabel: 'Disconnect',
+        button: true,
+        focusRadius: _radius,
+        builder: (context, state) => AnimatedScale(
           scale: state.pressed ? 0.97 : 1.0,
           duration: motion.press,
           curve: OcMotion.curve,
           child: AnimatedContainer(
             duration: motion.hover,
             curve: OcMotion.curve,
-            height: 48,
-            padding: const EdgeInsets.fromLTRB(14, 0, 18, 0),
+            width: width,
+            height: VoiceDock.height,
             decoration: BoxDecoration(
-              color: background,
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: _radius,
+              color: state.active
+                  ? Color.lerp(colors.accent, colors.onAccent, 0.12)
+                  : colors.accent,
+              boxShadow: OcShadows.menu(colors),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(OcIcons.callEnd, size: 20, color: colors.onAccent),
-                const SizedBox(width: 8),
-                Text(
-                  'Disconnect',
-                  style: OcText.header.copyWith(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: colors.onAccent,
-                  ),
-                ),
-              ],
+            child: Icon(
+              OcIcons.callEnd,
+              size: _iconSize,
+              color: colors.onAccent,
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

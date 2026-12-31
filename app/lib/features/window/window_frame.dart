@@ -40,15 +40,39 @@ class WindowFrame extends ConsumerWidget {
         !floating) {
       return child;
     }
+    return WindowFrameLayout(
+      margin: info.frameMargin,
+      onResize: ref.watch(nativeWindowProvider).startResize,
+      child: child,
+    );
+  }
+}
+
+/// The frame itself, for a floating window whose runner makes the margin:
+/// with a [margin] of transparent space, rounded corners, an outline and a
+/// shadow, and resize handles in the margin; with none, square corners and
+/// handles just inside the edges.
+class WindowFrameLayout extends StatelessWidget {
+  const WindowFrameLayout({
+    super.key,
+    required this.margin,
+    required this.onResize,
+    required this.child,
+  });
+
+  final double margin;
+  final void Function(ResizeEdge edge) onResize;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
     final colors = context.oc;
-    final window = ref.watch(nativeWindowProvider);
-    final margin = info.frameMargin;
     if (margin == 0) {
       return Stack(
         children: [
           Positioned.fill(child: child),
           ...windowResizeHandles(
-            onResize: window.startResize,
+            onResize: onResize,
             outside: 0,
             band: windowResizeBand,
           ),
@@ -82,7 +106,7 @@ class WindowFrame extends ConsumerWidget {
           ),
         ),
         ...windowResizeHandles(
-          onResize: window.startResize,
+          onResize: onResize,
           outside: margin - windowResizeBand,
           band: windowResizeBand,
         ),
