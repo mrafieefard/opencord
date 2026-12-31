@@ -89,13 +89,9 @@ The Docker and systemd files in [deploy/](../deploy) show how to hand the key to
 
 ## Limits and blocked extensions
 
-- **File size.** `max_file_mb` (default 4096, 1 to 102400; 1 MB = 1,048,576 bytes) is the owner's limit and the ceiling for everyone else. Each role can have an upload limit (**Server settings → Roles**), and a member gets the largest of @everyone's and their roles' limits, never above the ceiling. @everyone starts at 50 MB and always has a limit; a role's limit is 1 MB or more. Someone who manages roles can't give a role a larger limit than their own.
+- **File size.** `uploads.max_file_mb` (default 4096, 1 to 102400; 1 MB = 1,048,576 bytes) is the owner's limit and the ceiling for everyone else. Each role can have an upload limit (**Server settings → Roles**), and a member gets the largest of @everyone's and their roles' limits, never above the ceiling. @everyone starts at 50 MB and always has a limit; a role's limit is 1 MB or more. Someone who manages roles can't give a role a larger limit than their own.
 
-  ```toml
-  [uploads]
-  # OPENCORD_UPLOADS_MAX_FILE_MB
-  max_file_mb = 4096
-  ```
+  It is set in **Server settings → Upload settings → Largest file** (key `uploads.max_file_mb`), applies at once, and is kept in the server's database. `OPENCORD_UPLOADS_MAX_FILE_MB` holds it instead, and the app then shows `Set by the server's environment (OPENCORD_UPLOADS_MAX_FILE_MB).` A `max_file_mb` in `opencord.toml` is imported once, on the first start after an update, and not read afterwards.
 
 - **Per message:** at most 10 files. A voice message is sent on its own, without text.
 - **At a time:** each member can have at most 10 uploads not yet sent, and start 20 a minute. The app uploads a file as soon as it is attached, so files waiting in the message box count; removing one cancels its upload. An upload left unfinished, or finished and never sent, is deleted after a day; a failed one after an hour.

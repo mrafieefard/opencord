@@ -627,7 +627,7 @@ Private messages, friend requests, and offline delivery flow through shared serv
 ### Order of checks for messages (`SendPrivateMessage`)
 
 The server verifies, in order:
-1. Private messages are enabled on the server: the config file allows them and the owner has them on (`PrivateSettings.enabled`).
+1. Private messages are enabled on the server: the server's environment doesn't turn them off (`OPENCORD_PRIVATE_ENABLED=false`) and the owner has them on (`PrivateSettings.enabled`).
 2. The session has a registered device (otherwise `PRIVATE_MESSAGES_UNAVAILABLE`).
 3. The recipient is a member of the server, and is not the caller.
 4. The recipient has not blocked the caller (otherwise `UNDELIVERABLE`).
