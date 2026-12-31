@@ -1105,7 +1105,173 @@ bool an_old_client_isnt_told_its_drag_was_cancelled() {
   return true;
 }
 
+// A hostile_client.c "pointer" page in `area`, shown with its popup.
+Proc* PointerPage(Harness& h, int64_t area) {
+  h.c->set_size(area, 200, 200, 1);
+  Proc* p = h.Hostile("pointer", area);
+  if (!p || !h.WaitSaw(p, {"READY"})) return nullptr;
+  return h.WaitFor(
+             [&] {
+               uint32_t v = h.Popup(area);
+               return v && h.views[v].placed;
+             },
+             kEventMs)
+             ? p
+             : nullptr;
+}
+
+// Whether `p` says `line` (whole) from line `from` on, soon.
+bool SaysAfter(Harness& h, const Proc* p, size_t from, const char* line) {
+  return h.WaitFor(
+      [&] {
+        for (size_t i = from; i < p->lines.size(); i++)
+          if (p->lines[i] == line) return true;
+        return false;
+      },
+      3000);
+}
+
+bool a_press_on_a_page_that_goes_doesnt_hold_the_next_one() {
+  // Mutation: ForgetClient and ForgetSurface keep the buttons held on what
+  // they forget: the count stays up, so the next page the pointer comes to
+  // is held as if pressed, and its popup and other pages get nothing.
+  for (const char* how : {"removed", "killed", "unmapped"}) {
+    for (bool late_release : {false, true}) {
+      printf("TEST the page is %s, %s\n", how,
+             late_release ? "released late" : "never released");
+      Harness h;
+      Proc* a = PointerPage(h, 7);
+      Proc* b = PointerPage(h, 9);
+      Proc* d = PointerPage(h, 11);
+      CHECK(a && b && d, "the pages weren't shown");
+      const bool unmapped = strcmp(how, "unmapped") == 0;
+      const uint32_t button = unmapped ? BTN_RIGHT : BTN_LEFT;
+      h.c->pointer_motion(7, 20, 20);
+      h.c->pointer_button(7, button, true);
+      CHECK(SaysAfter(h, a, 0,
+                      unmapped ? "PRESS right page" : "PRESS left page"),
+            "the first page wasn't pressed");
+      if (strcmp(how, "removed") == 0) h.c->remove_client(a->client_id);
+      if (strcmp(how, "killed") == 0) g_subprocess_force_exit(a->process);
+      CHECK(h.WaitFor([&] { return h.Toplevels(7) == 0; }, kEventMs),
+            "the first page is still shown");
+      if (late_release) h.c->pointer_button(7, button, false);
+      // The next page: a move, a click, and its open popup.
+      h.c->pointer_motion(9, 30, 30);
+      CHECK(SaysAfter(h, b, 0, "ENTER page"), "the pointer never came");
+      h.Click(9, 31, 31);
+      CHECK(SaysAfter(h, b, 0, "MOVE page 31,31"), "no move came");
+      CHECK(SaysAfter(h, b, 0, "PRESS left page"), "no press came");
+      CHECK(SaysAfter(h, b, 0, "RELEASE left page"), "no release came");
+      h.Click(9, 120, 120);
+      CHECK(SaysAfter(h, b, 0, "ENTER popup"),
+            "the pointer never reached the popup: the page still holds it");
+      CHECK(SaysAfter(h, b, 0, "PRESS left popup"), "the popup wasn't pressed");
+      // And a third.
+      const size_t from = b->lines.size();
+      h.c->pointer_motion(11, 40, 40);
+      CHECK(SaysAfter(h, d, 0, "ENTER page"),
+            "the pointer never left the second page");
+      CHECK(SaysAfter(h, b, from, "LEAVE popup"), "the popup wasn't left");
+    }
+  }
+  return true;
+}
+
+bool a_release_for_one_page_leaves_the_press_on_another() {
+  // Mutation: one hold for all pages (Motion holds whatever is pressed,
+  // whichever page the pointer is on; any release ends it): the second
+  // page is never pressed, or loses its press to the first one's release.
+  Harness h;
+  Proc* a = PointerPage(h, 7);
+  Proc* b = PointerPage(h, 9);
+  CHECK(a && b, "the pages weren't shown");
+  h.c->pointer_motion(7, 20, 20);
+  h.c->pointer_button(7, BTN_LEFT, true);
+  CHECK(SaysAfter(h, a, 0, "PRESS left page"), "the first page wasn't pressed");
+  // Its release is late: the next page is pressed first.
+  h.c->pointer_motion(9, 30, 30);
+  h.c->pointer_button(9, BTN_LEFT, true);
+  CHECK(SaysAfter(h, b, 0, "PRESS left page"), "the next page wasn't pressed");
+  h.c->pointer_motion(7, 21, 21);
+  h.c->pointer_button(7, BTN_LEFT, false);
+  CHECK(SaysAfter(h, a, 0, "RELEASE left page"),
+        "the first page never heard its release");
+  CHECK(!Harness::Saw(b, {"RELEASE"}), "the next page heard it");
+  // The next page is still pressed: it has the pointer past its edge too.
+  h.c->pointer_motion(9, 300, 40);
+  CHECK(SaysAfter(h, b, 0, "MOVE page 300,40") ||
+            SaysAfter(h, b, 0, "ENTER page"),
+        "nothing came");
+  h.c->pointer_motion(9, 301, 41);
+  CHECK(SaysAfter(h, b, 0, "MOVE page 301,41"),
+        "the first page's release ended the next one's press");
+  h.c->pointer_button(9, BTN_LEFT, false);
+  CHECK(SaysAfter(h, b, 0, "RELEASE left page"),
+        "the next page never heard its release");
+  const size_t from = b->lines.size();
+  h.c->pointer_motion(9, 302, 42);
+  h.Pump(200);
+  for (size_t i = from; i < b->lines.size(); i++)
+    CHECK(b->lines[i].find("MOVE") == std::string::npos,
+          "released, the page still has the pointer past its edge");
+  return true;
+}
+
+bool a_press_holds_the_pointer_until_every_button_is_up() {
+  // Mutation: any release ends the hold, whichever button it is for.
+  Harness h;
+  Proc* p = PointerPage(h, 7);
+  CHECK(p, "the page wasn't shown");
+  h.c->pointer_motion(7, 120, 120);
+  h.c->pointer_button(7, BTN_LEFT, true);
+  h.c->pointer_button(7, BTN_RIGHT, true);
+  h.c->pointer_button(7, BTN_LEFT, false);
+  CHECK(SaysAfter(h, p, 0, "RELEASE left popup"), "the popup wasn't clicked");
+  h.c->pointer_motion(7, 20, 20);  // the page, but the popup is held
+  h.c->pointer_leave(7);           // a held pointer isn't gone
+  h.c->pointer_motion(7, 260, 20);
+  CHECK(SaysAfter(h, p, 0, "MOVE popup 185,-55"),
+        "the first release ended the hold");
+  CHECK(!Harness::Saw(p, {"LEAVE"}), "the held popup was left");
+  h.c->pointer_button(7, BTN_RIGHT, false);
+  CHECK(SaysAfter(h, p, 0, "RELEASE right popup"), "no second release");
+  CHECK(SaysAfter(h, p, 0, "LEAVE popup"), "the popup is held for good");
+  return true;
+}
+
+bool a_popup_that_closes_under_a_press_leaves_the_page_its_release() {
+  // Mutation: a release for a button that isn't held any more (its popup
+  // closed) isn't passed on: the page under the pointer misses it.
+  Harness h;
+  Proc* p = PointerPage(h, 7);
+  CHECK(p, "the page wasn't shown");
+  h.c->pointer_motion(7, 120, 120);
+  h.c->pointer_button(7, BTN_LEFT, true);
+  CHECK(SaysAfter(h, p, 0, "PRESS left popup"), "the popup wasn't pressed");
+  h.c->dismiss_popups(7);
+  CHECK(SaysAfter(h, p, 0, "POPUP CLOSED"), "the popup didn't close");
+  CHECK(SaysAfter(h, p, 0, "ENTER page"), "the page under it wasn't entered");
+  h.c->pointer_motion(7, 121, 121);
+  CHECK(SaysAfter(h, p, 0, "MOVE page 121,121"), "the page heard no move");
+  h.c->pointer_button(7, BTN_LEFT, false);
+  CHECK(SaysAfter(h, p, 0, "RELEASE left page"),
+        "the page under the closed popup missed the release");
+  // Nothing is held now: a click works, and past the edge is out.
+  const size_t from = p->lines.size();
+  h.Click(7, 30, 30);
+  CHECK(SaysAfter(h, p, from, "PRESS left page"), "the page lost clicks");
+  CHECK(SaysAfter(h, p, from, "RELEASE left page"), "the page lost a release");
+  h.c->pointer_motion(7, 260, 20);
+  CHECK(SaysAfter(h, p, from, "LEAVE page"), "the page is held");
+  return true;
+}
+
 const Test kTests[] = {
+    TEST(a_press_on_a_page_that_goes_doesnt_hold_the_next_one),
+    TEST(a_release_for_one_page_leaves_the_press_on_another),
+    TEST(a_press_holds_the_pointer_until_every_button_is_up),
+    TEST(a_popup_that_closes_under_a_press_leaves_the_page_its_release),
     TEST(a_client_that_drags_anything_is_answered_and_goes_on),
     TEST(an_old_client_isnt_told_its_drag_was_cancelled),
     TEST(a_finger_scroll_leaves_nothing_to_the_next_one),

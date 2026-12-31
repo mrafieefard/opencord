@@ -193,7 +193,14 @@ struct Compositor::Impl {
   int64_t pointer_area = -1;
   bool pointer_in = false;
   double px = 0, py = 0;
-  int buttons_down = 0;
+  // The buttons held on a page, by area, and the surface they were pressed
+  // on: it has the pointer until the last is up, while the pointer is that
+  // area's. Forgotten with the surface, whose release may never come.
+  struct Hold {
+    Surface* surface = nullptr;
+    std::set<uint32_t> buttons;
+  };
+  std::map<int64_t, Hold> holds;
   // Two fingers scrolling the page under the pointer: for each axis (as
   // wl_pointer numbers them), whether they moved it, and the part of a
   // pixel not sent yet.

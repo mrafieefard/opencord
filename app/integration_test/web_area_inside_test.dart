@@ -242,6 +242,31 @@ final _select = {
   ''',
 };
 
+/// A page with a `<select>` at (20, 20), 200×30, that says each move, press
+/// and release of the pointer on it, and the option chosen.
+final _pressed = {
+  '/index.html':
+      '<!doctype html><html><head><meta charset="utf-8">'
+      '<style>html,body{margin:0;height:100%;background:#dde}'
+      '#s{position:absolute;left:20px;top:20px;width:200px;height:30px}'
+      '</style><script src="app.js"></script></head><body>'
+      '<select id="s"><option>first</option>'
+      '${'<option>another</option>' * 5}</select></body></html>',
+  '/app.js': '''
+    ['pointermove', 'pointerdown', 'pointerup'].forEach(function (type) {
+      addEventListener(type, function (e) {
+        ocPost({t: type, x: e.clientX, buttons: e.buttons});
+      });
+    });
+    addEventListener('load', function () {
+      document.getElementById('s').addEventListener('change', function (e) {
+        ocPost({t: 'chosen', value: e.target.value});
+      });
+      requestAnimationFrame(function () { ocPost({t: 'ready'}); });
+    });
+  ''',
+};
+
 String _id(int n) => 'plugin--${n.toRadixString(16).padLeft(12, 'e')}';
 
 WebAreaController _controller(
@@ -1021,6 +1046,95 @@ void main() {
       );
       await mouse.removePointer();
       await controller.dispose();
+    });
+
+    // Mutation: `Pages::remove_page` doesn't release the page's buttons, and
+    // the compositor keeps one count of held buttons for all pages (each fix
+    // alone is enough here; the compositor's own tests cover its half) → the
+    // next page is held as if pressed, and its list never gets the pointer.
+    // Fails if a page closed under a pressed button, whose release then goes
+    // nowhere, leaves the next page without moves, clicks or a list to
+    // choose from.
+    testWidgets('a_page_closed_while_pressed_leaves_the_next_one_its_clicks', (
+      tester,
+    ) async {
+      final logged = _platform();
+      final first = _controller(_id(40), _pressed);
+      final second = _controller(_id(41), _pressed);
+      final heardFirst = _heard(first);
+      final heardSecond = _heard(second);
+      await tester.pumpWidget(_two(first, second));
+      await _ready(tester, heardFirst, logged);
+      await _ready(tester, heardSecond, logged);
+      _expectTexture(first, logged);
+      _expectTexture(second, logged);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(20 + 100, 40 + 150));
+      await mouse.down(const Offset(20 + 101, 40 + 151));
+      await _until(
+        tester,
+        'the press on the first page',
+        () => heardFirst.any((m) => m['t'] == 'pointerdown'),
+        logged: logged,
+      );
+      await first.dispose();
+      await tester.pumpWidget(_two(null, second));
+      await mouse.up(); // nobody is left to hear it
+      await _pumpFor(tester, const Duration(milliseconds: 500));
+
+      await mouse.moveTo(const Offset(360 + 250, 40 + 150));
+      await mouse.moveTo(const Offset(360 + 251, 40 + 150));
+      await _until(
+        tester,
+        'a move with no button held',
+        () => heardSecond.any(
+          (m) => m['t'] == 'pointermove' && m['buttons'] == 0,
+        ),
+        logged: logged,
+      );
+      await mouse.down(const Offset(360 + 252, 40 + 150));
+      await tester.pump(const Duration(milliseconds: 50));
+      await mouse.up();
+      await _until(
+        tester,
+        'a click',
+        () => heardSecond.any((m) => m['t'] == 'pointerup'),
+        logged: logged,
+      );
+      // Its list opens, and an option of it can be chosen.
+      await mouse.moveTo(const Offset(360 + 100, 40 + 35));
+      await mouse.down(const Offset(360 + 101, 40 + 35));
+      await tester.pump(const Duration(milliseconds: 50));
+      await mouse.up();
+      await _until(
+        tester,
+        'the list',
+        () => second.popups.value.isNotEmpty,
+        logged: logged,
+      );
+      await _pumpFor(tester, const Duration(milliseconds: 500));
+      final option =
+          const Offset(360, 40) + second.popups.value.first.rect.center;
+      await mouse.moveTo(option);
+      await tester.pump(const Duration(milliseconds: 50));
+      await mouse.moveTo(option + const Offset(1, 0));
+      await tester.pump(const Duration(milliseconds: 50));
+      await mouse.down(option + const Offset(1, 0));
+      await tester.pump(const Duration(milliseconds: 50));
+      await mouse.up();
+      await _until(
+        tester,
+        'the option chosen',
+        () => heardSecond.any((m) => m['t'] == 'chosen'),
+        logged: logged,
+      );
+      expect(
+        heardSecond.lastWhere((m) => m['t'] == 'chosen')['value'],
+        'another',
+      );
+      await mouse.removePointer();
+      await second.dispose();
     });
 
     // Mutation: the plugin never chooses the texture (create_area's

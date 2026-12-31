@@ -655,6 +655,8 @@ void Pages::remove_page(int64_t area) {
   auto found = pages_.find(area);
   if (found == pages_.end()) return;
   Page& page = found->second;
+  // Closed under a press: no release for it comes any more.
+  if (compositor_) Buttons(area, page, 0);
   for (auto& [view, popup] : page.popups) Unregister(popup.texture);
   if (page.main != nullptr) Unregister(page.main);
   pages_.erase(found);

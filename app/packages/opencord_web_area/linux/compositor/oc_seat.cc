@@ -260,8 +260,9 @@ static void SetPointerFocus(Impl* c, Surface* s, double sx, double sy) {
 static void Motion(Impl* c) {
   double sx = 0, sy = 0;
   Surface* s;
-  if (c->buttons_down && c->pointer_focus) {  // implicit grab
-    s = c->pointer_focus;
+  auto hold = c->holds.find(c->pointer_area);
+  if (hold != c->holds.end()) {  // implicit grab
+    s = hold->second.surface;
     int ox, oy;
     BufferOrigin(s, &ox, &oy);
     sx = c->px - ox;
@@ -288,6 +289,13 @@ void RefreshPointer(Impl* c) {
   Motion(c);
 }
 
+// Ends the holds on the surfaces that are `gone`.
+template <typename Gone>
+static void EndHolds(Impl* c, Gone gone) {
+  for (auto it = c->holds.begin(); it != c->holds.end();)
+    it = gone(it->second.surface) ? c->holds.erase(it) : std::next(it);
+}
+
 void ForgetClient(Impl* c, ClientState* cs) {
   bool field_closed = false;
   int64_t area = 0;
@@ -298,6 +306,7 @@ void ForgetClient(Impl* c, ClientState* cs) {
   }
   if (c->pointer_focus && c->pointer_focus->owner == cs)
     c->pointer_focus = nullptr;
+  EndHolds(c, [cs](Surface* held) { return held->owner == cs; });
   if (c->cursor_surface && c->cursor_surface->owner == cs)
     c->cursor_surface = nullptr;
   if (c->client_selection &&
@@ -310,6 +319,7 @@ void ForgetClient(Impl* c, ClientState* cs) {
 void ForgetSurface(Impl* c, Surface* s) {
   if (c->pointer_focus == s)
     c->pointer_focus = nullptr;
+  EndHolds(c, [s](Surface* held) { return held == s; });
   if (c->keyboard_focus == s) {
     c->keyboard_focus = nullptr;
     if (TextFieldOpen(s->owner) && Callable(c) && c->cb.text_input)
@@ -392,7 +402,7 @@ void Compositor::pointer_motion(int64_t area, double x, double y) {
 
 void Compositor::pointer_leave(int64_t area) {
   Impl* c = impl_.get();
-  if (c->pointer_area != area || c->buttons_down)
+  if (c->pointer_area != area || c->holds.count(area))
     return;
   c->pointer_in = false;
   SetPointerFocus(c, nullptr, 0, 0);
@@ -407,21 +417,38 @@ void Compositor::pointer_button(int64_t area, uint32_t button, bool pressed) {
     DismissPopups(c, area);
     return;
   }
-  if (!focus)
+  // Pressed: held by the surface under the pointer. Released: no longer
+  // held, whether or not the page still has the pointer.
+  const bool on_page = focus && focus->area == area;
+  if (pressed && on_page) {
+    if (c->has_focus_area)
+      UpdateKeyboardFocus(c);
+    if (focus != c->pointer_focus)
+      return;  // the focus update unmapped it
+    Impl::Hold& hold = c->holds[area];
+    hold.surface = focus;
+    hold.buttons.insert(button);
+  } else if (!pressed) {
+    auto hold = c->holds.find(area);
+    if (hold != c->holds.end()) {
+      hold->second.buttons.erase(button);
+      if (hold->second.buttons.empty())
+        c->holds.erase(hold);
+    }
+  }
+  // A release goes on though it ends no hold: its popup may have closed
+  // under the press, and the page has the pointer now. Never to another
+  // page.
+  if (!on_page)
     return;
-  if (pressed && c->has_focus_area)
-    UpdateKeyboardFocus(c);
-  if (focus != c->pointer_focus)
-    return;  // the focus update unmapped it
   uint32_t serial = wl_display_next_serial(c->display);
-  c->buttons_down = std::max(0, c->buttons_down + (pressed ? 1 : -1));
   for (wl_resource* p : focus->owner->pointers)
     wl_pointer_send_button(p, serial, NowMs(), button,
                            pressed ? WL_POINTER_BUTTON_STATE_PRESSED
                                    : WL_POINTER_BUTTON_STATE_RELEASED);
   PointerFrame(focus);
   Flush(c);
-  if (!pressed && !c->buttons_down)
+  if (!pressed && c->pointer_area == area && !c->holds.count(area))
     Motion(c);
 }
 

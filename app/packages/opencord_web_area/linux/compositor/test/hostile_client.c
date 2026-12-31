@@ -38,6 +38,10 @@
 //                 same source three times, and the source of its selection
 //                 (which it then destroys); says how each was answered.
 //                 drag-old binds the data device manager at version 2
+//   pointer       a 200x200 page with a 50x50 popup (no grab) at 75,75;
+//                 says each enter, leave, move and button with the surface
+//                 it is on. Destroys the popup when it is dismissed, and
+//                 unmaps the page when the right button is pressed on it
 //   wild-popup    a popup that ignores the size it was given, then keeps
 //                 drawing after its parent unmaps
 //
@@ -48,6 +52,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -220,6 +225,15 @@ static const struct wl_keyboard_listener kb_listener = {
 static uint32_t pointer_serial;
 static int pointer_entered;
 static int report_axis;  // say each scroll event, and each enter
+// "pointer": what the pointer is on, and what it does there.
+static int report_pointer;
+static struct wl_surface* page_surface;
+static struct wl_surface* pointer_surface;
+static int right_pressed;
+static const char* pointer_on(void) {
+  if (!pointer_surface) return "nothing";
+  return pointer_surface == page_surface ? "page" : "popup";
+}
 static void ptr_enter(void* d,
                       struct wl_pointer* p,
                       uint32_t serial,
@@ -229,22 +243,37 @@ static void ptr_enter(void* d,
   pointer_serial = serial;
   pointer_entered = 1;
   if (report_axis) say("ENTERED");
+  pointer_surface = s;
+  if (report_pointer) say("ENTER %s", pointer_on());
 }
 static void ptr_leave(void* d,
                       struct wl_pointer* p,
                       uint32_t serial,
-                      struct wl_surface* s) {}
+                      struct wl_surface* s) {
+  if (report_pointer) say("LEAVE %s", pointer_on());
+  pointer_surface = NULL;
+}
 static void ptr_motion(void* d,
                        struct wl_pointer* p,
                        uint32_t t,
                        wl_fixed_t x,
-                       wl_fixed_t y) {}
+                       wl_fixed_t y) {
+  if (report_pointer)
+    say("MOVE %s %d,%d", pointer_on(), wl_fixed_to_int(x), wl_fixed_to_int(y));
+}
 static void ptr_button(void* d,
                        struct wl_pointer* p,
                        uint32_t serial,
                        uint32_t t,
                        uint32_t b,
-                       uint32_t st) {}
+                       uint32_t st) {
+  if (report_pointer)
+    say("%s %s %s", st ? "PRESS" : "RELEASE",
+        b == BTN_LEFT ? "left" : b == BTN_RIGHT ? "right" : "other",
+        pointer_on());
+  if (st && b == BTN_RIGHT && pointer_surface == page_surface)
+    right_pressed = 1;
+}
 static void ptr_axis(void* d,
                      struct wl_pointer* p,
                      uint32_t t,
@@ -849,6 +878,37 @@ static void axis(struct wl_display* display, const char* area) {
 }
 
 static int cancels, action;  // the source's; the newest action (-1: none)
+static void pointer(struct wl_display* display, const char* area) {
+  struct xdg_surface* popup_xs;
+  struct wl_surface* popup_surface;
+  struct xdg_surface* page = make_page(display, &page_surface, area, 200, 200);
+  popup_surface = wl_compositor_create_surface(compositor);
+  struct xdg_popup* popup = make_popup(display, popup_surface, page, 100, 100,
+                                       50, 50, 0, &popup_xs);
+  report_pointer = 1;
+  wl_pointer_add_listener(wl_seat_get_pointer(seat), &ptr_listener, NULL);
+  wl_display_roundtrip(display);
+  say("READY");
+  while (wl_display_dispatch(display) >= 0) {
+    if (popup_done && popup) {
+      if (pointer_surface == popup_surface) pointer_surface = NULL;
+      xdg_popup_destroy(popup);
+      popup = NULL;
+      xdg_surface_destroy(popup_xs);
+      wl_surface_destroy(popup_surface);
+      wl_display_roundtrip(display);
+      say("POPUP CLOSED");
+    }
+    if (right_pressed == 1) {
+      right_pressed = 2;
+      wl_surface_attach(page_surface, NULL, 0, 0);
+      wl_surface_commit(page_surface);
+      wl_display_roundtrip(display);
+      say("UNMAPPED");
+    }
+  }
+}
+
 static void src_target(void* d, struct wl_data_source* s, const char* m) {}
 static void src_send(void* d,
                      struct wl_data_source* s,
@@ -1084,6 +1144,8 @@ static int legal(struct wl_display* display,
     keyboard_state(display, area);
   else if (strcmp(mode, "axis") == 0 || strcmp(mode, "axis-old") == 0)
     axis(display, area);
+  else if (strcmp(mode, "pointer") == 0)
+    pointer(display, area);
   else if (strcmp(mode, "drag") == 0 || strcmp(mode, "drag-old") == 0)
     drag(display, area);
   else if (strcmp(mode, "host-keyboard") == 0)
