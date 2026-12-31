@@ -7,9 +7,9 @@ import 'support.dart';
 class _GoldenHost extends FakeHost {
   @override
   IconData? icon(String name) => switch (name) {
-    'star' => const IconData(0xf09a, fontFamily: 'MaterialSymbolsRounded'),
-    'bolt' => const IconData(0xea0b, fontFamily: 'MaterialSymbolsRounded'),
-    'chat' => const IconData(0xe0c9, fontFamily: 'MaterialSymbolsRounded'),
+    'star' => const IconData(0xe07b, fontFamily: 'Solar'),
+    'bolt' => const IconData(0xe05a, fontFamily: 'Solar'),
+    'chat' => const IconData(0xe012, fontFamily: 'Solar'),
     _ => null,
   };
 }

@@ -230,11 +230,11 @@ void main() {
 
     expect(
       tester.getRect(find.byType(WindowsCaptionButtons)),
-      const Rect.fromLTWH(1280 - 138, 0, 138, 32),
+      const Rect.fromLTWH(1280 - 96, 0, 96, 40),
     );
     expect(
       tester.getRect(find.bySemanticsLabel('Close')),
-      const Rect.fromLTWH(1280 - 46, 0, 46, 32),
+      const Rect.fromLTWH(1280 - 32, 0, 32, 40),
     );
     expect(tester.getTopLeft(find.byKey(_leadingKey)).dx, 8);
     expect(

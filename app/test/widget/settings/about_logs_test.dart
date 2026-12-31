@@ -85,7 +85,7 @@ Future<void> _press(WidgetTester tester, String row) async {
 void main() {
   testWidgets('shows export and open rows', (tester) async {
     final app = await _about(tester, _FakeActions());
-    expect(find.text('LOGS'), findsOneWidget);
+    expect(find.text('STORAGE & LOGS'), findsOneWidget);
     expect(find.text("Export this session's log"), findsOneWidget);
     expect(find.text('Open logs folder'), findsOneWidget);
     expect(find.text("Export the last session's log"), findsNothing);

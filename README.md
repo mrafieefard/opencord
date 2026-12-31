@@ -138,7 +138,7 @@ app/tool/check_v3.sh
 cargo run -p opencord-server
 ```
 
-On first start the server writes `opencord.toml` with commented defaults, creates `data/` (database, a self-signed TLS certificate and `voice-signing.key`, which signs voice tokens; keep both keys private), and logs the certificate fingerprint and a one-time **owner claim token**. Add the server in the app with that token to become its owner. Every setting can also be set with an `OPENCORD_*` environment variable (see the comments in `opencord.toml`).
+On first start the server writes `opencord.toml` with commented defaults, creates `data/` (database, a self-signed TLS certificate and `voice-signing.key`, which signs voice tokens; keep both keys private), and logs the certificate fingerprint and an **owner link** (`opencord://host?claim=TOKEN#fp=…`). Open the link, or paste it into the app's Add server dialog, to become the owner. It works once, and a server that still has no owner prints a new one on every start. Every setting can also be set with an `OPENCORD_*` environment variable (see the comments in `opencord.toml`).
 
 Other commands:
 
@@ -148,7 +148,7 @@ cargo run -p opencord-server -- invite create --max-uses 10 --expires-in 86400
 cargo run -p opencord-server -- reset-claim-token
 ```
 
-`reset-claim-token` is for recovery: whoever uses the new token becomes the owner, even if the server already has one.
+`reset-claim-token` is for recovery: it prints a new owner link, and whoever uses it becomes the owner, even if the server already has one.
 
 ### Voice
 
@@ -178,7 +178,7 @@ Friends and end-to-end encrypted private messages between server members, routed
 ```bash
 echo OPENCORD_PUBLIC_HOST=chat.example.com > .env
 docker compose up -d
-docker compose logs | grep claim_token
+docker compose logs | grep owner_link
 ```
 
 ### Voice on other machines

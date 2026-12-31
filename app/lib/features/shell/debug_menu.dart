@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 
 import 'package:opencord/core/mock/mock_repository.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/features/shell/modal_tour.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/features/updates/update_service.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/toast.dart';
@@ -72,6 +74,20 @@ Future<void> showDebugMenu(BuildContext context, WidgetRef ref) {
         ),
         const OcMenuDivider(),
       ],
+      OcMenuItem(
+        label: ref.read(updateReadyProvider) == null
+            ? 'Show the update square'
+            : 'Hide the update square',
+        icon: OcIcons.download,
+        onSelected: () => ref
+            .read(updateReadyProvider.notifier)
+            .set(ref.read(updateReadyProvider) == null ? '9.9.9-dev' : null),
+      ),
+      OcMenuItem(
+        label: 'Modal tour',
+        icon: OcIcons.forum,
+        onSelected: () => showModalTour(context, ref),
+      ),
       OcMenuItem(
         label: 'Widget gallery',
         icon: OcIcons.palette,

@@ -79,7 +79,7 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
-  # Material Symbols Rounded is the only icon family (desktop UI plan §2.3);
+  # Solar is the only icon family (desktop UI plan §2.3, D103);
   # the Material Icons font is left out so nothing can fall back to it.
   uses-material-design: false
 
@@ -104,6 +104,14 @@ flutter:
     - family: JetBrainsMono
       fonts:
         - asset: assets/fonts/JetBrainsMono-Regular.ttf
-    - family: MaterialSymbolsRounded
+    # Every emoji, on every system (tool/build_emoji_font.sh).
+    - family: Twemoji
       fonts:
-        - asset: assets/fonts/MaterialSymbolsRounded.ttf
+        - asset: assets/fonts/Twemoji.ttf
+    - family: Solar
+      fonts:
+        - asset: assets/fonts/Solar.ttf
+    # The icons a channel can be given (tool/build_channel_icons.py).
+    - family: SolarChannels
+      fonts:
+        - asset: assets/fonts/SolarChannels.ttf

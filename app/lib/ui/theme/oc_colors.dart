@@ -26,6 +26,7 @@ class OcColors extends ThemeExtension<OcColors> {
     required this.voice,
     required this.recording,
     required this.warning,
+    required this.live,
     required this.iconDisabled,
   });
 
@@ -34,7 +35,7 @@ class OcColors extends ThemeExtension<OcColors> {
     sidebar: Color(0xFF121214),
     chat: Color(0xFF0E0E10),
     surface: Color(0xFF18181B),
-    elevated: Color(0xFF1F1F23),
+    elevated: Color(0xFF1B1C1F),
     hover: Color(0xFF1C1C20),
     selected: Color(0xFF27272C),
     border: Color(0xFF222226),
@@ -57,6 +58,7 @@ class OcColors extends ThemeExtension<OcColors> {
     voice: Color(0xFF4C8DFF),
     recording: Color(0xFFF2555A),
     warning: Color(0xFFF5C451),
+    live: Color(0xFF24804A),
     iconDisabled: Color(0xFF27272C),
   );
 
@@ -88,8 +90,27 @@ class OcColors extends ThemeExtension<OcColors> {
     voice: Color(0xFF2F6FEB),
     recording: Color(0xFFDC3E42),
     warning: Color(0xFF8A6100),
+    live: Color(0xFF3DBE6E),
     iconDisabled: Color(0xFFC1C1C8),
   );
+
+  /// The dark tokens as they read on [elevated], where the window's hover,
+  /// selection and border tones vanish: what is inside a menu, popover or
+  /// dialog is painted with these (see OcRaised).
+  static final OcColors darkRaised = dark.copyWith(
+    surface: const Color(0xFF212226),
+    hover: const Color(0xFF242529),
+    selected: const Color(0xFF2D2E33),
+    border: const Color(0xFF2F3035),
+    textMuted: const Color(0xFF83858C),
+    iconDisabled: const Color(0xFF2D2E33),
+  );
+
+  /// These tokens on something floating. Light already reads on its white.
+  OcColors get raised => identical(this, dark) ? darkRaised : this;
+
+  /// Whether these are a dark theme's tokens.
+  bool get isDark => text.computeLuminance() > 0.5;
 
   /// Server rail background.
   final Color rail;
@@ -118,9 +139,9 @@ class OcColors extends ThemeExtension<OcColors> {
   /// Primary text and icons.
   final Color text;
 
-  /// The soundboard's dashed ring (Phase 2 plan §11.6): the text color, so
-  /// the app stays monochrome; its own token so it can take a color later.
-  Color get soundboardRing => text;
+  /// The ring around someone whose soundboard sound plays (Phase 2 plan
+  /// §11.6): blue, apart from the speaking ring's text color.
+  Color get soundboardRing => voice;
 
   /// Secondary text, inactive icons.
   final Color textSecondary;
@@ -153,11 +174,17 @@ class OcColors extends ThemeExtension<OcColors> {
   /// desktop-ui.md §1.
   final Color voice;
 
-  /// The recording dot and the cancel state only.
+  /// The recording dot, the cancel state, and the marks of a call muted or
+  /// deafened: on its tab, and by a moderator in the channel list and on
+  /// the voice page.
   final Color recording;
 
   /// Warnings the user should act on: the yellow of the icon and border.
   final Color warning;
+
+  /// The rail's speaker badge for the call in the front tab: the text colour
+  /// reads on it in both themes.
+  final Color live;
 
   /// Disabled icons (§2.3).
   final Color iconDisabled;
@@ -214,6 +241,7 @@ class OcColors extends ThemeExtension<OcColors> {
     Color? voice,
     Color? recording,
     Color? warning,
+    Color? live,
     Color? iconDisabled,
   }) {
     return OcColors(
@@ -238,6 +266,7 @@ class OcColors extends ThemeExtension<OcColors> {
       voice: voice ?? this.voice,
       recording: recording ?? this.recording,
       warning: warning ?? this.warning,
+      live: live ?? this.live,
       iconDisabled: iconDisabled ?? this.iconDisabled,
     );
   }
@@ -271,6 +300,7 @@ class OcColors extends ThemeExtension<OcColors> {
       voice: mix(voice, other.voice),
       recording: mix(recording, other.recording),
       warning: mix(warning, other.warning),
+      live: mix(live, other.live),
       iconDisabled: mix(iconDisabled, other.iconDisabled),
     );
   }

@@ -25,13 +25,13 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
     );
   }
   await inter.load();
-  final symbols = FontLoader('MaterialSymbolsRounded');
-  symbols.addFont(
+  final icons = FontLoader('Solar');
+  icons.addFont(
     File(
-      '../../assets/fonts/MaterialSymbolsRounded.ttf',
+      '../../assets/fonts/Solar.ttf',
     ).readAsBytes().then((bytes) => ByteData.sublistView(bytes)),
   );
-  await symbols.load();
+  await icons.load();
   final comparator = goldenFileComparator;
   if (comparator is LocalFileComparator) {
     goldenFileComparator = _TolerantComparator(

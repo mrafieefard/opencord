@@ -16,16 +16,16 @@ abstract final class OcShadows {
   /// Under every float (the floating UI's design, §2.3): the prototype's
   /// `0 8px 24px` in dark and `0 6px 20px` in light.
   static List<BoxShadow> float(OcColors colors) =>
-      colors == OcColors.dark ? _floatDark : _floatLight;
+      colors.isDark ? _floatDark : _floatLight;
 
   /// Under menus and popovers (§2.3): the prototype's `0 4px 16px`.
   static List<BoxShadow> menu(OcColors colors) =>
-      colors == OcColors.dark ? _menuDark : _menuLight;
+      colors.isDark ? _menuDark : _menuLight;
 
   /// Under the front tab's pill (voice tabs §3.1): none in dark, one soft
   /// line in light, where `rail` and `selected` are too close.
   static List<BoxShadow> tab(OcColors colors) =>
-      colors == OcColors.dark ? const [] : _tabLight;
+      colors.isDark ? const [] : _tabLight;
 
   static const _tabLight = [
     BoxShadow(color: Color(0x1A111114), offset: Offset(0, 1), blurRadius: 2),
@@ -48,9 +48,7 @@ abstract final class OcShadows {
 /// Builds the Material theme from the tokens, so that the few Material
 /// widgets the app uses are monochrome too.
 ThemeData buildTheme(OcColors colors) {
-  final brightness = colors.text.computeLuminance() > 0.5
-      ? Brightness.dark
-      : Brightness.light;
+  final brightness = colors.isDark ? Brightness.dark : Brightness.light;
   final scheme = ColorScheme(
     brightness: brightness,
     primary: colors.accent,
@@ -130,14 +128,7 @@ ThemeData buildTheme(OcColors colors) {
     splashColor: Colors.transparent,
     splashFactory: NoSplash.splashFactory,
     disabledColor: colors.textMuted,
-    iconTheme: IconThemeData(
-      color: colors.text,
-      size: OcSize.iconButton,
-      fill: 0,
-      weight: 400,
-      grade: 0,
-      opticalSize: 20,
-    ),
+    iconTheme: IconThemeData(color: colors.text, size: OcSize.iconButton),
     textSelectionTheme: TextSelectionThemeData(
       cursorColor: colors.text,
       selectionColor: colors.text.withValues(alpha: 0.22),
@@ -163,7 +154,7 @@ ThemeData buildTheme(OcColors colors) {
       decoration: BoxDecoration(
         color: colors.elevated,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: colors.border),
+        border: Border.all(color: colors.raised.border),
       ),
       textStyle: OcText.small.copyWith(color: colors.text),
     ),
@@ -203,7 +194,7 @@ ThemeData buildTheme(OcColors colors) {
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(OcRadius.dialog),
-        side: BorderSide(color: colors.border),
+        side: BorderSide(color: colors.raised.border),
       ),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
@@ -238,4 +229,23 @@ class _NoTransition extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) => child;
+}
+
+/// Paints [child], something floating above the window, with the tokens that
+/// read there (OcColors.raised).
+class OcRaised extends StatelessWidget {
+  const OcRaised({super.key, required this.child});
+
+  static final ThemeData _dark = buildTheme(OcColors.darkRaised);
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // Always a Theme, so a change of theme keeps the child's state.
+    return Theme(
+      data: identical(context.oc, OcColors.dark) ? _dark : Theme.of(context),
+      child: child,
+    );
+  }
 }

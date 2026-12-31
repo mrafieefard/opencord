@@ -14,6 +14,7 @@ import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
 import 'package:opencord/ui/widgets/settings.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// The Cloudflare Tunnel while one runs (Phase 3 plan §9.2): its state,
 /// address and restarts, cloudflared's output, and Stop.
@@ -121,7 +122,6 @@ class TunnelLogDialog extends ConsumerWidget {
     final colors = context.oc;
     return OcDialog(
       title: 'cloudflared output',
-      showClose: true,
       width: 640,
       child: FutureBuilder<List<String>>(
         future: ref.read(repositoryProvider).tunnelLog(serverKey),
@@ -145,6 +145,7 @@ class TunnelLogDialog extends ConsumerWidget {
                   color: colors.textSecondary,
                   fontSize: 12,
                 ),
+                contextMenuBuilder: ocTextMenu,
               ),
             ),
           );

@@ -1,6 +1,6 @@
 /// Mentions as people type them and as they are sent (§4.6): the composer
-/// shows "@Kai Nakamura" and "#general"; messages carry `<@1001>` and
-/// `<#10>`, which every client renders by name.
+/// shows "@Kai Nakamura", "@Maintainer" and "#general"; messages carry
+/// `<@1001>`, `<@&2>` and `<#10>`, which every client renders by name.
 library;
 
 import 'package:opencord/core/mention_tokens.dart';
@@ -53,18 +53,22 @@ String encodeMentions(
   String text, {
   required Map<int, String> members,
   required Map<int, String> channels,
+  Map<int, String> roles = const {},
 }) {
-  final memberIds = _ids(members);
+  // Members and roles share "@" and one pass, so the longest name wins; a
+  // member wins over a role of the same name.
+  final tokens = <String, String>{
+    for (final MapEntry(:key, :value) in _ids(roles).entries) key: '<@&$value>',
+    for (final MapEntry(:key, :value) in _ids(members).entries)
+      key: '<@$value>',
+  };
   final channelIds = _ids(channels);
-  final memberPattern = _namePattern('@', memberIds.keys, '');
+  final atPattern = _namePattern('@', tokens.keys, '');
   final channelPattern = _namePattern('#', channelIds.keys, r'\-');
   return _outsideCode(text, (part) {
     var result = part;
-    if (memberPattern != null) {
-      result = result.replaceAllMapped(
-        memberPattern,
-        (match) => '<@${memberIds[match[1]]}>',
-      );
+    if (atPattern != null) {
+      result = result.replaceAllMapped(atPattern, (match) => tokens[match[1]]!);
     }
     if (channelPattern != null) {
       result = result.replaceAllMapped(
@@ -81,11 +85,16 @@ String decodeMentions(
   String content, {
   required Map<int, String> members,
   required Map<int, String> channels,
+  Map<int, String> roles = const {},
 }) => _outsideCode(
   content,
   (part) => replaceMentionTokens(
     part,
     user: (id, token) => switch (members[id]) {
+      final name? => '@$name',
+      null => token,
+    },
+    role: (id, token) => switch (roles[id]) {
       final name? => '@$name',
       null => token,
     },

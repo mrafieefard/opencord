@@ -22,6 +22,7 @@ import 'package:opencord/features/voice/input_level_meter.dart';
 import 'package:opencord/features/voice/mic_test.dart';
 import 'package:opencord/features/voice/mic_test_panel.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
+import 'package:opencord/features/settings/user/sounds_page.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
@@ -31,10 +32,12 @@ import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/popover.dart';
 import 'package:opencord/ui/widgets/settings.dart';
 import 'package:opencord/ui/widgets/toast.dart';
+import 'package:opencord/ui/widgets/oc_slider.dart';
+import 'package:opencord/ui/widgets/rolling_text.dart';
 
-/// Windows & behavior (§8.1, desktop only).
-class BehaviorPage extends ConsumerWidget {
-  const BehaviorPage({super.key});
+/// The window's behaviour (§8.1, desktop only), under General.
+class WindowSection extends ConsumerWidget {
+  const WindowSection({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -45,57 +48,49 @@ class BehaviorPage extends ConsumerWidget {
       TargetPlatform.linux || TargetPlatform.windows => true,
       _ => false,
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return SettingsSection(
+      title: 'Window',
       children: [
-        SettingsSection(
-          title: 'Window',
-          children: [
-            if (tray) ...[
-              SettingsSwitchRow(
-                title: 'Close button minimizes to the tray',
-                subtitle: 'Messages keep arriving in the background',
-                value: settings.closeToTray,
-                onChanged: (value) =>
-                    update((s) => s.copyWith(closeToTray: value)),
-              ),
-              SettingsSwitchRow(
-                title: 'Start minimized',
-                subtitle: 'When Opencord starts at login',
-                value: settings.startMinimized,
-                onChanged: (value) =>
-                    update((s) => s.copyWith(startMinimized: value)),
-              ),
-            ],
-            SettingsSwitchRow(
-              title: 'Launch at login',
-              value: settings.launchAtLogin,
-              onChanged: (value) =>
-                  update((s) => s.copyWith(launchAtLogin: value)),
-            ),
-            SettingsSwitchRow(
-              title: 'Restore the last window position',
-              value: settings.restoreWindowPosition,
-              onChanged: (value) =>
-                  update((s) => s.copyWith(restoreWindowPosition: value)),
-            ),
-          ],
+        if (tray) ...[
+          SettingsSwitchRow(
+            title: 'Close button minimizes to the tray',
+            subtitle: 'Messages keep arriving in the background',
+            value: settings.closeToTray,
+            onChanged: (value) => update((s) => s.copyWith(closeToTray: value)),
+          ),
+          SettingsSwitchRow(
+            title: 'Start minimized',
+            subtitle: 'When Opencord starts at login',
+            value: settings.startMinimized,
+            onChanged: (value) =>
+                update((s) => s.copyWith(startMinimized: value)),
+          ),
+        ],
+        SettingsSwitchRow(
+          title: 'Launch at login',
+          value: settings.launchAtLogin,
+          onChanged: (value) => update((s) => s.copyWith(launchAtLogin: value)),
         ),
-        const SizedBox(height: OcSpace.s24),
-        const _MediaCacheSection(),
+        SettingsSwitchRow(
+          title: 'Restore the last window position',
+          value: settings.restoreWindowPosition,
+          onChanged: (value) =>
+              update((s) => s.copyWith(restoreWindowPosition: value)),
+        ),
       ],
     );
   }
 }
 
-class _MediaCacheSection extends ConsumerStatefulWidget {
-  const _MediaCacheSection();
+/// What the media cache holds, and clearing it.
+class _MediaCacheRow extends ConsumerStatefulWidget {
+  const _MediaCacheRow();
 
   @override
-  ConsumerState<_MediaCacheSection> createState() => _MediaCacheSectionState();
+  ConsumerState<_MediaCacheRow> createState() => _MediaCacheRowState();
 }
 
-class _MediaCacheSectionState extends ConsumerState<_MediaCacheSection> {
+class _MediaCacheRowState extends ConsumerState<_MediaCacheRow> {
   int? _size;
   var _clearing = false;
 
@@ -135,31 +130,26 @@ class _MediaCacheSectionState extends ConsumerState<_MediaCacheSection> {
   @override
   Widget build(BuildContext context) {
     final size = _size;
-    return SettingsSection(
-      title: 'Media cache',
-      footer:
+    return SettingsRow(
+      title: switch ((size, _error)) {
+        (final size?, _) => 'Media cache: ${formatFileSize(size)}',
+        (null, final error?) => error,
+        (null, null) => 'Media cache: calculating…',
+      },
+      subtitle:
           'Thumbnails, pictures and voice messages you have seen, kept '
           'encrypted on this device, up to 1 GB. Saved files are not in it.',
-      children: [
-        SettingsRow(
-          title: switch ((size, _error)) {
-            (final size?, _) => formatFileSize(size),
-            (null, final error?) => error,
-            (null, null) => 'Calculating…',
-          },
-          trailing: OcButton(
-            label: 'Clear',
-            dense: true,
-            busy: _clearing,
-            onPressed: size != null && size > 0 ? _clear : null,
-          ),
-        ),
-      ],
+      trailing: OcButton(
+        label: 'Clear',
+        dense: true,
+        busy: _clearing,
+        onPressed: size != null && size > 0 ? _clear : null,
+      ),
     );
   }
 }
 
-/// Voice & audio (§8.1, §17): devices, input mode, noise suppression and
+/// Voice & Video (§8.1, §17): devices, input mode, noise suppression and
 /// volumes. The full page waits for the rest of §17.
 class VoicePage extends ConsumerStatefulWidget {
   const VoicePage({super.key});
@@ -212,6 +202,11 @@ class _VoicePageState extends ConsumerState<VoicePage> {
     });
 
     final audio = ref.watch(shownAudioProvider);
+    final lowerOthers = ref
+        .read(repositoryProvider)
+        .capabilities
+        .lowerOtherApps;
+    final ciscoSupported = ref.read(ciscoOpenH264Provider).supported;
     final devices = ref.watch(audioDeviceListProvider);
     final update = ref.read(clientSettingsDraftProvider.notifier).updateAudio;
     Widget device(
@@ -241,11 +236,12 @@ class _VoicePageState extends ConsumerState<VoicePage> {
         },
       ),
     );
+    const gap = SizedBox(height: OcSpace.s24);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsSection(
-          title: 'Devices',
+          title: 'Microphone',
           children: [
             SettingsRow(
               title: 'Input device',
@@ -257,40 +253,8 @@ class _VoicePageState extends ConsumerState<VoicePage> {
                 audio.withInput,
               ),
             ),
-            SettingsRow(
-              title: 'Output device',
-              icon: OcIcons.headphones,
-              trailing: device(
-                audio.outputDevice,
-                audio.outputDeviceName,
-                devices.outputs,
-                audio.withOutput,
-              ),
-            ),
-            SettingsRow(
-              title: 'Camera',
-              icon: OcIcons.videocam,
-              trailing: Builder(
-                builder: (context) => OcButton(
-                  label: ref.watch(chosenCameraProvider)?.$2 ?? 'Default',
-                  dense: true,
-                  icon: OcIcons.expandMore,
-                  onPressed: () => showCameraMenu(
-                    context,
-                    ref,
-                    globalRectOf(context).bottomLeft.translate(0, 4),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: OcSpace.s24),
-        SettingsSection(
-          title: 'Input mode',
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(OcSpace.s12),
+            SettingsField(
+              title: 'Input mode',
               child: SettingsChoiceCards<InputMode>(
                 value: audio.inputMode,
                 onChanged: (mode) => update((a) => a.copyWith(inputMode: mode)),
@@ -323,14 +287,8 @@ class _VoicePageState extends ConsumerState<VoicePage> {
                 ),
               ),
             ],
-          ],
-        ),
-        const SizedBox(height: OcSpace.s24),
-        SettingsSection(
-          title: 'Noise suppression',
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(OcSpace.s12),
+            SettingsField(
+              title: 'Noise suppression',
               child: SettingsChoiceCards<NoiseSuppression>(
                 value: audio.noiseSuppression ?? NoiseSuppression.standard,
                 onChanged: (mode) =>
@@ -354,22 +312,6 @@ class _VoicePageState extends ConsumerState<VoicePage> {
                 ],
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: OcSpace.s24),
-        const SettingsSection(
-          title: 'Microphone test',
-          children: [
-            Padding(
-              padding: EdgeInsets.all(OcSpace.s12),
-              child: MicTestPanel(),
-            ),
-          ],
-        ),
-        const SizedBox(height: OcSpace.s24),
-        SettingsSection(
-          title: 'Volume',
-          children: [
             _VolumeRow(
               label: 'Input volume',
               value: audio.inputVolume,
@@ -377,24 +319,39 @@ class _VoicePageState extends ConsumerState<VoicePage> {
                   update((a) => a.copyWith(inputVolume: value)),
               meter: true,
             ),
+            const SettingsField(
+              title: 'Microphone test',
+              child: MicTestPanel(),
+            ),
+          ],
+        ),
+        gap,
+        SettingsSection(
+          title: 'Speakers',
+          // Lowering other apps while people talk (Phase 2 §12); macOS has
+          // no way to.
+          footer: lowerOthers
+              ? "Lowering other apps' sound comes back a second after "
+                    'people stop talking.'
+              : null,
+          children: [
+            SettingsRow(
+              title: 'Output device',
+              icon: OcIcons.headphones,
+              trailing: device(
+                audio.outputDevice,
+                audio.outputDeviceName,
+                devices.outputs,
+                audio.withOutput,
+              ),
+            ),
             _VolumeRow(
               label: 'Output volume',
               value: audio.outputVolume,
               onChanged: (value) =>
                   update((a) => a.copyWith(outputVolume: value)),
             ),
-          ],
-        ),
-        // Lowering other apps while people talk (Phase 2 §12); macOS has
-        // no way to.
-        if (ref.read(repositoryProvider).capabilities.lowerOtherApps) ...[
-          const SizedBox(height: OcSpace.s24),
-          SettingsSection(
-            title: 'Attenuation',
-            footer:
-                "Lowers other apps' sound while people talk in a call, and "
-                'brings it back a second after.',
-            children: [
+            if (lowerOthers) ...[
               SettingsSliderRow(
                 title: 'Lower other apps by',
                 value: audio.attenuationPercent,
@@ -419,16 +376,49 @@ class _VoicePageState extends ConsumerState<VoicePage> {
                     update((a) => a.copyWith(attenuateWhenISpeak: value)),
               ),
             ],
-          ),
-        ],
-        if (ref.read(ciscoOpenH264Provider).supported) ...[
-          const SizedBox(height: OcSpace.s24),
-          const _CiscoOpenH264(),
+          ],
+        ),
+        gap,
+        SettingsSection(
+          title: 'Camera',
+          footer: ciscoSupported
+              ? 'The codec is a backup for your camera and screen share, used '
+                    'when nothing else on this computer can encode video. '
+                    'Downloaded from Cisco the first time it is on.'
+              : null,
+          children: [
+            SettingsRow(
+              title: 'Camera',
+              icon: OcIcons.videocam,
+              trailing: Builder(
+                builder: (context) => OcButton(
+                  label: ref.watch(chosenCameraProvider)?.$2 ?? 'Default',
+                  dense: true,
+                  icon: OcIcons.expandMore,
+                  onPressed: () => showCameraMenu(
+                    context,
+                    ref,
+                    globalRectOf(context).bottomLeft.translate(0, 4),
+                  ),
+                ),
+              ),
+            ),
+            if (ciscoSupported) const _CiscoOpenH264(),
+          ],
+        ),
+        if (ciscoSupported) ...[
           const SizedBox(height: OcSpace.s8),
           const CiscoOpenH264Warning(),
         ],
-        const SizedBox(height: OcSpace.s24),
-        const _MusicListening(),
+        gap,
+        SettingsSection(
+          title: 'Sounds',
+          children: [
+            ...soundboardRows(ref),
+            ...musicRows(ref),
+            ...voiceSoundRows(ref),
+          ],
+        ),
       ],
     );
   }
@@ -442,66 +432,45 @@ class _CiscoOpenH264 extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.watch(shownAppSettingsProvider);
-    return SettingsSection(
-      title: 'Video codec',
-      footer:
-          'A backup for your camera and screen share, used when nothing else '
-          'on this computer can encode video. Downloaded from Cisco the '
-          'first time it is on.',
-      children: [
-        SettingsSwitchRow(
-          title: ciscoOpenH264Credit,
-          value: app.ciscoOpenH264,
-          onChanged: (value) => ref
-              .read(clientSettingsDraftProvider.notifier)
-              .updateApp((a) => a.copyWith(ciscoOpenH264: value)),
-        ),
-      ],
+    return SettingsSwitchRow(
+      title: ciscoOpenH264Credit,
+      value: app.ciscoOpenH264,
+      onChanged: (value) => ref
+          .read(clientSettingsDraftProvider.notifier)
+          .updateApp((a) => a.copyWith(ciscoOpenH264: value)),
     );
   }
 }
 
 /// Music in voice channels (Phase 3 plan §19.8): one volume for every
-/// server, kept on this device.
-class _MusicListening extends ConsumerWidget {
-  const _MusicListening();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final listening = ref.watch(shownMusicProvider);
-    final draft = ref.read(clientSettingsDraftProvider.notifier);
-    return SettingsSection(
-      title: 'Music',
-      footer:
-          'For music in voice channels, on every server. Muted, the music '
-          'is not sent to you at all.',
-      children: [
-        SettingsSliderRow(
-          title: 'Music volume',
-          value: listening.volume,
-          min: 0,
-          max: 200,
-          step: 1,
-          shown: '${listening.volume} %',
-          onChanged: (value) =>
-              draft.updateMusic((l) => l.copyWith(volume: value)),
-        ),
-        SettingsSwitchRow(
-          title: 'Mute music',
-          value: listening.muted,
-          onChanged: (value) =>
-              draft.updateMusic((l) => l.copyWith(muted: value)),
-        ),
-        SettingsSwitchRow(
-          title: 'Lower music while people talk',
-          subtitle: '10 dB quieter while someone speaks',
-          value: listening.duckWhileTalking,
-          onChanged: (value) =>
-              draft.updateMusic((l) => l.copyWith(duckWhileTalking: value)),
-        ),
-      ],
-    );
-  }
+/// server, kept on this device. Muted, the music is not sent to you at all.
+List<Widget> musicRows(WidgetRef ref) {
+  final listening = ref.watch(shownMusicProvider);
+  final draft = ref.read(clientSettingsDraftProvider.notifier);
+  return [
+    SettingsSliderRow(
+      title: 'Music volume',
+      value: listening.volume,
+      min: 0,
+      max: 200,
+      step: 1,
+      shown: '${listening.volume} %',
+      onChanged: (value) => draft.updateMusic((l) => l.copyWith(volume: value)),
+    ),
+    SettingsSwitchRow(
+      title: 'Mute music',
+      subtitle: 'For every server; the music is not sent to you at all',
+      value: listening.muted,
+      onChanged: (value) => draft.updateMusic((l) => l.copyWith(muted: value)),
+    ),
+    SettingsSwitchRow(
+      title: 'Lower music while people talk',
+      subtitle: '10 dB quieter while someone speaks',
+      value: listening.duckWhileTalking,
+      onChanged: (value) =>
+          draft.updateMusic((l) => l.copyWith(duckWhileTalking: value)),
+    ),
+  ];
 }
 
 /// The push-to-talk key, as Discord's voice settings show it: the first
@@ -575,19 +544,21 @@ class _VolumeRow extends StatelessWidget {
                   style: OcText.body.copyWith(color: colors.text),
                 ),
               ),
-              Text(
+              RollingText(
                 '$value%',
                 style: OcText.small.copyWith(color: colors.textSecondary),
               ),
             ],
           ),
-          Slider(
+          const SizedBox(height: OcSpace.s6),
+          OcSlider(
             value: value.toDouble(),
             max: AudioSettings.maxVolume.toDouble(),
             divisions: AudioSettings.maxVolume,
             semanticFormatterCallback: (value) => '${value.round()}%',
             onChanged: (value) => onChanged(value.round()),
           ),
+          const SizedBox(height: OcSpace.s6),
           if (meter) ...[
             const InputLevelMeter(),
             const SizedBox(height: OcSpace.s8),
@@ -609,8 +580,8 @@ class NotificationsPage extends ConsumerWidget {
     return SettingsSection(
       title: 'Notifications',
       footer:
-          'Muted servers and channels never notify. Mute them from their '
-          'menus in the sidebar.',
+          'Choose what each server and channel notifies about from its '
+          'menu in the sidebar. This applies where nothing is chosen.',
       children: [
         SettingsSwitchRow(
           title: 'Desktop notifications',
@@ -620,7 +591,7 @@ class NotificationsPage extends ConsumerWidget {
         ),
         SettingsSwitchRow(
           title: 'Only for mentions',
-          subtitle: 'Notify when someone writes @you, not for every message',
+          subtitle: 'Notify when you are mentioned, not for every message',
           value: settings.mentionsOnly,
           onChanged: settings.desktopNotifications
               ? (value) => update((s) => s.copyWith(mentionsOnly: value))
@@ -643,26 +614,20 @@ class NotificationsPage extends ConsumerWidget {
 }
 
 /// Trusted servers (§8.1): every server with its pinned fingerprint.
-class TrustedServersPage extends ConsumerWidget {
-  const TrustedServersPage({super.key});
+class TrustedServersSection extends ConsumerWidget {
+  const TrustedServersSection({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colors = context.oc;
     final servers = ref.watch(serverListProvider);
-    if (servers.isEmpty) {
-      return Text(
-        'No servers yet.',
-        style: OcText.body.copyWith(color: colors.textMuted),
-      );
-    }
     return SettingsSection(
-      title: 'Servers',
+      title: 'Trusted servers',
       footer:
           'Opencord connects only when a server shows the fingerprint saved '
           'here. Forgetting a server removes it and its fingerprint; adding '
           'it again asks you to verify it.',
       children: [
+        if (servers.isEmpty) const SettingsRow(title: 'No servers yet.'),
         for (final server in servers)
           SettingsRow(
             title: '${server.name} · ${server.key}',
@@ -715,15 +680,8 @@ class AboutPage extends ConsumerWidget {
           style: OcText.body.copyWith(color: colors.textSecondary),
         ),
         const SizedBox(height: OcSpace.s20),
-        if (_desktop(Theme.of(context).platform)) ...[
-          const _UpdatesSection(),
-          const SizedBox(height: OcSpace.s24),
-          if (ref.watch(sessionLogProvider).current != null) ...[
-            const _LogsSection(),
-            const SizedBox(height: OcSpace.s24),
-          ],
-        ],
         SettingsSection(
+          title: 'Opencord',
           children: [
             SettingsRow(title: 'App version', subtitle: version, mono: true),
             SettingsRow(
@@ -746,6 +704,10 @@ class AboutPage extends ConsumerWidget {
             ),
           ],
         ),
+        if (_desktop(Theme.of(context).platform)) ...[
+          const SizedBox(height: OcSpace.s24),
+          const _StorageSection(),
+        ],
       ],
     );
   }
@@ -756,10 +718,11 @@ bool _desktop(TargetPlatform platform) =>
     platform == TargetPlatform.windows ||
     platform == TargetPlatform.macOS;
 
-/// The session logs (D82): this session's to send when something went
-/// wrong, the last one's when it crashed, and the folder with the rest.
-class _LogsSection extends ConsumerWidget {
-  const _LogsSection();
+/// What Opencord keeps on this device: the media cache, and the session
+/// logs (D82): this session's to send when something went wrong, the last
+/// one's when it crashed, and the folder with the rest.
+class _StorageSection extends ConsumerWidget {
+  const _StorageSection();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -768,11 +731,12 @@ class _LogsSection extends ConsumerWidget {
     final crashed = log.previousCrashed;
     final dir = log.dir;
     return SettingsSection(
-      title: 'Logs',
+      title: 'Storage & logs',
       footer:
           'Logs never contain passwords, keys, messages or addresses. '
           'The last 10 sessions are kept.',
       children: [
+        const _MediaCacheRow(),
         if (current != null)
           SettingsRow(
             title: "Export this session's log",
@@ -834,8 +798,8 @@ String _reason(Object error) =>
 /// `--prepare`, Opencord downloads updates in the background; with an old
 /// one, the launcher checks GitHub for the newest build each time Opencord
 /// starts.
-class _UpdatesSection extends ConsumerWidget {
-  const _UpdatesSection();
+class UpdatesSection extends ConsumerWidget {
+  const UpdatesSection({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

@@ -64,7 +64,7 @@ const int _fewTiles = 3;
 /// first.
 const double _tileMinWidth = 190;
 
-const double _stripHeight = 76, _stripTileMin = 96, _stripTileMax = 200;
+const double _stripHeight = 76;
 
 double _groupLimit(double width, int count) =>
     math.min(width, count < _fewTiles ? _fewGroupWidth : _groupWidth);
@@ -116,26 +116,33 @@ Size fitTiles(Size area, int count, {double gap = tileGap}) {
   );
 }
 
+/// What a camera sends, for a tile shown large with no video to go by.
+const double wideAspect = 16 / 9;
+
+/// The largest tile of the shape [aspect] (width over height) in [area], in
+/// its middle: how a person or a screen is shown large, in the shape of
+/// their video.
+Rect centredTile(Rect area, [double aspect = wideAspect]) {
+  final width = math.min(area.width, area.height * aspect);
+  return Rect.fromCenter(
+    center: area.center,
+    width: width,
+    height: width / aspect,
+  );
+}
+
 /// Focus mode in [area]: one thing above a strip of [others] tiles, which
-/// share the width and scroll past the narrowest they may be. Without others
+/// keep the grid's shape and scroll when they don't all fit. Without others
 /// there's no strip, and the large one has it all.
 ({Rect large, Rect strip, Size stripTile}) focusLayout(Size area, int others) {
   if (others == 0) {
     return (large: Offset.zero & area, strip: Rect.zero, stripTile: Size.zero);
   }
-  final shared = (area.width - tileGap * (others - 1)) / others;
+  final height = math.min(_stripHeight, area.height);
   final top = math.max(0.0, area.height - _stripHeight);
   return (
     large: Rect.fromLTWH(0, 0, area.width, math.max(0, top - tileGap)),
-    strip: Rect.fromLTWH(
-      0,
-      top,
-      area.width,
-      math.min(_stripHeight, area.height),
-    ),
-    stripTile: Size(
-      shared.clamp(_stripTileMin, _stripTileMax),
-      math.min(_stripHeight, area.height),
-    ),
+    strip: Rect.fromLTWH(0, top, area.width, height),
+    stripTile: Size(height * _tileAspect, height),
   );
 }

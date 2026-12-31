@@ -288,6 +288,23 @@ const selfName = 'Alex Rivera';
 const mockMutedServers = {'homelab.local:7710'};
 const selfFingerprint = 'KQ7M-3XPA-ZR2D-W9TB';
 
+/// What every text file in the mock holds.
+final Uint8List mockTextBytes = utf8.encode('''
+# Theme cards: review notes
+- Each card shows a miniature of its theme.
+- The chosen one has a text-colored border.
+- Hover lifts the border, not the card.
+
+## Still open
+
+- The miniature needs a message with a reaction.
+- Dark and light share one layout.
+
+## Later
+
+A third theme for high contrast.
+''');
+
 /// A 640x360 pure grey (128, 128, 128) PNG for testing and mock data.
 final Uint8List mockGreyPngBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAoAAAAFoCAAAAADiWRWNAAACkElEQVR42u3SQREAAAzCMKQjHRl7LJHQ'
@@ -495,6 +512,7 @@ class _Builder {
     String? topic,
     List<PermissionOverwrite> overwrites = const [],
     int userLimit = 0,
+    String icon = '',
   }) {
     final id = channelBase + ++_channelId;
     final position = server.channels.values
@@ -513,6 +531,7 @@ class _Builder {
       position: position,
       overwrites: overwrites,
       userLimit: userLimit,
+      icon: icon,
     );
     // Voice channels hold a chat too (Phase 2 §12).
     if (kind.isTextLike || kind == ChannelKind.voice) server.messages[id] = [];
@@ -739,6 +758,7 @@ MockServer _opencordDev(DateTime now, MockIds ids) {
   final design = b.channel(
     'design-review',
     ChannelKind.text,
+    icon: 'palette',
     parent: text,
     topic: 'Mockups, tokens and the widget gallery',
   );
@@ -748,7 +768,12 @@ MockServer _opencordDev(DateTime now, MockIds ids) {
     parent: text,
     topic: 'Ask anything about running a server',
   );
-  final offTopic = b.channel('off-topic', ChannelKind.text, parent: text);
+  final offTopic = b.channel(
+    'off-topic',
+    ChannelKind.text,
+    parent: text,
+    icon: 'gamepad',
+  );
   final maintainers = b.channel(
     'maintainers',
     ChannelKind.text,
@@ -1062,6 +1087,13 @@ MockServer _opencordDev(DateTime now, MockIds ids) {
         filename: 'report.pdf',
         contentType: 'application/pdf',
         sizeBytes: 245760,
+        kind: AttachmentKind.file,
+      ),
+      Attachment(
+        id: ids.at(b.today(0.45)) + 2,
+        filename: 'review-notes.md',
+        contentType: 'text/markdown',
+        sizeBytes: mockTextBytes.length,
         kind: AttachmentKind.file,
       ),
     ],

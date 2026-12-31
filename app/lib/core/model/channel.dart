@@ -64,6 +64,7 @@ class Channel {
     this.pluginId,
     this.typeKey,
     this.pluginState,
+    this.icon = '',
   });
 
   /// A voice channel's bitrate in bits per second (Phase 2 plan §5.3).
@@ -95,6 +96,10 @@ class Channel {
   final String? typeKey;
   final PluginChannelState? pluginState;
 
+  /// The Solar icon shown instead of the kind's, or the plugin's; empty for
+  /// none.
+  final String icon;
+
   bool get isCategory => kind == ChannelKind.category;
   bool get isAvailablePlugin =>
       kind == ChannelKind.plugin && pluginState == PluginChannelState.available;
@@ -113,6 +118,7 @@ class Channel {
     String? Function()? pluginId,
     String? Function()? typeKey,
     PluginChannelState? Function()? pluginState,
+    String? icon,
   }) {
     return Channel(
       id: id,
@@ -128,6 +134,7 @@ class Channel {
       pluginId: pluginId == null ? this.pluginId : pluginId(),
       typeKey: typeKey == null ? this.typeKey : typeKey(),
       pluginState: pluginState == null ? this.pluginState : pluginState(),
+      icon: icon ?? this.icon,
     );
   }
 }

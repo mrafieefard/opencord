@@ -57,29 +57,22 @@ final class MemberLine extends MemberEntry {
 
 /// The member panel's sections (§4.7): one per hoisted role (highest
 /// first) with the online members whose highest hoisted role it is, then
-/// everyone else online, then everyone offline. [query] keeps the members
-/// whose name contains it; empty sections are left out. With [inVoice],
-/// those in the voice channel come first (Phase 3 plan §19.2).
+/// everyone else online, then everyone offline; empty sections are left
+/// out. With [inVoice], those in the voice channel come first (Phase 3 plan
+/// §19.2).
 List<MemberEntry> memberSections(
   ServerData data,
   List<Member> members,
   PresenceState presence, {
-  String query = '',
   String? Function(int userId)? voiceChannelOf,
   bool offlineExpanded = false,
   List<int> inVoice = const [],
 }) {
-  final needle = query.trim().toLowerCase();
-  final shown =
-      [
-        for (final member in members)
-          if (needle.isEmpty ||
-              member.displayName.toLowerCase().contains(needle))
-            member,
-      ]..sort(
-        (a, b) =>
-            a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()),
-      );
+  final shown = [...members]
+    ..sort(
+      (a, b) =>
+          a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()),
+    );
 
   MemberLine line(Member member) {
     final voice = voiceChannelOf?.call(member.id);

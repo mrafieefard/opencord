@@ -40,13 +40,15 @@ class StripBounds {
 /// The strip's bounds in a row [width] wide whose arrows start at
 /// [arrowsLeft]. With window buttons on the right, a divider sits at
 /// [dividerX] and the `+` 8 px left of it; without, the `+` is 8 px from
-/// the right edge.
+/// the right edge. [trailing] is the room right of the `+`, for the update
+/// button.
 StripBounds stripBounds({
   required double width,
   required double arrowsLeft,
   double? dividerX,
+  double trailing = 0,
 }) {
-  final plusX = (dividerX ?? width) - 8 - plusWidth;
+  final plusX = (dividerX ?? width) - 8 - trailing - plusWidth;
   return StripBounds(
     start: arrowsLeft + arrowsWidth + 8,
     end: plusX - 8,

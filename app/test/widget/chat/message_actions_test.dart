@@ -243,6 +243,41 @@ void main() {
     await app.dispose(tester);
   });
 
+  testWidgets('held Shift puts Delete where More was', (tester) async {
+    final app = await MockApp.pump(tester);
+    await _openGeneral(tester, app);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(200, 400));
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(_textOf(tester, _mine));
+    await tester.pump();
+
+    // In the bar: the header has a More of its own.
+    Finder button(String name) => find.descendant(
+      of: find.byType(HoverActionBar),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is OcIconButton && widget.tooltip == name,
+      ),
+    );
+    final more = tester.getRect(button('More'));
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    final names = barButtons(tester);
+    expect(names, isNot(contains('More')));
+    expect(names.last, 'Delete');
+    expect(tester.getRect(button('Delete')), more);
+    // The extra ones come first, before the reactions.
+    expect(
+      names.indexOf('Copy message ID'),
+      lessThan(names.indexOf('Add reaction')),
+    );
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(barButtons(tester).last, 'More');
+    await app.dispose(tester);
+  });
+
   testWidgets('the hover bar always stays inside the list', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(900, 700));
     await _openGeneral(tester, app);

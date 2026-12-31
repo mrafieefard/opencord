@@ -11,6 +11,7 @@ import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 
 /// A window share's "Sound from" (Phase 2 plan §10.4): the desktop's
 /// picker says nothing of which app owns the window, so this asks. The
@@ -162,7 +163,7 @@ class _Choice extends StatelessWidget {
                   ),
                 ),
               ),
-              if (chosen) Icon(OcIcons.check, size: 18, color: colors.text),
+              OcRadio(value: chosen, pressed: state.pressed),
             ],
           ),
         ),

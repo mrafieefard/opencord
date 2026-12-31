@@ -6,7 +6,9 @@ import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/chat/voice/voice_recorder_state.dart';
 import 'package:opencord/features/desktop/cisco_openh264.dart';
 import 'package:opencord/features/desktop/cisco_openh264_warning.dart';
+import 'package:opencord/features/plugins/activity_picker.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/features/soundboard/soundboard_menu.dart';
 import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/soundboard/soundboard_picker.dart';
 import 'package:opencord/features/voice/camera_menu.dart';
@@ -19,7 +21,9 @@ import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
+import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/popover.dart';
+import 'package:opencord/ui/widgets/state_icon.dart';
 
 /// The voice connected panel (§5.5), above the user panel while in voice.
 class VoiceConnectedPanel extends ConsumerWidget {
@@ -48,6 +52,8 @@ class VoiceConnectedPanel extends ConsumerWidget {
       serverProvider(server).select((s) => s.data?.info.name),
     );
     final capabilities = ref.read(repositoryProvider).capabilities;
+    final activities = watchCanStartActivity(ref);
+    final afk = ref.watch(inAfkChannelProvider);
     final connection = ref.watch(voiceConnectionProvider);
     final isRecordingVoice = ref.watch(isRecordingVoiceProvider);
     final status = isRecordingVoice
@@ -165,7 +171,8 @@ class VoiceConnectedPanel extends ConsumerWidget {
             ),
             if (capabilities.camera ||
                 capabilities.screenShare ||
-                capabilities.soundboard) ...[
+                capabilities.soundboard ||
+                activities) ...[
               const SizedBox(height: 8),
               Row(
                 children: [
@@ -177,9 +184,16 @@ class VoiceConnectedPanel extends ConsumerWidget {
                             : OcIcons.videocamOff,
                         label: 'Camera',
                         active: voice.camera,
-                        onTap: () => toggleCamera(context, ref),
-                        onSecondaryTap: (position) =>
-                            showCameraMenu(context, ref, position),
+                        hint: afk && !voice.camera ? afkHint : null,
+                        onTap: afk && !voice.camera
+                            ? null
+                            : () => toggleCamera(context, ref),
+                        onSecondaryTap: (position) => showCameraMenu(
+                          context,
+                          ref,
+                          position,
+                          settings: true,
+                        ),
                       ),
                     if (capabilities.screenShare)
                       Builder(
@@ -187,24 +201,52 @@ class VoiceConnectedPanel extends ConsumerWidget {
                           icon: OcIcons.screenShare,
                           label: voice.screensharing ? 'Live' : 'Screen',
                           active: voice.screensharing,
-                          onTap: () => screenshareControl(
-                            context,
-                            ref,
-                            anchor: globalRectOf(button),
-                          ),
+                          hint: afk ? afkHint : null,
+                          onTap: afk
+                              ? null
+                              : () => screenshareControl(
+                                  context,
+                                  ref,
+                                  anchor: globalRectOf(button),
+                                ),
                         ),
+                      ),
+                    if (activities)
+                      _Toggle(
+                        icon: OcIcons.activity,
+                        label: 'Activities',
+                        active: false,
+                        hint: afk ? afkHint : null,
+                        onTap: afk ? null : () => showActivityPicker(context),
                       ),
                     if (capabilities.soundboard)
                       Builder(
                         builder: (button) => _Toggle(
-                          icon: OcIcons.musicNote,
+                          icon: OcIcons.speaker,
                           label: 'Soundboard',
+                          hint: afk
+                              ? afkHint
+                              : voice.deafened
+                              ? 'Undeafen to use the soundboard'
+                              : null,
                           active: false,
-                          onTap: () => showSoundboardPicker(
-                            context,
-                            anchor: globalRectOf(button),
-                            side: PopoverSide.right,
-                          ),
+                          onSecondaryTap: (_) {
+                            final anchor = globalRectOf(button);
+                            showOcMenu(
+                              context: button,
+                              position: anchor.bottomCenter,
+                              anchor: anchor,
+                              width: 240,
+                              entries: soundboardMenuEntries(),
+                            );
+                          },
+                          onTap: afk || voice.deafened
+                              ? null
+                              : () => showSoundboardPicker(
+                                  context,
+                                  anchor: globalRectOf(button),
+                                  side: PopoverSide.right,
+                                ),
                         ),
                       ),
                   ].indexed) ...[
@@ -229,12 +271,16 @@ class _Toggle extends StatelessWidget {
     required this.active,
     required this.onTap,
     this.onSecondaryTap,
+    this.hint,
   });
 
   final IconData icon;
   final String label;
   final bool active;
-  final VoidCallback onTap;
+
+  /// Null while the toggle can't be used; [hint] says why.
+  final VoidCallback? onTap;
+  final String? hint;
   final ValueChanged<Offset>? onSecondaryTap;
 
   @override
@@ -242,7 +288,7 @@ class _Toggle extends StatelessWidget {
     final colors = context.oc;
     // Icons only: the name shows on hover.
     return Tooltip(
-      message: label,
+      message: hint ?? label,
       excludeFromSemantics: true,
       child: Hoverable(
         onTap: onTap,
@@ -253,6 +299,8 @@ class _Toggle extends StatelessWidget {
         builder: (context, state) {
           final foreground = active
               ? colors.onAccent
+              : onTap == null
+              ? colors.textMuted
               : (state.active ? colors.text : colors.textSecondary);
           return AnimatedContainer(
             duration: OcMotion.of(context).hover,
@@ -265,7 +313,14 @@ class _Toggle extends StatelessWidget {
                   : colors.hover,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Center(child: Icon(icon, size: 20, color: foreground)),
+            child: Center(
+              child: StateIcon(
+                icon,
+                size: 20,
+                color: foreground,
+                hovered: onTap != null && state.hovered,
+              ),
+            ),
           );
         },
       ),

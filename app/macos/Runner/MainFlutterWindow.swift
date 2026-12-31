@@ -6,6 +6,7 @@ class MainFlutterWindow: NSWindow {
   private var windowChannel: WindowChannel?
   private var trayChannel: TrayChannel?
   private var mediaWindow: MediaWindowChannel?
+  private var popoutWindow: PopoutWindowChannel?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -19,6 +20,7 @@ class MainFlutterWindow: NSWindow {
     trayChannel = TrayChannel(
       window: self, messenger: flutterViewController.engine.binaryMessenger)
     mediaWindow = MediaWindowChannel(main: self, engine: flutterViewController.engine)
+    popoutWindow = PopoutWindowChannel(main: self, engine: flutterViewController.engine)
 
     super.awakeFromNib()
   }
@@ -544,19 +546,12 @@ final class MediaWindowChannel: NSObject, NSWindowDelegate {
     }
   }
 
-  /// A second view needs the engine's multi-view mode. Its own switch
-  /// (`enableMultiView`) refuses once the main window's view is attached,
-  /// so the flag is set directly; without that flag the viewer stays inside
-  /// the app.
+  /// A second view needs the engine's multi-view mode (see
+  /// `enableEngineMultiView`); without it the viewer stays inside the app.
   private func enableMultiView() -> Bool {
     if multiView { return true }
-    guard class_getInstanceVariable(type(of: engine), "_multiViewEnabled") != nil else {
-      NSLog("Opencord: this Flutter engine has no multi-view flag; the viewer stays in the app")
-      return false
-    }
-    engine.setValue(true, forKey: "multiViewEnabled")
-    multiView = true
-    return true
+    multiView = enableEngineMultiView(engine)
+    return multiView
   }
 
   private func handle(_ call: FlutterMethodCall, result: FlutterResult) {
@@ -773,5 +768,230 @@ final class MediaWindowChannel: NSObject, NSWindowDelegate {
 
   func windowDidResize(_ notification: Notification) {
     sendGeometry()
+  }
+}
+
+/// A second view needs the engine's multi-view mode. Its own switch
+/// (`enableMultiView`) refuses once the main window's view is attached, so
+/// the flag is set directly. False where this engine has no such flag: the
+/// windows that need a second view then stay inside the app.
+func enableEngineMultiView(_ engine: FlutterEngine) -> Bool {
+  guard class_getInstanceVariable(type(of: engine), "_multiViewEnabled") != nil else {
+    NSLog("Opencord: this Flutter engine has no multi-view flag; extra windows stay in the app")
+    return false
+  }
+  engine.setValue(true, forKey: "multiViewEnabled")
+  return true
+}
+
+/// The "dev.opencord/popout_window" method channel: a member of a call in a
+/// window of its own, as many as the app asks for. Each is an ordinary
+/// titled window with a Flutter view on the app's engine; the app names
+/// each by an id.
+final class PopoutWindowChannel: NSObject, NSWindowDelegate {
+  /// The traffic lights' band, as the main window's: as tall as the title
+  /// row, `AppTitleBar`'s room for them at its start.
+  private static let bandHeight: CGFloat = 40
+  private static let bandWidth: CGFloat = 78
+  private static let lightsInset: CGFloat = 14
+  private static let minSize = NSSize(width: 240, height: 160)
+  private static let defaultSize = NSSize(width: 640, height: 400)
+  /// Each new window sits this far down and right of the last.
+  private static let cascade: CGFloat = 24
+
+  private final class Popout {
+    let id: String
+    let window: NSWindow
+    let controller: FlutterViewController
+
+    init(id: String, window: NSWindow, controller: FlutterViewController) {
+      self.id = id
+      self.window = window
+      self.controller = controller
+    }
+  }
+
+  private weak var main: NSWindow?
+  private let engine: FlutterEngine
+  private let channel: FlutterMethodChannel
+  private var popouts: [String: Popout] = [:]
+
+  init(main: NSWindow, engine: FlutterEngine) {
+    self.main = main
+    self.engine = engine
+    channel = FlutterMethodChannel(
+      name: "dev.opencord/popout_window", binaryMessenger: engine.binaryMessenger)
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      self?.handle(call, result: result)
+    }
+  }
+
+  private func handle(_ call: FlutterMethodCall, result: FlutterResult) {
+    guard let args = call.arguments as? [String: Any], let id = args["id"] as? String else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    switch call.method {
+    case "open":
+      result(open(id, args))
+      return
+    case "close":
+      close(id)
+    case "focus":
+      popouts[id]?.window.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+    case "minimize":
+      popouts[id]?.window.miniaturize(nil)
+    case "toggleMaximize":
+      popouts[id]?.window.zoom(nil)
+    case "startDrag":
+      if let window = popouts[id]?.window, let event = NSApp.currentEvent {
+        window.performDrag(with: event)
+      }
+    case "startResize", "showWindowMenu":
+      // The frame resizes from its edges; macOS has no window menu.
+      break
+    default:
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    result(nil)
+  }
+
+  private func status(of window: NSWindow) -> [String: Any] {
+    [
+      "maximized": window.isZoomed,
+      "fullscreen": window.styleMask.contains(.fullScreen),
+      "tiled": false,
+      "focused": window.isKeyWindow,
+    ]
+  }
+
+  /// What the app learns of a window it opened: its view, no shadow margin
+  /// (macOS draws the shadow) and the window's state.
+  private func opened(_ popout: Popout) -> [String: Any] {
+    [
+      "view": Int(popout.controller.viewIdentifier),
+      "frameMargin": 0,
+      "status": status(of: popout.window),
+    ]
+  }
+
+  private func sendStatus(_ window: NSWindow) {
+    guard let popout = entry(of: window) else { return }
+    var arguments = status(of: window)
+    arguments["id"] = popout.id
+    channel.invokeMethod("status", arguments: arguments)
+  }
+
+  /// The traffic lights in their band at the title row's start, as the main
+  /// window's. The system resets them on some changes, so this runs again
+  /// after resizes and focus changes.
+  private func placeTrafficLights(_ window: NSWindow) {
+    guard !window.styleMask.contains(.fullScreen),
+      let close = window.standardWindowButton(.closeButton),
+      let miniaturize = window.standardWindowButton(.miniaturizeButton),
+      let zoom = window.standardWindowButton(.zoomButton),
+      let container = close.superview?.superview
+    else { return }
+    let spacing = miniaturize.frame.origin.x - close.frame.origin.x
+    container.frame = NSRect(
+      x: 0, y: window.frame.height - Self.bandHeight, width: Self.bandWidth,
+      height: Self.bandHeight)
+    for (index, button) in [close, miniaturize, zoom].enumerated() {
+      button.setFrameOrigin(
+        NSPoint(
+          x: Self.lightsInset + CGFloat(index) * spacing,
+          y: (Self.bandHeight - button.frame.height) / 2))
+    }
+  }
+
+  private func open(_ id: String, _ args: [String: Any]) -> [String: Any]? {
+    if let popout = popouts[id] {
+      popout.window.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+      return opened(popout)
+    }
+    guard enableEngineMultiView(engine) else { return nil }
+    let controller = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+    let width = CGFloat(max(args["width"] as? Int ?? 640, Int(Self.minSize.width)))
+    let height = CGFloat(max(args["height"] as? Int ?? 400, Int(Self.minSize.height)))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.title = args["title"] as? String ?? "Opencord"
+    // The app draws the title bar, as the main window's: a transparent,
+    // full-size one with the traffic lights moved into its row.
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    window.styleMask.insert(.fullSizeContentView)
+    window.contentMinSize = Self.minSize
+    window.contentViewController = controller
+    window.delegate = self
+    // Centred on the main window's screen, then stepped down for each window
+    // already open so none hides another.
+    let area = (main?.screen ?? NSScreen.main)?.visibleFrame ?? .zero
+    let step = Self.cascade * CGFloat(popouts.count)
+    window.setFrameOrigin(
+      NSPoint(
+        x: area.midX - window.frame.width / 2 + step,
+        y: area.midY - window.frame.height / 2 - step))
+    let popout = Popout(id: id, window: window, controller: controller)
+    popouts[id] = popout
+    placeTrafficLights(window)
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    return opened(popout)
+  }
+
+  /// Never `close()`: the app quits when its last window closes, and the
+  /// main window may be hidden in the menu bar. Letting go of the view
+  /// controller takes its view off the engine.
+  private func close(_ id: String) {
+    guard let popout = popouts.removeValue(forKey: id) else { return }
+    popout.window.delegate = nil
+    popout.window.orderOut(nil)
+    popout.window.contentViewController = nil
+  }
+
+  private func entry(of window: NSWindow) -> Popout? {
+    popouts.values.first { $0.window === window }
+  }
+
+  // NSWindowDelegate
+
+  /// The red light and Cmd+W ask the app, which closes the window itself.
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    if let popout = entry(of: sender) {
+      channel.invokeMethod("closeRequested", arguments: ["id": popout.id])
+    }
+    return false
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow else { return }
+    placeTrafficLights(window)
+    sendStatus(window)
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow else { return }
+    sendStatus(window)
+  }
+
+  func windowDidResize(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow, let popout = entry(of: window)
+    else { return }
+    placeTrafficLights(window)
+    sendStatus(window)
+    guard !window.isMiniaturized, !window.isZoomed else { return }
+    channel.invokeMethod(
+      "resized",
+      arguments: [
+        "id": popout.id, "width": Int(window.frame.width), "height": Int(window.frame.height),
+      ])
   }
 }

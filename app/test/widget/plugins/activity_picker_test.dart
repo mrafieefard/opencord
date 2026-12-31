@@ -158,8 +158,8 @@ void main() {
 
     // By plugin name: Cards before Paint.
     expect(
-      tester.getTopLeft(find.text('Poker night')).dy,
-      lessThan(tester.getTopLeft(find.text('Paint together')).dy),
+      tester.getTopLeft(find.text('Poker night')).dx,
+      lessThan(tester.getTopLeft(find.text('Paint together')).dx),
     );
     // No description: the plugin's name instead.
     expect(
@@ -175,6 +175,8 @@ void main() {
     );
 
     await tester.tap(find.text('Poker night'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
     await tester.pumpAndSettle();
 
     expect(find.byType(ActivityPicker), findsNothing);
@@ -220,8 +222,10 @@ void main() {
       findsNothing,
     );
 
-    // Pressing it again lands on the running session: still one.
+    // Opening it again lands on the running session: still one.
     await tester.tap(_row('Paint together'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     expect(find.byType(ActivityPicker), findsNothing);
     expect(app.read(activitySessionsProvider(call.server)), hasLength(1));
@@ -318,6 +322,8 @@ void main() {
 
       await tester.tap(find.text('Paint together'));
       await tester.pump();
+      await tester.tap(find.text('Start'));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(ActivityPicker), findsNothing);
@@ -330,7 +336,7 @@ void main() {
     });
   }
 
-  // Road: dock button → VoiceDockActivityNotifier.hold while the popover is
+  // Road: dock button → VoiceDockActivityNotifier.hold while the dialog is
   // open → release when it closes.
   testWidgets('the dock stays while the picker is open', (tester) async {
     final app = await _onVoice(tester);

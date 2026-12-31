@@ -1,6 +1,8 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/providers/voice_cues.dart';
@@ -68,6 +70,23 @@ Future<void> _joinGeneral(WidgetTester tester) async {
   await _pumpFor(tester, const Duration(milliseconds: 300));
 }
 
+/// Flips "Hide non-video participants", in the dock's More menu.
+Future<void> _toggleNonVideo(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byKey(ShellKeys.dock),
+      matching: find.bySemanticsLabel('More options'),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(find.text('Hide non-video participants'));
+  await tester.pump();
+  // A switch leaves its menu open.
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
 void main() {
   testWidgets('a joined voice channel shows a tile per person and screen', (
     tester,
@@ -89,7 +108,7 @@ void main() {
     final app = await MockApp.pump(tester);
     await _joinGeneral(tester);
 
-    await tester.tap(find.byTooltip('Hide non-video participants'));
+    await _toggleNonVideo(tester);
     await _pumpFor(tester, const Duration(milliseconds: 300));
 
     // Priya's camera and Tomás's screen; nobody else.
@@ -98,7 +117,7 @@ void main() {
     expect(_tileOf(_tomas, screen: true), findsOneWidget);
     expect(_tileOf(_tomas), findsNothing);
 
-    await tester.tap(find.byTooltip('Show non-video participants'));
+    await _toggleNonVideo(tester);
     await _pumpFor(tester, const Duration(milliseconds: 300));
     expect(_inView(find.byType(VoiceTileView)), findsNWidgets(6));
     await app.dispose(tester);
@@ -446,7 +465,15 @@ void main() {
         isTrue,
       );
 
-      await tester.tap(_inView(find.widgetWithText(OcButton, 'Stop watching')));
+      // Nothing lies on the stream: its menu stops watching.
+      expect(find.widgetWithText(OcButton, 'Stop watching'), findsNothing);
+      expect(_inView(find.text('LIVE')), findsNothing);
+      await tester.tap(
+        _tileOf(_tomas, screen: true),
+        buttons: kSecondaryButton,
+      );
+      await _pumpFor(tester, const Duration(milliseconds: 300));
+      await tester.tap(find.text('Stop watching'));
       await _pumpFor(tester, const Duration(milliseconds: 300));
 
       expect(app.repository.watched, isEmpty);

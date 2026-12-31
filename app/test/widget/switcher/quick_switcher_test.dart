@@ -126,15 +126,4 @@ void main() {
     expect(find.text('Nothing matches "zzqxj".'), findsOneWidget);
     await app.dispose(tester);
   });
-
-  testWidgets('the search pill in the sidebar opens it', (tester) async {
-    final app = await MockApp.pump(tester, platform: TargetPlatform.linux);
-    await _open(tester, app, 'general');
-
-    await tester.tap(find.text('Search'));
-    await _pumpFor(tester, const Duration(milliseconds: 200));
-
-    expect(find.byType(QuickSwitcher), findsOneWidget);
-    await app.dispose(tester);
-  });
 }

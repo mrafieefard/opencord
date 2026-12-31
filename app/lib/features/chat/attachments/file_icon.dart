@@ -3,7 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:opencord/core/model/attachment.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 
-/// Files whose text the Preview button shows, up to [maxPreviewBytes].
+/// Files whose card shows their text, up to [maxPreviewBytes].
 const textPreviewExtensions = {
   'txt',
   'md',
@@ -28,6 +28,19 @@ const textPreviewExtensions = {
   'java',
   'go',
   'sh',
+  'zsh',
+  'kt',
+  'swift',
+  'lua',
+  'php',
+  'rb',
+  'sql',
+  'css',
+  'html',
+  'cs',
+  'jsx',
+  'tsx',
+  'diff',
 };
 
 const int maxPreviewBytes = 256 * 1024;

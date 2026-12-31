@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/channels/channel_row.dart';
 import 'package:opencord/features/chat/attachments/download.dart';
 import 'package:opencord/features/chat/attachments/file_icon.dart';
@@ -16,6 +18,8 @@ import 'package:opencord/features/chat/attachments/summary.dart';
 import 'package:opencord/features/chat/chat_controller.dart';
 import 'package:opencord/features/chat/composer_state.dart';
 import 'package:opencord/features/chat/reaction_pill.dart';
+import 'package:opencord/features/members/member_avatar.dart';
+import 'package:opencord/ui/emoji/emoji.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -34,10 +38,12 @@ String copyableText(
   String content, {
   required String? Function(int id) user,
   required String? Function(int id) channel,
+  String? Function(int id)? role,
 }) => replaceMentionTokens(
   content,
   user: (id, _) => '@${user(id) ?? 'unknown'}',
   channel: (id, _) => '#${channel(id) ?? 'unknown'}',
+  role: (id, _) => '@${role?.call(id) ?? 'unknown'}',
 );
 
 /// What can be done to a message and doing it: the context menu, the hover
@@ -117,10 +123,33 @@ class MessageActions {
     controller.focusComposer();
   }
 
-  /// Opens the quick reactions by [anchor] and toggles the chosen one.
-  Future<void> react(Message message, {required Rect anchor}) async {
-    final emoji = await pickReaction(context, anchor: anchor);
-    if (emoji != null) await toggleReaction(message, emoji);
+  /// Opens the quick reactions by [anchor] and toggles what is chosen.
+  Future<void> react(Message message, {required Rect anchor}) => pickReaction(
+    context,
+    anchor: anchor,
+    onPicked: (emoji) {
+      if (context.mounted) toggleReaction(_latest(message), emoji);
+    },
+  );
+
+  /// [message] as it is now: it changes while the picker stays open.
+  Message _latest(Message message) =>
+      ref
+          .read(channelMessagesProvider(channel))
+          .messages
+          .where((other) => other.id == message.id)
+          .firstOrNull ??
+      message;
+
+  /// The hover bar's one-click reactions.
+  List<String> recentReactions() => [
+    for (final emoji in recentEmoji(ref.read(emojiUsageProvider)))
+      tonedChar(emoji, ref.read(skinToneProvider)),
+  ];
+
+  void quickReact(Message message, String emoji) {
+    ref.read(emojiUsageProvider.notifier).use(baseChar(emoji));
+    toggleReaction(message, emoji);
   }
 
   /// Adding a reaction is immediate; taking your own away offers Undo
@@ -134,8 +163,13 @@ class MessageActions {
         showOcToast(
           context,
           'Reaction removed',
-          actionLabel: 'Undo',
-          onAction: () => messages.toggleReaction(message.id, emoji),
+          actions: [
+            ToastAction(
+              icon: OcIcons.undo,
+              label: 'Undo',
+              onPressed: () => messages.toggleReaction(message.id, emoji),
+            ),
+          ],
         );
       });
 
@@ -149,6 +183,7 @@ class MessageActions {
               message.content,
               user: (id) => data?.authorOf(id).name,
               channel: (id) => data?.channels[id]?.name,
+              role: (id) => data?.roles[id]?.name,
             ),
       ),
     );
@@ -182,13 +217,18 @@ class MessageActions {
     showOcToast(
       context,
       'Message unpinned',
-      actionLabel: 'Undo',
-      onAction: () => repository.setPinned(
-        channel.server,
-        channel.channel,
-        message.id,
-        pinned: true,
-      ),
+      actions: [
+        ToastAction(
+          icon: OcIcons.undo,
+          label: 'Undo',
+          onPressed: () => repository.setPinned(
+            channel.server,
+            channel.channel,
+            message.id,
+            pinned: true,
+          ),
+        ),
+      ],
     );
   });
 
@@ -207,11 +247,15 @@ class MessageActions {
     final confirmed = await showOcDialog<bool>(
       context: context,
       builder: (context) => _DeleteDialog(
+        serverKey: channel.server,
+        authorId: message.authorId,
+        sentAt: message.createdAt,
         author: data?.authorOf(message.authorId).name ?? 'Unknown user',
         text: previewText(
           messageSummary(message),
           user: (id) => data?.authorOf(id).name,
           channel: (id) => data?.channels[id]?.name,
+          role: (id) => data?.roles[id]?.name,
         ),
         own: _own(message),
       ),
@@ -268,6 +312,25 @@ class MessageActions {
     ];
   }
 
+  /// What is selected comes first, apart from the rest of the menu.
+  List<OcMenuEntry> _selectionEntries(Message message, String? selection) {
+    if (selection == null || selection.isEmpty) return const [];
+    final apple = defaultTargetPlatform == TargetPlatform.macOS;
+    return [
+      OcMenuItem(
+        label: 'Copy selection',
+        icon: OcIcons.contentCopy,
+        shortcut: SingleActivator(
+          LogicalKeyboardKey.keyC,
+          control: !apple,
+          meta: apple,
+        ),
+        onSelected: () => copyText(message, selection: selection),
+      ),
+      const OcMenuDivider(),
+    ];
+  }
+
   static String _noun(AttachmentKind kind) => switch (kind) {
     AttachmentKind.image => 'image',
     AttachmentKind.video => 'video',
@@ -276,10 +339,11 @@ class MessageActions {
     AttachmentKind.file => 'file',
   };
 
-  /// The context menu (§4.5): what the message's files offer, then Reply ·
-  /// Add reaction · Edit · Copy text · Pin · Copy message link · Copy
-  /// message ID · — · Delete, each only when it applies. [selection] is
-  /// text selected inside the message; [attachment] the file right-clicked.
+  /// The context menu (§4.5): Copy selection · — · what the message's files
+  /// offer, then Reply · Add reaction · Edit · Copy text · Pin · Copy message
+  /// link · Copy message ID · — · Delete, each only when it applies.
+  /// [selection] is text selected inside the message; [attachment] the file
+  /// right-clicked.
   List<OcMenuEntry> menu(
     Message message, {
     required Rect anchor,
@@ -288,6 +352,7 @@ class MessageActions {
   }) {
     if (message.sendState == SendState.failed) {
       return [
+        ..._selectionEntries(message, selection),
         OcMenuItem(
           label: 'Retry',
           icon: OcIcons.refresh,
@@ -308,13 +373,8 @@ class MessageActions {
     }
     final sent = _sent(message);
     return [
+      ..._selectionEntries(message, selection),
       ..._attachmentEntries(message, attachment),
-      if (selection != null && selection.isNotEmpty)
-        OcMenuItem(
-          label: 'Copy selection',
-          icon: OcIcons.contentCopy,
-          onSelected: () => copyText(message, selection: selection),
-        ),
       if (canReply(message))
         OcMenuItem(
           label: 'Reply',
@@ -381,17 +441,28 @@ class MessageActions {
       attachment: attachment,
     );
     if (entries.isEmpty) return Future.value();
-    return showOcMenu(context: context, position: position, entries: entries);
+    return showOcMenu(
+      context: context,
+      position: position,
+      entries: entries,
+      keepFocus: selection == null ? null : FocusManager.instance.primaryFocus,
+    );
   }
 }
 
 class _DeleteDialog extends StatelessWidget {
   const _DeleteDialog({
+    required this.serverKey,
+    required this.authorId,
+    required this.sentAt,
     required this.author,
     required this.text,
     required this.own,
   });
 
+  final String serverKey;
+  final int authorId;
+  final DateTime sentAt;
   final String author;
   final String text;
   final bool own;
@@ -422,28 +493,59 @@ class _DeleteDialog extends StatelessWidget {
                 : 'This deletes $author’s message for everyone.',
           ),
           const SizedBox(height: OcSpace.s12),
+          // The message as the list shows it: who, when, what.
           Container(
-            padding: const EdgeInsets.all(OcSpace.s10),
+            padding: const EdgeInsets.all(OcSpace.s12),
             decoration: BoxDecoration(
               color: colors.chat,
-              borderRadius: BorderRadius.circular(OcRadius.quote),
-              border: Border(left: BorderSide(color: colors.text, width: 2)),
+              borderRadius: BorderRadius.circular(OcRadius.section),
+              border: Border.all(color: colors.border),
             ),
-            child: Column(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: OcSpace.s12,
               children: [
-                Text(
-                  author,
-                  style: OcText.small.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: colors.text,
-                  ),
+                MemberAvatar(
+                  serverKey: serverKey,
+                  userId: authorId,
+                  name: author,
                 ),
-                Text(
-                  text,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: OcText.small.copyWith(color: colors.textSecondary),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: OcSpace.s2,
+                    children: [
+                      Row(
+                        spacing: OcSpace.s8,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              author,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: OcText.bodyStrong.copyWith(
+                                color: colors.text,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            fullTimestamp(sentAt),
+                            style: OcText.meta.copyWith(
+                              color: colors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        text,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: OcText.body.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

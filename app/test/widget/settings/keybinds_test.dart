@@ -184,7 +184,7 @@ void main() {
     tester,
   ) async {
     final app = await MockApp.pump(tester, platform: TargetPlatform.linux);
-    await _openPage(tester, 'Voice & audio');
+    await _openPage(tester, 'Voice & Video');
     expect(_inPage(find.text('Release delay')), findsNothing);
     await tester.tap(_inPage(find.text('Push to talk')));
     await _pumpFor(tester, const Duration(milliseconds: 200));

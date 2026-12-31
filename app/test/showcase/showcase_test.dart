@@ -108,7 +108,7 @@ void main() {
       ),
     );
     await _settle(tester);
-    await tester.tap(find.text('Appearance'));
+    await tester.tap(find.text('General'));
     await _settle(tester);
     await _shoot(tester, 'settings');
     await app.dispose(tester);

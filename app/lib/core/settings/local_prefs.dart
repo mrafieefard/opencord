@@ -21,48 +21,108 @@ Object? readJson(KeyValueStore store, String key) {
   }
 }
 
-/// Notification choices (§4.1, §4.2): muted servers and channels. Muted
-/// ones keep a grey unread count and do not add to the window title.
+/// What a server or channel notifies about.
+enum NotifyLevel {
+  all('All messages'),
+  mentions('Only mentions'),
+  none('Nothing');
+
+  const NotifyLevel(this.label);
+
+  final String label;
+
+  static NotifyLevel? parse(Object? name) =>
+      values.where((level) => level.name == name).firstOrNull;
+}
+
+/// Notification choices (§4.1, §4.2) per server and per channel. A channel
+/// without a choice follows its server, a server without one the "Only for
+/// mentions" setting. Anything chosen below "All messages" counts as muted:
+/// it shows quiet and does not add to the window title.
 @immutable
 class NotificationPrefs {
-  const NotificationPrefs({
-    this.mutedServers = const {},
-    this.mutedChannels = const {},
-  });
+  const NotificationPrefs({this.servers = const {}, this.channels = const {}});
 
-  final Set<String> mutedServers;
-  final Map<String, Set<int>> mutedChannels;
+  final Map<String, NotifyLevel> servers;
+  final Map<String, Map<int, NotifyLevel>> channels;
 
-  bool serverMuted(String server) => mutedServers.contains(server);
+  NotifyLevel? _chosen(String server, int channel) =>
+      channels[server]?[channel] ?? servers[server];
 
-  bool channelMuted(String server, int channel) =>
-      mutedChannels[server]?.contains(channel) ?? false;
+  /// The level that applies to a channel; [fallback] when nothing is chosen.
+  NotifyLevel level(
+    String server,
+    int channel, {
+    NotifyLevel fallback = NotifyLevel.all,
+  }) => _chosen(server, channel) ?? fallback;
+
+  NotifyLevel serverLevel(
+    String server, {
+    NotifyLevel fallback = NotifyLevel.all,
+  }) => servers[server] ?? fallback;
+
+  bool serverMuted(String server) => serverLevel(server) != NotifyLevel.all;
 
   /// Muted directly or through its server.
   bool muted(String server, int channel) =>
-      serverMuted(server) || channelMuted(server, channel);
+      level(server, channel) != NotifyLevel.all;
 
   Map<String, Object?> toJson() => {
-    'servers': mutedServers.toList(),
-    'channels': {
-      for (final MapEntry(:key, :value) in mutedChannels.entries)
-        key: value.toList(),
+    'serverLevels': {
+      for (final MapEntry(:key, :value) in servers.entries) key: value.name,
+    },
+    'channelLevels': {
+      for (final MapEntry(:key, :value) in channels.entries)
+        key: {
+          for (final MapEntry(key: id, value: level) in value.entries)
+            '$id': level.name,
+        },
     },
   };
 
   static NotificationPrefs? fromJson(Object? json) {
     if (json is! Map) return null;
-    final servers = json['servers'];
-    final channels = json['channels'];
-    return NotificationPrefs(
-      mutedServers: {if (servers is List) ...servers.whereType<String>()},
-      mutedChannels: {
-        if (channels is Map)
-          for (final MapEntry(:key, :value) in channels.entries)
-            if (key is String && value is List)
-              key: value.whereType<int>().toSet(),
-      },
-    );
+    final servers = <String, NotifyLevel>{};
+    final channels = <String, Map<int, NotifyLevel>>{};
+    // Saved before there were levels: muted ones, which still pinged for
+    // mentions.
+    if (json['servers'] case final List<Object?> muted) {
+      for (final server in muted.whereType<String>()) {
+        servers[server] = NotifyLevel.mentions;
+      }
+    }
+    if (json['channels'] case final Map<Object?, Object?> muted) {
+      for (final MapEntry(:key, :value) in muted.entries) {
+        if (key is! String || value is! List) continue;
+        channels[key] = {
+          for (final id in value.whereType<int>()) id: NotifyLevel.mentions,
+        };
+      }
+    }
+    if (json['serverLevels'] case final Map<Object?, Object?> saved) {
+      for (final MapEntry(:key, :value) in saved.entries) {
+        if ((key, NotifyLevel.parse(value)) case (
+          final String server,
+          final level?,
+        )) {
+          servers[server] = level;
+        }
+      }
+    }
+    if (json['channelLevels'] case final Map<Object?, Object?> saved) {
+      for (final MapEntry(:key, :value) in saved.entries) {
+        if (key is! String || value is! Map) continue;
+        channels[key] = {
+          for (final MapEntry(key: id, value: name) in value.entries)
+            if ((int.tryParse('$id'), NotifyLevel.parse(name)) case (
+              final int channel,
+              final level?,
+            ))
+              channel: level,
+        };
+      }
+    }
+    return NotificationPrefs(servers: servers, channels: channels);
   }
 }
 
@@ -77,26 +137,39 @@ class NotificationPrefsNotifier extends Notifier<NotificationPrefs> {
       NotificationPrefs.fromJson(
         readJson(ref.watch(keyValueStoreProvider), notificationPrefsKey),
       ) ??
-      NotificationPrefs(mutedServers: ref.watch(defaultMutedServersProvider));
-
-  void toggleServer(String server) {
-    final servers = {...state.mutedServers};
-    if (!servers.remove(server)) servers.add(server);
-    _save(
       NotificationPrefs(
-        mutedServers: servers,
-        mutedChannels: state.mutedChannels,
-      ),
-    );
+        servers: {
+          for (final server in ref.watch(defaultMutedServersProvider))
+            server: NotifyLevel.mentions,
+        },
+      );
+
+  /// Chooses a server's level. Choosing what it would do anyway
+  /// ([inherited]) forgets the choice, so it keeps following the setting.
+  void setServer(
+    String server,
+    NotifyLevel level, {
+    NotifyLevel inherited = NotifyLevel.all,
+  }) {
+    final servers = {...state.servers}..remove(server);
+    if (level != inherited) servers[server] = level;
+    _save(NotificationPrefs(servers: servers, channels: state.channels));
   }
 
-  void toggleChannel(String server, int channel) {
-    final channels = {...?state.mutedChannels[server]};
-    if (!channels.remove(channel)) channels.add(channel);
+  /// Chooses a channel's level; [inherited] as for [setServer], what the
+  /// channel would get from its server.
+  void setChannel(
+    String server,
+    int channel,
+    NotifyLevel level, {
+    NotifyLevel inherited = NotifyLevel.all,
+  }) {
+    final channels = {...?state.channels[server]}..remove(channel);
+    if (level != inherited) channels[channel] = level;
     _save(
       NotificationPrefs(
-        mutedServers: state.mutedServers,
-        mutedChannels: {...state.mutedChannels, server: channels},
+        servers: state.servers,
+        channels: {...state.channels, server: channels},
       ),
     );
   }
@@ -205,6 +278,12 @@ List<String> frequentEmoji(Map<String, int> usage, {int count = 8}) {
   ].take(count).toList();
 }
 
+/// The emoji used last, newest first, filled up with the default reactions.
+List<String> recentEmoji(Map<String, int> usage, {int count = 3}) => [
+  ...usage.keys.toList().reversed,
+  ...defaultReactions.where((emoji) => !usage.containsKey(emoji)),
+].take(count).toList();
+
 const emojiUsageKey = 'ui.emojiUsage';
 
 /// How often each emoji was picked, for "frequently used" in the picker
@@ -220,8 +299,14 @@ class EmojiUsageNotifier extends Notifier<Map<String, int>> {
     };
   }
 
+  /// Counts [emoji] and puts it last, so the order says how recent each is.
   void use(String emoji) {
-    state = {...state, emoji: (state[emoji] ?? 0) + 1};
+    final count = state[emoji] ?? 0;
+    state = {
+      for (final MapEntry(:key, :value) in state.entries)
+        if (key != emoji) key: value,
+      emoji: count + 1,
+    };
     ref.read(keyValueStoreProvider).write(emojiUsageKey, jsonEncode(state));
   }
 }
@@ -230,6 +315,54 @@ final emojiUsageProvider =
     NotifierProvider<EmojiUsageNotifier, Map<String, int>>(
       EmojiUsageNotifier.new,
     );
+
+const favoriteEmojiKey = 'ui.favoriteEmoji';
+
+/// The emoji marked as favorites in the picker, in the order they were
+/// added, without skin tones.
+class FavoriteEmojiNotifier extends Notifier<List<String>> {
+  @override
+  List<String> build() {
+    final json = readJson(ref.watch(keyValueStoreProvider), favoriteEmojiKey);
+    return [if (json is List) ...json.whereType<String>()];
+  }
+
+  void toggle(String emoji) {
+    state = state.contains(emoji)
+        ? [
+            for (final other in state)
+              if (other != emoji) other,
+          ]
+        : [...state, emoji];
+    ref.read(keyValueStoreProvider).write(favoriteEmojiKey, jsonEncode(state));
+  }
+}
+
+final favoriteEmojiProvider =
+    NotifierProvider<FavoriteEmojiNotifier, List<String>>(
+      FavoriteEmojiNotifier.new,
+    );
+
+const skinToneKey = 'ui.skinTone';
+
+/// The skin tone of hands and faces: 1 (light) to 5 (dark), or 0 for the
+/// default yellow.
+class SkinToneNotifier extends Notifier<int> {
+  @override
+  int build() {
+    final json = readJson(ref.watch(keyValueStoreProvider), skinToneKey);
+    return json is int && json >= 0 && json <= 5 ? json : 0;
+  }
+
+  void choose(int tone) {
+    state = tone;
+    ref.read(keyValueStoreProvider).write(skinToneKey, jsonEncode(tone));
+  }
+}
+
+final skinToneProvider = NotifierProvider<SkinToneNotifier, int>(
+  SkinToneNotifier.new,
+);
 
 const selfPresenceKey = 'ui.presence';
 

@@ -31,7 +31,7 @@ class OpencordApp extends ConsumerWidget {
       },
       themeAnimationDuration: Duration.zero,
       // The update cover over everything the window shows, inside its frame.
-      builder: (context, child) => _AppMedia(
+      builder: (context, child) => AppMedia(
         child: WindowFrame(child: UpdateCoverLayer(child: child!)),
       ),
     );
@@ -39,8 +39,8 @@ class OpencordApp extends ConsumerWidget {
 }
 
 /// Applies the font size and reduce-motion settings to everything below.
-class _AppMedia extends ConsumerWidget {
-  const _AppMedia({required this.child});
+class AppMedia extends ConsumerWidget {
+  const AppMedia({super.key, required this.child});
 
   final Widget child;
 

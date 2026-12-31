@@ -186,6 +186,20 @@ ChannelMessages updatePendingUploads(
   ],
 );
 
+ChannelMessages _changeMessage(
+  ChannelMessages state,
+  int messageId,
+  Message Function(Message) change,
+) {
+  if (!state.messages.any((m) => m.id == messageId)) return state;
+  return state.copyWith(
+    messages: [
+      for (final message in state.messages)
+        message.id == messageId ? change(message) : message,
+    ],
+  );
+}
+
 /// Applies a message event for this channel.
 ChannelMessages reduceMessages(ChannelMessages state, RepoEvent event) {
   switch (event) {
@@ -194,6 +208,18 @@ ChannelMessages reduceMessages(ChannelMessages state, RepoEvent event) {
     case MessageUpdated(:final message):
       if (!state.messages.any((m) => m.id == message.id)) return state;
       return state.copyWith(messages: _insert(state.messages, message));
+    case MessageReactionsChanged(:final messageId, :final reactions):
+      return _changeMessage(
+        state,
+        messageId,
+        (message) => message.copyWith(reactions: reactions),
+      );
+    case MessagePinChanged(:final messageId, :final pinned):
+      return _changeMessage(
+        state,
+        messageId,
+        (message) => message.copyWith(pinned: pinned),
+      );
     case MessageDeleted(:final messageId):
       if (!state.messages.any((m) => m.id == messageId)) return state;
       return state.copyWith(

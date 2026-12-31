@@ -123,4 +123,49 @@ void main() {
 
     expect(ids(state), [9, -1]);
   });
+
+  group('reactions and pins', () {
+    ChannelMessages loaded() =>
+        withPage(ChannelMessages.initial, [message(1), message(2)], limit: 50);
+
+    test('a new reaction list replaces the old one', () {
+      const reactions = [
+        Reaction(emoji: '👍', userIds: [1, 2], me: true),
+      ];
+
+      final state = reduceMessages(
+        loaded(),
+        const MessageReactionsChanged(serverKey, generalId, 2, reactions),
+      );
+
+      expect(state.all[1].reactions, reactions);
+      expect(state.all[0].reactions, isEmpty);
+    });
+
+    test('a pin flips the flag of that message only', () {
+      var state = reduceMessages(
+        loaded(),
+        const MessagePinChanged(serverKey, generalId, 1, true),
+      );
+      expect(state.all.map((m) => m.pinned), [true, false]);
+
+      state = reduceMessages(
+        state,
+        const MessagePinChanged(serverKey, generalId, 1, false),
+      );
+      expect(state.all.map((m) => m.pinned), [false, false]);
+    });
+
+    test('a message that is not loaded changes nothing', () {
+      final state = loaded();
+
+      expect(
+        reduceMessages(
+          state,
+          const MessageReactionsChanged(serverKey, generalId, 99, []),
+        ),
+        same(state),
+      );
+    });
+  });
 }

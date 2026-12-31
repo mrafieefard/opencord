@@ -14,6 +14,7 @@ import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
 import 'package:opencord_blocks/opencord_blocks.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// The plugin area for a plugin view: a custom channel's, or an activity's
 /// in a call. Renders BlocksView or state placeholders.
@@ -211,6 +212,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
                       fontSize: 12,
                       color: colors.textSecondary,
                     ),
+                    contextMenuBuilder: ocTextMenu,
                   ),
                 ),
               ],

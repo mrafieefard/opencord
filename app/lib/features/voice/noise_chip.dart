@@ -6,14 +6,14 @@ import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/features/voice/mic_test_panel.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
-import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
-import 'package:opencord/ui/widgets/oc_segmented.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 import 'package:opencord/ui/widgets/popover.dart';
+import 'package:opencord/ui/widgets/state_icon.dart';
 
-/// The noise suppression chip in the voice card (§8.1).
+/// The noise suppression button in the voice card (§8.1).
 class NoiseChip extends ConsumerStatefulWidget {
   const NoiseChip({super.key});
 
@@ -56,8 +56,6 @@ class _NoiseChipState extends ConsumerState<NoiseChip> {
       NoiseSuppression.off => 'Off',
     };
 
-    final rounded = BorderRadius.circular(12);
-
     return Tooltip(
       message: 'Noise suppression: $label',
       excludeFromSemantics: true,
@@ -67,25 +65,23 @@ class _NoiseChipState extends ConsumerState<NoiseChip> {
         child: Hoverable(
           key: _chipKey,
           onTap: _openPopover,
-          focusRadius: rounded,
-          builder: (context, state) {
-            final active = state.active || _popoverOpen;
-            final bg = active ? colors.selected : colors.hover;
-            final fg = active
-                ? colors.text
-                : (mode == NoiseSuppression.off
-                      ? colors.textMuted
-                      : colors.textSecondary);
-
-            return AnimatedContainer(
-              duration: OcMotion.of(context).hover,
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(color: bg, borderRadius: rounded),
-              alignment: Alignment.center,
-              child: Icon(OcIcons.graphicEq, size: 16, color: fg),
-            );
-          },
+          focusRadius: BorderRadius.circular(8),
+          // No ground behind it: the bars alone, waving under the pointer.
+          builder: (context, state) => SizedBox.square(
+            dimension: 24,
+            child: Center(
+              child: StateIcon(
+                OcIcons.graphicEq,
+                size: 20,
+                color: state.active || _popoverOpen
+                    ? colors.text
+                    : mode == NoiseSuppression.off
+                    ? colors.textMuted
+                    : colors.textSecondary,
+                hovered: state.hovered,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -173,17 +169,13 @@ class _NoiseSuppressionPopoverState
             ],
           ),
           const SizedBox(height: 8),
-          // Shrink-wrapped, as the People and Music switch is.
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: OcSegmented<NoiseSuppression>(
-              value: isOff ? null : mode,
-              options: const [
-                (NoiseSuppression.standard, 'Standard'),
-                (NoiseSuppression.high, 'High'),
-              ],
-              onChanged: _setMode,
-            ),
+          OcRadioGroup<NoiseSuppression>(
+            value: isOff ? null : mode,
+            options: const [
+              (NoiseSuppression.standard, 'Standard'),
+              (NoiseSuppression.high, 'High'),
+            ],
+            onChanged: _setMode,
           ),
           const SizedBox(height: 6),
           Text(

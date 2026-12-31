@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'package:opencord/features/chat/code_highlight.dart';
 import 'package:opencord/features/chat/markdown.dart';
+import 'package:opencord/ui/emoji/emoji_text.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -17,6 +18,7 @@ class MarkdownContext {
   const MarkdownContext({
     required this.userName,
     required this.channelName,
+    this.roleName,
     this.onLink,
     this.onUser,
     this.onChannel,
@@ -24,6 +26,7 @@ class MarkdownContext {
 
   final String? Function(int id) userName;
   final String? Function(int id) channelName;
+  final String? Function(int id)? roleName;
   final ValueChanged<String>? onLink;
   final ValueChanged<int>? onUser;
   final ValueChanged<int>? onChannel;
@@ -89,9 +92,9 @@ class _MarkdownViewState extends State<MarkdownView> {
       for (final inline in inlines)
         switch (inline) {
           MdText(:final text, :final bold, :final italic, :final strike) =>
-            TextSpan(
-              text: text,
-              style: base.copyWith(
+            emojiSpan(
+              text,
+              base.copyWith(
                 fontWeight: bold ? FontWeight.w600 : null,
                 fontStyle: italic ? FontStyle.italic : null,
                 decoration: strike ? TextDecoration.lineThrough : null,
@@ -151,6 +154,21 @@ class _MarkdownViewState extends State<MarkdownView> {
                     style: base.copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
+              ),
+            ),
+          ),
+          MdRoleMention(:final roleId) => WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              decoration: BoxDecoration(
+                color: colors.mentionBg,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                '@${links.roleName?.call(roleId) ?? 'unknown'}',
+                style: base.copyWith(fontWeight: FontWeight.w600),
               ),
             ),
           ),

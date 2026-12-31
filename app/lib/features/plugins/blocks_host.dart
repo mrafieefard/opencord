@@ -21,6 +21,7 @@ import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/toast.dart';
 import 'package:opencord_blocks/opencord_blocks.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// Implements [BlocksHost] for Opencord Desktop.
 class OpencordBlocksHost implements BlocksHost {
@@ -81,6 +82,7 @@ class OpencordBlocksHost implements BlocksHost {
       links: MarkdownContext(
         userName: (id) => serverData?.authorOf(id).name,
         channelName: (id) => serverData?.channels[id]?.name,
+        roleName: (id) => serverData?.roles[id]?.name,
       ),
       color: style.color ?? context.oc.text,
     );
@@ -116,7 +118,11 @@ class OpencordBlocksHost implements BlocksHost {
             onPressed: () => Navigator.pop(dialogContext, true),
           ),
         ],
-        child: SelectableText(url, style: OcText.body),
+        child: SelectableText(
+          url,
+          style: OcText.body,
+          contextMenuBuilder: ocTextMenu,
+        ),
       ),
     );
     if (confirmed == true) {

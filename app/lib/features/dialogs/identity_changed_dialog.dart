@@ -11,6 +11,7 @@ import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 import 'package:opencord/ui/widgets/toast.dart';
 
 /// Servers where a certificate other than the trusted one answered (§4.11),
@@ -86,6 +87,7 @@ class IdentityChangedDialog extends ConsumerWidget {
             child: SelectableText(
               hex == null ? 'Not known' : groupedFingerprint(hex),
               style: OcText.mono.copyWith(color: colors.text),
+              contextMenuBuilder: ocTextMenu,
             ),
           ),
         ],

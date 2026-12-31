@@ -15,7 +15,9 @@ import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
+import 'package:opencord/ui/widgets/state_icon.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
+import 'package:opencord/ui/widgets/settings_outline.dart';
 import 'package:opencord/ui/widgets/toast.dart';
 
 /// One page of a settings dialog.
@@ -27,6 +29,7 @@ class SettingsPage {
     required this.icon,
     required this.group,
     required this.builder,
+    this.fills = false,
   });
 
   final String id;
@@ -36,6 +39,18 @@ class SettingsPage {
   /// The heading it sits under in the navigation.
   final String group;
   final WidgetBuilder builder;
+
+  /// The page takes the whole area under the title and scrolls itself, with
+  /// [pagePadding] around what it shows. Others are scrolled by the dialog.
+  final bool fills;
+
+  /// Room around a page, and at the end for the save bar.
+  static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(
+    OcSpace.s24,
+    OcSpace.s24,
+    OcSpace.s24,
+    OcSpace.s24 + SaveBar.height,
+  );
 }
 
 /// Changes made on settings pages that wait for the save bar, as in
@@ -255,13 +270,16 @@ Future<void> showSettingsDialog(
   required String title,
   required List<SettingsPage> pages,
   String? initialPage,
+  Widget? heading,
   Widget? binding,
 }) => showOcDialog<void>(
   context: context,
+  raised: false,
   builder: (context) => SettingsDialog(
     title: title,
     pages: pages,
     initialPage: initialPage,
+    heading: heading,
     binding: binding,
   ),
 );
@@ -275,12 +293,16 @@ class SettingsDialog extends StatefulWidget {
     required this.title,
     required this.pages,
     this.initialPage,
+    this.heading,
     this.binding,
   });
 
   final String title;
   final List<SettingsPage> pages;
   final String? initialPage;
+
+  /// Shown over the pages in place of [title], for one that can change.
+  final Widget? heading;
 
   /// Built once for the whole dialog, out of sight: hands changes kept
   /// apart from the pages (client settings' drafts) to the save bar.
@@ -295,10 +317,12 @@ class SettingsDialog extends StatefulWidget {
 
 class _SettingsDialogState extends State<SettingsDialog> {
   final _changes = SettingsChanges();
+  final _outline = SettingsOutline();
 
   @override
   void dispose() {
     _changes.dispose();
+    _outline.dispose();
     super.dispose();
   }
 
@@ -339,140 +363,165 @@ class _SettingsDialogState extends State<SettingsDialog> {
       },
       child: SettingsScope(
         changes: _changes,
-        child: Center(
-          child: SizedBox(
-            width: math.min(SettingsDialog.maxSize.width, screen.width - 48),
-            height: math.min(SettingsDialog.maxSize.height, screen.height - 48),
-            child: Material(
-              type: MaterialType.transparency,
-              child: Container(
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: colors.elevated,
-                  borderRadius: BorderRadius.circular(OcRadius.dialog),
-                  border: Border.all(color: colors.border),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      width: SettingsDialog.navWidth,
-                      color: colors.sidebar,
-                      child: ListView(
-                        padding: const EdgeInsets.all(OcSpace.s12),
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(
-                              OcSpace.s8,
-                              OcSpace.s8,
-                              OcSpace.s8,
-                              OcSpace.s4,
-                            ),
-                            child: Semantics(
-                              header: true,
-                              child: Text(
-                                widget.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: OcText.title.copyWith(
-                                  color: colors.text,
-                                ),
-                              ),
-                            ),
-                          ),
-                          for (final MapEntry(key: group, value: items)
-                              in groups.entries) ...[
-                            SectionLabel(
-                              group,
+        child: SettingsOutlineScope(
+          outline: _outline,
+          child: Center(
+            child: SizedBox(
+              width: math.min(SettingsDialog.maxSize.width, screen.width - 48),
+              height: math.min(
+                SettingsDialog.maxSize.height,
+                screen.height - 48,
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: Container(
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: colors.chat,
+                    borderRadius: BorderRadius.circular(OcRadius.dialog),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        width: SettingsDialog.navWidth,
+                        color: colors.sidebar,
+                        child: ListView(
+                          padding: const EdgeInsets.all(OcSpace.s12),
+                          children: [
+                            Padding(
                               padding: const EdgeInsets.fromLTRB(
                                 OcSpace.s8,
-                                OcSpace.s16,
                                 OcSpace.s8,
-                                OcSpace.s6,
+                                OcSpace.s8,
+                                OcSpace.s4,
                               ),
-                            ),
-                            for (final item in items)
-                              _NavItem(
-                                page: item,
-                                selected: item.id == page.id,
-                                onTap: () => _open(item.id),
-                              ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    VerticalDivider(width: 1, color: colors.border),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Container(
-                            height: OcSize.header,
-                            padding: const EdgeInsets.only(
-                              left: OcSpace.s24,
-                              right: OcSpace.s12,
-                            ),
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(color: colors.border),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Semantics(
-                                    header: true,
-                                    child: Text(
-                                      page.label,
-                                      maxLines: 1,
+                              child: Semantics(
+                                header: true,
+                                child:
+                                    widget.heading ??
+                                    Text(
+                                      widget.title,
+                                      maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: OcText.title.copyWith(
                                         color: colors.text,
                                       ),
                                     ),
-                                  ),
-                                ),
-                                OcIconButton(
-                                  icon: OcIcons.close,
-                                  tooltip: 'Close settings',
-                                  onPressed: _close,
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-                          Expanded(
-                            child: Stack(
-                              children: [
-                                Positioned.fill(
-                                  child: SingleChildScrollView(
-                                    key: PageStorageKey(page.id),
-                                    // Room for the save bar over the end.
-                                    padding: const EdgeInsets.fromLTRB(
-                                      OcSpace.s24,
-                                      OcSpace.s24,
-                                      OcSpace.s24,
-                                      OcSpace.s24 + SaveBar.height,
-                                    ),
-                                    child: KeyedSubtree(
-                                      key: ValueKey(page.id),
-                                      child: page.builder(context),
-                                    ),
-                                  ),
+                            for (final MapEntry(key: group, value: items)
+                                in groups.entries) ...[
+                              SectionLabel(
+                                group,
+                                padding: const EdgeInsets.fromLTRB(
+                                  OcSpace.s8,
+                                  OcSpace.s16,
+                                  OcSpace.s8,
+                                  OcSpace.s6,
                                 ),
-                                Positioned(
-                                  left: OcSpace.s16,
-                                  right: OcSpace.s16,
-                                  bottom: OcSpace.s16,
-                                  child: SaveBar(changes: _changes),
+                              ),
+                              for (final item in items) ...[
+                                _NavItem(
+                                  key: ValueKey('nav-${item.id}'),
+                                  page: item,
+                                  selected: item.id == page.id,
+                                  onTap: () => _open(item.id),
                                 ),
-                                ?widget.binding,
+                                if (item.id == page.id)
+                                  _NavOutline(outline: _outline),
                               ],
-                            ),
-                          ),
-                        ],
+                            ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                      VerticalDivider(width: 1, color: colors.border),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Container(
+                              height: OcSize.header,
+                              padding: const EdgeInsets.only(
+                                left: OcSpace.s24,
+                                right: OcSpace.s12,
+                              ),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(color: colors.border),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Semantics(
+                                      header: true,
+                                      child: Text(
+                                        page.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: OcText.title.copyWith(
+                                          color: colors.text,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  OcIconButton(
+                                    icon: OcIcons.close,
+                                    tooltip: 'Close settings',
+                                    onPressed: _close,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Expanded(
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child:
+                                        NotificationListener<
+                                          ScrollNotification
+                                        >(
+                                          onNotification: (notification) {
+                                            if (notification.depth == 0) {
+                                              _outline.scrolled();
+                                            }
+                                            return false;
+                                          },
+                                          child: page.fills
+                                              ? KeyedSubtree(
+                                                  key: ValueKey(page.id),
+                                                  child: page.builder(context),
+                                                )
+                                              : SingleChildScrollView(
+                                                  key: PageStorageKey(page.id),
+                                                  padding:
+                                                      SettingsPage.pagePadding,
+                                                  child: KeyedSubtree(
+                                                    key: ValueKey(page.id),
+                                                    child: page.builder(
+                                                      context,
+                                                    ),
+                                                  ),
+                                                ),
+                                        ),
+                                  ),
+                                  Positioned(
+                                    left: OcSpace.s16,
+                                    right: OcSpace.s16,
+                                    bottom: OcSpace.s16,
+                                    child: SaveBar(changes: _changes),
+                                  ),
+                                  ?widget.binding,
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -485,6 +534,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
 
 class _NavItem extends StatelessWidget {
   const _NavItem({
+    super.key,
     required this.page,
     required this.selected,
     required this.onTap,
@@ -515,9 +565,10 @@ class _NavItem extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(
+            _NavIcon(
               page.icon,
-              size: OcSize.iconRow,
+              hovered: state.hovered,
+              selected: selected,
               color: selected ? colors.text : colors.textSecondary,
             ),
             const SizedBox(width: OcSpace.s10),
@@ -529,6 +580,123 @@ class _NavItem extends StatelessWidget {
                 style: OcText.body.copyWith(
                   fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   color: selected ? colors.text : colors.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The headings of the page that is open, under its entry in the navigation:
+/// a thin line to the left, the heading at the top of the page marked on it,
+/// and a tap on one scrolls to it. Pages with fewer than two headings have
+/// nothing to list.
+class _NavOutline extends StatelessWidget {
+  const _NavOutline({required this.outline});
+
+  final SettingsOutline outline;
+
+  /// Where the line runs: under the middle of the page's icon.
+  static const double _lineX = OcSpace.s8 + OcSize.iconRow / 2;
+  static const double _rowHeight = 30;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.oc;
+    final motion = OcMotion.of(context);
+    return ListenableBuilder(
+      listenable: outline,
+      builder: (context, _) {
+        final entries = outline.entries;
+        if (entries.length < 2) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: OcSpace.s4),
+          child: Stack(
+            children: [
+              Positioned(
+                left: _lineX - 0.5,
+                top: 2,
+                bottom: 2,
+                width: 1,
+                child: ColoredBox(color: colors.border),
+              ),
+              Column(
+                children: [
+                  for (final entry in entries)
+                    _OutlineItem(
+                      key: ValueKey('outline-${entry.title}'),
+                      entry: entry,
+                      active: entry.token == outline.active,
+                      duration: motion.hover,
+                      onTap: () => outline.jumpTo(entry),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _OutlineItem extends StatelessWidget {
+  const _OutlineItem({
+    super.key,
+    required this.entry,
+    required this.active,
+    required this.duration,
+    required this.onTap,
+  });
+
+  final OutlineEntry entry;
+  final bool active;
+  final Duration duration;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.oc;
+    return Hoverable(
+      onTap: onTap,
+      semanticLabel: entry.title,
+      selected: active,
+      builder: (context, state) => SizedBox(
+        height: _NavOutline._rowHeight,
+        child: Stack(
+          children: [
+            // The mark on the line.
+            Positioned(
+              left: _NavOutline._lineX - 1,
+              top: 6,
+              bottom: 6,
+              width: 2,
+              child: AnimatedOpacity(
+                opacity: active ? 1 : 0,
+                duration: duration,
+                child: ColoredBox(color: colors.text),
+              ),
+            ),
+            Positioned.fill(
+              left: OcSpace.s8 + OcSize.iconRow + OcSpace.s10,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: AnimatedDefaultTextStyle(
+                  duration: duration,
+                  style: OcText.small.copyWith(
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    color: active || state.active
+                        ? colors.text
+                        : colors.textMuted,
+                  ),
+                  child: Text(
+                    entry.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ),
@@ -630,4 +798,27 @@ class _SaveBarState extends State<SaveBar> {
       },
     );
   }
+}
+
+class _NavIcon extends StatelessWidget {
+  const _NavIcon(
+    this.icon, {
+    required this.hovered,
+    required this.selected,
+    required this.color,
+  });
+
+  final IconData icon;
+  final bool hovered;
+  final bool selected;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => StateIcon(
+    icon,
+    size: OcSize.iconRow,
+    color: color,
+    hovered: hovered,
+    replay: selected,
+  );
 }

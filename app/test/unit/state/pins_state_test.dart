@@ -66,4 +66,38 @@ void main() {
       same(pins),
     );
   });
+
+  test('an unpin event removes it, a pin event leaves the reload to the '
+      'notifier', () {
+    final pins = [pinned(7), pinned(2)];
+
+    final unpinned = reducePins(
+      pins,
+      const MessagePinChanged(serverKey, generalId, 7, false),
+      channelId: generalId,
+    );
+    final pinnedNow = reducePins(
+      pins,
+      const MessagePinChanged(serverKey, generalId, 9, true),
+      channelId: generalId,
+    );
+
+    expect(unpinned.map((m) => m.id), [2]);
+    expect(pinnedNow, same(pins));
+  });
+
+  test('reactions on a pinned message show in the pins', () {
+    const reactions = [
+      Reaction(emoji: '🎉', userIds: [3], me: false),
+    ];
+
+    final pins = reducePins(
+      [pinned(7), pinned(2)],
+      const MessageReactionsChanged(serverKey, generalId, 2, reactions),
+      channelId: generalId,
+    );
+
+    expect(pins[1].reactions, reactions);
+    expect(pins[0].reactions, isEmpty);
+  });
 }

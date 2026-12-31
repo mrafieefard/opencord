@@ -26,7 +26,7 @@ class PermissionInfo {
 }
 
 /// The groups the roles editor shows (§8.2, Phase 2 plan §5.1): General ·
-/// Text · Members · Voice & video · Soundboard · Advanced.
+/// Text · Members · Voice & Video · Soundboard · Advanced.
 const permissionGroups = <(String, List<PermissionInfo>)>[
   (
     'General',
@@ -131,7 +131,7 @@ const permissionGroups = <(String, List<PermissionInfo>)>[
     ],
   ),
   (
-    'Voice & video',
+    'Voice & Video',
     [
       PermissionInfo(Permissions.connect, 'Connect', 'Join voice channels'),
       PermissionInfo(

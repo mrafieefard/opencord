@@ -5,7 +5,6 @@ import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/voice_view_prefs.dart';
-import 'package:opencord/features/chat/audio_player_bar.dart';
 import 'package:opencord/features/chat/attachment_drop.dart';
 import 'package:opencord/features/chat/chat_controller.dart';
 import 'package:opencord/features/chat/connection_banner.dart';
@@ -148,45 +147,36 @@ class _ChatAreaState extends ConsumerState<ChatArea> {
               widget.voiceChatAlone ??
               (voiceChat &&
                   width - OcFloats.voiceChat - 1 < OcFloats.voiceStageMin);
+          final Widget content = noServers
+              ? const NoServersView()
+              : open != null && channel!.kind.isTextLike
+              ? _channelChat(open, unreachable, pins: pins)
+              : open != null && channel!.kind == ChannelKind.voice
+              ? ((voiceChat && chatAlone)
+                    ? _channelChat(
+                        open,
+                        unreachable,
+                        pins: false,
+                        includeComposer: widget.includeComposer,
+                      )
+                    : VoiceView(key: ValueKey(('voice', open)), channel: open))
+              : open != null && channel!.kind == ChannelKind.plugin
+              ? PluginArea(
+                  key: ValueKey(('plugin', open)),
+                  place: ChannelPlace(open.server, open.channel),
+                )
+              : const SizedBox();
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ChatHeader(
-                voiceChatAlone: chatAlone,
                 channel: open,
                 onOpenSidebar: widget.onOpenSidebar,
                 onJumpTo: _controller.jumpToMessage,
               ),
               if (server != null && !noServers)
                 ConnectionBanner(serverKey: server),
-              const AudioPlayerBar(),
-              if (noServers)
-                const Expanded(child: NoServersView())
-              else if (open != null && channel!.kind.isTextLike)
-                Expanded(child: _channelChat(open, unreachable, pins: pins))
-              else if (open != null && channel!.kind == ChannelKind.voice)
-                Expanded(
-                  child: (voiceChat && chatAlone)
-                      ? _channelChat(
-                          open,
-                          unreachable,
-                          pins: false,
-                          includeComposer: widget.includeComposer,
-                        )
-                      : VoiceView(
-                          key: ValueKey(('voice', open)),
-                          channel: open,
-                        ),
-                )
-              else if (open != null && channel!.kind == ChannelKind.plugin)
-                Expanded(
-                  child: PluginArea(
-                    key: ValueKey(('plugin', open)),
-                    place: ChannelPlace(open.server, open.channel),
-                  ),
-                )
-              else
-                const Expanded(child: SizedBox()),
+              Expanded(child: content),
             ],
           );
         },

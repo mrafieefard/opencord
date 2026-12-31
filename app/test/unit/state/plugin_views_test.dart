@@ -21,6 +21,7 @@ void main() {
   // Fails if core plugin channel or state cannot be mapped to model, or Ready ignores pluginChannelTypes.
   test('channel_kind_and_state_map_from_the_core', () {
     const coreChannel = core.Channel(
+      icon: '',
       id: 42,
       kind: core.ChannelKind.plugin,
       name: 'tickets',
@@ -45,6 +46,7 @@ void main() {
     expect(channel.isPlugin, isTrue);
 
     const stoppedCore = core.Channel(
+      icon: '',
       id: 43,
       kind: core.ChannelKind.plugin,
       name: 'archive',

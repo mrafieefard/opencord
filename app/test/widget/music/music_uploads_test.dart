@@ -67,6 +67,36 @@ String? _playing(MockApp app, MusicChannel channel) =>
     app.read(musicSessionProvider(channel)).value?.nowPlaying?.track.title;
 
 void main() {
+  testWidgets('the menu uploads above the settings, and has no Expand', (
+    tester,
+  ) async {
+    final app = await MockApp.pump(tester);
+    await _openMusic(tester, app);
+    await tester.tap(_inPanel(find.byTooltip('More')));
+    await _settle(tester);
+
+    Finder item(String label) => find.descendant(
+      of: find.byType(OcMenuPanel),
+      matching: find.text(label),
+    );
+    expect(
+      tester.getCenter(item('Upload music')).dy,
+      lessThan(tester.getCenter(item('Music settings')).dy),
+    );
+    expect(item('Expand'), findsNothing);
+    await app.dispose(tester);
+  });
+
+  testWidgets('a video is taken for its sound', (tester) async {
+    final app = await MockApp.pump(tester);
+    final channel = await _openMusic(tester, app);
+    expect(_drop(app, channel, ['/home/me/clip.mp4', '/a/pic.png']), [
+      '/a/pic.png',
+    ]);
+    await _pumpFor(tester, const Duration(seconds: 3));
+    await app.dispose(tester);
+  });
+
   testWidgets('a dropped song shows its progress, then joins the queue', (
     tester,
   ) async {
@@ -76,7 +106,7 @@ void main() {
     expect(_drop(app, channel, ['/home/me/Night Drive.mp3']), isEmpty);
     await tester.pump();
     expect(_inPanel(find.text('Night Drive.mp3')), findsOneWidget);
-    expect(_inPanel(find.text('Checking…')), findsOneWidget);
+    expect(_inPanel(find.text('Preparing…')), findsOneWidget);
 
     await _pumpFor(tester, const Duration(milliseconds: 300));
     expect(

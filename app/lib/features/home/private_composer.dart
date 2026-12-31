@@ -17,6 +17,7 @@ import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
 import 'package:opencord/ui/widgets/popover.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// The text composer for private conversations (§6.3).
 class PrivateComposer extends ConsumerStatefulWidget {
@@ -203,6 +204,7 @@ class PrivateComposerState extends ConsumerState<PrivateComposer> {
           cursorColor: colors.text,
           textDirection: textDirectionOf(_controller.text),
           decoration: composerFieldDecoration(context, 'Message $name'),
+          contextMenuBuilder: ocTextMenu,
         ),
       ),
       trailing: [
@@ -221,13 +223,17 @@ class PrivateComposerState extends ConsumerState<PrivateComposer> {
             icon: OcIcons.mood,
             tooltip: 'Emoji',
             onPressed: () async {
-              final emoji = await showEmojiPicker(
+              var picked = false;
+              await showEmojiPicker(
                 context,
                 anchor: globalRectOf(context),
+                onPicked: (emoji) {
+                  if (!mounted) return;
+                  picked = true;
+                  _insert(emoji);
+                },
               );
-              if (emoji == null || !mounted) return;
-              _focusNode.requestFocus();
-              _insert(emoji);
+              if (picked && mounted) _focusNode.requestFocus();
             },
           ),
         ),

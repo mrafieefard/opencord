@@ -6,6 +6,9 @@ import 'package:flutter/painting.dart';
 /// The update square's and the restart animation's colours (background
 /// updates plan, Global Constraints). The same in both themes.
 abstract final class UpdateColors {
+  /// The title row's update button: its icon, in both themes.
+  static const button = Color(0xFF2EA043);
+
   /// The arrow's gradient, and the tile's wash at [washRest] or
   /// [washHover] opacity.
   static const iconFrom = Color(0xFF3D85F7);
@@ -19,11 +22,11 @@ abstract final class UpdateColors {
   static const washHover = 0.24;
 
   /// The fill that covers the window during an update restart.
-  static const fillFrom = Color(0xFF2D63D8);
-  static const fillTo = Color(0xFF6E47D3);
+  static const fillFrom = Color(0xFF2F9A62);
+  static const fillTo = Color(0xFF1C7A64);
 
   /// The native window's background on the covered path: the fill's middle.
-  static const windowBackground = Color(0xFF4D55D6);
+  static const windowBackground = Color(0xFF268A63);
 
   /// The arrow's own colour under its gradient: any opaque colour, as the
   /// gradient replaces it (`BlendMode.srcIn`).

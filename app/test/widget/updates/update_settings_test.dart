@@ -27,14 +27,14 @@ Future<void> _pumpFor(WidgetTester tester, Duration total) async {
 Finder _inPage(Finder finder) =>
     find.descendant(of: find.byType(SettingsDialog), matching: finder);
 
-Future<void> _openAbout(WidgetTester tester) async {
+Future<void> _openGeneral(WidgetTester tester) async {
   await tester.tap(
     find.byWidgetPredicate(
       (widget) => widget is OcIconButton && widget.tooltip == 'User settings',
     ),
   );
   await _pumpFor(tester, const Duration(milliseconds: 200));
-  await tester.tap(_inPage(find.text('About')));
+  await tester.tap(_inPage(find.text('General')));
   await _pumpFor(tester, const Duration(milliseconds: 200));
 }
 
@@ -69,14 +69,14 @@ void main() {
     );
     app.read(releaseTrackProvider);
     await tester.pump();
-    await _openAbout(tester);
+    await _openGeneral(tester);
     return app;
   }
 
   Finder button(String label) => _inPage(find.widgetWithText(OcButton, label));
 
   testWidgets('settings_shows_the_new_description', (tester) async {
-    // Fails if `_UpdatesSection` keeps the old footer with a launcher that
+    // Fails if `UpdatesSection` keeps the old footer with a launcher that
     // can prepare.
     final app = await pump(tester);
     expect(
@@ -95,7 +95,7 @@ void main() {
   testWidgets('an old launcher keeps the restart row and the old words', (
     tester,
   ) async {
-    // Fails if `_UpdatesSection` shows the background row without the
+    // Fails if `UpdatesSection` shows the background row without the
     // `prepare` feature: the core never started checking.
     final app = await pump(tester, features: const {});
     expect(_inPage(find.text('Check for updates now')), findsOneWidget);

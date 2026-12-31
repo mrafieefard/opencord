@@ -9,6 +9,7 @@ import 'package:opencord/core/model/server.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
+import 'package:opencord/features/channels/notify_menu.dart';
 import 'package:opencord/features/dialogs/add_server_dialog.dart';
 import 'package:opencord/features/dialogs/invite_dialog.dart';
 import 'package:opencord/features/members/member_avatar.dart';
@@ -21,10 +22,15 @@ import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
+import 'package:opencord/ui/widgets/popup_route.dart';
+import 'package:opencord/ui/widgets/state_icon.dart';
 import 'package:opencord/ui/widgets/avatar.dart';
 import 'package:opencord/ui/widgets/badges.dart';
 import 'package:opencord/ui/widgets/confirm_dialog.dart';
+import 'package:opencord/ui/widgets/hover_icon.dart';
+import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
+import 'package:opencord/ui/widgets/oc_float.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/toast.dart';
 
@@ -59,6 +65,11 @@ class RailPopoverScope extends InheritedWidget {
 class ServerRail extends ConsumerStatefulWidget {
   const ServerRail({super.key});
 
+  /// The three floats: private messages, the servers, "Add a server".
+  static const privateKey = Key('rail-private-float');
+  static const serversKey = Key('rail-servers-float');
+  static const addKey = Key('rail-add-float');
+
   @override
   ConsumerState<ServerRail> createState() => _ServerRailState();
 }
@@ -82,6 +93,27 @@ class _ServerRailState extends ConsumerState<ServerRail>
   /// A rail item is being dragged: no popover until it lands.
   bool _reordering = false;
 
+  /// The add dialog is out of the button's float: the float is the dialog.
+  bool _addOpen = false;
+
+  Future<void> _openAdd(BuildContext item) async {
+    hidePopover('add');
+    setState(() => _addOpen = true);
+    // The float itself goes to the middle and becomes the dialog.
+    await showAddServer(
+      context,
+      from: globalRectOf(item),
+      fromChild: OcFloat(
+        child: Center(
+          child: Icon(OcIcons.add, size: 28, color: context.oc.text),
+        ),
+      ),
+    );
+    // It is back in its place once the float has flown home.
+    await Future<void>.delayed(ocDialogFromClose);
+    if (mounted) setState(() => _addOpen = false);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -95,6 +127,21 @@ class _ServerRailState extends ConsumerState<ServerRail>
     });
   }
 
+  Size? _window;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The name popover is placed by where its item was.
+    final window = MediaQuery.sizeOf(context);
+    if (_window != null && _window != window) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) dismissImmediately();
+      });
+    }
+    _window = window;
+  }
+
   @override
   void dispose() {
     _leaveTimer?.cancel();
@@ -106,10 +153,13 @@ class _ServerRailState extends ConsumerState<ServerRail>
 
   @override
   void showPopover(Object id, BuildContext itemContext) {
+    // Under a menu, which lets the pointer through to here, it would only
+    // show behind it.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
     final box = itemContext.findRenderObject() as RenderBox?;
     if (box == null || !box.attached) return;
     final center = box.localToGlobal(box.size.center(Offset.zero));
-    _showAt(id, center.dy);
+    _showAt(id, center.dy - layerOrigin(context).dy);
   }
 
   void _showAt(Object id, double y) {
@@ -214,142 +264,131 @@ class _ServerRailState extends ConsumerState<ServerRail>
 
     return RailPopoverScope(
       controller: this,
-      child: OverlayPortal(
-        controller: _portalController,
-        overlayChildBuilder: (context) {
-          if (!_visible || _activeId == null) {
-            return const SizedBox.shrink();
-          }
-          return Positioned(
-            left: 78,
-            top: _currentY,
-            child: FractionalTranslation(
-              translation: const Offset(0, -0.5),
-              child: IgnorePointer(
-                child: FadeTransition(
-                  key: const Key('rail-popover-fade'),
-                  opacity: _opacityController,
-                  child: ScaleTransition(
-                    key: const Key('rail-popover-scale'),
-                    scale: _scaleController,
-                    alignment: Alignment.centerLeft,
-                    child: RailPopover(id: _activeId!),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-        child: ColoredBox(
-          color: colors.sidebar,
-          child: Column(
+      child: Stack(
+        fit: StackFit.passthrough,
+        // The floats' shadows reach past the rail.
+        clipBehavior: Clip.none,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: OcSpace.s8),
-                child: Builder(
-                  builder: (item) => Hoverable(
-                    onTap: () =>
-                        ref.read(navigationProvider.notifier).openHome(),
-                    semanticLabel: 'Private messages',
-                    onHover: (hovered) {
-                      if (hovered) {
-                        showPopover('private', item);
-                      } else {
-                        hidePopover('private');
-                      }
-                    },
-                    onFocusChange: (focused) {
-                      if (focused) {
-                        showPopover('private', item);
-                      } else {
-                        hidePopover('private');
-                      }
-                    },
-                    builder: (context, state) => RailItemView(
-                      id: 'private',
-                      name: 'Private',
-                      glyph: OcIcons.chat,
-                      selected: ref.watch(homeShownProvider),
-                      hovered: state.active,
-                      mentions: ref.watch(privateUnreadProvider),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 2,
-                ),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 1,
-                  child: ColoredBox(color: colors.border),
-                ),
-              ),
-              Expanded(
-                child: ReorderableListView.builder(
-                  // Each item ends in its gap of 6: 6 under the rule, 8 at the
-                  // list's end.
-                  padding: const EdgeInsets.only(top: 6, bottom: 2),
-                  buildDefaultDragHandles: false,
-                  itemCount: servers.length,
-                  proxyDecorator: (child, index, animation) =>
-                      Opacity(opacity: 0.9, child: child),
-                  onReorderStart: (index) {
-                    _reordering = true;
-                    dismissImmediately();
-                  },
-                  onReorderEnd: (index) => _reordering = false,
-                  onReorderItem: (from, to) => ref
-                      .read(serverListProvider.notifier)
-                      .move(servers[from].key, to),
-                  itemBuilder: (context, index) => Padding(
-                    key: ValueKey(servers[index].key),
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: ReorderableDragStartListener(
-                      index: index,
-                      child: _RailEntry(server: servers[index]),
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
-                child: Builder(
-                  builder: (item) => Hoverable(
-                    onTap: () => showAddServer(context),
-                    semanticLabel: 'Add a server',
-                    onHover: (hovered) {
-                      if (hovered) {
-                        showPopover('add', item);
-                      } else {
-                        hidePopover('add');
-                      }
-                    },
-                    onFocusChange: (focused) {
-                      if (focused) {
-                        showPopover('add', item);
-                      } else {
-                        hidePopover('add');
-                      }
-                    },
-                    builder: (context, state) => AnimatedContainer(
-                      duration: motion.hover,
-                      curve: OcMotion.curve,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: state.active ? colors.hover : Colors.transparent,
-                        borderRadius: BorderRadius.circular(10),
+              // Private messages, the servers and "Add a server" each float on
+              // their own, with the shell's gap between them.
+              OcFloat(
+                key: ServerRail.privateKey,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: _squareInset),
+                  child: Builder(
+                    builder: (item) => Hoverable(
+                      onTap: () =>
+                          ref.read(navigationProvider.notifier).openHome(),
+                      semanticLabel: 'Private messages',
+                      onHover: (hovered) {
+                        if (hovered) {
+                          showPopover('private', item);
+                        } else {
+                          hidePopover('private');
+                        }
+                      },
+                      onFocusChange: (focused) {
+                        if (focused) {
+                          showPopover('private', item);
+                        } else {
+                          hidePopover('private');
+                        }
+                      },
+                      builder: (context, state) => RailItemView(
+                        id: 'private',
+                        name: 'Private',
+                        glyph: OcIcons.chat,
+                        // Its own float: the filled button alone says it's open,
+                        // and it keeps the hovered shape.
+                        pill: false,
+                        morphs: false,
+                        selected: ref.watch(homeShownProvider),
+                        hovered: state.active,
+                        mentions: ref.watch(privateUnreadProvider),
                       ),
-                      alignment: Alignment.center,
-                      child: Icon(
-                        OcIcons.add,
-                        size: 20,
-                        color: state.active
-                            ? colors.text
-                            : colors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: OcFloats.gap),
+              Expanded(
+                child: OcFloat(
+                  key: ServerRail.serversKey,
+                  child: ReorderableListView.builder(
+                    // Each item ends in its gap of 6; the first icon sits as far
+                    // from the float's edge as it does from the sides.
+                    padding: const EdgeInsets.only(top: _squareInset),
+                    buildDefaultDragHandles: false,
+                    itemCount: servers.length,
+                    proxyDecorator: (child, index, animation) =>
+                        Opacity(opacity: 0.9, child: child),
+                    onReorderStart: (index) {
+                      _reordering = true;
+                      dismissImmediately();
+                    },
+                    onReorderEnd: (index) => _reordering = false,
+                    onReorderItem: (from, to) => ref
+                        .read(serverListProvider.notifier)
+                        .move(servers[from].key, to),
+                    itemBuilder: (context, index) => Padding(
+                      key: ValueKey(servers[index].key),
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: ReorderableDragStartListener(
+                        index: index,
+                        child: _RailEntry(server: servers[index]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: OcFloats.gap),
+              Opacity(
+                opacity: _addOpen ? 0 : 1,
+                child: OcFloat(
+                  key: ServerRail.addKey,
+                  child: SizedBox(
+                    height: _addSize,
+                    child: Builder(
+                      builder: (item) => Hoverable(
+                        onTap: () => _openAdd(item),
+                        semanticLabel: 'Add a server',
+                        onHover: (hovered) {
+                          if (hovered) {
+                            showPopover('add', item);
+                          } else {
+                            hidePopover('add');
+                          }
+                        },
+                        onFocusChange: (focused) {
+                          if (focused) {
+                            showPopover('add', item);
+                          } else {
+                            hidePopover('add');
+                          }
+                        },
+                        builder: (context, state) => AnimatedContainer(
+                          duration: motion.hover,
+                          curve: OcMotion.curve,
+                          // The hover fills the whole float, which clips it
+                          // to its corners.
+                          decoration: BoxDecoration(
+                            color: state.active
+                                ? colors.hover
+                                : Colors.transparent,
+                          ),
+                          alignment: Alignment.center,
+                          child: HoverIcon(
+                            OcIcons.add,
+                            size: 28,
+                            color: state.active
+                                ? colors.text
+                                : colors.textSecondary,
+                            hovered: state.active,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -357,14 +396,70 @@ class _ServerRailState extends ConsumerState<ServerRail>
               ),
             ],
           ),
-        ),
+          // Beside the floats, not round them: an OverlayPortal puts its
+          // child under a semantics node it grafts the popover onto, and
+          // with the floats under it Flutter left their semantics nodes
+          // orphaned, which broke the semantics tree for good. The popover
+          // is placed in overlay coordinates, so the anchor needs no size.
+          Positioned(
+            left: 0,
+            top: 0,
+            child: OverlayPortal(
+              controller: _portalController,
+              overlayChildBuilder: (context) {
+                if (!_visible || _activeId == null) {
+                  return const SizedBox.shrink();
+                }
+                return Positioned(
+                  left: 78,
+                  top: _currentY,
+                  child: FractionalTranslation(
+                    translation: const Offset(0, -0.5),
+                    child: IgnorePointer(
+                      child: FadeTransition(
+                        key: const Key('rail-popover-fade'),
+                        opacity: _opacityController,
+                        child: ScaleTransition(
+                          key: const Key('rail-popover-scale'),
+                          scale: _scaleController,
+                          alignment: Alignment.centerLeft,
+                          child: RailPopover(id: _activeId!),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+              child: const SizedBox.shrink(),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
+/// Inside the private messages float: with a rail item's own 3 above and below
+/// its icon and the float's 1 px border, the icon sits 8 from every edge, so
+/// the float is a square as wide as the rail.
+const double _squareInset = 4;
+
+/// The "Add a server" tile fills its float, a square as wide as the rail
+/// (inside the border), and its hover with it.
+const double _addSize = OcFloats.rail - 2;
+
 /// Where a server's connection stands, as the rail shows it (§5.2).
 enum RailConnection { connected, connecting, failed }
+
+/// The user's own call on a server: none, in the front tab (a green badge),
+/// or only in other tabs. Only one server can have the front tab's call.
+enum RailVoice { none, front, background }
+
+/// [key]'s call as the rail shows it, from the user's calls by tab.
+RailVoice railVoiceOf(VoiceCallsState calls, String key) {
+  if (calls.byTab[calls.frontTab]?.serverKey == key) return RailVoice.front;
+  return calls.onServer(key) == null ? RailVoice.none : RailVoice.background;
+}
 
 String _stateLabel(ConnectionStatus status) => switch (status.phase) {
   ConnectionPhase.connected => 'Connected',
@@ -398,12 +493,18 @@ class _RailEntry extends ConsumerWidget {
       ),
     );
     final mentions = ref.watch(activityProvider(key).select((a) => a.mentions));
+    final voice = ref.watch(
+      voiceCallsProvider.select((calls) => railVoiceOf(calls, key)),
+    );
     final scope = RailPopoverScope.of(context);
 
     return Hoverable(
       onTap: () => ref.read(navigationProvider.notifier).openServer(key),
-      onSecondaryTap: (position) =>
-          _showMenu(context, ref, position, name, muted),
+      onSecondaryTap: (position) {
+        // The name popover would sit under the menu.
+        scope?.dismissImmediately();
+        _showMenu(context, ref, position, name);
+      },
       semanticLabel: '$name, ${_stateLabel(status)}',
       selected: selected,
       focusRadius: BorderRadius.circular(OcRadius.serverIconActive),
@@ -432,7 +533,8 @@ class _RailEntry extends ConsumerWidget {
         selected: selected,
         hovered: state.active,
         unread: unread && !muted,
-        mentions: muted ? 0 : mentions,
+        mentions: mentions,
+        voice: voice,
         connection: switch (status.phase) {
           ConnectionPhase.connected => RailConnection.connected,
           ConnectionPhase.connecting ||
@@ -443,14 +545,13 @@ class _RailEntry extends ConsumerWidget {
     );
   }
 
-  /// Mark as read · Mute / Unmute notifications · Invite people ·
+  /// Mark as read · Notifications · Invite people ·
   /// Server settings (if permitted) · Copy address · — · Leave server.
   Future<void> _showMenu(
     BuildContext context,
     WidgetRef ref,
     Offset position,
     String name,
-    bool muted,
   ) {
     final data = ref.read(serverProvider(server.key)).data;
     return showOcMenu(
@@ -463,13 +564,7 @@ class _RailEntry extends ConsumerWidget {
           onSelected: () =>
               ref.read(activityProvider(server.key).notifier).markAllRead(),
         ),
-        OcMenuItem(
-          label: muted ? 'Unmute notifications' : 'Mute notifications',
-          icon: muted ? OcIcons.notifications : OcIcons.notificationsOff,
-          onSelected: () => ref
-              .read(notificationPrefsProvider.notifier)
-              .toggleServer(server.key),
-        ),
+        notifyMenu(ref, server.key),
         if (data?.can(Permissions.createInvite) ?? false)
           OcMenuItem(
             label: 'Invite people',
@@ -535,6 +630,9 @@ class RailItemView extends StatelessWidget {
     this.mentions = 0,
     this.connection = RailConnection.connected,
     this.icon,
+    this.pill = true,
+    this.morphs = true,
+    this.voice = RailVoice.none,
   });
 
   final Object id;
@@ -551,13 +649,25 @@ class RailItemView extends StatelessWidget {
   final int mentions;
   final RailConnection connection;
 
+  /// The pill on the left edge for selected, hovered and unread.
+  final bool pill;
+
+  /// Whether the icon rounds off at rest and squares to the hovered radius
+  /// when hovered or selected; when false it keeps the hovered radius.
+  final bool morphs;
+
+  /// The speaker chip at the top right while the user is in a call here.
+  final RailVoice voice;
+
   static const double height = 52;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
     final motion = OcMotion.of(context);
-    final pill = selected
+    final pill = !this.pill
+        ? 0.0
+        : selected
         ? 34.0
         : hovered
         ? 18.0
@@ -600,7 +710,7 @@ class RailItemView extends StatelessWidget {
                   children: [
                     TweenAnimationBuilder<double>(
                       tween: Tween(
-                        end: selected || hovered
+                        end: selected || hovered || !morphs
                             ? OcRadius.serverIconActive
                             : OcRadius.serverIcon,
                       ),
@@ -618,10 +728,11 @@ class RailItemView extends StatelessWidget {
                           ),
                         );
                         final centerContent = glyph != null
-                            ? Icon(
-                                glyph,
+                            ? StateIcon(
+                                glyph!,
                                 size: 20,
                                 color: selected ? colors.onAccent : colors.text,
+                                hovered: hovered,
                               )
                             : initials;
                         final icon = this.icon;
@@ -656,38 +767,54 @@ class RailItemView extends StatelessWidget {
                         );
                       },
                     ),
-                    if (mentions > 0)
-                      // The badge at -4, its ring outside that.
-                      Positioned(
-                        top: -6,
-                        right: -6,
-                        child: _Ringed(
-                          ring: colors.sidebar,
-                          radius: 11,
-                          child: UnreadBadge(count: mentions),
-                        ),
+                    // New messages at the bottom right: the badge at -4, its
+                    // ring outside that.
+                    Positioned(
+                      bottom: -(4 + railBadgeRing),
+                      right: -(4 + railBadgeRing),
+                      child: _BadgePop(
+                        child: mentions > 0
+                            ? _Ringed(
+                                key: const ValueKey('mentions'),
+                                ring: colors.sidebar,
+                                radius: 9 + railBadgeRing,
+                                child: UnreadBadge(count: mentions),
+                              )
+                            : null,
                       ),
-                    if (connection != RailConnection.connected)
-                      Positioned(
-                        right: -3,
-                        bottom: -3,
-                        child: Container(
-                          width: 18,
-                          height: 18,
-                          decoration: BoxDecoration(
-                            color: colors.sidebar,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            connection == RailConnection.failed
-                                ? OcIcons.error
-                                : OcIcons.sync,
-                            size: 12,
-                            fill: 0,
-                            color: colors.textSecondary,
-                          ),
-                        ),
+                    ),
+                    // The top right: reconnecting or failed while the server
+                    // is disconnected, else the speaker while you're in a call
+                    // here.
+                    Positioned(
+                      top: -_TopChip.inset,
+                      right: -_TopChip.inset,
+                      child: _BadgePop(
+                        child: connection != RailConnection.connected
+                            ? _TopChip(
+                                key: const Key('rail-connection'),
+                                ring: colors.sidebar,
+                                color: colors.sidebar,
+                                icon: connection == RailConnection.failed
+                                    ? OcIcons.error
+                                    : OcIcons.sync,
+                                iconColor: colors.textSecondary,
+                              )
+                            : voice != RailVoice.none
+                            ? _TopChip(
+                                key: const Key('rail-voice'),
+                                ring: colors.sidebar,
+                                // Green for the front tab's call; a call in a
+                                // tab behind keeps the rail's colour.
+                                color: voice == RailVoice.front
+                                    ? colors.live
+                                    : colors.sidebar,
+                                icon: OcIcons.volumeUp,
+                                iconColor: colors.text,
+                              )
+                            : null,
                       ),
+                    ),
                   ],
                 ),
               ),
@@ -699,9 +826,99 @@ class RailItemView extends StatelessWidget {
   }
 }
 
+/// The ring of the rail's colour round a rail icon's badges, parting them
+/// from the icon.
+const double railBadgeRing = 3;
+
+/// The round chip at a rail icon's top right: the new messages badge's
+/// size, 18 px, in the same ring of the rail's colour ([railBadgeRing]),
+/// which parts it from the icon. As far out as the badge, the ring outside that.
+class _TopChip extends StatelessWidget {
+  const _TopChip({
+    super.key,
+    required this.ring,
+    required this.color,
+    required this.icon,
+    required this.iconColor,
+  });
+
+  /// The chip itself, inside its ring.
+  static const double size = 18;
+  static const double ringWidth = railBadgeRing;
+
+  /// How far the ring's outer edge reaches past the icon's corner.
+  static const double inset = 4 + ringWidth;
+
+  final Color ring;
+  final Color color;
+  final IconData icon;
+  final Color iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(ringWidth),
+      decoration: BoxDecoration(color: ring, shape: BoxShape.circle),
+      // Going green or back as the front tab changes fades, rather than
+      // pops.
+      child: AnimatedContainer(
+        duration: OcMotion.of(context).hover,
+        curve: OcMotion.curve,
+        width: size,
+        height: size,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        child: Icon(icon, size: 12, color: iconColor),
+      ),
+    );
+  }
+}
+
+/// A rail badge coming and going: it pops in on [OcSpring.pop] from half its
+/// size, and shrinks away on the exit fade. A [child] with a new key swaps the
+/// same way; null shows nothing. Under reduced motion it changes at once.
+class _BadgePop extends StatelessWidget {
+  const _BadgePop({required this.child});
+
+  final Widget? child;
+
+  static const double _from = 0.5;
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = OcMotion.of(context);
+    return AnimatedSwitcher(
+      duration: motion.reduced ? Duration.zero : OcSpring.pop.settle,
+      reverseDuration: motion.exit,
+      // Each transition gets its own curves: the spring overshoots, and an
+      // opacity can't.
+      switchInCurve: Curves.linear,
+      switchOutCurve: Curves.linear,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: CurvedAnimation(
+          parent: animation,
+          curve: OcMotion.curve,
+          reverseCurve: OcMotion.curveIn,
+        ),
+        child: ScaleTransition(
+          scale: Tween(begin: _from, end: 1.0).animate(
+            CurvedAnimation(
+              parent: animation,
+              curve: OcSpring.pop.curve,
+              reverseCurve: OcMotion.curveIn,
+            ),
+          ),
+          child: child,
+        ),
+      ),
+      child: child ?? const SizedBox.shrink(key: ValueKey('none')),
+    );
+  }
+}
+
 /// A 2 px ring in the rail's color around a badge (§5.2).
 class _Ringed extends StatelessWidget {
   const _Ringed({
+    super.key,
     required this.ring,
     required this.radius,
     required this.child,
@@ -714,7 +931,7 @@ class _Ringed extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(2),
+      padding: const EdgeInsets.all(railBadgeRing),
       decoration: BoxDecoration(
         color: ring,
         borderRadius: BorderRadius.circular(radius),

@@ -102,24 +102,6 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets('search keeps the matching members', (tester) async {
-    final app = await MockApp.pump(tester);
-    await _open(tester, app, 'general');
-
-    await tester.enterText(
-      find.descendant(
-        of: find.byType(MemberPanel),
-        matching: find.byType(TextField),
-      ),
-      'nakam',
-    );
-    await tester.pump();
-
-    expect(find.byType(MemberRow), findsOneWidget);
-    expect(_row('Kai Nakamura'), findsOneWidget);
-    await app.dispose(tester);
-  });
-
   testWidgets('a click opens the profile', (tester) async {
     final app = await MockApp.pump(tester);
     await _open(tester, app, 'general');

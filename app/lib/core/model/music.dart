@@ -3,6 +3,8 @@ library;
 
 import 'package:flutter/foundation.dart';
 
+import 'package:opencord/core/model/media_files.dart';
+
 /// A search source: its key, as the server knows it, and its name.
 typedef MusicSource = ({String key, String label});
 
@@ -249,14 +251,11 @@ class LocalSong {
   );
 }
 
-/// The files the music player takes, by extension (the server's list).
-const musicFileExtensions = {'mp3', 'flac', 'm4a', 'aac', 'ogg', 'oga', 'wav'};
-
-/// Whether the music player takes a file at [path].
+/// Whether the music player takes a file at [path]: anything with sound.
 bool isSongFile(String path) {
   final dot = path.lastIndexOf('.');
   if (dot < 0) return false;
-  return musicFileExtensions.contains(path.substring(dot + 1).toLowerCase());
+  return soundMediaExtensions.contains(path.substring(dot + 1).toLowerCase());
 }
 
 /// A member blocked from music, and why.

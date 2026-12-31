@@ -7,10 +7,9 @@ import 'package:opencord/features/music/music_controls.dart';
 import 'package:opencord/features/music/music_panel.dart';
 import 'package:opencord/features/shell/desktop_shell.dart';
 import 'package:opencord/features/shell/pane_switch.dart';
-import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
+import 'package:opencord/ui/widgets/oc_slider.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
-import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
 
 import '../../support/app.dart';
@@ -203,7 +202,7 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets('section_padding, search_is_the_spec_pill', (tester) async {
+  testWidgets('section_padding', (tester) async {
     final app = await MockApp.pump(tester);
     await tester.tap(_inSidebar('general'));
     await _settle(tester);
@@ -218,22 +217,6 @@ void main() {
     expect(sectionFinder, findsOneWidget);
     final section = tester.widget<SectionLabel>(sectionFinder);
     expect(section.padding, const EdgeInsets.fromLTRB(16, 10, 16, 4));
-
-    // Search field: height 36, margin 8, radius 18.
-    final searchBox = find.byKey(ShellKeys.memSearch);
-    expect(searchBox, findsOneWidget);
-    final sizedBox = tester.widget<SizedBox>(searchBox);
-    expect(sizedBox.height, 36);
-
-    final searchField = tester.widget<OcTextField>(
-      find.descendant(of: searchBox, matching: find.byType(OcTextField)),
-    );
-    expect(searchField.radius, OcRadius.searchPill); // 18
-
-    final searchPadding = tester.widget<Padding>(
-      find.ancestor(of: searchBox, matching: find.byType(Padding)).first,
-    );
-    expect(searchPadding.padding, const EdgeInsets.all(8));
 
     await app.dispose(tester);
   });
@@ -273,14 +256,14 @@ void main() {
     expect(title.style?.fontSize, 15);
     expect(title.style?.fontWeight, FontWeight.w600);
 
-    // Progress: height 4, radius 2.
+    // Progress: the compact slider's track.
     final sliderTheme = tester.widget<SliderTheme>(
       find.descendant(
         of: find.byType(MusicProgress),
         matching: find.byType(SliderTheme),
       ),
     );
-    expect(sliderTheme.data.trackHeight, 4);
+    expect(sliderTheme.data.trackHeight, OcSlider.compactTrack);
     expect(sliderTheme.data.inactiveTrackColor, colors.selected);
     expect(sliderTheme.data.activeTrackColor, colors.text);
     // The pointer gets more than the bar: 8 on either side of it.

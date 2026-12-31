@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/features/settings/server/channel_editor.dart';
+import 'package:opencord/features/shell/expanded_page.dart';
+import 'package:opencord/ui/widgets/toast.dart';
 import 'package:opencord/core/format.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
@@ -101,12 +104,14 @@ void main() {
     await _pumpFor(tester, const Duration(milliseconds: 200));
     expect(find.text('Copy link'), findsOneWidget);
     expect(find.text('Mark as read'), findsOneWidget);
-    await tester.tap(find.text('Mute channel'));
+    await tester.tap(find.text('Notifications'));
+    await _pumpFor(tester, const Duration(milliseconds: 200));
+    await tester.tap(find.text('Only mentions'));
     await _pumpFor(tester, const Duration(milliseconds: 200));
 
     expect(
-      app.read(notificationPrefsProvider).channelMuted(_server, general),
-      isTrue,
+      app.read(notificationPrefsProvider).level(_server, general),
+      NotifyLevel.mentions,
     );
     await app.dispose(tester);
   });
@@ -158,7 +163,7 @@ void main() {
     expect(_pinLabel(tester), 'Pinned message');
     expect(find.text('Message unpinned'), findsOneWidget);
 
-    await tester.tap(find.text('Undo'));
+    await tester.tap(find.byKey(toastActionKey('Undo')));
     await _pumpFor(tester, const Duration(milliseconds: 400));
 
     expect(app.read(pins), hasLength(2));
@@ -166,14 +171,41 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets('the pin button lists every pin and jumps to the chosen one', (
+  testWidgets('the More menu expands the chat and opens its settings', (
+    tester,
+  ) async {
+    final app = await MockApp.pump(tester);
+    await _openGeneral(tester, app);
+    expect(find.byTooltip('Search in channel'), findsNothing);
+    expect(find.byTooltip('Pinned messages'), findsNothing);
+
+    Future<void> more(String label) async {
+      await tester.tap(find.byTooltip('More'));
+      await _pumpFor(tester, const Duration(milliseconds: 300));
+      await tester.tap(find.text(label));
+      await _pumpFor(tester, const Duration(milliseconds: 600));
+    }
+
+    await more('Expand chat');
+    expect(app.read(pageExpandedProvider), isTrue);
+    await more('Collapse chat');
+    expect(app.read(pageExpandedProvider), isFalse);
+
+    await more('Channel settings');
+    expect(find.byType(ChannelOverviewPage), findsOneWidget);
+    await app.dispose(tester);
+  });
+
+  testWidgets('More lists every pin and jumps to the chosen one', (
     tester,
   ) async {
     final app = await MockApp.pump(tester);
     await _openGeneral(tester, app);
 
-    await tester.tap(find.byTooltip('Pinned messages'));
-    await _pumpFor(tester, const Duration(milliseconds: 200));
+    await tester.tap(find.byTooltip('More'));
+    await _pumpFor(tester, const Duration(milliseconds: 300));
+    await tester.tap(find.text('Pinned messages'));
+    await _pumpFor(tester, const Duration(milliseconds: 300));
     final list = find.byType(PinnedList);
     expect(list, findsOneWidget);
     await tester.tap(

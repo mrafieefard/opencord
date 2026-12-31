@@ -266,9 +266,12 @@ void main() {
       ),
     );
     await _pumpFor(tester, const Duration(milliseconds: 300));
-    await tester.tap(_inSettings(find.text('Sounds')).first);
+    await tester.tap(_inSettings(find.text('Voice & Video')).first);
     await _pumpFor(tester, const Duration(milliseconds: 300));
 
+    // Under the voice settings, further down the page.
+    await tester.ensureVisible(_inSettings(find.text('Mute all soundboards')));
+    await tester.pump();
     await tester.tap(_inSettings(find.text('Mute all soundboards')));
     await _pumpFor(tester, const Duration(milliseconds: 300));
     // Waits for the save bar, as every client setting does.

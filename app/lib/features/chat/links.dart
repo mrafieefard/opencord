@@ -11,6 +11,7 @@ import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 import 'package:opencord/ui/widgets/toast.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// Opens a web address in the browser; replaced in tests.
 final linkLauncherProvider = Provider<Future<bool> Function(Uri uri)>(
@@ -99,6 +100,7 @@ class _LeaveDialogState extends State<_LeaveDialog> {
             child: SelectableText(
               widget.url,
               style: OcText.mono.copyWith(color: colors.text),
+              contextMenuBuilder: ocTextMenu,
             ),
           ),
           const SizedBox(height: OcSpace.s16),

@@ -398,10 +398,14 @@ class FakeCoreApi extends Fake implements CoreApi {
     int channelId,
     String content,
     String nonce,
+    int? replyToId,
   ) async {
     if (sendError case final error?) throw error;
     return core.Message(
       commandState: core.CommandRunState.answered,
+      reactions: const [],
+      pinned: false,
+      isPinNotice: false,
       id: 900,
       channelId: channelId,
       authorId: 1,
@@ -409,7 +413,28 @@ class FakeCoreApi extends Fake implements CoreApi {
       createdAtMs: 0,
       nonce: nonce,
       attachments: const [],
+      replyToId: replyToId,
     );
+  }
+
+  /// What `fetchPins` answers, newest pin first.
+  List<core.Message> pins = const [];
+
+  @override
+  Future<void> toggleReaction(
+    String serverKey,
+    int messageId,
+    String emoji,
+  ) async => calls.add('react:$messageId:$emoji');
+
+  @override
+  Future<void> pinMessage(String serverKey, int messageId, bool pinned) async =>
+      calls.add('pin:$messageId:$pinned');
+
+  @override
+  Future<List<core.Message>> fetchPins(String serverKey, int channelId) async {
+    calls.add('pins:$channelId');
+    return pins;
   }
 
   @override
@@ -422,6 +447,7 @@ class FakeCoreApi extends Fake implements CoreApi {
   ) async {
     calls.add('createChannel:$name');
     return core.Channel(
+      icon: '',
       bitrate: 0,
       userLimit: 0,
       textInVoice: false,
@@ -453,6 +479,7 @@ class FakeCoreApi extends Fake implements CoreApi {
     );
     if (overwriteError case final error?) throw error;
     return core.Channel(
+      icon: '',
       bitrate: 0,
       userLimit: 0,
       textInVoice: false,
@@ -681,6 +708,7 @@ class FakeCoreApi extends Fake implements CoreApi {
   }) async {
     calls.add('createPluginChannel:$serverKey:$pluginId:$typeKey:$name');
     return core.Channel(
+      icon: '',
       id: 9999,
       kind: core.ChannelKind.plugin,
       name: name,

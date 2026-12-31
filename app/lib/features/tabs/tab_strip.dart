@@ -23,10 +23,16 @@ import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/channel_glyph.dart';
+import 'package:opencord/core/model/channel_kind.dart';
 
 /// Opens a tab's menu (Task 14 sets it); null, right-click does nothing.
 typedef TabMenuOpener =
-    void Function(BuildContext context, WidgetRef ref, int tabId, Offset? at);
+    Future<void> Function(
+      BuildContext context,
+      WidgetRef ref,
+      int tabId,
+      Offset? at,
+    );
 
 /// The crumb's name is capped wider than a tab's.
 const _crumbNameMax = 240.0;
@@ -251,7 +257,10 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
         avatar: FaceAvatar.server,
         serverKey: call.serverKey,
         mid: data?.info.name ?? '',
-        glyph: OcIcons.volumeUp,
+        glyph: channelIcon(
+          ChannelKind.voice,
+          data?.channels[call.channelId]?.icon ?? '',
+        ),
         name: data?.channels[call.channelId]?.name ?? '',
       );
     }
@@ -264,7 +273,9 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
           avatar: FaceAvatar.server,
           serverKey: serverKey,
           mid: data?.info.name ?? '',
-          glyph: channel == null ? OcIcons.tag : channelIcon(channel.kind),
+          glyph: channel == null
+              ? OcIcons.tag
+              : channelIcon(channel.kind, channel.icon),
           name: channel?.name ?? '',
         );
       case ConversationPlace(:final peer):
@@ -467,9 +478,7 @@ class _VoiceTabStripState extends ConsumerState<VoiceTabStrip>
             opacity: _pillOpacity.value.clamp(0, 1),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: colors == OcColors.dark
-                    ? colors.selected
-                    : colors.surface,
+                color: colors.isDark ? colors.selected : colors.surface,
                 borderRadius: BorderRadius.circular(8),
                 boxShadow: OcShadows.tab(colors),
               ),
@@ -947,7 +956,7 @@ class _TabTarget extends StatefulWidget {
   final bool closing;
   final String tooltip;
   final VoidCallback onActivate;
-  final void Function(Offset? at)? onMenu;
+  final Future<void> Function(Offset? at)? onMenu;
   final Widget child;
 
   @override
@@ -955,7 +964,17 @@ class _TabTarget extends StatefulWidget {
 }
 
 class _TabTargetState extends State<_TabTarget> {
-  var _hovered = false, _focused = false;
+  var _hovered = false, _focused = false, _menuOpen = false;
+
+  /// The tab stays lit while its menu is open.
+  Future<void> _menu(Offset? at) async {
+    setState(() => _menuOpen = true);
+    try {
+      await widget.onMenu!(at);
+    } finally {
+      if (mounted) setState(() => _menuOpen = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -980,7 +999,7 @@ class _TabTargetState extends State<_TabTarget> {
           if (menu && widget.onMenu != null) {
             // From the keyboard it opens under the tab.
             final box = context.findRenderObject();
-            widget.onMenu!(
+            _menu(
               box is RenderBox && box.hasSize
                   ? box.localToGlobal(Offset(0, box.size.height + 4))
                   : null,
@@ -1006,21 +1025,23 @@ class _TabTargetState extends State<_TabTarget> {
                 onTap: widget.onActivate,
                 onSecondaryTapUp: widget.onMenu == null
                     ? null
-                    : (details) => widget.onMenu!(details.globalPosition),
+                    : (details) => _menu(details.globalPosition),
                 child: AnimatedContainer(
                   // Hover is never a spring.
                   duration: reduced
                       ? Duration.zero
                       : const Duration(milliseconds: 80),
                   decoration: BoxDecoration(
-                    color: _hovered && !widget.front ? colors.hover : null,
+                    color: (_hovered || _menuOpen) && !widget.front
+                        ? colors.hover
+                        : null,
                     borderRadius: BorderRadius.circular(8),
                     border: _focused
                         ? Border.all(color: colors.voice, width: 2)
                         : null,
                   ),
                   child: _TabHover(
-                    active: _hovered || _focused,
+                    active: _hovered || _focused || _menuOpen,
                     child: widget.child,
                   ),
                 ),

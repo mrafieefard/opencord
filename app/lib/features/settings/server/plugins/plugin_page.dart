@@ -21,6 +21,7 @@ import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
+import 'package:opencord/ui/widgets/oc_checkbox.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
@@ -116,15 +117,7 @@ class _PluginPageState extends ConsumerState<PluginPage> {
                 onTap: () => setDialogState(() => deleteData = !deleteData),
                 builder: (context, state) => Row(
                   children: [
-                    Icon(
-                      deleteData
-                          ? OcIcons.checkBox
-                          : OcIcons.checkBoxOutlineBlank,
-                      size: 18,
-                      color: deleteData
-                          ? context.oc.text
-                          : context.oc.textMuted,
-                    ),
+                    OcCheckbox(value: deleteData),
                     const SizedBox(width: OcSpace.s8),
                     Expanded(
                       child: Text(

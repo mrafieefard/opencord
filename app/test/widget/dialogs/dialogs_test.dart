@@ -152,21 +152,21 @@ void main() {
       await app.dispose(tester);
     });
 
-    testWidgets('the owner claim token hides under "I\'m the owner"', (
+    testWidgets('an owner link says so and makes you the owner', (
       tester,
     ) async {
       final app = await MockApp.pump(tester);
       await _openAddServer(tester);
-      expect(_fields, findsOneWidget);
 
-      await tester.tap(find.text("I'm the owner"));
-      await tester.pump();
-      expect(_fields, findsNWidgets(2));
       await tester.enterText(
-        _fields.first,
-        'opencord://mine.example:7710/invite/abc#fp=$_fingerprint',
+        _fields,
+        'opencord://mine.example:7710?claim=abc123#fp=$_fingerprint',
       );
-      await tester.enterText(_fields.last, 'claim-123');
+      await tester.pump();
+      expect(
+        find.textContaining("the server's owner. It works"),
+        findsOneWidget,
+      );
       await tester.tap(_button('Join'));
       await _pumpFor(tester, const Duration(milliseconds: 2500));
 

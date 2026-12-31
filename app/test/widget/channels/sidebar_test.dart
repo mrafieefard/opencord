@@ -67,7 +67,9 @@ void main() {
         buttons: kSecondaryButton,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Mute notifications'));
+      await tester.tap(find.text('Notifications'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Only mentions'));
       await tester.pumpAndSettle();
 
       expect(
@@ -118,7 +120,7 @@ void main() {
       await app.dispose(tester);
     });
 
-    testWidgets('rows show the last message, its time and the badges', (
+    testWidgets('rows show the name and the badges, not the last message', (
       tester,
     ) async {
       final app = await MockApp.pump(tester);
@@ -127,10 +129,10 @@ void main() {
       final help = row(tester, 'help');
 
       expect(
-        general.preview,
-        'Priya Shah: Thanks @Alex Rivera! Shorter is better.',
+        find.textContaining('Shorter is better'),
+        findsNothing,
+        reason: 'one line, as a voice channel',
       );
-      expect(general.time, matches(RegExp(r'^\d\d:\d\d$')));
       expect(general.unread, greaterThan(0));
       expect(general.mentions, greaterThan(0));
       expect(help.unread, 0);

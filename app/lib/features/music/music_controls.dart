@@ -14,6 +14,8 @@ import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
+import 'package:opencord/ui/widgets/oc_slider.dart';
+import 'package:opencord/ui/widgets/rolling_text.dart';
 
 /// How often the bar moves on by itself while music plays (§0.1).
 const progressTick = Duration(milliseconds: 250);
@@ -35,7 +37,6 @@ class _MusicProgressState extends ConsumerState<MusicProgress> {
 
   /// Where the thumb is while dragged.
   double? _dragging;
-  bool _hovered = false;
 
   @override
   void dispose() {
@@ -89,42 +90,36 @@ class _MusicProgressState extends ConsumerState<MusicProgress> {
     final fraction = length > Duration.zero
         ? (shown.inMilliseconds / length.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
-    final slider = SliderTheme(
-      data: _musicSliderTheme(
-        context: context,
-        thumbVisible: _dragging != null || _hovered,
-      ),
-      child: Slider(
-        value: track?.isStream ?? false ? 1 : fraction,
-        semanticFormatterCallback: (_) =>
-            '${formatTrackTime(shown)} of ${formatTrackTime(length)}',
-        onChanged: seekable && why == null
-            ? (value) => setState(() => _dragging = value)
-            : null,
-        onChangeEnd: seekable && why == null
-            ? (value) {
-                setState(() => _dragging = null);
-                final position = Duration(
-                  milliseconds: (value * length.inMilliseconds).round(),
-                );
-                final expected = item?.id;
-                musicAction(
-                  context,
-                  ref,
-                  widget.channel,
-                  (repository) => repository.musicSeek(
-                    widget.channel.server,
-                    widget.channel.channel,
-                    position,
-                    expectedItemId: expected,
-                  ),
-                );
-              }
-            : null,
-      ),
+    final slider = OcSlider.compact(
+      value: track?.isStream ?? false ? 1 : fraction,
+      semanticFormatterCallback: (_) =>
+          '${formatTrackTime(shown)} of ${formatTrackTime(length)}',
+      onChanged: seekable && why == null
+          ? (value) => setState(() => _dragging = value)
+          : null,
+      onChangeEnd: seekable && why == null
+          ? (value) {
+              setState(() => _dragging = null);
+              final position = Duration(
+                milliseconds: (value * length.inMilliseconds).round(),
+              );
+              final expected = item?.id;
+              musicAction(
+                context,
+                ref,
+                widget.channel,
+                (repository) => repository.musicSeek(
+                  widget.channel.server,
+                  widget.channel.channel,
+                  position,
+                  expectedItemId: expected,
+                ),
+              );
+            }
+          : null,
     );
-    // The bar is 4 tall, but the pointer gets 20 around it: 8 over the gap
-    // above and 8 over the 4 below and the top of the times.
+    // The bar is 10 tall, but the pointer gets 20 around it, over the gap
+    // above and the top of the times.
     return RepaintBoundary(
       child: Stack(
         children: [
@@ -147,91 +142,10 @@ class _MusicProgressState extends ConsumerState<MusicProgress> {
           ),
           SizedBox(
             height: 20,
-            child: MouseRegion(
-              onEnter: (_) => setState(() => _hovered = true),
-              onExit: (_) => setState(() => _hovered = false),
-              child: why == null
-                  ? slider
-                  : Tooltip(message: why, child: slider),
-            ),
+            child: why == null ? slider : Tooltip(message: why, child: slider),
           ),
         ],
       ),
-    );
-  }
-}
-
-SliderThemeData _musicSliderTheme({
-  required BuildContext context,
-  required bool thumbVisible,
-  bool muted = false,
-}) {
-  final colors = context.oc;
-  return SliderTheme.of(context).copyWith(
-    trackHeight: 4,
-    trackShape: const _MusicSliderTrackShape(),
-    thumbShape: thumbVisible
-        ? const RoundSliderThumbShape(enabledThumbRadius: 6)
-        : const RoundSliderThumbShape(
-            enabledThumbRadius: 0,
-            disabledThumbRadius: 0,
-          ),
-    overlayShape: thumbVisible
-        ? const RoundSliderOverlayShape(overlayRadius: 12)
-        : SliderComponentShape.noOverlay,
-    activeTrackColor: muted ? colors.textMuted : colors.text,
-    inactiveTrackColor: colors.selected,
-    thumbColor: colors.text,
-    disabledActiveTrackColor: colors.textSecondary,
-    disabledInactiveTrackColor: colors.selected,
-    disabledThumbColor: Colors.transparent,
-  );
-}
-
-class _MusicSliderTrackShape extends RoundedRectSliderTrackShape {
-  const _MusicSliderTrackShape();
-
-  @override
-  Rect getPreferredRect({
-    required RenderBox parentBox,
-    Offset offset = Offset.zero,
-    required SliderThemeData sliderTheme,
-    bool isEnabled = false,
-    bool isDiscrete = false,
-  }) {
-    final trackHeight = sliderTheme.trackHeight ?? 4.0;
-    final trackLeft = offset.dx;
-    final trackTop = offset.dy + (parentBox.size.height - trackHeight) / 2;
-    final trackWidth = parentBox.size.width;
-    return Rect.fromLTWH(trackLeft, trackTop, trackWidth, trackHeight);
-  }
-
-  @override
-  void paint(
-    PaintingContext context,
-    Offset offset, {
-    required RenderBox parentBox,
-    required SliderThemeData sliderTheme,
-    required Animation<double> enableAnimation,
-    required TextDirection textDirection,
-    required Offset thumbCenter,
-    Offset? secondaryOffset,
-    bool isDiscrete = false,
-    bool isEnabled = false,
-    double additionalActiveTrackHeight = 0,
-  }) {
-    super.paint(
-      context,
-      offset,
-      parentBox: parentBox,
-      sliderTheme: sliderTheme,
-      enableAnimation: enableAnimation,
-      textDirection: textDirection,
-      thumbCenter: thumbCenter,
-      secondaryOffset: secondaryOffset,
-      isDiscrete: isDiscrete,
-      isEnabled: isEnabled,
-      additionalActiveTrackHeight: 0,
     );
   }
 }
@@ -406,11 +320,11 @@ class _PlayButton extends StatelessWidget {
       child: Hoverable(
         onTap: onPressed,
         semanticLabel: playing ? 'Pause' : 'Play',
-        focusRadius: BorderRadius.circular(24),
+        focusRadius: BorderRadius.circular(20),
         builder: (context, state) => AnimatedContainer(
           duration: OcMotion.of(context).hover,
-          width: 48,
-          height: 48,
+          width: 40,
+          height: 40,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: enabled
@@ -422,7 +336,7 @@ class _PlayButton extends StatelessWidget {
           ),
           child: Icon(
             playing ? OcIcons.pause : OcIcons.playArrow,
-            size: 26,
+            size: 20,
             color: enabled
                 ? (playing ? colors.onAccent : colors.text)
                 : colors.textMuted,
@@ -453,7 +367,7 @@ class _TransportButton extends StatelessWidget {
     icon: icon,
     tooltip: tooltip,
     onPressed: onPressed,
-    iconSize: 26,
+    iconSize: 18,
     active: active,
     badge: badge,
   );
@@ -478,7 +392,7 @@ class _ModeButton extends StatelessWidget {
     icon: icon,
     tooltip: tooltip,
     onPressed: onPressed,
-    iconSize: 20,
+    iconSize: 16,
     active: active,
   );
 }
@@ -600,7 +514,7 @@ class MusicVolumeControls extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
               child: Row(
                 children: [
                   Expanded(
@@ -609,21 +523,23 @@ class MusicVolumeControls extends ConsumerWidget {
                       style: OcText.body.copyWith(color: colors.text),
                     ),
                   ),
-                  Text(
+                  RollingText(
                     shown,
                     style: OcText.small.copyWith(color: colors.textSecondary),
                   ),
                 ],
               ),
             ),
-            Slider(
-              value: listening.volume.toDouble(),
-              max: 200,
-              divisions: 200 ~/ step,
-              label: shown,
-              semanticFormatterCallback: (_) => shown,
-              onChanged: (raw) =>
-                  notifier.update((l) => l.copyWith(volume: raw.round())),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+              child: OcSlider(
+                value: listening.volume.toDouble(),
+                max: 200,
+                divisions: 200 ~/ step,
+                semanticFormatterCallback: (_) => shown,
+                onChanged: (raw) =>
+                    notifier.update((l) => l.copyWith(volume: raw.round())),
+              ),
             ),
             OcMenuToggle(
               label: 'Mute music',
@@ -648,9 +564,6 @@ class MusicVolumeBar extends ConsumerStatefulWidget {
 }
 
 class _MusicVolumeBarState extends ConsumerState<MusicVolumeBar> {
-  bool _hovered = false;
-  bool _dragging = false;
-
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
@@ -667,39 +580,24 @@ class _MusicVolumeBarState extends ConsumerState<MusicVolumeBar> {
           _RoundIcon(
             icon: isOff ? OcIcons.volumeOff : OcIcons.volumeUp,
             tooltip: isMuted ? 'Unmute music' : 'Mute music',
-            iconSize: 20,
+            iconSize: 16,
             size: 32,
             onPressed: () =>
                 notifier.update((l) => l.copyWith(muted: !l.muted)),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: MouseRegion(
-              onEnter: (_) => setState(() => _hovered = true),
-              onExit: (_) => setState(() => _hovered = false),
-              child: SliderTheme(
-                data: _musicSliderTheme(
-                  context: context,
-                  thumbVisible: _hovered || _dragging,
-                  muted: isMuted,
-                ),
-                child: Semantics(
-                  label: 'Your music volume',
-                  value: shown,
-                  child: Slider(
-                    value: listening.volume.toDouble().clamp(0.0, 200.0),
-                    min: 0,
-                    max: 200,
-                    divisions: 200,
-                    semanticFormatterCallback: (_) => shown,
-                    onChangeStart: (_) => setState(() => _dragging = true),
-                    onChangeEnd: (_) => setState(() => _dragging = false),
-                    onChanged: (value) {
-                      notifier.update(
-                        (l) => l.copyWith(volume: value.round(), muted: false),
-                      );
-                    },
-                  ),
+            child: Semantics(
+              label: 'Your music volume',
+              value: shown,
+              child: OcSlider.compact(
+                value: listening.volume.toDouble(),
+                max: 200,
+                divisions: 200,
+                fill: isMuted ? colors.textMuted : null,
+                semanticFormatterCallback: (_) => shown,
+                onChanged: (value) => notifier.update(
+                  (l) => l.copyWith(volume: value.round(), muted: false),
                 ),
               ),
             ),

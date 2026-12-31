@@ -9,7 +9,7 @@ import 'types.dart';
 
 // These functions are ignored because they are not marked as `pub`: `checked_identity`, `client`, `deliver`, `identity_info`, `invalid_input`, `lock_events`, `on_blocking`, `on_runtime`, `return_large_buffers`, `runtime`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Events`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// Opens local data in `app_data_dir`. Safe to call again (for example
 /// after a hot restart); later calls do nothing.
@@ -100,11 +100,13 @@ Future<Message> sendMessage({
   required PlatformInt64 channelId,
   required String content,
   required String nonce,
+  PlatformInt64? replyToId,
 }) => RustLib.instance.api.crateApiClientSendMessage(
   serverKey: serverKey,
   channelId: channelId,
   content: content,
   nonce: nonce,
+  replyToId: replyToId,
 );
 
 Future<Message> editMessage({
@@ -123,6 +125,38 @@ Future<void> deleteMessage({
 }) => RustLib.instance.api.crateApiClientDeleteMessage(
   serverKey: serverKey,
   messageId: messageId,
+);
+
+/// Adds the emoji to the message, or takes it back when this user already
+/// used it. The new list arrives as a `MessageReactions` event.
+Future<void> toggleReaction({
+  required String serverKey,
+  required PlatformInt64 messageId,
+  required String emoji,
+}) => RustLib.instance.api.crateApiClientToggleReaction(
+  serverKey: serverKey,
+  messageId: messageId,
+  emoji: emoji,
+);
+
+/// Pins the message or lets it go; needs Manage Messages.
+Future<void> pinMessage({
+  required String serverKey,
+  required PlatformInt64 messageId,
+  required bool pinned,
+}) => RustLib.instance.api.crateApiClientPinMessage(
+  serverKey: serverKey,
+  messageId: messageId,
+  pinned: pinned,
+);
+
+/// A channel's pinned messages, the latest pin first.
+Future<List<Message>> fetchPins({
+  required String serverKey,
+  required PlatformInt64 channelId,
+}) => RustLib.instance.api.crateApiClientFetchPins(
+  serverKey: serverKey,
+  channelId: channelId,
 );
 
 /// Newest first; `before` pages backwards.
@@ -1298,6 +1332,10 @@ Future<SoundboardSound> soundboardUpload({
   name: name,
   emoji: emoji,
 );
+
+/// Stops the preview playing on this device, if any.
+void soundboardStopPreview() =>
+    RustLib.instance.api.crateApiClientSoundboardStopPreview();
 
 void soundboardCloseDraft({required BigInt draftId}) =>
     RustLib.instance.api.crateApiClientSoundboardCloseDraft(draftId: draftId);

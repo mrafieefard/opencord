@@ -7,12 +7,11 @@ import 'package:opencord/features/settings/user/appearance_page.dart';
 import 'package:opencord/features/settings/user/privacy_page.dart';
 import 'package:opencord/features/settings/user/profile_pages.dart';
 import 'package:opencord/features/settings/user/settings_draft.dart';
-import 'package:opencord/features/settings/user/sounds_page.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
+import 'package:opencord/ui/theme/oc_metrics.dart';
 
-/// The user settings pages (§8.1). Video, screen share, the rest of Sounds
-/// (join and leave sounds) and voice diagnostics join when the rest of §17
-/// arrives.
+/// The user settings pages (§8.1). Video, screen share, join and leave sounds
+/// and voice diagnostics join when the rest of §17 arrives.
 List<SettingsPage> userSettingsPages(TargetPlatform platform) {
   final desktop =
       platform == TargetPlatform.linux ||
@@ -28,10 +27,17 @@ List<SettingsPage> userSettingsPages(TargetPlatform platform) {
     ),
     SettingsPage(
       id: 'identity',
-      label: 'Identity & keys',
+      label: 'Security',
       icon: OcIcons.key,
       group: 'You',
-      builder: (_) => const IdentityPage(),
+      builder: (_) => const Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          IdentityPage(),
+          SizedBox(height: OcSpace.s24),
+          TrustedServersSection(),
+        ],
+      ),
     ),
     SettingsPage(
       id: 'privacy',
@@ -42,32 +48,28 @@ List<SettingsPage> userSettingsPages(TargetPlatform platform) {
     ),
     SettingsPage(
       id: 'appearance',
-      label: 'Appearance',
+      label: 'General',
       icon: OcIcons.palette,
       group: 'App',
-      builder: (_) => const AppearancePage(),
-    ),
-    if (desktop)
-      SettingsPage(
-        id: 'behavior',
-        label: 'Windows & behavior',
-        icon: OcIcons.desktopWindows,
-        group: 'App',
-        builder: (_) => const BehaviorPage(),
+      builder: (_) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const AppearancePage(),
+          if (desktop) ...[
+            const SizedBox(height: OcSpace.s24),
+            const WindowSection(),
+            const SizedBox(height: OcSpace.s24),
+            const UpdatesSection(),
+          ],
+        ],
       ),
+    ),
     SettingsPage(
       id: 'voice',
-      label: 'Voice & audio',
-      icon: OcIcons.mic,
+      label: 'Voice & Video',
+      icon: OcIcons.graphicEq,
       group: 'App',
       builder: (_) => const VoicePage(),
-    ),
-    SettingsPage(
-      id: 'sounds',
-      label: 'Sounds',
-      icon: OcIcons.musicNote,
-      group: 'App',
-      builder: (_) => const SoundsPage(),
     ),
     SettingsPage(
       id: 'notifications',
@@ -82,13 +84,6 @@ List<SettingsPage> userSettingsPages(TargetPlatform platform) {
       icon: OcIcons.keyboard,
       group: 'App',
       builder: (_) => const KeybindsPage(),
-    ),
-    SettingsPage(
-      id: 'trusted',
-      label: 'Trusted servers',
-      icon: OcIcons.verifiedUser,
-      group: 'Security',
-      builder: (_) => const TrustedServersPage(),
     ),
     SettingsPage(
       id: 'about',

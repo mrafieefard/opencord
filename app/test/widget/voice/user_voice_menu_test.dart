@@ -190,6 +190,8 @@ void main() {
     await _openMenu(tester, _inSidebar('Jonas Weber'));
     await tester.tap(_inMenu(find.text('Server mute')));
     await _pumpFor(tester, const Duration(milliseconds: 300));
+    // A toggle leaves the menu open.
+    await _closeMenu(tester);
     expect(
       find.descendant(
         of: find.byKey(DesktopShell.sidebarKey),
@@ -209,6 +211,7 @@ void main() {
     );
     await tester.tap(_inMenu(find.text('Server deafen')));
     await _pumpFor(tester, const Duration(milliseconds: 300));
+    await _closeMenu(tester);
     expect(
       find.descendant(
         of: find.byKey(DesktopShell.sidebarKey),

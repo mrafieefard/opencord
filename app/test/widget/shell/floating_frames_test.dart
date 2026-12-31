@@ -525,15 +525,17 @@ void main() {
     final header = tester.widget<PanelHeader>(find.byKey(ShellKeys.hd));
     expect(header.color ?? colors.sidebar, colors.sidebar);
 
-    final rail = tester.widget<ColoredBox>(
-      find
-          .descendant(
-            of: find.byType(ServerRail),
-            matching: find.byType(ColoredBox),
-          )
-          .first,
+    // The rail's three floats, each on the sidebar surface.
+    final floats = tester.widgetList<OcFloat>(
+      find.descendant(
+        of: find.byType(ServerRail),
+        matching: find.byType(OcFloat),
+      ),
     );
-    expect(rail.color, colors.sidebar);
+    expect(floats, hasLength(3));
+    for (final float in floats) {
+      expect(float.color ?? colors.sidebar, colors.sidebar);
+    }
     await app.dispose(tester);
   });
 
@@ -654,11 +656,11 @@ void main() {
     await tester.pumpAndSettle();
 
     final bar = tester.getRect(find.byKey(VoiceReconnectBar.barKey));
-    expect(bar.height, 40);
+    expect(bar.height, VoiceReconnectBar.height);
     expect(bar.left, 8);
     expect(bar.right, 1280 - 8);
 
-    // Check elevated surface and radius
+    // A float like the columns under it.
     final floatWidget = tester.widget<OcFloat>(
       find.byKey(VoiceReconnectBar.barKey),
     );

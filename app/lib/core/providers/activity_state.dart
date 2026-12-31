@@ -54,7 +54,13 @@ class ActivityState {
   );
 }
 
-ActivityState reduceActivity(ActivityState state, RepoEvent event) {
+/// [mentions] tells whether a message mentions the user, roles and
+/// @everyone included; without it only a tag counts.
+ActivityState reduceActivity(
+  ActivityState state,
+  RepoEvent event, {
+  bool Function(Message message)? mentions,
+}) {
   switch (event) {
     case Ready(:final snapshot):
       final ids = {...snapshot.lastMessages.keys, ...snapshot.readStates.keys};
@@ -92,7 +98,10 @@ ActivityState reduceActivity(ActivityState state, RepoEvent event) {
                   unread: read.unread + 1,
                   mentions:
                       read.mentions +
-                      (mentionsUser(message.content, state.selfId) ? 1 : 0),
+                      ((mentions?.call(message) ??
+                              mentionsUser(message.content, state.selfId))
+                          ? 1
+                          : 0),
                 ),
         ),
       );

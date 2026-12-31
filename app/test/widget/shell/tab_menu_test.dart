@@ -6,6 +6,7 @@ import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
+import 'package:opencord_blocks/opencord_blocks.dart';
 
 import '../../support/app.dart';
 import '../../support/floating_scenes.dart';
@@ -58,13 +59,11 @@ void main() {
 
     expect(app.read(voiceCallsProvider).byTab[1]?.hear, isTrue);
     expect(find.byType(OcMenuPanel), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(OcMenuToggle),
-        matching: find.byIcon(OcIcons.checkBox),
-      ),
-      findsOneWidget,
+    final box = find.descendant(
+      of: find.byType(OcMenuToggle),
+      matching: find.byType(TickBox),
     );
+    expect(tester.widget<TickBox>(box).value, isTrue);
     await app.dispose(tester);
   });
 

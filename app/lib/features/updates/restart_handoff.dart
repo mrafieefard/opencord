@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -172,7 +173,13 @@ class RestartHandoff {
   /// by then.
   Future<void> restart({required String to}) async {
     final installation = _ref.read(installationProvider);
-    if (installation == null || _running) return;
+    if (_running) return;
+    if (installation == null) {
+      // No launcher to hand over to: in a debug build the cover plays out
+      // and the square comes home, to work on them.
+      if (kDebugMode) await _rehearse();
+      return;
+    }
     _running = true;
     final files = HandoffFiles(installation.root);
     final cover = _ref.read(updateCoverControllerProvider);
@@ -240,6 +247,34 @@ class RestartHandoff {
       held.set(false);
       _running = false;
       rethrow;
+    }
+  }
+
+  /// The restart's cover and the square's way home, without a restart.
+  Future<void> _rehearse() async {
+    _running = true;
+    final ready = _ref.read(updateReadyProvider.notifier);
+    final version = _ref.read(updateReadyProvider) ?? '';
+    final cover = _ref.read(updateCoverControllerProvider);
+    final held = _ref.read(updateSquareHeldProvider.notifier);
+    final squareRect = _home();
+    held.set(true);
+    try {
+      await cover.cover(squareRect: squareRect ?? Rect.zero);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      await cover.uncover(
+        squareHome: squareRect,
+        updated: true,
+        version: version,
+        onFold: () => ready.set(null),
+      );
+      // Then it is back, to play again.
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      ready.set(version);
+    } finally {
+      cover.dismiss();
+      held.set(false);
+      _running = false;
     }
   }
 

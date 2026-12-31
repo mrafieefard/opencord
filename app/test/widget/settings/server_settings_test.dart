@@ -205,12 +205,12 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets('Voice & video saves the screen share cap and the AFK channel', (
+  testWidgets('Voice & Video saves the screen share cap and the AFK channel', (
     tester,
   ) async {
     final app = await MockApp.pump(tester);
     await _openServerSettings(tester);
-    await _page(tester, 'Voice & video');
+    await _page(tester, 'Voice & Video');
 
     Future<void> tapVisible(Finder finder) async {
       await tester.ensureVisible(finder);

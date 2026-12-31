@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/ui/widgets/toast.dart';
 import 'package:opencord/core/mock/mock_repository.dart';
 import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/providers/providers.dart';
@@ -226,11 +227,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     app.repository.debugDeviceFellBack(output: true, device: 'Built-in');
     await _settle(tester);
+    // The toast changes its words in turn: out, resize, in.
+    await _pumpFor(tester, const Duration(milliseconds: 600));
 
     expect(
       find.text('Microphone and speaker unavailable. Using Built-in.'),
       findsOneWidget,
     );
+    expect(find.text('Microphone unavailable. Using Built-in.'), findsNothing);
     await _pumpFor(tester, const Duration(seconds: 3));
     await app.dispose(tester);
   });
@@ -286,7 +290,7 @@ void main() {
     app.repository.debugSpokeWhileMuted();
     await _settle(tester);
     expect(find.text("You're muted"), findsOneWidget);
-    await tester.tap(find.text('Unmute'));
+    await tester.tap(find.byKey(toastActionKey('Unmute')));
     await _settle(tester);
 
     expect(app.read(voiceSessionProvider).muted, isFalse);
@@ -338,17 +342,18 @@ void main() {
 
     app.repository.debugInputLevel(-30);
     await _settle(tester);
-    final fill = tester.widget<FractionallySizedBox>(
-      find.descendant(
-        of: find.byType(InputLevelMeter),
-        matching: find.byType(FractionallySizedBox),
+    final half = find.descendant(
+      of: find.byType(InputLevelMeter),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.value == '50%',
       ),
     );
+    final heard = half.evaluate().length;
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
     expect(opened, isTrue);
-    expect(fill.widthFactor, closeTo(0.5, 0.01), reason: '-30 dBFS of 60');
+    expect(heard, 1);
     expect(app.repository.levelMeterOn, isFalse);
     await app.dispose(tester);
   });
