@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 
 use crate::certs::store::{CertStore, certified_key};
 use crate::certs::{self, Certificates};
+use crate::cli::LogControl;
 use crate::config::{Config, VoiceMode};
 use crate::domains::{self, Domains};
 use crate::gateway::session::CloseCode;
@@ -59,16 +60,21 @@ pub struct ServerHandle {
 /// listening. Base = config, nothing held, no import: the saved settings
 /// apply over it.
 pub async fn start(config: Config) -> anyhow::Result<ServerHandle> {
-    start_with(Sources::from_config(config), false).await
+    start_with(Sources::from_config(config), false, None).await
 }
 
 /// What `main` uses: the file and the environment, the file's moved values
-/// imported on the first start after the update.
-pub async fn start_from(sources: Sources) -> anyhow::Result<ServerHandle> {
-    start_with(sources, true).await
+/// imported on the first start after the update. `log` gets the saved
+/// log filter once the database is open.
+pub async fn start_from(sources: Sources, log: Option<LogControl>) -> anyhow::Result<ServerHandle> {
+    start_with(sources, true, log).await
 }
 
-async fn start_with(sources: Sources, import: bool) -> anyhow::Result<ServerHandle> {
+async fn start_with(
+    sources: Sources,
+    import: bool,
+    log: Option<LogControl>,
+) -> anyhow::Result<ServerHandle> {
     let data_dir = sources.base.server.data_dir.clone();
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("could not create {}", data_dir.display()))?;
@@ -90,6 +96,11 @@ async fn start_with(sources: Sources, import: bool) -> anyhow::Result<ServerHand
     };
     let hosting = Hosting::load(&pool, sources.base.clone(), sources.held.clone()).await?;
     let config = hosting.resolved();
+    if let Some(log) = &log
+        && let Err(error) = log.set(&config.log.filter)
+    {
+        tracing::warn!(filter = %config.log.filter, %error, "the saved log filter was not used");
+    }
     if imported_before == Some(true) {
         let mut differing = hosting::import::differing(&sources.file, &sources.held, &config);
         let mut conn = pool.acquire().await?;
@@ -156,6 +167,7 @@ async fn start_with(sources: Sources, import: bool) -> anyhow::Result<ServerHand
         )
         .with_music_bridge(music_bridge)
         .with_hosting(hosting)
+        .with_log_control(log)
         .with_domains(domains)
         .with_certificates(certificates),
     );

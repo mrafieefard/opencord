@@ -23,13 +23,13 @@ async fn run() -> anyhow::Result<()> {
     let sources = Sources::read(&cli.config, |name| std::env::var(name).ok())?;
     match cli.command.unwrap_or(Command::Run) {
         Command::Run => {
-            // The log filter may be saved in the database.
-            let config = resolve_offline(sources.clone()).await?;
-            cli::init_tracing(&config.log.filter);
+            // The saved log filter is set once the database is open.
+            let filter = std::env::var("OPENCORD_LOG").unwrap_or_else(|_| "info".to_owned());
+            let log = cli::init_tracing(&filter);
             if !sources.file_found {
                 info!(path = %cli.config.display(), "no config file; using the defaults");
             }
-            serve(sources).await
+            serve(sources, log).await
         }
         Command::Fingerprint => {
             let config = resolve_offline(sources).await?;
@@ -57,8 +57,8 @@ async fn run() -> anyhow::Result<()> {
     }
 }
 
-async fn serve(sources: Sources) -> anyhow::Result<()> {
-    let handle = server::start_from(sources).await?;
+async fn serve(sources: Sources, log: cli::LogControl) -> anyhow::Result<()> {
+    let handle = server::start_from(sources, Some(log)).await?;
     let config = handle.state().config();
     let public_address = format!("{}:{}", config.server.public_host, config.public_port());
     info!(address = %handle.local_addr, "listening");

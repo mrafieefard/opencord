@@ -45,7 +45,7 @@ fn read(path: &Path, env: &HashMap<&'static str, String>) -> Sources {
 }
 
 async fn start(path: &Path, env: &HashMap<&'static str, String>) -> ServerHandle {
-    server::start_from(read(path, env)).await.unwrap()
+    server::start_from(read(path, env), None).await.unwrap()
 }
 
 fn config_file(dir: &tempfile::TempDir, text: &str) -> PathBuf {
@@ -73,7 +73,7 @@ async fn a_new_server_needs_no_file() {
 
     let sources = read(&path, &quiet_with(&[("OPENCORD_VOICE_UDP_PORT", "0")]));
     assert!(!sources.file_found);
-    let handle = server::start_from(sources).await.unwrap();
+    let handle = server::start_from(sources, None).await.unwrap();
 
     assert!(!path.exists(), "the server wrote a config file");
     assert_eq!(handle.state().config().server.name, "Opencord");
@@ -665,7 +665,7 @@ async fn a_held_setting_is_locked_and_refuses_changes() {
         ("OPENCORD_VOICE_UDP_PORT", "0"),
         ("OPENCORD_UPLOADS_MAX_FILE_MB", "20"),
     ]);
-    let handle = server::start_from(read(&path, &env)).await.unwrap();
+    let handle = server::start_from(read(&path, &env), None).await.unwrap();
     let server = TestServer { handle, dir };
     let (mut owner, _) = owner(&server).await;
 
@@ -757,4 +757,112 @@ async fn resetting_returns_to_the_default() {
             .await
             .contains_key("hosting.uploads.max_file_mb")
     );
+}
+
+// Changes that apply at once (feature 1, Task 5).
+
+#[tokio::test]
+async fn a_new_upload_limit_reaches_everyone_and_is_enforced() {
+    // Change that must fail it: `Hosting::update` not sending
+    // `UploadSettingsUpdate` after `uploads.max_file_mb` changes.
+    let server = TestServer::start().await;
+    let (mut owner, ready) = owner(&server).await;
+    let text = channel_id(&ready, "general");
+    let invite = invite(&mut owner, None).await;
+    let (mut member, _) = join(&server, 2, &invite).await;
+    let create = |size_bytes: u64| {
+        Kind::CreateUpload(proto::CreateUpload {
+            channel_id: text,
+            filename: "big.zip".into(),
+            size_bytes,
+            kind: proto::AttachmentKind::File.into(),
+            width: None,
+            height: None,
+            duration_ms: None,
+            view_id: None,
+        })
+    };
+    // Two MB goes through at the default limit (50 MB).
+    member.ok(create(2 * 1024 * 1024)).await;
+
+    owner
+        .ok(update(vec![set("uploads.max_file_mb", "1")]))
+        .await;
+
+    let limit = member
+        .wait_for(|event| match event {
+            proto::event::Kind::UploadSettingsUpdate(update) => {
+                update.settings.as_ref().map(|s| s.max_file_bytes)
+            }
+            _ => None,
+        })
+        .await;
+    assert_eq!(limit, 1024 * 1024);
+    let refused = member.error(create(2 * 1024 * 1024)).await;
+    assert_eq!(code(&refused), proto::ErrorCode::FileTooLarge);
+    assert!(refused.message.contains("1 MB"), "{}", refused.message);
+}
+
+#[tokio::test]
+async fn the_sign_in_limit_changes_at_once() {
+    // Change that must fail it: `Hosting::update` changing only the
+    // configuration, not `rate_limits`.
+    let server = TestServer::start().await;
+    let (mut owner, _) = owner(&server).await;
+    let invite = invite(&mut owner, None).await;
+
+    owner
+        .ok(update(vec![set("gateway.identify_per_minute", "2")]))
+        .await;
+
+    // The default allows five from one address; now it is two.
+    let (_first, _) = join(&server, 2, &invite).await;
+    let (_second, _) = join(&server, 3, &invite).await;
+    let mut third = TestClient::connect(&server, key(4)).await;
+    let refused = third.identify("user4", Some(&invite), None).await;
+    assert_eq!(
+        refused.unwrap_err().code,
+        proto::ErrorCode::RateLimited as i32
+    );
+}
+
+#[tokio::test]
+async fn the_old_public_host_still_signs_in_until_a_restart() {
+    // Change that must fail it: `Hosting::update` not keeping the name
+    // the server was running with when `server.public_host` changes.
+    let server = TestServer::start_with(|config| {
+        config.server.public_host = "old.example.com".to_owned();
+    })
+    .await;
+    let (mut owner, _) = owner(&server).await;
+    let invite = invite(&mut owner, None).await;
+    // The certificate a proxy shows, not ours.
+    let proxy: opencord_common::address::Fingerprint = [7; 32];
+    let through = |seed: u8, host: &'static str| {
+        let server = &server;
+        let invite = invite.clone();
+        async move {
+            let mut client = TestClient::connect(server, key(seed)).await;
+            let identify =
+                client.identify_through(&format!("user{seed}"), Some(&invite), host, proxy);
+            client
+                .send(opencord_proto::v1::envelope::Payload::Identify(identify))
+                .await;
+            match client.recv_payload().await {
+                opencord_proto::v1::envelope::Payload::Ready(_) => true,
+                opencord_proto::v1::envelope::Payload::Error(_) => false,
+                other => panic!("expected Ready or Error, got {other:?}"),
+            }
+        }
+    };
+    assert!(through(2, "old.example.com").await);
+    assert!(!through(3, "new.example.com").await);
+
+    owner
+        .ok(update(vec![set("server.public_host", "new.example.com")]))
+        .await;
+
+    assert!(through(4, "new.example.com").await);
+    assert!(through(5, "old.example.com").await);
+    assert!(!through(6, "other.example.com").await);
 }

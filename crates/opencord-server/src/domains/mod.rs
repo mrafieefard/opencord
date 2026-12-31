@@ -221,6 +221,9 @@ pub struct Domains {
     verify_token: Mutex<String>,
     /// The addresses last announced.
     announced: Mutex<Option<proto::ServerAddresses>>,
+    /// Public hosts the server had earlier since it started: people behind a
+    /// proxy or tunnel are bound to the name they used.
+    earlier_hosts: Mutex<Vec<String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -261,8 +264,19 @@ impl Domains {
             .cloned()
     }
 
-    /// The names an `Identify` may be bound to: the configured public host,
-    /// active domains, and domains turned off less than a week ago.
+    /// Keeps `host`, a public host that was replaced, valid for `Identify`
+    /// until the server restarts.
+    pub fn keep_host(&self, host: &str) {
+        let host = host.to_ascii_lowercase();
+        let mut kept = lock(&self.earlier_hosts);
+        if !kept.contains(&host) {
+            kept.push(host);
+        }
+    }
+
+    /// The names an `Identify` may be bound to: the configured public host
+    /// and the ones it replaced since the start, active domains, and domains
+    /// turned off less than a week ago.
     pub fn bindable_names(&self, public_host: &str, now: i64) -> Vec<String> {
         let mut names: Vec<String> = lock(&self.list)
             .iter()
@@ -275,8 +289,11 @@ impl Domains {
             .map(|domain| domain.hostname.clone())
             .collect();
         let configured = public_host.to_ascii_lowercase();
-        if configured.parse::<std::net::IpAddr>().is_err() && !names.contains(&configured) {
-            names.push(configured);
+        let earlier = lock(&self.earlier_hosts).clone();
+        for name in std::iter::once(configured).chain(earlier) {
+            if name.parse::<std::net::IpAddr>().is_err() && !names.contains(&name) {
+                names.push(name);
+            }
         }
         names
     }

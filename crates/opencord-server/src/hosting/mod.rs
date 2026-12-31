@@ -21,7 +21,7 @@ use crate::config::{Config, ConfigError, VoiceMode};
 use crate::db;
 use crate::error::ApiError;
 use crate::permissions::require_base;
-use crate::state::AppState;
+use crate::state::{AppState, Audience};
 use registry::{Apply, HANDLED_ELSEWHERE, Kind, RETIRED, SETTINGS, SettingDef, Who};
 
 /// The longest value the app may send for a setting.
@@ -324,16 +324,50 @@ impl Hosting {
                 tracing::warn!(key = def.key, %error, "a changed server setting was not applied");
             }
         }
-        state
-            .attachments
-            .set_max_file_bytes(running.max_file_bytes());
-        state.set_config(running);
+        let before = state.config();
+        state.set_config(running.clone());
+        apply_at_once(state, &before, &running);
         tracing::info!(
             user_id,
             keys = ?planned.iter().map(|(def, _)| def.key).collect::<Vec<_>>(),
             "server settings changed from the app"
         );
         Ok(())
+    }
+}
+
+/// Hands what changed between `before` and `running` to the parts that copied
+/// it when the server started: the upload limit (and everyone's apps), the
+/// sign-in limit, the log filter and the names that sign-in accepts.
+fn apply_at_once(state: &AppState, before: &Config, running: &Config) {
+    if running.max_file_bytes() != before.max_file_bytes() {
+        state
+            .attachments
+            .set_max_file_bytes(running.max_file_bytes());
+        let settings = state
+            .guild()
+            .upload_settings
+            .to_proto(state.attachments.max_file_bytes());
+        state.broadcast(
+            proto::event::Kind::UploadSettingsUpdate(proto::UploadSettingsUpdate {
+                settings: Some(settings),
+            }),
+            Audience::Everyone,
+        );
+    }
+    if running.gateway.identify_per_minute != before.gateway.identify_per_minute {
+        state
+            .rate_limits
+            .set_identify_per_minute(running.gateway.identify_per_minute);
+    }
+    if running.server.public_host != before.server.public_host {
+        state.domains.keep_host(&before.server.public_host);
+    }
+    if running.log.filter != before.log.filter
+        && let Some(log) = &state.log
+        && let Err(error) = log.set(&running.log.filter)
+    {
+        tracing::warn!(filter = %running.log.filter, %error, "the log filter was not changed");
     }
 }
 

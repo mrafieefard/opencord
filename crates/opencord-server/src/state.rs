@@ -41,6 +41,8 @@ pub struct AppState {
     config: RwLock<Arc<Config>>,
     /// The settings the app can change: where `config` comes from.
     pub hosting: crate::hosting::Hosting,
+    /// Changes the log filter when the setting changes; none in tests.
+    pub log: Option<crate::cli::LogControl>,
     pub db: SqlitePool,
     pub ids: SnowflakeGenerator,
     pub fingerprint: Fingerprint,
@@ -110,6 +112,7 @@ impl AppState {
         Self {
             config: RwLock::new(Arc::new(config)),
             hosting,
+            log: None,
             db,
             ids,
             fingerprint,
@@ -147,6 +150,13 @@ impl AppState {
     #[must_use]
     pub fn with_hosting(mut self, hosting: crate::hosting::Hosting) -> Self {
         self.hosting = hosting;
+        self
+    }
+
+    /// With what changes the log filter.
+    #[must_use]
+    pub fn with_log_control(mut self, log: Option<crate::cli::LogControl>) -> Self {
+        self.log = log;
         self
     }
 

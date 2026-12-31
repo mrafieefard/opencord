@@ -92,15 +92,56 @@ pub async fn reset_claim_token(config: &Config) -> anyhow::Result<String> {
     Ok(bootstrap::reset_claim_token(&pool).await?)
 }
 
+/// Changes the log filter of the running server.
+pub struct LogControl {
+    reload: Box<dyn Fn(EnvFilter) -> Result<(), tracing_subscriber::reload::Error> + Send + Sync>,
+}
+
+impl std::fmt::Debug for LogControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LogControl")
+    }
+}
+
+impl LogControl {
+    /// A subscriber that writes to `writer`, and what changes its filter.
+    /// A filter that doesn't parse is `info`.
+    pub fn build<W>(
+        filter: &str,
+        ansi: bool,
+        writer: W,
+    ) -> (impl tracing::Subscriber + Send + Sync + 'static, Self)
+    where
+        W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
+    {
+        let filter = EnvFilter::try_new(filter).unwrap_or_else(|_| EnvFilter::new("info"));
+        let builder = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(ansi)
+            .with_writer(writer)
+            .with_filter_reloading();
+        let handle = builder.reload_handle();
+        let control = Self {
+            reload: Box::new(move |filter| handle.reload(filter)),
+        };
+        (builder.finish(), control)
+    }
+
+    /// Uses `filter` from now on. A filter that doesn't parse changes nothing.
+    pub fn set(&self, filter: &str) -> anyhow::Result<()> {
+        let filter = EnvFilter::try_new(filter).context("is not a log filter")?;
+        (self.reload)(filter).context("could not change the log filter")
+    }
+}
+
 /// Logs to stderr with a tracing filter such as "info".
-pub fn init_tracing(filter: &str) {
-    let filter = EnvFilter::try_new(filter).unwrap_or_else(|_| EnvFilter::new("info"));
+pub fn init_tracing(filter: &str) -> LogControl {
     // Colours only on a terminal: not in `docker compose logs` or journald.
     let ansi = std::io::IsTerminal::is_terminal(&std::io::stdout());
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_ansi(ansi)
-        .init();
+    let (subscriber, control) = LogControl::build(filter, ansi, std::io::stdout);
+    // Already set, as in a test: that one stays.
+    let _ = tracing_subscriber::util::SubscriberInitExt::try_init(subscriber);
+    control
 }
 
 /// Waits for Ctrl-C, or SIGTERM on Unix.
@@ -145,6 +186,47 @@ mod tests {
         config.server.data_dir = dir.path().to_owned();
         config.server.public_host = "Chat.Example.com".to_owned();
         config
+    }
+
+    /// Lines written, shared with the subscriber under test.
+    #[derive(Clone, Default)]
+    struct Lines(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Lines {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Lines {
+        type Writer = Lines;
+
+        fn make_writer(&'a self) -> Lines {
+            self.clone()
+        }
+    }
+
+    #[test]
+    fn the_log_filter_changes_at_once() {
+        // Change that must fail it: `LogControl::set` doing nothing.
+        let lines = Lines::default();
+        let (subscriber, control) = LogControl::build("info", false, lines.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!("before the change");
+            control.set("debug").unwrap();
+            tracing::debug!("after the change");
+            assert!(control.set("a=b=c").is_err(), "a bad filter is refused");
+            tracing::debug!("after a refused change");
+        });
+        let text = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+        assert!(!text.contains("before the change"), "{text}");
+        assert!(text.contains("after the change"), "{text}");
+        assert!(text.contains("after a refused change"), "{text}");
     }
 
     #[test]

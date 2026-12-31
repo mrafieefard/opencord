@@ -2,6 +2,7 @@
 
 use std::net::IpAddr;
 use std::num::NonZeroU32;
+use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
 use governor::clock::{Clock, DefaultClock};
@@ -18,7 +19,8 @@ use opencord_plugins::limits::{
 
 #[derive(Debug)]
 pub struct RateLimits {
-    identify: DefaultKeyedRateLimiter<IpAddr>,
+    /// Swapped by `set_identify_per_minute`.
+    identify: RwLock<DefaultKeyedRateLimiter<IpAddr>>,
     requests: DefaultKeyedRateLimiter<i64>,
     messages: DefaultKeyedRateLimiter<(i64, i64)>,
     voice_states: DefaultKeyedRateLimiter<i64>,
@@ -55,7 +57,7 @@ impl RateLimits {
             ..IDENTIFY_RATE
         };
         Self {
-            identify: DefaultKeyedRateLimiter::keyed(quota(identify)),
+            identify: RwLock::new(DefaultKeyedRateLimiter::keyed(quota(identify))),
             requests: DefaultKeyedRateLimiter::keyed(quota(REQUEST_RATE)),
             messages: DefaultKeyedRateLimiter::keyed(quota(MESSAGE_RATE)),
             voice_states: DefaultKeyedRateLimiter::keyed(quota(VOICE_STATE_RATE)),
@@ -85,9 +87,26 @@ impl RateLimits {
         }
     }
 
+    fn identify_limiter(&self) -> std::sync::RwLockReadGuard<'_, DefaultKeyedRateLimiter<IpAddr>> {
+        self.identify.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes the sign-ins per address and minute; the counts start over.
+    pub fn set_identify_per_minute(&self, identify: u32) {
+        let identify = RateLimit {
+            burst: identify.max(1),
+            ..IDENTIFY_RATE
+        };
+        *self
+            .identify
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) =
+            DefaultKeyedRateLimiter::keyed(quota(identify));
+    }
+
     /// `Err` holds how long to wait.
     pub fn check_identify(&self, ip: IpAddr) -> Result<(), Duration> {
-        self.identify
+        self.identify_limiter()
             .check_key(&ip)
             .map_err(|not_until| not_until.wait_time_from(self.clock.now()))
     }
@@ -190,7 +209,7 @@ impl RateLimits {
 
     /// Forgets keys whose limits have fully recovered.
     pub fn prune(&self) {
-        self.identify.retain_recent();
+        self.identify_limiter().retain_recent();
         self.requests.retain_recent();
         self.messages.retain_recent();
         self.voice_states.retain_recent();
