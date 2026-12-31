@@ -256,11 +256,28 @@ void tell(OpencordWebAreaPlugin* self, const char* method, FlValue* args) {
   fl_value_unref(args);
 }
 
-void tell_log(OpencordWebAreaPlugin* self, const std::string& line) {
+void tell_log(OpencordWebAreaPlugin* self, const std::string& text) {
+  // A reason may hold a helper's words: they stay inside this line.
+  std::string line = text;
+  for (char& c : line) {
+    if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
+  }
   g_message("opencord web area: %s", line.c_str());
   FlValue* args = fl_value_new_map();
   fl_value_set_string_take(args, "message", fl_value_new_string(line.c_str()));
   tell(self, "log", args);
+}
+
+std::string plugin_id(const Area& a) {
+  g_autofree gchar* id = g_path_get_basename(a.dir.c_str());
+  return id;
+}
+
+void tell_stopped(OpencordWebAreaPlugin* self, Area* a,
+                  const std::string& why) {
+  if (a->stop_told) return;
+  a->stop_told = true;
+  tell_log(self, "plugin " + plugin_id(*a) + ": its page stopped: " + why);
 }
 
 namespace {
@@ -358,7 +375,21 @@ void on_load_failed(void* ctx, int64_t area, const char* message) {
   tell(plugin_of(ctx), "loadFailed", args);
 }
 
+// The page's web process ended, or its helper did (on_failed has told that).
 void on_process_gone(void* ctx, int64_t area) {
+  auto* self = plugin_of(ctx);
+  Area* a = live_area(self, area);
+  if (a != nullptr) {
+    const int reason = a->state == AreaState::kFloating
+                           ? oc::take_web_process_end()
+                           : a->web_process_end;
+    tell_stopped(self, a,
+                 reason == oc::kWebProcessCrashed
+                     ? "the page's web process crashed"
+                 : reason == oc::kWebProcessOverMemory
+                     ? "the page's web process used too much memory"
+                     : "the page's web process ended");
+  }
   tell(plugin_of(ctx), "processGone", area_map(area));
 }
 
@@ -528,7 +559,9 @@ void make_floating(OpencordWebAreaPlugin* self, int64_t area) {
     g_free(error);
     return;
   }
+  oc::watch_web_process_ends();
   a.state = AreaState::kFloating;
+  a.stop_told = false;
   a.web = web;
   a.table = table;
   std::vector<OcWebShortcut> shortcuts = shortcuts_of(args);
@@ -645,6 +678,7 @@ void method_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     if (json != nullptr) table->post(web, json);
     respond_ok(call);
   } else if (strcmp(method, "reload") == 0) {
+    live->stop_told = false;
     table->reload(web);
     respond_ok(call);
   } else if (strcmp(method, "focus") == 0) {

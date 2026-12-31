@@ -34,6 +34,7 @@
 
 #include "oc_control.h"
 #include "oc_web_abi.h"
+#include "web_process_end.h"
 
 namespace {
 
@@ -93,7 +94,11 @@ void OnLoadFailed(void*, int64_t area, const char* message) {
   Send(m);
 }
 
-void OnProcessGone(void*, int64_t area) { Send(Event("process_gone", area)); }
+void OnProcessGone(void*, int64_t area) {
+  Json m = Event("process_gone", area);
+  m.set("reason", Json::Int(oc::take_web_process_end()));
+  Send(m);
+}
 
 void OnNavigationBlocked(void*, int64_t area, const char* url) {
   Json m = Event("navigation_blocked", area);
@@ -231,6 +236,7 @@ void Create(const Json& m, int64_t area) {
     Send(failed);
     return;
   }
+  oc::watch_web_process_ends();
   g_helper.pages[area] = page;
   Send(Event("created", area));
 }

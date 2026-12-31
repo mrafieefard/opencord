@@ -40,6 +40,9 @@
 //                    g_error() ends a process
 //                    (WebKitGTK's, when its sandbox can't start)
 //   trap-before-created  the same, on its first `create`, unanswered
+//   gone-again-and-again  50 times process_gone for its page, then a message
+//                    whose name holds control characters and a line that looks
+//                    like the log's own
 //
 // usage: oc_hostile_helper --control-fd N --library PATH
 #include <dirent.h>
@@ -184,6 +187,13 @@ static void misbehave(const char* mode, long long area) {
   if (strcmp(mode, "trap-after-created") == 0) {
     usleep(200 * 1000);
     trap();
+  }
+  if (strcmp(mode, "gone-again-and-again") == 0) {
+    for (int i = 0; i < 50; i++)
+      sendf("{\"name\":\"process_gone\",\"area\":%lld%s}", area, NULL);
+    sendf("{\"name\":\"x\\r\\n\\u001b[31mACTION forged\",\"area\":%lld%s}",
+          area, NULL);
+    return;
   }
   if (strcmp(mode, "fetch-cap") == 0) {
     fetch(area, 1, "cap.bin");

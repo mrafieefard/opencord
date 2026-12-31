@@ -56,6 +56,11 @@ struct RemoteEngineHooks {
   // (not for a page already destroyed).
   void (*failed)(void* data, int64_t area, const char* why,
                  int signal) = nullptr;
+  // The web process of `area`'s page ended, its helper goes on: why, as
+  // WebKit's WebKitWebProcessTerminationReason, or -1 when the helper gave
+  // none. Comes just before events->process_gone, as often as the helper
+  // says so.
+  void (*web_process_ended)(void* data, int64_t area, int reason) = nullptr;
   // No helper runs on `storage_dir` any more: the last one has exited (or
   // never started) and none is attached. Until then an in-app WebKit view
   // must not be made on it (two WebKit processes on one directory would

@@ -239,25 +239,32 @@ void on_created(void* data, int64_t area) {
   // it draws.
 }
 
-std::string plugin_id(const Area& a) {
-  g_autofree gchar* id = g_path_get_basename(a.dir.c_str());
-  return id;
-}
-
 // A helper failed. Before its page drew (made or not), the page is taken
 // back from it here, so no process_gone reaches Dart: one ended by SIGTRAP
 // (g_error: WebKit's sandbox couldn't start, most likely, which in the app
 // would take the app down) shows why and its plugin stays in helpers;
 // otherwise the plugin's pages float, this one made again by settle(). A
-// page that had drawn goes as with any engine: its process_gone follows.
+// page that had drawn goes as with any engine: its process_gone follows,
+// and the log says here how the helper ended.
 void on_failed(void* data, int64_t area, const char* why, int signal,
                bool drew) {
   auto* self = OPENCORD_WEB_AREA_PLUGIN(data);
   Area* a = find_area(self, area);
   if (a == nullptr) return;
   const bool making = a->state == AreaState::kMaking;
-  if (!making && (a->state != AreaState::kTexture || drew)) return;
+  if (!making && a->state != AreaState::kTexture) return;
   const std::string reason = why != nullptr ? why : "the page helper failed";
+  if (!making && drew) {
+    // This page had stopped before its helper did: one of the helper's
+    // other pages, if any still ran, tells it.
+    if (a->stop_told) return;
+    tell_stopped(self, a, reason);
+    // The helper's other pages end with it: one line for them all.
+    for (auto& [other, b] : *self->areas) {
+      if (b.dir == a->dir && b.state == AreaState::kTexture) b.stop_told = true;
+    }
+    return;
+  }
   if (signal == SIGTRAP) {
     tell_log(self, "plugin " + plugin_id(*a) + ": its page helper stopped (" +
                        reason + "): " + kNoSandbox);
@@ -277,6 +284,11 @@ void on_failed(void* data, int64_t area, const char* why, int signal,
   a->state = AreaState::kFellBack;
   a->why = reason;
   settle_later(self);
+}
+
+void on_web_process_ended(void* data, int64_t area, int reason) {
+  Area* a = find_area(OPENCORD_WEB_AREA_PLUGIN(data), area);
+  if (a != nullptr) a->web_process_end = reason;
 }
 
 void on_released(void* data, const char*) {
@@ -319,6 +331,7 @@ bool ensure_pages(OpencordWebAreaPlugin* self) {
       oc::TexturePagesHost h;
       h.created = on_created;
       h.failed = on_failed;
+      h.web_process_ended = on_web_process_ended;
       h.released = on_released;
       h.popups = on_popups;
       h.keyboard = [](void* data, int64_t area) {

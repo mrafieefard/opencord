@@ -629,6 +629,7 @@ jobs:
           run "inside: a helper that exits" web_area_inside_test.dart OC_WEB_HELPER_PATH="$hostile" OC_HOSTILE_MODE=exit-after-created
           run "inside: a helper that traps after its page" web_area_inside_test.dart OC_WEB_HELPER_PATH="$hostile" OC_HOSTILE_MODE=trap-after-created
           run "inside: a helper that traps before its page" web_area_inside_test.dart OC_WEB_HELPER_PATH="$hostile" OC_HOSTILE_MODE=trap-before-created ASAN_OPTIONS=detect_leaks=0
+          run "inside: a helper that repeats itself" web_area_inside_test.dart OC_WEB_HELPER_PATH="$hostile" OC_HOSTILE_MODE=gone-again-and-again
           run "inside: no compositor" web_area_inside_test.dart XKB_CONFIG_ROOT="$empty_xkb"
           exit $status
 

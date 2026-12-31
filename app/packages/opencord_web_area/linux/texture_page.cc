@@ -767,6 +767,11 @@ bool Pages::Start(const char* helper, const char* library, std::string* why) {
     if (self->host_.failed)
       self->host_.failed(self->host_.data, area, reason, signal, drew);
   };
+  hooks.web_process_ended = [](void* data, int64_t area, int reason) {
+    Pages* self = Of(data);
+    if (self->host_.web_process_ended)
+      self->host_.web_process_ended(self->host_.data, area, reason);
+  };
   hooks.released = [](void* data, const char* dir) {
     Pages* self = Of(data);
     if (self->host_.released) self->host_.released(self->host_.data, dir);

@@ -43,6 +43,9 @@ struct TexturePagesHost {
   // (its toplevel's first frame had come).
   void (*failed)(void* data, int64_t area, const char* why, int signal,
                  bool drew) = nullptr;
+  // The web process of `area`'s page ended (process_gone follows): why, as
+  // in web_process_end.h.
+  void (*web_process_ended)(void* data, int64_t area, int reason) = nullptr;
   // No helper runs on `storage_dir` any more (see dir_busy).
   void (*released)(void* data, const char* storage_dir) = nullptr;
   // The popups over the page of `area` changed: all of them, bottom first.

@@ -27,6 +27,8 @@ import 'web_area_media_files.dart';
 //   ... and OC_HOSTILE_MODE=trap-after-created, and again with
 //   trap-before-created (ASAN_OPTIONS=detect_leaks=0 for that helper)
 //     a_helper_whose_sandbox_cant_start_shows_why;
+//   ... and OC_HOSTILE_MODE=gone-again-and-again
+//     a_helper_that_repeats_itself_gets_one_line_in_the_log;
 //   neither variable (Xvfb is X11)
 //     without_the_variable_x11_gets_floating_pages;
 //   FORCE and the define with XKB_CONFIG_ROOT=<an empty directory> (the
@@ -467,6 +469,28 @@ String _softCoreLimit(int pid) {
   final limits = File('/proc/$pid/limits').readAsStringSync();
   final line = RegExp(r'^Max core file size\s+(\S+)', multiLine: true);
   return line.firstMatch(limits)!.group(1)!;
+}
+
+/// The log's lines about pages that stopped.
+List<String> _stops(List<String> logged) => [
+  for (final line in logged)
+    if (line.contains('its page stopped')) line,
+];
+
+/// The WebKit web processes under [root], by process id.
+List<int> _webProcesses(int root) => [
+  for (final MapEntry(key: id, value: name) in _tree(root).entries)
+    // The kernel cuts a program's name to 15 characters.
+    if (name == 'WebKitWebProces') id,
+];
+
+/// Kills every WebKit web process under [root].
+void _killWebProcesses(int root) {
+  final killed = _webProcesses(root);
+  expect(killed, isNotEmpty);
+  for (final id in killed) {
+    Process.killPid(id, ProcessSignal.sigkill);
+  }
 }
 
 /// Pumps until this app runs [count] page helpers (a closed plugin's
@@ -1392,6 +1416,9 @@ void main() {
     // helper killed under two pages doesn't stop both (`processGone`), or
     // the plugin's next page, opened while they still show, doesn't start
     // a new helper and draw.
+    // Mutation: on_failed not logging a page that drew, or not marking the
+    // helper's other pages (`stop_told`) → no line, or one per page. Fails
+    // if the log doesn't say once which plugin's page stopped, and how.
     testWidgets(
       'a_killed_helper_ends_its_pages_and_the_next_page_starts_a_new_one',
       (tester) async {
@@ -1426,6 +1453,11 @@ void main() {
           logged.where((line) => line.contains('its pages float')),
           isEmpty,
         );
+        await _pumpFor(tester, const Duration(milliseconds: 500));
+        expect(_stops(logged), [
+          'native: plugin ${_id(14)}: its page stopped: '
+              'the page helper exited on signal 9',
+        ]);
 
         final next = _controller(_id(14), _talker);
         final heardNext = _heard(next);
@@ -1441,6 +1473,121 @@ void main() {
         await next.dispose();
       },
     );
+
+    // Mutation: on_process_gone not logging → no line; not told WebKit's
+    // reason (watch_web_process_ends) → "ended" instead of "crashed"; reload
+    // not clearing `stop_told` → the second death is missing. Fails if a
+    // page whose web process dies, in a helper or floating, isn't in the log
+    // once per death, with its plugin and WebKit's reason.
+    testWidgets('a_page_whose_web_process_dies_is_in_the_log', (tester) async {
+      final logged = _platform();
+      await _untilHelpers(tester, 0, logged);
+      final platform = WebAreaPlatform.instance as ChannelWebAreaPlatform;
+      for (final (inside, plugin) in [(true, 23), (false, 24)]) {
+        logged.clear();
+        platform.drawInsideFlutter = inside;
+        final controller = _controller(_id(plugin), _talker);
+        final heard = _heard(controller);
+        var gone = 0;
+        controller.events.listen((e) {
+          if (e is WebAreaGone) gone++;
+        });
+        await tester.pumpWidget(_two(controller, null));
+        await _ready(tester, heard, logged);
+        expect(
+          controller.surface.value,
+          inside ? isA<WebAreaTexture>() : isA<WebAreaFloating>(),
+        );
+        final line =
+            'native: plugin ${_id(plugin)}: its page stopped: '
+            "the page's web process crashed";
+        for (var death = 1; death <= 2; death++) {
+          if (inside) {
+            _killWebProcesses((await tester.runAsync(_helperPid))!);
+          } else {
+            await _untilHelpers(tester, 0, logged);
+            _killWebProcesses(pid);
+          }
+          await _until(
+            tester,
+            'the page to stop',
+            () => gone == death,
+            logged: logged,
+          );
+          await _pumpFor(tester, const Duration(milliseconds: 500));
+          expect(_stops(logged), List.filled(death, line));
+          if (death == 1) {
+            heard.clear();
+            await controller.reload();
+            await _ready(tester, heard, logged);
+          }
+        }
+        await tester.pumpWidget(const SizedBox());
+        await controller.dispose();
+      }
+    });
+
+    // Mutation: on_failed marking the helper's pages though the page it was
+    // told of had stopped before (`!a->stop_told` dropped) → the second page's
+    // stop is missing. Fails if a helper's death isn't in the log because one
+    // of its pages had already stopped, or one page's web process dying is
+    // told for both.
+    testWidgets('a_helper_dying_after_one_of_its_pages_is_in_the_log', (
+      tester,
+    ) async {
+      final logged = _platform();
+      await _untilHelpers(tester, 0, logged);
+      final gone = <String>[];
+      WebAreaController open(String name) {
+        final controller = _controller(_id(26), _talker);
+        controller.events.listen((e) {
+          if (e is WebAreaGone) gone.add(name);
+        });
+        return controller;
+      }
+
+      final first = open('first');
+      final heardFirst = _heard(first);
+      await tester.pumpWidget(_two(first, null));
+      await _ready(tester, heardFirst, logged);
+      final helper = (await tester.runAsync(_helperPid))!;
+      final firsts = _webProcesses(helper);
+      final second = open('second');
+      final heardSecond = _heard(second);
+      await tester.pumpWidget(_two(first, second));
+      await _ready(tester, heardSecond, logged);
+      _expectTexture(second, logged);
+
+      for (final id in firsts) {
+        Process.killPid(id, ProcessSignal.sigkill);
+      }
+      await _until(
+        tester,
+        'the first page to stop',
+        () => gone.isNotEmpty,
+        logged: logged,
+      );
+      await _ask(tester, second, heardSecond, {'t': 'ping'}, 'pong', logged);
+      expect(gone, ['first']);
+      final plugin = 'native: plugin ${_id(26)}: its page stopped:';
+      expect(_stops(logged), ["$plugin the page's web process crashed"]);
+
+      Process.killPid(helper, ProcessSignal.sigkill);
+      await _until(
+        tester,
+        'the second page to stop',
+        () => gone.contains('second'),
+        logged: logged,
+      );
+      await _pumpFor(tester, const Duration(milliseconds: 500));
+      expect(_stops(logged), [
+        "$plugin the page's web process crashed",
+        '$plugin the page helper exited on signal 9',
+      ]);
+      await tester.pumpWidget(const SizedBox());
+      await first.dispose();
+      await second.dispose();
+    });
 
     // Mutation: no_window in oc_webkit.cc not offering the address
     // (`leaving` dropped) → the app hears nothing. Fails if a `window.open`
@@ -1837,6 +1984,48 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         await controller.dispose();
       }
+    },
+  );
+
+  // Mutation: on_process_gone logging whatever `stop_told` says → a line per
+  // message; tell_log passing a line on as it is → the helper's control
+  // characters are in it. Fails if a helper that says fifty times that its
+  // page's process ended fills the log, its page doesn't stop, or its words
+  // can start a line of their own in the log.
+  testWidgets(
+    'a_helper_that_repeats_itself_gets_one_line_in_the_log',
+    skip:
+        !(Platform.isLinux &&
+            _inside &&
+            _forced &&
+            _hostile == 'gone-again-and-again'),
+    (tester) async {
+      final logged = _platform();
+      final controller = _controller(_id(25), _animated);
+      var gone = 0;
+      controller.events.listen((e) {
+        if (e is WebAreaGone) gone++;
+      });
+      await tester.pumpWidget(_placed(controller));
+      await _until(tester, 'fifty messages', () => gone == 50, logged: logged);
+      expect(_stops(logged), [
+        'native: plugin ${_id(25)}: its page stopped: '
+            "the page's web process ended",
+      ]);
+      // Then it breaks a rule, with a message named by itself.
+      await _until(
+        tester,
+        'the page to float',
+        () => logged.any((line) => line.contains('its pages float')),
+        logged: logged,
+      );
+      expect(
+        logged.singleWhere((line) => line.contains('its pages float')),
+        'native: plugin ${_id(25)}: its pages float, the page helper failed: '
+        'a bad x   [31mACTION forged',
+      );
+      await tester.pumpWidget(const SizedBox());
+      await controller.dispose();
     },
   );
 

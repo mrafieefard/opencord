@@ -349,6 +349,11 @@ bool PageMessage(Helper* hp, Page* page, const std::string& name,
     ev->load_failed(ctx, area, a->c_str());
   } else if (name == "process_gone") {
     // The page's web process, not the helper: the page stays, as today.
+    int64_t reason = -1;
+    if (!GetInt(m, "reason", 0, INT32_MAX, &reason)) reason = -1;
+    if (engine->hooks.web_process_ended)
+      engine->hooks.web_process_ended(engine->hooks.data, area,
+                                      static_cast<int>(reason));
     ev->process_gone(ctx, area);
   } else if (name == "navigation_blocked") {
     if (!GetString(m, "url", &a)) return false;

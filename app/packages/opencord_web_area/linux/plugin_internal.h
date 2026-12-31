@@ -14,6 +14,7 @@
 #include "include/opencord_web_area/opencord_web_area_plugin.h"
 #include "oc_web_abi.h"
 #include "texture_page.h"
+#include "web_process_end.h"
 
 // Where a page is in its life.
 enum class AreaState {
@@ -36,6 +37,10 @@ struct Area {
   FlMethodCall* answer = nullptr;
   FlValue* args = nullptr;
   std::string why;  // why it fell back
+  // WebKit's reason for the end of its web process, from its helper.
+  int web_process_end = oc::kWebProcessEndUnknown;
+  // The log says that it stopped: once, until it is loaded again.
+  bool stop_told = false;
 };
 
 // One plugin's pages: one storage directory, one kind for all of them
@@ -82,8 +87,14 @@ void respond_error(FlMethodCall* call, const char* code, const char* message);
 void respond_ok(FlMethodCall* call, FlValue* value = nullptr);
 // Native → Dart, with no answer wanted; takes `args`.
 void tell(OpencordWebAreaPlugin* self, const char* method, FlValue* args);
-// A line for the app's log (and the process's).
-void tell_log(OpencordWebAreaPlugin* self, const std::string& line);
+// A line for the app's log (and the process's); control characters in it
+// become spaces.
+void tell_log(OpencordWebAreaPlugin* self, const std::string& text);
+// The plugin of a page, for the log: its storage directory's name.
+std::string plugin_id(const Area& a);
+// The log's line for a page that stopped after it was made, once for each
+// time (Area::stop_told).
+void tell_stopped(OpencordWebAreaPlugin* self, Area* a, const std::string& why);
 // The directory this plugin's library is in (the bundle's lib/).
 std::string library_dir();
 // The page events, for both kinds of page (ctx: the plugin).
