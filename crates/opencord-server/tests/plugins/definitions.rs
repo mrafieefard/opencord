@@ -169,209 +169,6 @@ async fn definitions_match_the_api() {
     );
 }
 
-// Fails if client definitions in opencord.d.luau don't match BLOCKS or if docs/plugins.md misses blocks or limits.
-#[test]
-fn client_definitions_match_blocks_and_docs() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let d_luau_path = manifest_dir
-        .parent()
-        .unwrap()
-        .join("opencord-plugins")
-        .join("api")
-        .join("opencord.d.luau");
-
-    let content = std::fs::read_to_string(&d_luau_path).unwrap_or_else(|err| {
-        panic!(
-            "could not read opencord.d.luau at {}: {err}",
-            d_luau_path.display()
-        )
-    });
-    let content = content.replace("\r\n", "\n");
-
-    let client_section = content
-        .split_once("\n--- Client only\n")
-        .expect("opencord.d.luau must contain a '--- Client only' section")
-        .1;
-
-    // 1. All 43 icons must be in IconName union in client definitions
-    const ICONS: &[&str] = &[
-        "add",
-        "arrow_back",
-        "arrow_forward",
-        "arrow_up",
-        "arrow_down",
-        "check",
-        "close",
-        "delete",
-        "edit",
-        "search",
-        "settings",
-        "info",
-        "warning",
-        "error",
-        "star",
-        "person",
-        "group",
-        "chat",
-        "send",
-        "image",
-        "link",
-        "lock",
-        "lock_open",
-        "refresh",
-        "play",
-        "pause",
-        "stop",
-        "music",
-        "mic",
-        "volume",
-        "schedule",
-        "history",
-        "pin",
-        "tag",
-        "copy",
-        "download",
-        "upload",
-        "more",
-        "menu",
-        "visibility",
-        "visibility_off",
-        "palette",
-        "extension",
-    ];
-    for &icon in ICONS {
-        assert!(
-            client_section.contains(&format!("\"{icon}\"")),
-            "IconName missing icon '{icon}'"
-        );
-    }
-
-    // 2. All 35 blocks in BLOCKS must have constructors in `declare ui: { ... }`
-    for spec in opencord_plugins::blocks::BLOCKS {
-        let constructor = format!("{}: (", spec.name);
-        assert!(
-            client_section.contains(&constructor),
-            "client definitions missing ui.{} constructor",
-            spec.name
-        );
-    }
-
-    // 3. Every block's specific props and events must be present in client definitions
-    for spec in opencord_plugins::blocks::BLOCKS {
-        for &(prop, _) in spec.props {
-            assert!(
-                client_section.contains(&format!("{prop}:")),
-                "prop '{prop}' of block '{}' missing in client definitions",
-                spec.name
-            );
-        }
-        for &event in spec.events {
-            assert!(
-                client_section.contains(&format!("on_{event}:")),
-                "event 'on_{event}' of block '{}' missing in client definitions",
-                spec.name
-            );
-        }
-    }
-
-    // 4. Common props and container props
-    for &(prop, _) in opencord_plugins::blocks::COMMON_PROPS {
-        assert!(
-            client_section.contains(&format!("{prop}:")),
-            "common prop '{prop}' missing in client definitions"
-        );
-    }
-    for &(prop, _) in opencord_plugins::blocks::CONTAINER_PROPS {
-        assert!(
-            client_section.contains(&format!("{prop}:")),
-            "container prop '{prop}' missing in client definitions"
-        );
-    }
-    for &(prop, _) in opencord_plugins::blocks::STACK_CHILD_PROPS {
-        assert!(
-            client_section.contains(&format!("{prop}:")),
-            "stack child prop '{prop}' missing in client definitions"
-        );
-    }
-    for &event in opencord_plugins::blocks::COMMON_EVENTS {
-        assert!(
-            client_section.contains(&format!("on_{event}:")),
-            "common event 'on_{event}' missing in client definitions"
-        );
-    }
-
-    // 5. Globals: declare function init, render, migrate; declare app
-    assert!(
-        client_section.contains("declare function init(")
-            || client_section.contains("declare init:"),
-        "init declaration missing"
-    );
-    assert!(
-        client_section.contains("declare function render(")
-            || client_section.contains("declare render:"),
-        "render declaration missing"
-    );
-    assert!(
-        client_section.contains("declare function migrate(")
-            || client_section.contains("declare migrate:"),
-        "migrate declaration missing"
-    );
-    assert!(
-        client_section.contains("declare app:"),
-        "app declaration missing"
-    );
-
-    // 6. Verify docs/plugins.md has all blocks, corrected limits, and icons
-    let docs_path = manifest_dir
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("docs")
-        .join("plugins.md");
-    let docs_content = std::fs::read_to_string(&docs_path).unwrap_or_else(|err| {
-        panic!(
-            "could not read docs/plugins.md at {}: {err}",
-            docs_path.display()
-        )
-    });
-    let docs_content = docs_content.replace("\r\n", "\n");
-
-    for spec in opencord_plugins::blocks::BLOCKS {
-        assert!(
-            docs_content.contains(&format!("`{}`", spec.name)),
-            "docs/plugins.md missing block `{}`",
-            spec.name
-        );
-    }
-
-    // Corrected limits table rows
-    assert!(
-        docs_content.contains("2,000"),
-        "docs/plugins.md limits table must specify 2,000 files in a zip"
-    );
-    assert!(
-        docs_content.contains("1 GB"),
-        "docs/plugins.md limits table must specify 1 GB database"
-    );
-    assert!(
-        docs_content.contains("5 GB"),
-        "docs/plugins.md limits table must specify 5 GB files"
-    );
-    assert!(
-        docs_content.contains("10 s") || docs_content.contains("10 seconds"),
-        "docs/plugins.md limits table must specify 10 s HTTP timeout"
-    );
-    assert!(
-        docs_content.contains("1,000"),
-        "docs/plugins.md limits table must specify 1,000 timers"
-    );
-    assert!(
-        docs_content.contains("100 ms"),
-        "docs/plugins.md limits table must specify 100 ms handler time"
-    );
-}
-
 // Fails if docs/plugins.md misses the Activities section, activity API, events, reasons, START_ACTIVITIES, limits, or paint example.
 // To make it fail: remove or rename the "## Activities" section or any required symbol from docs/plugins.md.
 #[test]
@@ -392,16 +189,16 @@ fn activities_docs_and_definitions() {
     });
     let docs_content = docs_content.replace("\r\n", "\n");
 
-    // 1. Must contain "## Activities" section after "## Client Scripts and Custom Channels"
+    // 1. Must contain "## Activities" section after "## Web Apps and Custom Channels"
     let channels_pos = docs_content
-        .find("## Client Scripts and Custom Channels")
-        .expect("docs/plugins.md missing '## Client Scripts and Custom Channels'");
+        .find("## Web Apps and Custom Channels")
+        .expect("docs/plugins.md missing '## Web Apps and Custom Channels'");
     let activities_pos = docs_content
         .find("## Activities")
         .expect("docs/plugins.md missing '## Activities' section");
     assert!(
         activities_pos > channels_pos,
-        "'## Activities' section must appear after '## Client Scripts and Custom Channels'"
+        "'## Activities' section must appear after '## Web Apps and Custom Channels'"
     );
 
     // 2. ui.register_activity and register_activities permission
@@ -461,19 +258,13 @@ fn activities_docs_and_definitions() {
         "docs/plugins.md missing ui.send_place"
     );
 
-    // 8. app.call and listeners
-    assert!(
-        docs_content.contains("app.call"),
-        "docs/plugins.md missing app.call"
-    );
-    assert!(
-        docs_content.contains("call_members_change"),
-        "docs/plugins.md missing call_members_change"
-    );
-    assert!(
-        docs_content.contains("speaking_change"),
-        "docs/plugins.md missing speaking_change"
-    );
+    // 8. Who has an activity open: the server script's events, not a client API.
+    for needed in ["view_open", "view_close", "viewers"] {
+        assert!(
+            docs_content.contains(needed),
+            "docs/plugins.md missing {needed} for an activity's viewers"
+        );
+    }
 
     // 9. Limits
     assert!(
@@ -484,15 +275,73 @@ fn activities_docs_and_definitions() {
         docs_content.contains("4") && docs_content.contains("Activity sessions"),
         "docs/plugins.md missing 4 activity sessions limit"
     );
-    assert!(
-        docs_content.contains("1,000") && docs_content.contains("call"),
-        "docs/plugins.md missing 1,000 call ids limit"
-    );
 
     // 10. Paint example
     assert!(
         docs_content.contains("examples/plugins/paint")
             || docs_content.contains("examples/plugins/paint/"),
         "docs/plugins.md missing paint example reference"
+    );
+}
+
+/// The names of the client scripts web apps replaced (the blocks, `app`, the
+/// client entry point). The docs describe a plugin's page as a web app, so
+/// none of these may remain; `decisions.md` is the history and is not read.
+#[test]
+fn no_docs_mention_removed_client_lua() {
+    const REMOVED: &[&str] = &[
+        "client/main.luau",
+        "client = \"client",
+        "Client Scripts and Custom Channels",
+        "Block Catalog",
+        "BlockNode",
+        "ui.column",
+        "ui.row(",
+        "ui.stack",
+        "ui.text(",
+        "ui.text_input",
+        "ui.button",
+        "ui.canvas",
+        "ui.modal",
+        "ui.image(",
+        "ui.list(",
+        "app.set(",
+        "app.send(",
+        "app.on(",
+        "app.listen",
+        "app.modal",
+        "app.state",
+        "app.call",
+        "app.breakpoint",
+        "app.platform",
+        "app.viewer",
+        "call_members_change",
+        "speaking_change",
+        "function render(",
+        "function init(ctx",
+        "image_picker",
+        "file_picker",
+        "on_frame",
+    ];
+    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&docs).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.extension().is_none_or(|ext| ext != "md") || name == "decisions.md" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        for removed in REMOVED {
+            if text.contains(removed) {
+                found.push(format!("{name}: {removed}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "docs still mention removed client names: {found:#?}"
     );
 }

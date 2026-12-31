@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>remote engine test page</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; }
+  body { font: 14px sans-serif; background: #e9f1f4; width: 100vw; height: 100vh; }
+  #clock { position: absolute; left: 10px; top: 4px; font-family: monospace; }
+</style>
+</head>
+<body>
+<div id="clock">-</div>
+<script>
+// Served through the plugin scheme by the remote engine tests
+// (remote_test.cc), which read what it posts through the bridge.
+const post = (o) => window.webkit.messageHandlers.opencord.postMessage(JSON.stringify(o));
+
+// Always animating, so frames keep coming.
+let frames = 0;
+function tick() {
+  frames++;
+  document.getElementById('clock').textContent = 'frame ' + frames;
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// {fetch: <path>} from the app: the page fetches it and says what came.
+const echo = window.__opencordReceive;
+window.__opencordReceive = (m) => {
+  if (!m || !m.fetch) return echo && echo(m);
+  fetch('opencord-plugin://test/' + m.fetch)
+      .then(r => r.arrayBuffer().then(b => post({
+        t: 'fetched', path: m.fetch, status: r.status, len: b.byteLength})))
+      .catch(e => post({t: 'fetched', path: m.fetch, error: String(e)}));
+};
+
+post({t: 'page', marker: 'served-from-file', w: innerWidth, h: innerHeight});
+// A body bigger than one frame of the channel.
+fetch('opencord-plugin://test/big.txt')
+    .then(r => r.text().then(text => post({
+      t: 'big', status: r.status, header: r.headers.get('X-Test'),
+      len: text.length, tail: text.slice(-3)})))
+    .catch(e => post({t: 'big', error: String(e)}));
+</script>
+</body>
+</html>

@@ -13,8 +13,6 @@ class FakeCoreApi extends Fake implements CoreApi {
   final viewOutputs = StreamController<core.ViewOutput>.broadcast();
 
   void emitViewOutput(core.ViewOutput output) => viewOutputs.add(output);
-  Future<String> Function(String serverKey, int channelId, String contextJson)?
-  viewOpenHandler;
   final closedViews = <String>{};
   final viewInputs = <({String viewId, String json})>[];
 
@@ -573,17 +571,18 @@ class FakeCoreApi extends Fake implements CoreApi {
   @override
   Stream<core.ViewOutput> viewOutputStream() => viewOutputs.stream;
 
+  /// What viewOpen answers instead of a view with no screen, or throws.
+  core.ViewOpen? viewOpened;
+  core.CoreError? viewOpenError;
+
   @override
-  Future<String> viewOpen({
+  Future<core.ViewOpen> viewOpen({
     required String serverKey,
     required int channelId,
-    required String contextJson,
   }) async {
     calls.add('viewOpen:$serverKey:$channelId');
-    if (viewOpenHandler != null) {
-      return viewOpenHandler!(serverKey, channelId, contextJson);
-    }
-    return 'view_$channelId';
+    if (viewOpenError case final error?) throw error;
+    return viewOpened ?? core.ViewOpen.noScreen(viewId: 'view_$channelId');
   }
 
   /// What startActivity answers, and what the three activity calls throw
@@ -613,19 +612,15 @@ class FakeCoreApi extends Fake implements CoreApi {
   }
 
   @override
-  Future<String> viewOpenActivity({
+  Future<core.ViewOpen> viewOpenActivity({
     required String serverKey,
     required int sessionId,
     required int channelId,
     required String activityKey,
-    required String contextJson,
   }) async {
-    calls.add(
-      'viewOpenActivity:$serverKey:$sessionId:$channelId:$activityKey:'
-      '$contextJson',
-    );
+    calls.add('viewOpenActivity:$serverKey:$sessionId:$channelId:$activityKey');
     if (activityError case final error?) throw error;
-    return 'activity_view_$sessionId';
+    return core.ViewOpen.noScreen(viewId: 'activity_view_$sessionId');
   }
 
   @override
@@ -651,23 +646,106 @@ class FakeCoreApi extends Fake implements CoreApi {
     return 'assets/$path';
   }
 
-  @override
-  Future<String> pluginImageFile({
-    required String serverKey,
-    required String pluginId,
-    required String sourceJson,
-  }) async {
-    calls.add('pluginImageFile:$serverKey:$pluginId');
-    return 'images/image.png';
+  /// What the web app calls answer.
+  core.AgreementState agreement = const core.AgreementState.covered();
+  var settings = const <core.PluginSetting>[];
+  var storages = const <core.WebStorage>[];
+  core.WebAppResponse fetched = const core.WebAppResponse(
+    status: 404,
+    headers: [],
+    body: core.WebAppBody.file(''),
+  );
+
+  /// The view asked about is one the core doesn't know.
+  var unknownView = false;
+
+  void _known() {
+    if (unknownView) {
+      throw const core.CoreError.invalidInput(message: 'gone');
+    }
   }
 
   @override
-  Future<void> viewUpload({
+  Future<core.WebAppResponse> webAppFetch({
     required String viewId,
-    required BigInt nodeId,
+    required String url,
+  }) async {
+    _known();
+    return fetched;
+  }
+
+  @override
+  String webAppInitScript({required String viewId, required String startJson}) {
+    _known();
+    return 'script for $viewId $startJson';
+  }
+
+  @override
+  Future<core.PickedFile> webAppPick({
+    required String viewId,
+    required String path,
+  }) async => core.PickedFile(
+    token: 't0',
+    name: path.split('/').last,
+    contentType: 'image/png',
+    size: BigInt.from(12),
+  );
+
+  @override
+  Future<core.AgreementState> webAppAgreement({
+    required String serverKey,
+    required String pluginId,
+  }) async => agreement;
+
+  @override
+  Future<void> webAppAgree({
+    required String serverKey,
+    required String pluginId,
+  }) async => calls.add('webAppAgree:$serverKey:$pluginId');
+
+  @override
+  Future<List<core.PluginSetting>> webAppPluginSettings() async => settings;
+
+  @override
+  Future<void> webAppForget({
+    required String serverKey,
+    required String pluginId,
+  }) async => calls.add('webAppForget:$serverKey:$pluginId');
+
+  @override
+  Future<void> webAppSetDialogsAllowed({
+    required String serverKey,
+    required String pluginId,
+    required bool allowed,
+  }) async =>
+      calls.add('webAppSetDialogsAllowed:$serverKey:$pluginId:$allowed');
+
+  @override
+  Future<List<core.WebStorage>> webAppStorages() async => storages;
+
+  @override
+  Future<void> webAppForgetStorage({required String storageId}) async =>
+      calls.add('webAppForgetStorage:$storageId');
+
+  @override
+  Future<core.Plugin> confirmPluginReview(
+    String serverKey,
+    String reviewId,
+    List<String> granted,
+    List<core.PluginConfigValue> config,
+    bool acceptLicense,
+  ) async {
+    calls.add('confirmPluginReview:$reviewId');
+    throw const core.CoreError.invalidInput(message: 'fake');
+  }
+
+  @override
+  Future<core.UploadedFile> viewUpload({
+    required String viewId,
     required String path,
   }) async {
-    calls.add('viewUpload:$viewId:$nodeId:$path');
+    calls.add('viewUpload:$viewId:$path');
+    return core.UploadedFile(name: path.split('/').last, size: BigInt.zero);
   }
 
   @override

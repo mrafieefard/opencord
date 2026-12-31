@@ -31,6 +31,7 @@ import 'package:opencord/features/servers/server_rail.dart';
 import 'package:opencord/features/shell/debug_menu.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/tabs/new_tab_button.dart';
+import 'package:opencord/features/tabs/plugin_page_keeper.dart';
 import 'package:opencord/features/tabs/tab_menu.dart';
 import 'package:opencord/features/tabs/tab_strip.dart';
 import 'package:opencord/features/tabs/voice_tabs.dart';
@@ -140,6 +141,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
     // The core hears which call is live and each call's flags (voice tabs).
     ref.listenManual(voiceFocusSyncProvider, (_, _) {});
     ref.listenManual(voiceTabsProvider, (_, _) {});
+    // An uninstalled plugin's storage on this device is cleared.
+    ref.listenManual(webStorageJanitorProvider, (_, _) {});
+    // Each tab's plugin page stays alive while another place is shown.
+    ref.listenManual(pluginPageKeeperProvider, (_, _) {});
     // Whatever asks for Music opens the pane too (§5.9), `/music` for one.
     ref.listenManual(rightPanelModeProvider, (_, mode) {
       if (mode == RightPanelMode.music && mounted) _openRightPanel();

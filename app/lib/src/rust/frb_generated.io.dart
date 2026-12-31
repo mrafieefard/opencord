@@ -68,6 +68,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AddServerOutcome dco_decode_add_server_outcome(dynamic raw);
 
   @protected
+  AgreementState dco_decode_agreement_state(dynamic raw);
+
+  @protected
   Attachment dco_decode_attachment(dynamic raw);
 
   @protected
@@ -336,6 +339,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VoiceStats dco_decode_box_autoadd_voice_stats(dynamic raw);
+
+  @protected
+  WebAppInfo dco_decode_box_autoadd_web_app_info(dynamic raw);
 
   @protected
   CameraDevice dco_decode_camera_device(dynamic raw);
@@ -679,6 +685,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PluginReview> dco_decode_list_plugin_review(dynamic raw);
 
   @protected
+  List<PluginSetting> dco_decode_list_plugin_setting(dynamic raw);
+
+  @protected
   List<PluginUser> dco_decode_list_plugin_user(dynamic raw);
 
   @protected
@@ -704,6 +713,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PrivateMessage> dco_decode_list_private_message(dynamic raw);
+
+  @protected
+  List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
   List<Role> dco_decode_list_role(dynamic raw);
@@ -746,6 +758,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<VoiceState> dco_decode_list_voice_state(dynamic raw);
+
+  @protected
+  List<WebStorage> dco_decode_list_web_storage(dynamic raw);
 
   @protected
   LocalSong dco_decode_local_song(dynamic raw);
@@ -937,6 +952,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PermissionOverwrite dco_decode_permission_overwrite(dynamic raw);
 
   @protected
+  PickedFile dco_decode_picked_file(dynamic raw);
+
+  @protected
   PlaybackItem dco_decode_playback_item(dynamic raw);
 
   @protected
@@ -974,6 +992,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginReview dco_decode_plugin_review(dynamic raw);
+
+  @protected
+  PluginSetting dco_decode_plugin_setting(dynamic raw);
 
   @protected
   PluginSignature dco_decode_plugin_signature(dynamic raw);
@@ -1034,6 +1055,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReadySnapshot dco_decode_ready_snapshot(dynamic raw);
+
+  @protected
+  (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
   Role dco_decode_role(dynamic raw);
@@ -1174,6 +1198,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   UploadSettings dco_decode_upload_settings(dynamic raw);
 
   @protected
+  UploadedFile dco_decode_uploaded_file(dynamic raw);
+
+  @protected
   User dco_decode_user(dynamic raw);
 
   @protected
@@ -1184,6 +1211,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VideoWant dco_decode_video_want(dynamic raw);
+
+  @protected
+  ViewOpen dco_decode_view_open(dynamic raw);
 
   @protected
   ViewOutput dco_decode_view_output(dynamic raw);
@@ -1217,6 +1247,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VoiceStopReason dco_decode_voice_stop_reason(dynamic raw);
+
+  @protected
+  WebAppBody dco_decode_web_app_body(dynamic raw);
+
+  @protected
+  WebAppInfo dco_decode_web_app_info(dynamic raw);
+
+  @protected
+  WebAppResponse dco_decode_web_app_response(dynamic raw);
+
+  @protected
+  WebStorage dco_decode_web_storage(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -1268,6 +1310,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AddServerOutcome sse_decode_add_server_outcome(SseDeserializer deserializer);
+
+  @protected
+  AgreementState sse_decode_agreement_state(SseDeserializer deserializer);
 
   @protected
   Attachment sse_decode_attachment(SseDeserializer deserializer);
@@ -1616,6 +1661,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VoiceStats sse_decode_box_autoadd_voice_stats(SseDeserializer deserializer);
+
+  @protected
+  WebAppInfo sse_decode_box_autoadd_web_app_info(SseDeserializer deserializer);
 
   @protected
   CameraDevice sse_decode_camera_device(SseDeserializer deserializer);
@@ -2043,6 +2091,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PluginSetting> sse_decode_list_plugin_setting(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PluginUser> sse_decode_list_plugin_user(SseDeserializer deserializer);
 
   @protected
@@ -2070,6 +2123,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PrivateMessage> sse_decode_list_private_message(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(String, String)> sse_decode_list_record_string_string(
     SseDeserializer deserializer,
   );
 
@@ -2134,6 +2192,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<VoiceState> sse_decode_list_voice_state(SseDeserializer deserializer);
+
+  @protected
+  List<WebStorage> sse_decode_list_web_storage(SseDeserializer deserializer);
 
   @protected
   LocalSong sse_decode_local_song(SseDeserializer deserializer);
@@ -2361,6 +2422,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PickedFile sse_decode_picked_file(SseDeserializer deserializer);
+
+  @protected
   PlaybackItem sse_decode_playback_item(SseDeserializer deserializer);
 
   @protected
@@ -2408,6 +2472,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginReview sse_decode_plugin_review(SseDeserializer deserializer);
+
+  @protected
+  PluginSetting sse_decode_plugin_setting(SseDeserializer deserializer);
 
   @protected
   PluginSignature sse_decode_plugin_signature(SseDeserializer deserializer);
@@ -2474,6 +2541,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReadySnapshot sse_decode_ready_snapshot(SseDeserializer deserializer);
+
+  @protected
+  (String, String) sse_decode_record_string_string(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Role sse_decode_role(SseDeserializer deserializer);
@@ -2630,6 +2702,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   UploadSettings sse_decode_upload_settings(SseDeserializer deserializer);
 
   @protected
+  UploadedFile sse_decode_uploaded_file(SseDeserializer deserializer);
+
+  @protected
   User sse_decode_user(SseDeserializer deserializer);
 
   @protected
@@ -2640,6 +2715,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VideoWant sse_decode_video_want(SseDeserializer deserializer);
+
+  @protected
+  ViewOpen sse_decode_view_open(SseDeserializer deserializer);
 
   @protected
   ViewOutput sse_decode_view_output(SseDeserializer deserializer);
@@ -2677,6 +2755,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VoiceStopReason sse_decode_voice_stop_reason(SseDeserializer deserializer);
+
+  @protected
+  WebAppBody sse_decode_web_app_body(SseDeserializer deserializer);
+
+  @protected
+  WebAppInfo sse_decode_web_app_info(SseDeserializer deserializer);
+
+  @protected
+  WebAppResponse sse_decode_web_app_response(SseDeserializer deserializer);
+
+  @protected
+  WebStorage sse_decode_web_storage(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -2741,6 +2831,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_add_server_outcome(
     AddServerOutcome self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_agreement_state(
+    AgreementState self,
     SseSerializer serializer,
   );
 
@@ -3194,6 +3290,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_voice_stats(
     VoiceStats self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_web_app_info(
+    WebAppInfo self,
     SseSerializer serializer,
   );
 
@@ -3744,6 +3846,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_plugin_setting(
+    List<PluginSetting> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_plugin_user(
     List<PluginUser> self,
     SseSerializer serializer,
@@ -3788,6 +3896,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_private_message(
     List<PrivateMessage> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_record_string_string(
+    List<(String, String)> self,
     SseSerializer serializer,
   );
 
@@ -3866,6 +3980,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_voice_state(
     List<VoiceState> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_web_storage(
+    List<WebStorage> self,
     SseSerializer serializer,
   );
 
@@ -4152,6 +4272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_picked_file(PickedFile self, SseSerializer serializer);
+
+  @protected
   void sse_encode_playback_item(PlaybackItem self, SseSerializer serializer);
 
   @protected
@@ -4216,6 +4339,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_plugin_review(PluginReview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plugin_setting(PluginSetting self, SseSerializer serializer);
 
   @protected
   void sse_encode_plugin_signature(
@@ -4303,6 +4429,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ready_snapshot(ReadySnapshot self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_record_string_string(
+    (String, String) self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_role(Role self, SseSerializer serializer);
@@ -4500,6 +4632,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_uploaded_file(UploadedFile self, SseSerializer serializer);
+
+  @protected
   void sse_encode_user(User self, SseSerializer serializer);
 
   @protected
@@ -4513,6 +4648,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_video_want(VideoWant self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_view_open(ViewOpen self, SseSerializer serializer);
 
   @protected
   void sse_encode_view_output(ViewOutput self, SseSerializer serializer);
@@ -4558,6 +4696,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     VoiceStopReason self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_web_app_body(WebAppBody self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_web_app_info(WebAppInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_web_app_response(
+    WebAppResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_web_storage(WebStorage self, SseSerializer serializer);
 }
 
 // Section: wire_class

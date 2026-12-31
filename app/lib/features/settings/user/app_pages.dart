@@ -31,6 +31,8 @@ import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/popover.dart';
 import 'package:opencord/ui/widgets/settings.dart';
 import 'package:opencord/ui/widgets/toast.dart';
+import 'package:opencord/features/settings/user/plugin_data_sections.dart';
+import 'package:opencord/features/settings/user/plugin_pages_section.dart';
 
 /// Windows & behavior (§8.1, desktop only).
 class BehaviorPage extends ConsumerWidget {
@@ -83,6 +85,13 @@ class BehaviorPage extends ConsumerWidget {
         ),
         const SizedBox(height: OcSpace.s24),
         const _MediaCacheSection(),
+        const SizedBox(height: OcSpace.s24),
+        // Only Linux has two ways to draw a plugin's page.
+        if (Theme.of(context).platform == TargetPlatform.linux) ...[
+          const PluginPagesSection(),
+          const SizedBox(height: OcSpace.s24),
+        ],
+        const PluginStorageSection(),
       ],
     );
   }
@@ -684,6 +693,7 @@ class TrustedServersPage extends ConsumerWidget {
                 );
                 if (!forget) return;
                 try {
+                  await ref.read(pluginWebDataProvider).clearServer(server.key);
                   await ref.read(repositoryProvider).removeServer(server.key);
                 } on RepoException catch (error) {
                   if (context.mounted) showOcToast(context, error.message);

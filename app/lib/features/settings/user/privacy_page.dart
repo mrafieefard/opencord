@@ -6,6 +6,7 @@ import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/settings.dart';
+import 'package:opencord/features/settings/user/plugin_data_sections.dart';
 
 /// The privacy settings page (§6.5).
 class PrivacyPage extends ConsumerStatefulWidget {
@@ -101,6 +102,9 @@ class _PrivacyPageState extends ConsumerState<PrivacyPage> with SaveBarChanges {
             ),
           ],
         ),
+        // Acts at once, and works while private messages are unavailable.
+        const SizedBox(height: OcSpace.s24),
+        const PluginSettingsSection(),
       ],
     );
   }

@@ -47,7 +47,12 @@ fn cannot_share_sound() -> bool {
 
 /// An ffplay playing one tone into the cable, until it is killed.
 fn tone(hz: u32) -> Child {
-    Command::new("ffplay")
+    tone_from("ffplay".as_ref(), hz)
+}
+
+/// As [`tone`], from a player at `exe`.
+fn tone_from(exe: &std::ffi::OsStr, hz: u32) -> Child {
+    Command::new(exe)
         .args([
             "-hide_banner",
             "-loglevel",
@@ -140,6 +145,45 @@ fn a_screen_hears_another_app_but_not_this_process() {
     assert!(
         heard > -50.0,
         "the other app's tone was not heard: {heard:.1} dBFS"
+    );
+}
+
+/// Of what Opencord plays, a whole screen hears its plugin pages and nothing
+/// else. The page is a player named as WebView2 is, a child of this process
+/// as a page's WebView2 is Opencord's; the other child is the call.
+#[test]
+#[ignore = "plays tones and captures them"]
+fn a_screen_hears_a_plugin_page_but_not_opencords_own_sound() {
+    if cannot_share_sound() {
+        return;
+    }
+    let found = Command::new("where").arg("ffplay").output().expect("where");
+    let player = String::from_utf8_lossy(&found.stdout)
+        .lines()
+        .next()
+        .expect("ffplay is on PATH")
+        .trim()
+        .to_owned();
+    let dir = tempfile::tempdir().expect("a folder");
+    let webview = dir.path().join("msedgewebview2.exe");
+    std::fs::copy(player, &webview).expect("a copy of ffplay");
+    let mut tones = Killed(vec![tone(2_400), tone_from(webview.as_os_str(), 1_000)]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(
+        matches!(tones.0[1].try_wait(), Ok(None)),
+        "a copied ffplay doesn't run: put one that needs no files beside it first on PATH"
+    );
+
+    let (frames, arriving) = sync_channel(32);
+    let capture = Capture::start(Source::Everything, frames).expect("the screen's sound");
+    let samples = listen(&capture, arriving);
+
+    let (page, own) = (level(&samples, 0, 1_000.0), level(&samples, 0, 2_400.0));
+    eprintln!("the page {page:.1} dBFS, Opencord's own {own:.1} dBFS");
+    assert!(page > -50.0, "the page was not heard: {page:.1} dBFS");
+    assert!(
+        page - own > 20.0,
+        "Opencord's own sound leaked in: {own:.1} dBFS against {page:.1}"
     );
 }
 

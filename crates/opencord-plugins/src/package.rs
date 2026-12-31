@@ -27,6 +27,13 @@ const SCRIPTS: &[&str] = &["lua", "luau"];
 const ASSETS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "gif", "ttf", "otf", "ogg", "mp3", "wav",
 ];
+/// What a web app's `web/` folder may hold (web apps design §5).
+const WEB: &[&str] = &[
+    "html", "css", "js", "mjs", "json", "wasm", "data", "png", "jpg", "jpeg", "webp", "gif", "svg",
+    "woff2", "woff", "ttf", "otf", "ogg", "mp3", "wav", "m4a", "mp4", "webm",
+];
+/// Where the core serves Opencord's own paths in a page's origin.
+const WEB_RESERVED: &str = "_opencord";
 
 /// The type bits of a Unix mode, and a symbolic link's.
 const FILE_TYPE: u32 = 0o170_000;
@@ -40,6 +47,7 @@ const SHOWN_CHARS: usize = 256;
 pub fn is_ignored_root_file(name: &str) -> bool {
     name.starts_with('.')
         || name == "opencord.d.luau"
+        || name == "opencord.d.ts"
         || name.ends_with(".zip")
         || name == "signing.key"
 }
@@ -49,6 +57,8 @@ pub fn is_ignored_root_file(name: &str) -> bool {
 pub enum PackageError {
     OutsideFolders(String),
     KindNotAllowed(String),
+    /// A path under `web/_opencord`, which the core keeps for itself.
+    Reserved(String),
     BadPath(String),
     CaseClash {
         path: String,
@@ -76,11 +86,14 @@ impl fmt::Display for PackageError {
         match self {
             PackageError::OutsideFolders(path) => write!(
                 f,
-                "{}: files can only be in server/, client/ or assets/",
+                "{}: files can only be in server/, client/, web/ or assets/",
                 shown(path)
             ),
             PackageError::KindNotAllowed(path) => {
                 write!(f, "{}: this kind of file isn't allowed there", shown(path))
+            }
+            PackageError::Reserved(path) => {
+                write!(f, "{}: web/{WEB_RESERVED} is reserved", shown(path))
             }
             PackageError::BadPath(path) => write!(f, "{}: the path isn't allowed", shown(path)),
             PackageError::CaseClash { path, other } => write!(
@@ -157,6 +170,8 @@ pub(crate) fn check_path(path: &str) -> Result<(), PackageError> {
         [_] => return Err(PackageError::OutsideFolders(path.to_owned())),
         ["server" | "client", ..] => SCRIPTS,
         ["assets", ..] => ASSETS,
+        ["web", WEB_RESERVED, ..] => return Err(PackageError::Reserved(path.to_owned())),
+        ["web", ..] => WEB,
         _ => return Err(PackageError::OutsideFolders(path.to_owned())),
     };
     let name = segments.last().copied().unwrap_or_default();
@@ -587,7 +602,8 @@ pub(crate) mod tests {
         let long = format!("server/{}.lua", "a".repeat(190));
         assert_eq!(long.len(), 201);
         let path = |p: &str| format!("{p}: the path isn't allowed");
-        let outside = |p: &str| format!("{p}: files can only be in server/, client/ or assets/");
+        let outside =
+            |p: &str| format!("{p}: files can only be in server/, client/, web/ or assets/");
         let kind = |p: &str| format!("{p}: this kind of file isn't allowed there");
         let cases = [
             ("../x", path("../x")),
@@ -644,6 +660,68 @@ pub(crate) mod tests {
         ];
         let package = Package::read_zip(&zip_of(files)).unwrap();
         assert_eq!(package.paths().count(), files.len());
+    }
+
+    // Catches: a `web/` folder that refuses a kind the design lists, takes
+    // any kind, or lets a page shadow the core's `/_opencord/` paths.
+    #[test]
+    fn a_package_may_hold_a_web_folder() {
+        let extensions = [
+            "html", "css", "js", "mjs", "json", "wasm", "data", "png", "jpg", "jpeg", "webp",
+            "gif", "svg", "woff2", "woff", "ttf", "otf", "ogg", "mp3", "wav", "m4a", "mp4", "webm",
+        ];
+        let names: Vec<String> = extensions
+            .iter()
+            .map(|extension| format!("web/sub/a.{extension}"))
+            .collect();
+        let mut files: Vec<(&str, &[u8])> = vec![("manifest.lua", MANIFEST)];
+        files.extend(names.iter().map(|name| (name.as_str(), &b"x"[..])));
+        let package = Package::read_zip(&zip_of(&files)).unwrap();
+        assert_eq!(package.paths().count(), files.len());
+
+        let cases = [
+            ("web/.env", "web/.env: the path isn't allowed"),
+            (
+                "web/x.exe",
+                "web/x.exe: this kind of file isn't allowed there",
+            ),
+            (
+                "web/x.lua",
+                "web/x.lua: this kind of file isn't allowed there",
+            ),
+            (
+                "web/x.js.gz",
+                "web/x.js.gz: this kind of file isn't allowed there",
+            ),
+            (
+                "web/_opencord/x.js",
+                "web/_opencord/x.js: web/_opencord is reserved",
+            ),
+            ("web/_opencord", "web/_opencord: web/_opencord is reserved"),
+            (
+                "Web/x.js",
+                "Web/x.js: files can only be in server/, client/, web/ or assets/",
+            ),
+        ];
+        for (name, message) in cases {
+            let zip = raw_zip(&[stored("manifest.lua", MANIFEST), stored(name, b"x")]);
+            assert_eq!(refused(&zip), message, "{name:?}");
+        }
+        // `web/_opencordx/` is an ordinary folder.
+        assert!(
+            Package::read_zip(&zip_of(&[
+                ("manifest.lua", MANIFEST),
+                ("web/_opencordx/a.js", b"x")
+            ]))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn web_files_count_toward_the_package_limits() {
+        let big = vec![0u8; 21 * MIB];
+        let zip = zip_of(&[("manifest.lua", MANIFEST), ("web/big.js", &big)]);
+        assert_eq!(refused(&zip), "web/big.js is larger than 20 MB");
     }
 
     // Catches: a case-sensitive duplicate check, which unpacks two files
@@ -893,7 +971,7 @@ pub(crate) mod tests {
         write("README.md", b"x");
         assert_eq!(
             Package::from_dir(root).unwrap_err().to_string(),
-            "README.md: files can only be in server/, client/ or assets/"
+            "README.md: files can only be in server/, client/, web/ or assets/"
         );
         std::fs::remove_file(root.join("README.md")).unwrap();
 

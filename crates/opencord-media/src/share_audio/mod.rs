@@ -1,6 +1,8 @@
 //! Screen share audio (Phase 2 plan §10): capture the audio of what is being
 //! shared and send it alongside the video. Screens share everything but
-//! Opencord's own output, windows share only that app's audio.
+//! Opencord's own output, windows share only that app's audio. A plugin's
+//! page is no part of Opencord's own output, though it plays from a process
+//! of Opencord's: a screen shares it too (the owner, 2026-12-31).
 //!
 //! Each system has its capture backend in a file of its own
 //! (docs/plans/platforms.md), all with one contract: `support()` says
@@ -13,6 +15,8 @@
 //! the same everywhere. On Linux, PipeWire links playback streams into a
 //! capture stream.
 
+#[cfg(any(target_os = "windows", test))]
+mod mix;
 pub mod sender;
 
 // One block per system: each session edits only its own.
@@ -63,7 +67,8 @@ pub struct ShareAudioSupport {
 /// What is shared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    /// Every app's sound but Opencord's: an entire screen.
+    /// Every app's sound but Opencord's, whose plugin pages count as other
+    /// apps: an entire screen.
     Everything,
     /// One app's: every playback stream it names itself by
     /// (`application.name`), from any of its processes.

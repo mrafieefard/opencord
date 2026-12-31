@@ -23,6 +23,7 @@ class AppSettings {
     required this.messageSound,
     required this.flashTaskbar,
     required this.ciscoOpenH264,
+    required this.pluginPagesInside,
   });
 
   factory AppSettings.defaults(TargetPlatform platform) => AppSettings(
@@ -38,6 +39,7 @@ class AppSettings {
     messageSound: true,
     flashTaskbar: true,
     ciscoOpenH264: true,
+    pluginPagesInside: false,
   );
 
   /// Reads saved settings; anything missing or unreadable keeps its default.
@@ -79,6 +81,7 @@ class AppSettings {
       messageSound: pick('messageSound', defaults.messageSound),
       flashTaskbar: pick('flashTaskbar', defaults.flashTaskbar),
       ciscoOpenH264: pick('ciscoOpenH264', defaults.ciscoOpenH264),
+      pluginPagesInside: pick('pluginPagesInside', defaults.pluginPagesInside),
     );
   }
 
@@ -108,6 +111,10 @@ class AppSettings {
   /// for this switch.
   final bool ciscoOpenH264;
 
+  /// Linux: plugin pages are drawn inside Flutter, where menus open over a
+  /// live page, instead of floating above the app. Experimental.
+  final bool pluginPagesInside;
+
   /// Factor applied to every text style.
   double get textScale => fontSize / defaultFontSize;
 
@@ -124,6 +131,7 @@ class AppSettings {
     bool? messageSound,
     bool? flashTaskbar,
     bool? ciscoOpenH264,
+    bool? pluginPagesInside,
   }) {
     return AppSettings(
       theme: theme ?? this.theme,
@@ -139,6 +147,7 @@ class AppSettings {
       messageSound: messageSound ?? this.messageSound,
       flashTaskbar: flashTaskbar ?? this.flashTaskbar,
       ciscoOpenH264: ciscoOpenH264 ?? this.ciscoOpenH264,
+      pluginPagesInside: pluginPagesInside ?? this.pluginPagesInside,
     );
   }
 
@@ -155,6 +164,7 @@ class AppSettings {
     'messageSound': messageSound,
     'flashTaskbar': flashTaskbar,
     'ciscoOpenH264': ciscoOpenH264,
+    'pluginPagesInside': pluginPagesInside,
   };
 
   @override
