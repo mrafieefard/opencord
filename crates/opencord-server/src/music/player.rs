@@ -28,6 +28,9 @@ pub struct Player {
     needs_voice: bool,
     /// The voice node whose bridge the voice state points at.
     pub bridge_at: Option<NodeId>,
+    /// For the embedded node: which installation of it. Local voice that
+    /// stopped and started again is the embedded node with a new bridge.
+    bridge_generation: Option<u64>,
 }
 
 /// What Lavalink reports a channel's player plays.
@@ -48,6 +51,7 @@ impl Player {
             session,
             needs_voice: true,
             bridge_at: None,
+            bridge_generation: None,
         })
     }
 
@@ -82,8 +86,12 @@ impl Player {
             session_id: crate::random::code(32),
             allowed: node.allowed_addresses(),
         };
+        let mut generation = None;
         let (endpoint, at) = match state.voice_nodes.music_target(channel_id)? {
             MusicTarget::Embedded => {
+                // The generation first: a bridge installed in between is
+                // then taken for a move, and given a voice state again.
+                generation = state.voice_nodes.embedded_generation();
                 state.voice_nodes.music_bridge()?.expect(player.clone());
                 (bridge::address(state).endpoint(), NodeId::Embedded)
             }
@@ -106,6 +114,7 @@ impl Player {
             }
         };
         self.bridge_at = Some(at);
+        self.bridge_generation = generation;
         Some(json!({
             "token": player.token,
             "endpoint": endpoint,
@@ -115,9 +124,15 @@ impl Player {
     }
 
     /// Whether the channel's voice node changed since the voice state was
-    /// given: everyone left and came back on another node.
+    /// given: everyone left and came back on another node, or local voice
+    /// started again with a new bridge.
     pub fn bridge_moved(&self, state: &AppState, channel_id: i64) -> bool {
-        self.bridge_at.is_some() && state.voice_nodes.node_of(channel_id) != self.bridge_at
+        let Some(at) = &self.bridge_at else {
+            return false;
+        };
+        state.voice_nodes.node_of(channel_id).as_ref() != Some(at)
+            || (*at == NodeId::Embedded
+                && state.voice_nodes.embedded_generation() != self.bridge_generation)
     }
 
     /// Sends `body`, with a voice state when the bridge has none for it.

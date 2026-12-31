@@ -185,6 +185,10 @@ impl VoiceNodes {
     /// first: any still installed is replaced without being stopped.
     pub fn install_embedded(&self, node: VoiceNode, bridge: Option<MusicBridge>) -> u64 {
         let mut inner = self.lock();
+        debug_assert!(
+            inner.embedded.is_none(),
+            "the embedded node was not removed"
+        );
         inner.embedded_generations += 1;
         let generation = inner.embedded_generations;
         inner.embedded = Some(Embedded {

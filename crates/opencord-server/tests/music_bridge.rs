@@ -299,3 +299,77 @@ async fn lavalink_through_a_proxy_is_told_the_public_address() {
     let ip: std::net::IpAddr = ready_ip(&mut direct, "direct").await.parse().unwrap();
     assert!(ip.is_loopback(), "{ip}");
 }
+
+/// Signs in at the bridge as Lavalink would with `voice`, a voice state
+/// Lavalink was given: the bridge's answer.
+async fn identify<S>(
+    socket: &mut tokio_tungstenite::WebSocketStream<S>,
+    channel_id: i64,
+    user_id: i64,
+    voice: &serde_json::Value,
+) -> serde_json::Value
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    assert_eq!(bridge_message(socket).await["op"], 8, "Hello");
+    let identify = serde_json::json!({
+        "op": 0,
+        "d": {
+            "server_id": channel_id.to_string(),
+            "user_id": user_id.to_string(),
+            "session_id": voice["sessionId"],
+            "token": voice["token"],
+        },
+    });
+    socket
+        .send(Message::Text(identify.to_string().into()))
+        .await
+        .unwrap();
+    bridge_message(socket).await
+}
+
+/// Both bridges are "the embedded one": the player must still see that the
+/// one after the switch is new (Review Focus 5).
+#[tokio::test]
+async fn music_plays_again_after_local_voice_restarts() {
+    // Change that must fail it: `Player::bridge_moved` comparing only the
+    // `NodeId`, not the embedded generation.
+    let Room {
+        server,
+        mut owner,
+        voice,
+        lavalink,
+        ..
+    } = room().await;
+    let found = search(&mut owner, voice, "song").await;
+    owner.ok(enqueue(voice, found)).await;
+    fake_plays(&lavalink, voice, "song 1").await;
+    assert_eq!(voice_states(&lavalink, voice).len(), 1);
+    let switch = |on: bool| {
+        Kind::UpdateHostingSettings(proto::UpdateHostingSettings {
+            changes: vec![proto::HostingChange {
+                key: "voice.local".to_owned(),
+                value: Some(on.to_string()),
+            }],
+        })
+    };
+
+    owner.ok(switch(false)).await;
+    owner.ok(switch(true)).await;
+
+    eventually(
+        "the player gets a voice state for the new bridge",
+        Duration::from_secs(5),
+        || voice_states(&lavalink, voice).len() == 2,
+    )
+    .await;
+    let second = server.handle.music_bridge().unwrap();
+    let given = voice_states(&lavalink, voice)[1].clone();
+    let mut socket = websocket(&server, "/?v=8").await.unwrap();
+    let user_id = server.handle.lavalink().user_id();
+    let ready = identify(&mut socket, voice, user_id, &given).await;
+    assert_eq!(ready["op"], 2, "the new bridge lets Lavalink in: {ready}");
+    assert_eq!(second.stats().connections, 1);
+}

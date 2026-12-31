@@ -257,7 +257,7 @@ async fn handle(
             if state.voice_nodes.serves(registration, gone.channel_id)
                 && let Some(event) = control::event_from(&envelope)
             {
-                super::on_node_event(state, event).await;
+                super::on_node_event(state, None, event).await;
             }
         }
         Some(Payload::SpeakingActivity(activity)) => {
@@ -266,7 +266,7 @@ async fn handle(
                 .first()
                 .is_some_and(|entry| state.voice_nodes.serves(registration, entry.channel_id));
             if served && let Some(event) = control::event_from(&envelope) {
-                super::on_node_event(state, event).await;
+                super::on_node_event(state, None, event).await;
             }
         }
         Some(Payload::ParticipantConnected(_)) => {}

@@ -866,3 +866,512 @@ async fn the_old_public_host_still_signs_in_until_a_restart() {
     assert!(through(5, "old.example.com").await);
     assert!(!through(6, "other.example.com").await);
 }
+
+// The local voice switch (feature 1, Task 7).
+
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use opencord_proto::internal::v1 as internal;
+use opencord_server::config::ExternalNode;
+use opencord_server::voice::nodes::NodeId;
+use opencord_voice::node::NodeEvent;
+use prost::Message as _;
+use proto::event::Kind as Event;
+
+const QUIET: Duration = Duration::from_millis(300);
+const NODE_A: &str = "wss://a.example:7712";
+const SECRET_A: &[u8] = b"a-secret-that-is-long-enough-000";
+
+/// A UDP port nothing uses now.
+fn free_udp_port() -> u16 {
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// Holds a UDP port, as another program on the server would.
+fn hold_udp_port() -> (std::net::UdpSocket, u16) {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let port = socket.local_addr().unwrap().port();
+    (socket, port)
+}
+
+fn local_switch(on: bool) -> Kind {
+    update(vec![set("voice.local", if on { "true" } else { "false" })])
+}
+
+async fn local_voice(owner: &mut TestClient) -> proto::LocalVoice {
+    settings(owner.ok(fetch()).await).local_voice.unwrap()
+}
+
+fn join_voice(channel_id: i64) -> Kind {
+    Kind::UpdateVoiceState(proto::UpdateVoiceState {
+        channel_id: Some(channel_id),
+        ..Default::default()
+    })
+}
+
+async fn server_update(client: &mut TestClient) -> proto::VoiceServerUpdate {
+    client
+        .wait_for(|event| match event {
+            Event::VoiceServerUpdate(update) => Some(update.clone()),
+            _ => None,
+        })
+        .await
+}
+
+fn is_voice_event(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::VoiceStateUpdate(_) | Event::VoiceServerUpdate(_)
+    )
+}
+
+/// Waits until `check` holds, for at most `within`.
+async fn eventually(what: &str, within: Duration, check: impl Fn() -> bool) {
+    let deadline = Instant::now() + within;
+    while !check() {
+        assert!(Instant::now() < deadline, "never: {what}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+type Control = internal::control_envelope::Payload;
+
+/// An external voice node, as far as the main server can tell.
+struct FakeNode {
+    ws: tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<tokio::net::TcpStream>>,
+}
+
+impl FakeNode {
+    async fn register(server: &TestServer, endpoint: &str, secret: &[u8]) -> Self {
+        let ws = websocket(server, "/internal/voice").await.unwrap();
+        let mut node = Self { ws };
+        let Control::Challenge(challenge) = node.recv().await else {
+            panic!("expected a challenge");
+        };
+        let register = Control::Register(internal::Register {
+            proof: opencord_voice::control::proof(secret, &challenge.nonce),
+            endpoint: endpoint.to_owned(),
+            certificate_fingerprint: vec![9; 32],
+            public_address: "203.0.113.9".to_owned(),
+            udp_port: 7711,
+            ..Default::default()
+        });
+        let envelope = internal::ControlEnvelope {
+            payload: Some(register),
+        };
+        node.ws
+            .send(tokio_tungstenite::tungstenite::Message::Binary(
+                envelope.encode_to_vec().into(),
+            ))
+            .await
+            .unwrap();
+        loop {
+            match node.recv().await {
+                Control::Registered(_) => return node,
+                Control::Error(_) => {}
+                other => panic!("expected Registered, got {other:?}"),
+            }
+        }
+    }
+
+    async fn recv(&mut self) -> Control {
+        loop {
+            let message = tokio::time::timeout(TIMEOUT, self.ws.next())
+                .await
+                .expect("timed out waiting for the main server")
+                .expect("the control channel closed")
+                .unwrap();
+            if let tokio_tungstenite::tungstenite::Message::Binary(bytes) = message {
+                return internal::ControlEnvelope::decode(bytes)
+                    .unwrap()
+                    .payload
+                    .expect("a payload");
+            }
+        }
+    }
+
+    /// The next command about `user_id`, skipping others.
+    async fn command_for(&mut self, user_id: i64) -> Control {
+        loop {
+            let payload = self.recv().await;
+            let about = match &payload {
+                Control::ParticipantUpdate(update) => update.user_id,
+                Control::DisconnectParticipant(gone) => gone.user_id,
+                _ => continue,
+            };
+            if about == user_id {
+                return payload;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn turning_local_voice_off_moves_the_call_to_another_node() {
+    // Change that must fail it: `local_voice::stop` not calling
+    // `voice::place_unassigned`.
+    let secrets = tempfile::tempdir().unwrap();
+    let secret_file = secrets.path().join("a.secret");
+    std::fs::write(&secret_file, SECRET_A).unwrap();
+    let server = TestServer::start_with(|config| {
+        config.voice.external_nodes = vec![ExternalNode {
+            endpoint: NODE_A.to_owned(),
+            secret_file: secret_file.clone(),
+        }];
+    })
+    .await;
+    let (mut owner, ready) = owner(&server).await;
+    let owner_id = self_id(&ready);
+    let voice = channel_id(&ready, "General");
+    owner.ok(join_voice(voice)).await;
+    assert_eq!(
+        server_update(&mut owner).await.endpoint,
+        "",
+        "the call starts on the local node"
+    );
+    let mut a = FakeNode::register(&server, NODE_A, SECRET_A).await;
+
+    owner.ok(local_switch(false)).await;
+
+    let moved = server_update(&mut owner).await;
+    assert_eq!(moved.endpoint, NODE_A);
+    assert_eq!(moved.channel_id, voice);
+    assert_eq!(
+        server.state().voice().get(owner_id).map(|vs| vs.channel_id),
+        Some(voice)
+    );
+    owner
+        .ok(Kind::UpdateVoiceState(proto::UpdateVoiceState {
+            channel_id: Some(voice),
+            self_mute: true,
+            ..Default::default()
+        }))
+        .await;
+    let command = a.command_for(owner_id).await;
+    assert!(
+        matches!(&command, Control::ParticipantUpdate(update) if update.self_mute),
+        "{command:?}"
+    );
+}
+
+#[tokio::test]
+async fn turning_it_off_without_another_node_keeps_people_waiting_and_on_brings_them_back() {
+    // Change that must fail it: `local_voice::stop` ending the voice states
+    // of the channels it freed.
+    let server = TestServer::start().await;
+    let (mut owner, ready) = owner(&server).await;
+    let owner_id = self_id(&ready);
+    let voice = channel_id(&ready, "General");
+    owner.ok(join_voice(voice)).await;
+    let first = server_update(&mut owner).await;
+
+    owner.ok(local_switch(false)).await;
+    owner.assert_no_event(QUIET, is_voice_event).await;
+    assert_eq!(
+        server.state().voice().get(owner_id).map(|vs| vs.channel_id),
+        Some(voice)
+    );
+    owner.ok(local_switch(true)).await;
+
+    let back = server_update(&mut owner).await;
+    assert_eq!(back.endpoint, "");
+    assert_eq!(back.channel_id, voice);
+    assert_ne!(back.token, first.token);
+    assert_eq!(
+        server.state().voice().get(owner_id).map(|vs| vs.channel_id),
+        Some(voice)
+    );
+}
+
+#[tokio::test]
+async fn it_turns_on_without_a_restart_on_a_server_started_with_it_off() {
+    // Change that must fail it: `local_voice::start` not calling
+    // `network.set_listening`.
+    let server = TestServer::start_with(|config| config.voice.mode = VoiceMode::External).await;
+    let (mut owner, _) = owner(&server).await;
+    assert!(!local_voice(&mut owner).await.running);
+    let (_, body) = server.get("/info").await;
+    let info: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(info["voice_udp_port"], serde_json::Value::Null);
+
+    let all = settings(owner.ok(local_switch(true)).await);
+
+    assert!(all.local_voice.as_ref().unwrap().running);
+    assert!(!setting(&all, "voice.local").restart_needed);
+    let port = server.state().voice_nodes.embedded().unwrap().udp_port();
+    let (_, body) = server.get("/info").await;
+    let info: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(info["voice_udp_port"], u64::from(port));
+    let network = match owner
+        .ok(Kind::WatchNetwork(proto::WatchNetwork { watch: false }))
+        .await
+    {
+        Res::NetworkInfo(info) => *info,
+        other => panic!("expected network info, got {other:?}"),
+    };
+    let listening = network
+        .ports
+        .iter()
+        .find(|status| status.purpose == proto::PortPurpose::Voice as i32)
+        .unwrap();
+    assert_eq!(listening.state, proto::PortState::Listening as i32);
+    assert_eq!(listening.port, u32::from(port));
+    let supported = owner
+        .wait_for(|event| match event {
+            Event::MusicSettingsUpdate(update) => update.settings.as_ref().map(|s| s.supported),
+            _ => None,
+        })
+        .await;
+    assert!(supported);
+}
+
+#[tokio::test]
+async fn a_taken_port_keeps_the_switch_off_and_says_why() {
+    // Change that must fail it: `Hosting::update` saving `voice.local`
+    // before `local_voice::start` has succeeded.
+    let port = free_udp_port();
+    let server = TestServer::start_with(|config| config.voice.udp_port = port).await;
+    let (mut owner, _) = owner(&server).await;
+    owner.ok(local_switch(false)).await;
+    let _held = std::net::UdpSocket::bind(("0.0.0.0", port)).unwrap();
+
+    let error = owner.error(local_switch(true)).await;
+
+    assert_eq!(code(&error), proto::ErrorCode::InvalidArgument);
+    assert_eq!(
+        error.message,
+        format!("UDP port {port} is already in use on the server.")
+    );
+    assert_eq!(saved(&server.handle).await["hosting.voice.local"], "false");
+    assert!(!local_voice(&mut owner).await.running);
+    assert_eq!(server.state().config().voice.mode, VoiceMode::External);
+}
+
+#[tokio::test]
+async fn a_taken_voice_port_does_not_stop_the_server() {
+    // Changes that must fail it: returning `local_voice::start`'s error
+    // from `server::start_with`; starting on the running config's port
+    // rather than the request's.
+    let (_held, taken) = hold_udp_port();
+    let server = TestServer::start_with(|config| config.voice.udp_port = taken).await;
+    let (mut owner, _) = owner(&server).await;
+    let local = local_voice(&mut owner).await;
+    assert!(!local.running);
+    assert_eq!(
+        local.problem,
+        format!("UDP port {taken} is already in use on the server.")
+    );
+
+    let free = free_udp_port();
+    let all = settings(
+        owner
+            .ok(update(vec![
+                set("voice.udp_port", &free.to_string()),
+                set("voice.local", "true"),
+            ]))
+            .await,
+    );
+
+    let local = all.local_voice.as_ref().unwrap();
+    assert!(local.running);
+    assert_eq!(local.problem, "");
+    assert_eq!(
+        server.state().voice_nodes.embedded().unwrap().udp_port(),
+        free
+    );
+    assert!(!setting(&all, "voice.udp_port").restart_needed);
+}
+
+#[tokio::test]
+async fn a_stopped_node_leaves_no_task_behind() {
+    // Change that must fail it: `local_voice::stop` not cancelling the
+    // start's token.
+    let server = TestServer::start().await;
+    let (mut owner, _) = owner(&server).await;
+    let bridge = server.handle.music_bridge().expect("a bridge");
+    let tasks = server.handle.local_voice_tasks();
+    assert_eq!(
+        tasks.len(),
+        4,
+        "node events, frames, bridge events, address"
+    );
+
+    owner.ok(local_switch(false)).await;
+    owner
+        .ok(Kind::SetPublicAddress(proto::SetPublicAddress {
+            auto_detect: false,
+            override_ipv4: "203.0.113.10".to_owned(),
+            override_ipv6: String::new(),
+        }))
+        .await;
+
+    let public: std::net::Ipv4Addr = "203.0.113.10".parse().unwrap();
+    eventually("the server knows its new address", TIMEOUT, || {
+        server.state().network.current_public_ips().v4 == Some(public)
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    assert_ne!(bridge.public_ip(), Some(std::net::IpAddr::V4(public)));
+    assert!(server.handle.music_bridge().is_none());
+    eventually("every task of the start ended", TIMEOUT, || {
+        tasks.iter().all(tokio::task::AbortHandle::is_finished)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_taken_music_port_leaves_voice_running() {
+    // Change that must fail it: `local_voice::start` returning the bridge's
+    // error instead of recording it.
+    let (_held, taken) = hold_udp_port();
+    let server = TestServer::start_with(|config| config.music.audio_udp_port = taken).await;
+    let (mut owner, _) = owner(&server).await;
+    let reason = format!("UDP port {taken} is already in use on the server.");
+
+    let local = local_voice(&mut owner).await;
+    assert!(local.running);
+    assert_eq!(local.problem, "");
+    assert_eq!(local.music_problem, reason);
+    assert!(server.handle.music_bridge().is_none());
+
+    let music = |enabled| {
+        Kind::UpdateMusicSettings(proto::UpdateMusicSettings {
+            enabled: Some(enabled),
+            ..Default::default()
+        })
+    };
+    owner.ok(music(false)).await;
+    assert_eq!(local_voice(&mut owner).await.music_problem, "");
+    owner.ok(music(true)).await;
+    assert_eq!(local_voice(&mut owner).await.music_problem, reason);
+}
+
+#[tokio::test]
+async fn an_event_from_the_old_node_ends_nobodys_call() {
+    // Change that must fail it: `voice::on_node_event` not comparing the
+    // event's generation with `embedded_generation`.
+    let server = TestServer::start().await;
+    let (mut owner, ready) = owner(&server).await;
+    let owner_id = self_id(&ready);
+    let voice = channel_id(&ready, "General");
+    let joined = match owner.ok(join_voice(voice)).await {
+        Res::VoiceState(state) => state,
+        other => panic!("expected a voice state, got {other:?}"),
+    };
+    let old = server.state().voice_nodes.embedded_generation().unwrap();
+    owner.ok(local_switch(false)).await;
+    owner.ok(local_switch(true)).await;
+    let new = server.state().voice_nodes.embedded_generation().unwrap();
+    assert_ne!(old, new);
+    let gone = || NodeEvent::Disconnected {
+        user_id: owner_id,
+        channel_id: voice,
+        session_id: joined.session_id.clone(),
+    };
+
+    opencord_server::voice::on_node_event(server.state(), Some(old), gone()).await;
+    assert!(server.state().voice().get(owner_id).is_some());
+
+    // The same event from the node serving the call ends it.
+    opencord_server::voice::on_node_event(server.state(), Some(new), gone()).await;
+    assert!(server.state().voice().get(owner_id).is_none());
+}
+
+#[tokio::test]
+async fn ten_quick_switches_end_as_the_last_one() {
+    // Change that must fail it: `Hosting::update` not holding
+    // `hosting.change`.
+    let port = free_udp_port();
+    let server = TestServer::start_with(|config| config.voice.udp_port = port).await;
+    let (mut owner, ready) = owner(&server).await;
+    let owner_id = self_id(&ready);
+    let voice = channel_id(&ready, "General");
+    owner.ok(join_voice(voice)).await;
+    let state = server.state();
+    // Off, on, off, … on.
+    let switches: Vec<Vec<proto::HostingChange>> = (0..10)
+        .map(|i| {
+            vec![set(
+                "voice.local",
+                if i % 2 == 0 { "false" } else { "true" },
+            )]
+        })
+        .collect();
+
+    let results = futures_util::future::join_all(
+        switches
+            .iter()
+            .map(|changes| state.hosting.update(state, owner_id, changes)),
+    )
+    .await;
+
+    for result in results {
+        result.expect("every switch applies");
+    }
+    assert_eq!(saved(&server.handle).await["hosting.voice.local"], "true");
+    assert_eq!(state.config().voice.mode, VoiceMode::Embedded);
+    assert_eq!(state.voice_nodes.embedded().unwrap().udp_port(), port);
+    assert!(local_voice(&mut owner).await.running);
+    assert_eq!(state.voice_nodes.node_of(voice), Some(NodeId::Embedded));
+    assert!(state.voice().get(owner_id).is_some());
+}
+
+#[tokio::test]
+async fn the_music_address_is_the_same_live_and_after_a_restart() {
+    // Change that must fail it: `local_voice::bridge_address` taking
+    // `voice.public_address` before the detected IPv4.
+    let server = TestServer::start().await;
+    let (mut owner, _) = owner(&server).await;
+    let ip = |server: &TestServer| server.handle.music_bridge().unwrap().public_ip();
+    let set_ip: std::net::IpAddr = "198.51.100.7".parse().unwrap();
+    let detected: std::net::IpAddr = "203.0.113.10".parse().unwrap();
+
+    // Nothing detected: the setting, being an IP.
+    owner
+        .ok(update(vec![set("voice.public_address", "198.51.100.7")]))
+        .await;
+    assert_eq!(ip(&server), Some(set_ip));
+    owner.close().await;
+    let server = server.restart(|_| {}).await;
+    assert_eq!(ip(&server), Some(set_ip));
+
+    // Back to auto.
+    let (mut owner, _) = owner_again(&server).await;
+    owner.ok(update(vec![reset("voice.public_address")])).await;
+    assert_eq!(ip(&server), None);
+    owner.close().await;
+    let server = server.restart(|_| {}).await;
+    assert_eq!(ip(&server), None);
+
+    // A detected address comes first.
+    let (mut owner, _) = owner_again(&server).await;
+    owner
+        .ok(Kind::SetPublicAddress(proto::SetPublicAddress {
+            auto_detect: false,
+            override_ipv4: "203.0.113.10".to_owned(),
+            override_ipv6: String::new(),
+        }))
+        .await;
+    owner
+        .ok(update(vec![set("voice.public_address", "198.51.100.7")]))
+        .await;
+    eventually(
+        "the live bridge takes the detected address",
+        TIMEOUT,
+        || ip(&server) == Some(detected),
+    )
+    .await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(ip(&server), Some(detected));
+    owner.close().await;
+    let server = server.restart(|_| {}).await;
+    eventually("the restarted bridge takes it too", TIMEOUT, || {
+        ip(&server) == Some(detected)
+    })
+    .await;
+}

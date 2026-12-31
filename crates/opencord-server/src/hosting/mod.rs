@@ -6,6 +6,7 @@
 //! values once (`import`).
 
 pub mod import;
+pub mod local_voice;
 pub mod registry;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -158,6 +159,8 @@ pub struct Hosting {
     /// Held for the whole of a change from the app (`update`), so two
     /// changes don't interleave their saves and their effects.
     change: tokio::sync::Mutex<()>,
+    /// The local voice server's last start.
+    pub(crate) local: local_voice::LocalVoice,
 }
 
 impl Hosting {
@@ -191,6 +194,7 @@ impl Hosting {
             held,
             saved: RwLock::new(kept),
             change: tokio::sync::Mutex::new(()),
+            local: local_voice::LocalVoice::default(),
         }
     }
 
@@ -245,6 +249,11 @@ impl Hosting {
     /// setting keeps its running value until the next start. Never takes
     /// `state.write_lock()`: starting local voice (`place_unassigned`)
     /// takes it.
+    ///
+    /// Turning local voice on starts it before saving, with the ports this
+    /// request saves: a start that fails refuses the request with its
+    /// reason. Turning it off saves first. While the running server has
+    /// voice off, the switch is only saved.
     pub async fn update(
         &self,
         state: &Arc<AppState>,
@@ -287,6 +296,8 @@ impl Hosting {
                 }
                 def.set(&mut scratch, value)
                     .map_err(ApiError::invalid_argument)?;
+            } else if let Err(error) = def.set(&mut scratch, &self.default_of(def)) {
+                tracing::warn!(key = def.key, %error, "a setting's default was not applied");
             }
             if !seen.insert(def.key) {
                 return Err(ApiError::invalid_argument(format!(
@@ -300,11 +311,25 @@ impl Hosting {
             return Ok(());
         }
 
-        let mut tx = state.db.begin().await?;
-        for (def, value) in &planned {
-            db::meta::put(&mut tx, &format!("{SAVED_PREFIX}{}", def.key), *value).await?;
+        // The switch as it will be after this request, on a server that
+        // runs voice.
+        let local = planned
+            .iter()
+            .any(|(def, _)| def.key == "voice.local")
+            .then_some(scratch.voice.mode == VoiceMode::Embedded)
+            .filter(|_| state.config().voice.enabled);
+        let turn_on = local == Some(true) && state.voice_nodes.embedded().is_none();
+        if turn_on {
+            local_voice::start_with(state, &scratch)
+                .await
+                .map_err(ApiError::invalid_argument)?;
         }
-        tx.commit().await?;
+        if let Err(error) = save(state, &planned).await {
+            if turn_on {
+                local_voice::stop(state).await;
+            }
+            return Err(error.into());
+        }
         {
             let mut saved = self.saved.write().unwrap_or_else(PoisonError::into_inner);
             for (def, value) in &planned {
@@ -327,6 +352,9 @@ impl Hosting {
         let before = state.config();
         state.set_config(running.clone());
         apply_at_once(state, &before, &running);
+        if local == Some(false) {
+            local_voice::stop(state).await;
+        }
         tracing::info!(
             user_id,
             keys = ?planned.iter().map(|(def, _)| def.key).collect::<Vec<_>>(),
@@ -336,9 +364,22 @@ impl Hosting {
     }
 }
 
+/// Saves `planned` in one transaction.
+async fn save(
+    state: &AppState,
+    planned: &[(&'static SettingDef, Option<&str>)],
+) -> Result<(), sqlx::Error> {
+    let mut tx = state.db.begin().await?;
+    for (def, value) in planned {
+        db::meta::put(&mut tx, &format!("{SAVED_PREFIX}{}", def.key), *value).await?;
+    }
+    tx.commit().await
+}
+
 /// Hands what changed between `before` and `running` to the parts that copied
 /// it when the server started: the upload limit (and everyone's apps), the
-/// sign-in limit, the log filter and the names that sign-in accepts.
+/// sign-in limit, the log filter, the names that sign-in accepts and the
+/// address voice and music give out.
 fn apply_at_once(state: &AppState, before: &Config, running: &Config) {
     if running.max_file_bytes() != before.max_file_bytes() {
         state
@@ -362,6 +403,9 @@ fn apply_at_once(state: &AppState, before: &Config, running: &Config) {
     }
     if running.server.public_host != before.server.public_host {
         state.domains.keep_host(&before.server.public_host);
+    }
+    if running.voice.public_address != before.voice.public_address {
+        local_voice::public_address_changed(state, running);
     }
     if running.log.filter != before.log.filter
         && let Some(log) = &state.log
@@ -421,16 +465,9 @@ pub fn to_proto(state: &AppState, user_id: i64) -> proto::HostingSettings {
             }
         })
         .collect();
-    let embedded = state.voice_nodes.embedded().is_some();
     proto::HostingSettings {
         settings,
-        local_voice: Some(proto::LocalVoice {
-            running: embedded && running.voice.mode == VoiceMode::Embedded,
-            problem: String::new(),
-            music_problem: String::new(),
-            other_nodes_online: u32::try_from(state.voice_nodes.external_online())
-                .unwrap_or(u32::MAX),
-        }),
+        local_voice: Some(local_voice::status(state)),
     }
 }
 

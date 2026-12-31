@@ -1,6 +1,6 @@
 //! Starting and stopping the server.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,16 +22,14 @@ use crate::gateway::session::CloseCode;
 use crate::guild::Guild;
 use crate::handshakes::WatchedAcceptor;
 use crate::hosting::{self, Hosting, Sources};
+use crate::network::Network;
 use crate::network::main_port::MainAcceptor;
 use crate::network::settings::NetworkSettings;
-use crate::network::{Listening, Network};
 use crate::secrets::Secrets;
 use crate::state::{AppState, now_ms};
 use crate::voice::nodes::VoiceNodes;
 use crate::{bootstrap, db, http, music, tls, voice};
 use opencord_voice::bridge::MusicBridge;
-use opencord_voice::node::{NodeConfig, NodeEvent, VoiceNode};
-use tokio::sync::mpsc::UnboundedReceiver;
 
 const REAP_INTERVAL: Duration = Duration::from_secs(5);
 const PRIVATE_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
@@ -137,10 +135,6 @@ async fn start_with(
     }
     let tls = tls::load_or_generate(&config.tls, &data_dir.join("tls"), &hostnames(&config))?;
     let voice_key = voice::keys::load_or_generate(&data_dir)?;
-    let (embedded, node_events) = embedded_node(&config, &voice_key).await?;
-    let (music_bridge, bridge_events) = music::start_bridge(&config, embedded.as_ref())
-        .await?
-        .unzip();
     let guild = Guild::load(&mut *pool.acquire().await?, bootstrap.meta).await?;
     let invite_code = bootstrap::startup_invite(&pool, now_ms()).await?;
     let secrets =
@@ -156,9 +150,6 @@ async fn start_with(
     let domains = load_domains(&pool).await?;
     let listener = bind_main_port(&config, network_settings.main_port)?;
     let voice_nodes = VoiceNodes::new(tls.fingerprint);
-    if let Some(node) = embedded {
-        voice_nodes.install_embedded(node, music_bridge);
-    }
     let state = Arc::new(
         AppState::new(
             config.clone(),
@@ -186,9 +177,14 @@ async fn start_with(
         .certificates
         .serve(&state.domains.all(), crate::state::now_ms());
     state.network.restore(network_settings);
-    watch_public_ip(&state);
-    if let Some(events) = bridge_events {
-        music::watch_bridge(&state, events);
+    // Before music, whose saved sessions come back only where it can play.
+    // A port that can't be had leaves the server without local voice, and
+    // the owner reads why in the app (plan decision 4).
+    if config.voice.enabled
+        && config.voice.mode == VoiceMode::Embedded
+        && let Err(reason) = hosting::local_voice::start(&state).await
+    {
+        tracing::error!("the server started without local voice: {reason}");
     }
     music::start(&state).await?;
     state.commands.load(&mut *state.db.acquire().await?).await?;
@@ -202,14 +198,6 @@ async fn start_with(
     // Reviews live in memory, so their files can't outlive a restart.
     crate::plugins::review::remove_folder(&crate::plugins::review::folder(&state)).await;
     crate::plugins::start_all(&state).await;
-    if let Some(mut events) = node_events {
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            while let Some(event) = events.recv().await {
-                voice::on_node_event(&state, event).await;
-            }
-        });
-    }
 
     let handle = Handle::new();
     let app = http::router(Arc::clone(&state)).into_make_service_with_connect_info::<SocketAddr>();
@@ -243,21 +231,9 @@ async fn start_with(
     tokio::spawn(crate::plugins::assets::sweep_file_tokens(Arc::clone(
         &state,
     )));
-    state.network.set_listening(
-        local_addr.port(),
-        Listening {
-            voice: state
-                .voice_nodes
-                .embedded()
-                .as_ref()
-                .map(VoiceNode::udp_port),
-            music: state
-                .voice_nodes
-                .music_bridge()
-                .as_ref()
-                .map(MusicBridge::udp_port),
-        },
-    );
+    state
+        .network
+        .set_listening(local_addr.port(), hosting::local_voice::listening(&state));
     Network::start(&state);
     domains::start(&state);
     certs::start(&state);
@@ -353,6 +329,12 @@ impl ServerHandle {
     /// The Lavalink nodes, for tests of choosing between them.
     pub fn lavalink(&self) -> &crate::lavalink::Lavalink {
         &self.state.lavalink
+    }
+
+    /// The tasks local voice's running start spawned. Intended for tests
+    /// that check they end with it.
+    pub fn local_voice_tasks(&self) -> Vec<tokio::task::AbortHandle> {
+        self.state.hosting.local.tasks()
     }
 
     pub fn music_bridge(&self) -> Option<MusicBridge> {
@@ -562,57 +544,6 @@ impl ServerHandle {
     }
 }
 
-/// The voice node inside this server, unless voice is off or on external
-/// nodes only.
-/// Tells the audio bridge, if there is one, the server's public IPv4 address
-/// as it changes. The task ends with the state.
-fn watch_public_ip(state: &Arc<AppState>) -> Option<JoinHandle<()>> {
-    let bridge = state.voice_nodes.music_bridge()?;
-    let mut public = state.network.public_ips();
-    bridge.set_public_ip(public.borrow().v4.map(IpAddr::V4).or(bridge.public_ip()));
-    // Weak: `public`'s sender lives in the state, so a strong hold would
-    // keep both alive and this task waiting forever.
-    let state = Arc::downgrade(state);
-    Some(tokio::spawn(async move {
-        while public.changed().await.is_ok() {
-            let Some(state) = state.upgrade() else {
-                return;
-            };
-            let v4 = public.borrow().v4;
-            if let (Some(v4), Some(bridge)) = (v4, state.voice_nodes.music_bridge()) {
-                bridge.set_public_ip(Some(IpAddr::V4(v4)));
-            }
-        }
-    }))
-}
-
-async fn embedded_node(
-    config: &Config,
-    voice_key: &ed25519_dalek::SigningKey,
-) -> anyhow::Result<(Option<VoiceNode>, Option<UnboundedReceiver<NodeEvent>>)> {
-    if !config.voice.enabled || config.voice.mode != VoiceMode::Embedded {
-        return Ok((None, None));
-    }
-    let public_address = match config.voice.public_address.as_str() {
-        "auto" | "" => None,
-        address => Some(address.to_owned()),
-    };
-    let (node, events) = VoiceNode::start(NodeConfig {
-        udp_port: config.voice.udp_port,
-        public_address,
-        verifying_key: Some(voice_key.verifying_key()),
-        heartbeat_interval: VOICE_HEARTBEAT,
-    })
-    .await
-    .with_context(|| {
-        format!(
-            "could not start voice on UDP port {}",
-            config.voice.udp_port
-        )
-    })?;
-    Ok((Some(node), Some(events)))
-}
-
 /// The saved domains, and the token their HTTP checks look for, made on
 /// first start.
 async fn load_domains(pool: &sqlx::SqlitePool) -> anyhow::Result<Domains> {
@@ -728,57 +659,5 @@ async fn sweep_private_messages(state: Arc<AppState>) {
             }
             () = state.shutdown.cancelled() => return,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use ed25519_dalek::SigningKey;
-    use opencord_voice::bridge::BridgeConfig;
-
-    use super::*;
-    use crate::db::test_pool;
-    use crate::guild::tests::sample_guild;
-
-    #[tokio::test]
-    async fn the_public_address_watcher_ends_with_the_state() {
-        let (pool, _dir) = test_pool().await;
-        let state = Arc::new(AppState::new(
-            Config::default(),
-            pool,
-            SnowflakeGenerator::new(0).unwrap(),
-            [0; 32],
-            sample_guild().await,
-            SigningKey::from_bytes(&[1; 32]),
-            VoiceNodes::new([0; 32]),
-        ));
-        let (node, _events) = VoiceNode::start(NodeConfig {
-            udp_port: 0,
-            public_address: None,
-            verifying_key: None,
-            heartbeat_interval: VOICE_HEARTBEAT,
-        })
-        .await
-        .unwrap();
-        let (bridge, _frames, _bridge_events) = MusicBridge::start(BridgeConfig {
-            udp_port: 0,
-            public_ip: None,
-            heartbeat: opencord_voice::bridge::HEARTBEAT,
-        })
-        .await
-        .unwrap();
-        state
-            .voice_nodes
-            .install_embedded(node.clone(), Some(bridge.clone()));
-        let watcher = watch_public_ip(&state).expect("a bridge to watch for");
-
-        drop(state);
-
-        tokio::time::timeout(Duration::from_secs(5), watcher)
-            .await
-            .expect("the watcher ended with the state")
-            .unwrap();
-        node.stop().await;
-        bridge.stop().await;
     }
 }

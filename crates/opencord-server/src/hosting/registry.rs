@@ -238,8 +238,7 @@ pub static SETTINGS: &[SettingDef] = &[
         env: None,
         kind: Kind::Bool,
         who: Who::Owner,
-        // Task 7 makes this AtOnce.
-        apply: Apply::Restart,
+        apply: Apply::AtOnce,
         get: |config| (config.voice.mode == VoiceMode::Embedded).to_string(),
         set: |config, value| {
             config.voice.mode = if value == "true" {
