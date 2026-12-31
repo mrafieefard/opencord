@@ -17,12 +17,17 @@
 //!
 //! A process loopback client cannot be retargeted, so `share` tears the
 //! client down and starts another one.
+//!
+//! A plugin's page plays from WebView2's processes, which are Opencord's
+//! children and so out of a whole screen's sound. Viewers are meant to hear
+//! it, so each WebView2 is recorded on its own beside the screen and added
+//! ([`Mixer`]).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, MAX_PATH, S_OK, WAIT_OBJECT_0};
@@ -43,6 +48,9 @@ use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0,
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -51,12 +59,24 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{Interface, PWSTR, implement};
 
+use super::mix::Mixer;
 use super::{AppInfo, CaptureError, Captured, ShareAudioSupport, Source};
 
 /// Never offered as something to share the sound of: Opencord itself, in
 /// any instance and not only this one, and Windows' own audio engine, which
 /// holds a session but is not an app anybody means.
 const NEVER: [&str; 2] = ["opencord", "audiodg"];
+
+/// What WebView2's processes are called. Opencord starts one for each
+/// plugin's storage; the ones that draw and play are its children.
+const WEBVIEW: &str = "msedgewebview2.exe";
+
+/// How often a screen share looks for plugin pages opened or closed.
+const LOOK_FOR_PAGES: Duration = Duration::from_secs(1);
+
+/// The whole screen's or the window's own recording in the [`Mixer`]; pages
+/// go by their process id, which is never 0.
+const MAIN: u32 = 0;
 
 /// The first build process loopback works on: Windows 10 2004.
 const NEEDS_BUILD: u32 = 19041;
@@ -455,6 +475,49 @@ impl Client {
     }
 }
 
+impl Client {
+    /// Waits up to `wait` for sound, then reads all there is, interleaved
+    /// stereo `f32`; empty when there is none.
+    fn read(&self, wait: Duration) -> Vec<f32> {
+        let mut read = Vec::new();
+        // SAFETY: the buffer is released on every path, before the next
+        // `GetBuffer`; the lengths come from the call itself.
+        unsafe {
+            if WaitForSingleObject(self.ready, wait.as_millis() as u32) != WAIT_OBJECT_0 {
+                return read;
+            }
+            while self.capture.GetNextPacketSize().is_ok_and(|next| next > 0) {
+                let mut data = std::ptr::null_mut();
+                let mut count = 0;
+                let mut flags = 0;
+                if self
+                    .capture
+                    .GetBuffer(&mut data, &mut count, &mut flags, None, None)
+                    .is_err()
+                {
+                    break;
+                }
+                let samples = count as usize * CHANNELS as usize;
+                if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                    // The device says this stretch is silent and may not
+                    // have bothered to write it.
+                    read.resize(read.len() + samples, 0.0);
+                } else if self.float {
+                    read.extend_from_slice(std::slice::from_raw_parts(data.cast::<f32>(), samples));
+                } else {
+                    read.extend(
+                        std::slice::from_raw_parts(data.cast::<i16>(), samples)
+                            .iter()
+                            .map(|sample| f32::from(*sample) / f32::from(i16::MAX)),
+                    );
+                }
+                let _ = self.capture.ReleaseBuffer(count);
+            }
+        }
+        read
+    }
+}
+
 impl Drop for Client {
     fn drop(&mut self) {
         // SAFETY: both were started in `open`, on this object.
@@ -581,11 +644,14 @@ fn run(
     }
 
     let mut position = 0u64;
+    let mut mixer = Mixer::default();
+    let mut pages = Pages::new();
     while !stop.load(Ordering::Relaxed) {
         for order in orders.try_iter() {
             match order {
                 Command::Share(wanted) => {
                     source = wanted;
+                    mixer = Mixer::default();
                     client = match open_for(&source) {
                         Ok(client) => client,
                         Err(error) => {
@@ -597,63 +663,173 @@ fn run(
                 Command::Quit => return,
             }
         }
-        let Some(open) = &client else {
+        // A window's sound is its app's alone.
+        pages.follow(source == Source::Everything);
+        // With pages beside it, a silent screen must not hold them up.
+        let wait = Duration::from_millis(if pages.playing.is_empty() { 200 } else { 10 });
+        match &client {
+            Some(open) => {
+                let samples = open.read(wait);
+                if !samples.is_empty() {
+                    mixer.push(MAIN, &samples, Instant::now());
+                }
+            }
             // Nothing to capture (`Source::Nothing`, or a source that would
             // not open). The video goes on without it.
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            continue;
-        };
-        // SAFETY: the buffer is released on every path, before the next
-        // `GetBuffer`; the lengths come from the call itself.
-        unsafe {
-            if WaitForSingleObject(open.ready, 200) != WAIT_OBJECT_0 {
-                continue;
-            }
-            loop {
-                let Ok(available) = open.capture.GetNextPacketSize() else {
-                    break;
-                };
-                if available == 0 {
-                    break;
-                }
-                let mut data = std::ptr::null_mut();
-                let mut count = 0;
-                let mut flags = 0;
-                if open
-                    .capture
-                    .GetBuffer(&mut data, &mut count, &mut flags, None, None)
-                    .is_err()
-                {
-                    break;
-                }
-                let captured = Instant::now();
-                let wanted = count as usize * CHANNELS as usize;
-                let samples = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null()
-                {
-                    // The device says this stretch is silent and may not
-                    // have bothered to write it.
-                    vec![0.0; wanted]
-                } else if open.float {
-                    std::slice::from_raw_parts(data.cast::<f32>(), wanted).to_vec()
-                } else {
-                    std::slice::from_raw_parts(data.cast::<i16>(), wanted)
-                        .iter()
-                        .map(|sample| f32::from(*sample) / f32::from(i16::MAX))
-                        .collect()
-                };
-                let _ = open.capture.ReleaseBuffer(count);
-                if !samples.is_empty() {
-                    // Dropped while the encoder is behind, as the video is.
-                    let _ = frames.try_send(Captured {
-                        samples,
-                        position,
-                        captured,
-                    });
-                    position += u64::from(count);
-                }
-            }
+            None => std::thread::sleep(wait.min(Duration::from_millis(50))),
+        }
+        for page in pages.heard.try_iter() {
+            mixer.push(page.pid, &page.samples, page.at);
+        }
+        while let Some((samples, captured)) = mixer.take(Instant::now()) {
+            let count = samples.len() / CHANNELS as usize;
+            // Dropped while the encoder is behind, as the video is.
+            let _ = frames.try_send(Captured {
+                samples,
+                position,
+                captured,
+            });
+            position += count as u64;
         }
     }
+}
+
+/// What one page played.
+struct Heard {
+    pid: u32,
+    samples: Vec<f32>,
+    at: Instant,
+}
+
+/// The plugin pages recorded beside a screen, each on a thread of its own:
+/// opening a client takes a while, and the screen's must be read meanwhile.
+struct Pages {
+    playing: Vec<Page>,
+    looked: Option<Instant>,
+    hear: SyncSender<Heard>,
+    heard: std::sync::mpsc::Receiver<Heard>,
+}
+
+/// A WebView2's recording; its thread ends soon after this is dropped.
+struct Page {
+    pid: u32,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Pages {
+    fn new() -> Self {
+        let (hear, heard) = std::sync::mpsc::sync_channel(64);
+        Self {
+            playing: Vec::new(),
+            looked: None,
+            hear,
+            heard,
+        }
+    }
+
+    /// Records the pages open now, or none unless `wanted`; looks at most
+    /// once every [`LOOK_FOR_PAGES`].
+    fn follow(&mut self, wanted: bool) {
+        if !wanted {
+            self.playing.clear();
+            self.looked = None;
+            return;
+        }
+        if self
+            .looked
+            .is_some_and(|looked| looked.elapsed() < LOOK_FOR_PAGES)
+        {
+            return;
+        }
+        self.looked = Some(Instant::now());
+        // SAFETY: a read of our own process id.
+        let open = webviews_of(unsafe { GetCurrentProcessId() });
+        self.playing.retain(|page| open.contains(&page.pid));
+        for pid in open {
+            if self.playing.iter().any(|page| page.pid == pid) {
+                continue;
+            }
+            let stop = Arc::new(AtomicBool::new(false));
+            let spawned = std::thread::Builder::new()
+                .name("opencord-page-audio".to_owned())
+                .spawn({
+                    let (stop, hear) = (Arc::clone(&stop), self.hear.clone());
+                    move || record_page(pid, &hear, &stop)
+                });
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "a plugin page's sound could not be shared");
+            }
+            // Kept even when it failed, so it isn't tried every second.
+            self.playing.push(Page { pid, stop });
+        }
+    }
+}
+
+/// Records one WebView2 and all its processes until told to stop.
+fn record_page(pid: u32, hear: &SyncSender<Heard>, stop: &AtomicBool) {
+    let Ok(_com) = Com::new() else {
+        tracing::warn!("a plugin page's sound could not be shared: COM would not start");
+        return;
+    };
+    let client = match Client::open(pid, true) {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::warn!(%error, "a plugin page's sound could not be shared");
+            return;
+        }
+    };
+    while !stop.load(Ordering::Relaxed) {
+        let samples = client.read(Duration::from_millis(200));
+        if !samples.is_empty() {
+            let _ = hear.try_send(Heard {
+                pid,
+                samples,
+                at: Instant::now(),
+            });
+        }
+    }
+}
+
+/// The WebView2s `parent` started: the top process of each, whose tree
+/// holds the one that plays.
+fn webviews_of(parent: u32) -> Vec<u32> {
+    let mut found = Vec::new();
+    // SAFETY: the entry's size is set as the calls require, and the
+    // snapshot is closed on the way out.
+    unsafe {
+        let snapshot = match CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                tracing::debug!(%error, "the processes could not be listed");
+                return found;
+            }
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut next = Process32FirstW(snapshot, &mut entry);
+        while next.is_ok() {
+            let length = entry
+                .szExeFile
+                .iter()
+                .position(|unit| *unit == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..length]);
+            if entry.th32ParentProcessID == parent && name.eq_ignore_ascii_case(WEBVIEW) {
+                found.push(entry.th32ProcessID);
+            }
+            next = Process32NextW(snapshot, &mut entry);
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    found
 }
 
 /// A client for `source`, or `None` where there is nothing to capture.
@@ -719,6 +895,40 @@ mod tests {
             "a window captures that process tree and no other"
         );
         assert_eq!(target_of(&Source::Nothing), None, "nothing is nothing");
+    }
+
+    // Fails if a plugin page's WebView2 isn't found by its name and parent
+    // (its sound would be missing from the share), or if any other child of
+    // Opencord's is taken for one (the call could come back out).
+    #[test]
+    fn only_the_webviews_opencord_started_are_pages() {
+        // SAFETY: a read of our own process id.
+        let us = unsafe { GetCurrentProcessId() };
+        let cmd = std::path::PathBuf::from(std::env::var_os("ComSpec").expect("ComSpec"));
+        let dir = tempfile::tempdir().expect("a folder");
+        let named = dir.path().join("MSEdgeWebView2.exe");
+        std::fs::copy(&cmd, &named).expect("a copy of cmd");
+        // Waits for its input until it is killed.
+        let start = |exe: &std::path::Path| {
+            std::process::Command::new(exe)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("cmd runs")
+        };
+        let mut page = start(&named);
+        let mut other = start(&cmd);
+
+        let found = webviews_of(us);
+        let elsewhere = webviews_of(other.id());
+        for child in [&mut page, &mut other] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+
+        assert_eq!(found, [page.id()]);
+        assert!(elsewhere.is_empty());
+        assert!(webviews_of(us).is_empty(), "gone once it has ended");
     }
 
     #[test]

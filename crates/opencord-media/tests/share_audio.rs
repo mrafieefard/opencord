@@ -322,3 +322,78 @@ fn apps_playing_are_listed_but_not_opencords_own() {
     assert!(names.contains(&"OcListed"));
     assert!(!names.contains(&"OpencordTestOwn"));
 }
+
+/// A web page playing a 1 kHz tone from WebKit's sandbox, as a plugin's
+/// does: a child of this process, named as the page helper names itself.
+const PAGE: &str = r#"
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import GLib, Gtk, WebKit2
+GLib.set_application_name("Opencord")
+context = WebKit2.WebContext.new_ephemeral()
+context.set_sandbox_enabled(True)
+view = WebKit2.WebView(
+    web_context=context,
+    website_policies=WebKit2.WebsitePolicies(autoplay=WebKit2.AutoplayPolicy.ALLOW),
+)
+view.get_settings().set_media_playback_requires_user_gesture(False)
+window = Gtk.Window()
+window.add(view)
+window.show_all()
+view.load_html("""<script>
+  const audio = new AudioContext();
+  const tone = new OscillatorNode(audio, {frequency: 1000});
+  tone.connect(new GainNode(audio, {gain: 0.25})).connect(audio.destination);
+  tone.start();
+</script>""", "https://page.invalid/")
+Gtk.main()
+"#;
+
+/// Of what Opencord plays, viewers hear its plugin pages and nothing else.
+#[test]
+#[ignore = "needs tests/audio/private-sink.sh, a display, WebKitGTK and python-gobject"]
+fn a_share_hears_a_plugin_page_but_not_opencords_own_sound() {
+    // A page plays to the default device: never the desktop's.
+    assert!(
+        std::env::var_os("OC_TEST_AUDIO_SERVER").is_some(),
+        "run it under tests/audio/private-sink.sh"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let sink = NullSink::new("page");
+    let _own = Own::play(&sink, &tone_file(dir.path(), "call", 2400.0, None));
+    let _page = Own(Command::new("/usr/bin/python3")
+        .args(["-c", PAGE])
+        .spawn()
+        .expect("python runs"));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !apps_with_audio()
+        .unwrap()
+        .iter()
+        .any(|app| app.name == "Opencord")
+    {
+        assert!(Instant::now() < deadline, "the page did not play");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let (frames, received) = mpsc::sync_channel(64);
+
+    let capture = Capture::start(Source::Everything, frames).unwrap();
+    let screen = record(
+        &received,
+        Duration::from_millis(700),
+        Duration::from_secs(1),
+    );
+    capture.share(Source::App("Opencord".to_owned()));
+    let window = record(
+        &received,
+        Duration::from_millis(700),
+        Duration::from_secs(1),
+    );
+
+    for (what, samples) in [("screen", &screen), ("window", &window)] {
+        let (page, own) = (level(samples, 0, 1000.0), level(samples, 0, 2400.0));
+        println!("{what}: page {page:.1} dBFS, own {own:.1} dBFS");
+        assert!(page > HEARD, "{what}: the page wasn't heard");
+        assert!(own < ABSENT, "{what}: Opencord's own sound was heard");
+    }
+}
