@@ -59,6 +59,25 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
   /// [insideStatus]' one question, kept for the run.
   Future<WebAreaInsideStatus>? _status;
 
+  /// The log says once per run why pages float with [drawInsideFlutter] on:
+  /// it has, here or through the native part's own line.
+  bool _saidWhyFloating = false;
+
+  /// Whether `create` asks for a page inside Flutter; the log says why not
+  /// when only the switch would have it.
+  Future<bool> _asksInside() async {
+    if (!drawInsideFlutter) return false;
+    final status = await insideStatus();
+    if (!status.available && !_saidWhyFloating) {
+      _saidWhyFloating = true;
+      webAreaLogger(
+        'the switch is on, but plugin pages float: '
+        '${status.reason ?? 'no reason was given.'}',
+      );
+    }
+    return status.available;
+  }
+
   @override
   Future<WebAreaInsideStatus> insideStatus() => _status ??= _askStatus();
 
@@ -99,7 +118,7 @@ class ChannelWebAreaPlatform extends WebAreaPlatform {
     WebAreaHost host,
   ) async {
     _hosts[area] = host;
-    final inside = drawInsideFlutter && (await insideStatus()).available;
+    final inside = await _asksInside();
     try {
       final made = await channel.invokeMethod<Object?>('create', {
         'area': area,
@@ -415,6 +434,8 @@ return await new Promise((resolve) => {
     // The status changed in this run (Linux: the page compositor couldn't
     // start): the next question, the settings row's or a page's, gets it.
     if (call.method == 'insideStatus') {
+      // Its own line said why, with more detail.
+      if (arguments['available'] != true) _saidWhyFloating = true;
       _status = Future.value(
         WebAreaInsideStatus(
           available: arguments['available'] == true,

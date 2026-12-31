@@ -615,6 +615,77 @@ void main() {
     await controller.dispose();
   });
 
+  /// The package's log lines from now to the test's end.
+  List<String> logLines() {
+    final lines = <String>[];
+    final before = webAreaLogger;
+    webAreaLogger = lines.add;
+    addTearDown(() => webAreaLogger = before);
+    return lines;
+  }
+
+  // Mutation: drop `create`'s line, or the flag that keeps it to one → no
+  // line, or one per page. Fails if a run with the switch on, whose pages
+  // can't be drawn inside, doesn't say why in the log exactly once, or a run
+  // with it off says anything.
+  test('the_log_says_once_why_pages_float_with_the_switch_on', () async {
+    const why = "this build of Opencord doesn't include it.";
+    final lines = logLines();
+    answerStatus(status: {'available': false, 'reason': why});
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d');
+    final off = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+    expect(lines, isEmpty);
+
+    platform.drawInsideFlutter = true;
+    final first = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+    final second = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+    expect(lines, ['the switch is on, but plugin pages float: $why']);
+    await off.dispose();
+    await first.dispose();
+    await second.dispose();
+  });
+
+  // Mutation: print the status's reason as it is → "null". Fails if a status
+  // without a reason leaves the line without words.
+  test('a_status_without_a_reason_is_logged_in_words', () async {
+    final lines = logLines();
+    answerStatus(error: MissingPluginException('insideStatus'));
+    final controller = WebAreaController(
+      config(),
+      platform: ChannelWebAreaPlatform(storageRoot: '/d')
+        ..drawInsideFlutter = true,
+    );
+    await pumpEventQueue();
+    expect(lines, [
+      'the switch is on, but plugin pages float: no reason was given.',
+    ]);
+    await controller.dispose();
+  });
+
+  // Mutation: drop the flag set where the native part says the status
+  // changed → a second line, after its own. Fails if a compositor that fails
+  // to start, which the native part logs with more detail, is told twice.
+  test('a_failure_the_native_part_logged_isnt_logged_again', () async {
+    final lines = logLines();
+    answerStatus(status: {'available': true, 'reason': null});
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d')
+      ..drawInsideFlutter = true;
+    final first = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+    await fromNative('insideStatus', {
+      'available': false,
+      'reason': "the page compositor couldn't start.",
+    });
+    final second = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+    expect(lines, isEmpty);
+    await first.dispose();
+    await second.dispose();
+  });
+
   // Mutation: let the exception out of `insideStatus` → a native part
   // that can't answer it (Windows, macOS) keeps the page from opening. The
   // page must open as today, and the status say no.
