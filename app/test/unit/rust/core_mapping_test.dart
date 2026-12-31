@@ -243,6 +243,7 @@ void main() {
         pluginChannelTypes: const [],
         pluginActivities: const [],
         activitySessions: const [],
+        hostingSettings: false,
       ),
     );
 
@@ -362,6 +363,7 @@ void main() {
           pluginChannelTypes: const [],
           pluginActivities: const [coreActivity],
           activitySessions: [coreSession],
+          hostingSettings: false,
         ),
       );
 

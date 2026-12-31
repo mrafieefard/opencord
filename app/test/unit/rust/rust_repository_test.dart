@@ -98,6 +98,7 @@ core.ReadySnapshot _ready({
   pluginChannelTypes: const [],
   pluginActivities: const [],
   activitySessions: const [],
+  hostingSettings: false,
 );
 
 /// A keychain that can be locked, refusing to save, or out of reach.

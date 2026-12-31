@@ -36,6 +36,7 @@ class ServerData {
     this.pluginUsers = const {},
     this.pluginChannelTypes = const [],
     this.pluginActivities = const [],
+    this.hostingSettings = false,
   });
 
   factory ServerData.fromSnapshot(ReadySnapshot snapshot) => ServerData(
@@ -56,6 +57,7 @@ class ServerData {
     pluginUsers: {for (final u in snapshot.pluginUsers) u.userId: u},
     pluginChannelTypes: snapshot.pluginChannelTypes,
     pluginActivities: snapshot.pluginActivities,
+    hostingSettings: snapshot.hostingSettings,
   );
 
   final User self;
@@ -70,6 +72,9 @@ class ServerData {
 
   /// The activities running plugins register (plugins M3).
   final List<PluginActivity> pluginActivities;
+
+  /// Whether the server has settings the app can change.
+  final bool hostingSettings;
 
   /// Whether the server has voice at all.
   final bool voiceEnabled;
@@ -218,6 +223,7 @@ class ServerData {
     pluginUsers: pluginUsers ?? this.pluginUsers,
     pluginChannelTypes: pluginChannelTypes ?? this.pluginChannelTypes,
     pluginActivities: pluginActivities ?? this.pluginActivities,
+    hostingSettings: hostingSettings,
   );
 }
 

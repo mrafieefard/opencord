@@ -12,6 +12,7 @@ mod convert;
 mod ducking;
 #[rustfmt::skip]
 mod frb_generated;
+mod hosting;
 mod http;
 pub mod identity;
 mod lavalink;

@@ -445,6 +445,23 @@ Future<NetworkInfo> updateNetworkSettings({
   changes: changes,
 );
 
+/// The server's settings this member may change, and the local voice
+/// server's state. Needs Manage server or ownership.
+Future<HostingSettings> fetchHostingSettings({required String serverKey}) =>
+    RustLib.instance.api.crateApiClientFetchHostingSettings(
+      serverKey: serverKey,
+    );
+
+/// Changes settings together: one refused change refuses them all. A change
+/// with no value goes back to the default. Returns the new state.
+Future<HostingSettings> updateHostingSettings({
+  required String serverKey,
+  required List<HostingChange> changes,
+}) => RustLib.instance.api.crateApiClientUpdateHostingSettings(
+  serverKey: serverKey,
+  changes: changes,
+);
+
 /// Attaches a domain to the server, pending its check (Phase 3 plan §6).
 Future<NetworkInfo> addDomain({
   required String serverKey,

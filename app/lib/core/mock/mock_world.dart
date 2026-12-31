@@ -263,6 +263,7 @@ class MockServer {
       commands: availableCommands,
       uploadSettings: uploadSettings,
       privateMessages: privateMessages,
+      hostingSettings: true,
       privateSettings: privateSettings,
       pluginUsers: pluginUsers.values.toList(),
       pluginChannelTypes: List.unmodifiable(pluginChannelTypes),

@@ -1,0 +1,109 @@
+import 'dart:math';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/core/mock/mock_repository.dart';
+import 'package:opencord/core/model/hosting.dart';
+import 'package:opencord/core/providers/hosting_state.dart';
+import 'package:opencord/core/providers/providers.dart';
+import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/core/settings/key_value_store.dart';
+
+// The server's settings in the app (server settings plan, Task 9): the
+// provider reads them, keeps what the server answered and reads again on a
+// new session.
+
+final _base = DateTime(2026, 12, 31, 10);
+const _upload = 'uploads.max_file_mb';
+
+void _withApp(
+  void Function(
+    FakeAsync async,
+    ProviderContainer container,
+    MockRepository repo,
+    String server,
+  )
+  body,
+) {
+  fakeAsync((async) {
+    final repo = MockRepository(
+      clock: () => _base.add(async.elapsed),
+      random: Random(3),
+      simulateLife: false,
+    );
+    final container = ProviderContainer(
+      overrides: [
+        repositoryProvider.overrideWithValue(repo),
+        keyValueStoreProvider.overrideWithValue(MemoryKeyValueStore()),
+        clockProvider.overrideWithValue(() => _base.add(async.elapsed)),
+      ],
+    );
+    container.read(eventPumpProvider);
+    repo.start();
+    async.elapse(const Duration(seconds: 2));
+    body(async, container, repo, repo.servers.first.key);
+    container.dispose();
+    repo.dispose();
+    async.flushTimers(flushPeriodicTimers: false);
+  });
+}
+
+void main() {
+  test('the provider reads again after a reconnect', () {
+    _withApp((async, container, repo, server) {
+      final subscription = container.listen(
+        hostingProvider(server),
+        (previous, next) {},
+      );
+      async.elapse(const Duration(seconds: 1));
+      expect(subscription.read().value![_upload]!.value, '4096');
+
+      // Someone else changes it while this app is away.
+      repo.hostingOf(server).update({_upload: '100'});
+      repo.debugDisconnect(server);
+      async.elapse(const Duration(seconds: 1));
+      repo.debugReconnect(server);
+      async.elapse(const Duration(seconds: 3));
+
+      expect(subscription.read().value![_upload]!.value, '100');
+      subscription.close();
+    });
+  });
+
+  test('a refused change keeps the old values', () {
+    _withApp((async, container, repo, server) {
+      final subscription = container.listen(
+        hostingProvider(server),
+        (previous, next) {},
+      );
+      async.elapse(const Duration(seconds: 1));
+      final notifier = container.read(hostingProvider(server).notifier);
+
+      Object? error;
+      notifier
+          .change({_upload: '0'})
+          .then<void>((_) {}, onError: (Object e) => error = e);
+      // The state is still the old one while the answer is on its way.
+      expect(subscription.read().value![_upload]!.value, '4096');
+      async.elapse(const Duration(seconds: 1));
+
+      expect(error, isA<RepoException>());
+      expect(
+        (error! as RepoException).message,
+        'The largest upload must be between 1 and 102400',
+      );
+      expect(subscription.read().value![_upload]!.value, '4096');
+
+      // A change that is accepted is kept, and a reset goes back.
+      notifier.change({_upload: '100'});
+      async.elapse(const Duration(seconds: 1));
+      expect(subscription.read().value![_upload]!.value, '100');
+      notifier.change({_upload: null});
+      async.elapse(const Duration(seconds: 1));
+      expect(subscription.read().value![_upload]!.value, '4096');
+      expect(subscription.read().value!.localVoice, isA<LocalVoice>());
+      subscription.close();
+    });
+  });
+}

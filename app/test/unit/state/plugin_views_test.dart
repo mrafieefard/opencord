@@ -115,6 +115,7 @@ void main() {
         ],
         pluginActivities: const [],
         activitySessions: const [],
+        hostingSettings: false,
       ),
     );
 

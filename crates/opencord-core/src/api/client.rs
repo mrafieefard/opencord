@@ -15,16 +15,16 @@ use super::types::{
     AddServerOutcome, AudioDevices, AudioSettings, Ban, CameraDevice, CameraStarted, Channel,
     ChannelChanges, ChannelKind, ChannelPosition, CommandChoice, CommandList, CommandOptionValue,
     CommandOutcome, CommandSettingsChanges, CoreError, CoreEvent, DefaultSound, DomainCheck,
-    DomainKind, DomainUpdate, GeneratedIdentity, HotkeyBinding, HotkeySupport, IdentityInfo,
-    Invite, LavalinkNodeChanges, LavalinkNodeSettings, LavalinkNodes, LocalSong, MediaEvent,
-    Member, Message, MusicAction, MusicBlock, MusicPlacement, MusicRepeat, MusicSearchResults,
-    MusicSession, MusicSettings, MusicSettingsChanges, NetworkInfo, NetworkSettingsChanges,
-    NoiseSuppressionMode, OverwriteTargetKind, PermissionOverwrite, PresenceStatus, Role,
-    RoleChanges, ScreenAudioApp, ScreenAudioSupport, ScreenShareRequest, ScreenShareStarted,
-    ScreenSource, ScreenThumbnail, Server, ServerChanges, ServerInfo, SoundDraft, SoundSelection,
-    SoundboardSound, SoundboardSoundChanges, StreamSourceKind, TextureStats, TrustedFingerprint,
-    TunnelKind, User, VideoSupport, VideoWant, VoiceCue, VoiceFocus, VoiceSettings,
-    VoiceSettingsChanges, VoiceState,
+    DomainKind, DomainUpdate, GeneratedIdentity, HostingChange, HostingSettings, HotkeyBinding,
+    HotkeySupport, IdentityInfo, Invite, LavalinkNodeChanges, LavalinkNodeSettings, LavalinkNodes,
+    LocalSong, MediaEvent, Member, Message, MusicAction, MusicBlock, MusicPlacement, MusicRepeat,
+    MusicSearchResults, MusicSession, MusicSettings, MusicSettingsChanges, NetworkInfo,
+    NetworkSettingsChanges, NoiseSuppressionMode, OverwriteTargetKind, PermissionOverwrite,
+    PresenceStatus, Role, RoleChanges, ScreenAudioApp, ScreenAudioSupport, ScreenShareRequest,
+    ScreenShareStarted, ScreenSource, ScreenThumbnail, Server, ServerChanges, ServerInfo,
+    SoundDraft, SoundSelection, SoundboardSound, SoundboardSoundChanges, StreamSourceKind,
+    TextureStats, TrustedFingerprint, TunnelKind, User, VideoSupport, VideoWant, VoiceCue,
+    VoiceFocus, VoiceSettings, VoiceSettingsChanges, VoiceState,
 };
 use crate::client::Client;
 use crate::frb_generated::StreamSink;
@@ -564,6 +564,24 @@ pub async fn update_network_settings(
 ) -> Result<NetworkInfo, CoreError> {
     on_runtime(
         move |client| async move { client.update_network_settings(&server_key, changes).await },
+    )
+    .await
+}
+
+/// The server's settings this member may change, and the local voice
+/// server's state. Needs Manage server or ownership.
+pub async fn fetch_hosting_settings(server_key: String) -> Result<HostingSettings, CoreError> {
+    on_runtime(move |client| async move { client.fetch_hosting_settings(&server_key).await }).await
+}
+
+/// Changes settings together: one refused change refuses them all. A change
+/// with no value goes back to the default. Returns the new state.
+pub async fn update_hosting_settings(
+    server_key: String,
+    changes: Vec<HostingChange>,
+) -> Result<HostingSettings, CoreError> {
+    on_runtime(
+        move |client| async move { client.update_hosting_settings(&server_key, changes).await },
     )
     .await
 }

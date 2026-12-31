@@ -470,6 +470,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GithubCheck dco_decode_github_check(dynamic raw);
 
   @protected
+  HostingChange dco_decode_hosting_change(dynamic raw);
+
+  @protected
+  HostingKind dco_decode_hosting_kind(dynamic raw);
+
+  @protected
+  HostingSetting dco_decode_hosting_setting(dynamic raw);
+
+  @protected
+  HostingSettings dco_decode_hosting_settings(dynamic raw);
+
+  @protected
   HotkeyAction dco_decode_hotkey_action(dynamic raw);
 
   @protected
@@ -585,6 +597,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DomainCheck> dco_decode_list_domain_check(dynamic raw);
+
+  @protected
+  List<HostingChange> dco_decode_list_hosting_change(dynamic raw);
+
+  @protected
+  List<HostingSetting> dco_decode_list_hosting_setting(dynamic raw);
 
   @protected
   List<HotkeyBinding> dco_decode_list_hotkey_binding(dynamic raw);
@@ -731,6 +749,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalSong dco_decode_local_song(dynamic raw);
+
+  @protected
+  LocalVoice dco_decode_local_voice(dynamic raw);
 
   @protected
   LogFact dco_decode_log_fact(dynamic raw);
@@ -1744,6 +1765,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GithubCheck sse_decode_github_check(SseDeserializer deserializer);
 
   @protected
+  HostingChange sse_decode_hosting_change(SseDeserializer deserializer);
+
+  @protected
+  HostingKind sse_decode_hosting_kind(SseDeserializer deserializer);
+
+  @protected
+  HostingSetting sse_decode_hosting_setting(SseDeserializer deserializer);
+
+  @protected
+  HostingSettings sse_decode_hosting_settings(SseDeserializer deserializer);
+
+  @protected
   HotkeyAction sse_decode_hotkey_action(SseDeserializer deserializer);
 
   @protected
@@ -1891,6 +1924,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DomainCheck> sse_decode_list_domain_check(SseDeserializer deserializer);
+
+  @protected
+  List<HostingChange> sse_decode_list_hosting_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<HostingSetting> sse_decode_list_hosting_setting(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<HotkeyBinding> sse_decode_list_hotkey_binding(
@@ -2091,6 +2134,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalSong sse_decode_local_song(SseDeserializer deserializer);
+
+  @protected
+  LocalVoice sse_decode_local_voice(SseDeserializer deserializer);
 
   @protected
   LogFact sse_decode_log_fact(SseDeserializer deserializer);
@@ -3341,6 +3387,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_github_check(GithubCheck self, SseSerializer serializer);
 
   @protected
+  void sse_encode_hosting_change(HostingChange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_hosting_kind(HostingKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_hosting_setting(
+    HostingSetting self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_hosting_settings(
+    HostingSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_hotkey_action(HotkeyAction self, SseSerializer serializer);
 
   @protected
@@ -3529,6 +3593,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_domain_check(
     List<DomainCheck> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_hosting_change(
+    List<HostingChange> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_hosting_setting(
+    List<HostingSetting> self,
     SseSerializer serializer,
   );
 
@@ -3789,6 +3865,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_local_song(LocalSong self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_local_voice(LocalVoice self, SseSerializer serializer);
 
   @protected
   void sse_encode_log_fact(LogFact self, SseSerializer serializer);

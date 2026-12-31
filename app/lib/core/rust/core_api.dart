@@ -314,6 +314,13 @@ abstract interface class CoreApi {
     core.NetworkSettingsChanges changes,
   );
 
+  Future<core.HostingSettings> fetchHostingSettings(String serverKey);
+
+  Future<core.HostingSettings> updateHostingSettings(
+    String serverKey,
+    List<core.HostingChange> changes,
+  );
+
   Future<core.NetworkInfo> addDomain(
     String serverKey, {
     required String hostname,
@@ -1433,6 +1440,16 @@ class FrbCoreApi implements CoreApi {
     String serverKey,
     core.NetworkSettingsChanges changes,
   ) => frb.updateNetworkSettings(serverKey: serverKey, changes: changes);
+
+  @override
+  Future<core.HostingSettings> fetchHostingSettings(String serverKey) =>
+      frb.fetchHostingSettings(serverKey: serverKey);
+
+  @override
+  Future<core.HostingSettings> updateHostingSettings(
+    String serverKey,
+    List<core.HostingChange> changes,
+  ) => frb.updateHostingSettings(serverKey: serverKey, changes: changes);
 
   @override
   Future<core.NetworkInfo> addDomain(

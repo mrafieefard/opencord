@@ -6,9 +6,9 @@ use opencord_common::address::format_fingerprint;
 use opencord_common::permissions::Permissions;
 use opencord_core::api::types::{
     AddServerOutcome, ChannelKind, ConnectionState, CoreError, CoreEvent, CoreEventPayload,
-    FailureReason, HotkeyAction, HotkeyBinding, MediaEvent, Message, ReadySnapshot, RoleChanges,
-    SoundEffect, SoundSelection, SoundboardSound, VoiceConnectionState, VoiceFocus, VoiceFocusCall,
-    VoiceState,
+    FailureReason, HostingChange, HostingKind, HotkeyAction, HotkeyBinding, MediaEvent, Message,
+    ReadySnapshot, RoleChanges, SoundEffect, SoundSelection, SoundboardSound, VoiceConnectionState,
+    VoiceFocus, VoiceFocusCall, VoiceState,
 };
 use opencord_core::client::Client;
 use opencord_core::identity::Identity;
@@ -1915,5 +1915,72 @@ async fn plugin_users_arrive_in_ready_and_updates() {
             .plugin_users
             .iter()
             .any(|u| u.plugin_id == "bot" && u.installed)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hosting_settings_can_be_read_and_changed() {
+    let server = TestServer::start().await;
+    let (owner, owner_ready, member, _) = owner_and_member(&server).await;
+    let address = server.address();
+    assert!(owner_ready.hosting_settings);
+
+    let read = owner.client.fetch_hosting_settings(&address).await.unwrap();
+    let upload = read
+        .settings
+        .iter()
+        .find(|setting| setting.key == "uploads.max_file_mb")
+        .expect("the owner sees the upload limit");
+    assert_eq!(upload.kind, HostingKind::Number);
+    assert_eq!(upload.value, upload.default_value);
+    assert!(upload.locked_by.is_empty());
+
+    let changed = owner
+        .client
+        .update_hosting_settings(
+            &address,
+            vec![HostingChange {
+                key: "uploads.max_file_mb".to_owned(),
+                value: Some("100".to_owned()),
+            }],
+        )
+        .await
+        .unwrap();
+    let upload = changed
+        .settings
+        .iter()
+        .find(|setting| setting.key == "uploads.max_file_mb")
+        .unwrap();
+    assert_eq!(upload.value, "100");
+
+    let reset = owner
+        .client
+        .update_hosting_settings(
+            &address,
+            vec![HostingChange {
+                key: "uploads.max_file_mb".to_owned(),
+                value: None,
+            }],
+        )
+        .await
+        .unwrap();
+    let upload = reset
+        .settings
+        .iter()
+        .find(|setting| setting.key == "uploads.max_file_mb")
+        .unwrap();
+    assert_eq!(upload.value, upload.default_value);
+
+    // A member without Manage server is refused.
+    let refused = member.client.fetch_hosting_settings(&address).await;
+    assert!(
+        matches!(
+            refused,
+            Err(CoreError::Server {
+                code: opencord_core::api::types::ErrorCode::Forbidden,
+                ..
+            })
+        ),
+        "{refused:?}"
     );
 }

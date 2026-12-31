@@ -1,5 +1,6 @@
 import 'package:opencord/core/model/attachment.dart';
 import 'package:opencord/core/model/channel.dart';
+import 'package:opencord/core/model/hosting.dart';
 import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/model/misc.dart';
 import 'package:opencord/core/rust/command_mapping.dart';
@@ -386,6 +387,7 @@ ReadySnapshot snapshotFrom(
   commands: commandListFrom(ready.commands),
   uploadSettings: uploadSettingsFrom(ready.uploadSettings),
   privateMessages: ready.privateMessages,
+  hostingSettings: ready.hostingSettings,
   privateSettings: privateSettingsFrom(ready.privateSettings),
   pluginUsers: [for (final user in ready.pluginUsers) pluginUserFrom(user)],
   pluginChannelTypes: [
@@ -989,3 +991,38 @@ CreatedPluginDevToken createdPluginDevTokenFrom(core.CreatedPluginDevToken c) =>
       secret: c.secret,
       serverFingerprint: c.serverFingerprint,
     );
+
+/// The core's server settings as the app's.
+HostingSettings hostingSettingsFrom(core.HostingSettings settings) =>
+    HostingSettings(
+      settings: [
+        for (final setting in settings.settings)
+          HostingSetting(
+            key: setting.key,
+            value: setting.value,
+            defaultValue: setting.defaultValue,
+            lockedBy: setting.lockedBy.isEmpty ? null : setting.lockedBy,
+            restartNeeded: setting.restartNeeded,
+            kind: switch (setting.kind) {
+              core.HostingKind.toggle => HostingKind.toggle,
+              core.HostingKind.number => HostingKind.number,
+              core.HostingKind.optionalNumber => HostingKind.optionalNumber,
+              core.HostingKind.text => HostingKind.text,
+            },
+            min: setting.min.toInt(),
+            max: setting.max.toInt(),
+          ),
+      ],
+      localVoice: LocalVoice(
+        running: settings.localVoice.running,
+        problem: settings.localVoice.problem,
+        musicProblem: settings.localVoice.musicProblem,
+        otherNodesOnline: settings.localVoice.otherNodesOnline,
+      ),
+    );
+
+/// The app's changes as the core takes them; a null value is a reset.
+List<core.HostingChange> hostingChangesTo(Map<String, String?> changes) => [
+  for (final MapEntry(:key, :value) in changes.entries)
+    core.HostingChange(key: key, value: value),
+];
