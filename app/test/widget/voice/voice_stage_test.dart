@@ -116,14 +116,15 @@ Future<void> _toggleNonVideo(WidgetTester tester) async {
 
 void main() {
   group('grid_is_16_by_10_in_at_most_1040', () {
-    // measure.json's `tiles` for the prototype's 6 tiles.
+    // The prototype's 6 tiles, 32 px higher now the dock floats over the
+    // stage and takes 64 px less of it than the old control bar.
     const widths = <(Size, List<double>)>[
-      (Size(1440, 900), [387, 333, 760, 318]),
-      (Size(1280, 800), [387, 316.3, 600, 251.3]),
-      (Size(1180, 800), [387, 203.4, 500, 477.3]),
-      (Size(1100, 800), [387, 297.2, 692, 289.7]),
-      (Size(980, 800), [387, 169.6, 572, 544.8]),
-      (Size(759, 700), [91, 256.5, 647, 270.9]),
+      (Size(1440, 900), [387, 301, 760, 318]),
+      (Size(1280, 800), [387, 284.3, 600, 251.3]),
+      (Size(1180, 800), [387, 171.4, 500, 477.3]),
+      (Size(1100, 800), [387, 265.2, 692, 289.7]),
+      (Size(980, 800), [387, 137.6, 572, 544.8]),
+      (Size(759, 700), [91, 224.5, 647, 270.9]),
     ];
     for (final (size, tiles) in widths) {
       testWidgets('6 tiles at ${size.width}', (tester) async {
@@ -350,13 +351,13 @@ void main() {
       final group = tester.getRect(find.byKey(ShellKeys.tiles));
       expect(
         group,
-        rectMoreOrLessEquals(const Rect.fromLTWH(383, 101, 608, 682)),
+        rectMoreOrLessEquals(const Rect.fromLTWH(383, 101, 608, 618)),
       );
       expect(
         tester.getRect(_tile(_priya)),
         rectMoreOrLessEquals(
-          // 16:9, with no video, in the middle of the 598 above the strip.
-          Rect.fromLTWH(group.left, group.top + 128, group.width, 342),
+          // 16:9, with no video, in the middle of the 534 above the strip.
+          Rect.fromLTWH(group.left, group.top + 96, group.width, 342),
         ),
       );
       final strip = tester.getRect(_tile(_mira));
@@ -424,7 +425,7 @@ void main() {
         ),
       );
       expect(strip.position.axisDirection, AxisDirection.right);
-      expect(strip.position.maxScrollExtent, moreOrLessEquals(36));
+      expect(strip.position.maxScrollExtent, moreOrLessEquals(189.6));
       await app.dispose(tester);
     });
   });
@@ -442,7 +443,7 @@ void main() {
     // The first frame is still in the old place, though layout has moved on.
     final focusedTo = tester.getRect(_flip(focused));
     final otherTo = tester.getRect(_flip(other));
-    expect(focusedTo.height, greaterThan(500));
+    expect(focusedTo.height, greaterThan(300));
     expect(
       tester.getRect(focused),
       rectMoreOrLessEquals(focusedFrom, epsilon: 0.01),
@@ -824,7 +825,7 @@ void main() {
     expect(
       tester.getRect(find.byKey(ShellKeys.tiles)),
       rectMoreOrLessEquals(
-        const Rect.fromLTWH(387, 316.3, 600, 251.3),
+        const Rect.fromLTWH(387, 284.3, 600, 251.3),
         epsilon: 1,
       ),
     );

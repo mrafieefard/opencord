@@ -226,7 +226,14 @@ void main() {
     expect(tester.takeException(), isNull);
     final dock = find.byKey(ShellKeys.dock);
     expect(
-      tester.getRect(find.text('Disconnect')).right,
+      tester
+          .getRect(
+            find.descendant(
+              of: find.byKey(ShellKeys.dock),
+              matching: find.bySemanticsLabel('Disconnect'),
+            ),
+          )
+          .right,
       lessThanOrEqualTo(tester.getRect(dock).right),
     );
     for (final name in ['Back to grid', 'Close activity']) {

@@ -20,7 +20,7 @@ import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/widgets/state_icon.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
-import 'package:opencord/ui/widgets/oc_segmented.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 
 import '../../support/app.dart';
@@ -272,7 +272,7 @@ void main() {
       expect(popoverRect.width, 264.0);
 
       final titleFinder = find.text('Noise suppression');
-      final segmentedFinder = find.byType(OcSegmented<NoiseSuppression>);
+      final segmentedFinder = find.byType(OcRadioGroup<NoiseSuppression>);
       final descFinder = find.text('Removes steady noise; very light');
       final dividerFinder = find.byWidgetPredicate(
         (w) =>
@@ -292,17 +292,7 @@ void main() {
       expect(dividerRect.top - descRect.bottom, closeTo(12, 1.0));
       expect(micPanelRect.top - dividerRect.bottom, closeTo(12, 1.0));
 
-      // Shrink-wrapped at the start, as the People and Music switch is:
-      // 2 around and between the two segments.
-      final segments = find.descendant(
-        of: segmentedFinder,
-        matching: find.byType(OcSegmentedButton),
-      );
-      final segmentsWidth =
-          tester.getSize(segments.at(0)).width +
-          tester.getSize(segments.at(1)).width;
       expect(segmentedRect.left, popoverRect.left);
-      expect(segmentedRect.width, closeTo(segmentsWidth + 6, 0.5));
 
       final colors = tester.element(popoverFinder).oc;
       final titleText = tester.widget<Text>(titleFinder);
@@ -334,11 +324,11 @@ void main() {
       await _settle(tester);
 
       final highSegment = find.descendant(
-        of: find.byType(OcSegmented<NoiseSuppression>),
+        of: find.byType(OcRadioGroup<NoiseSuppression>),
         matching: find.text('High'),
       );
       final standardSegment = find.descendant(
-        of: find.byType(OcSegmented<NoiseSuppression>),
+        of: find.byType(OcRadioGroup<NoiseSuppression>),
         matching: find.text('Standard'),
       );
 
@@ -461,7 +451,7 @@ void main() {
       expect(sw.value, isFalse);
 
       final highSegment = find.descendant(
-        of: find.byType(OcSegmented<NoiseSuppression>),
+        of: find.byType(OcRadioGroup<NoiseSuppression>),
         matching: find.text('High'),
       );
       await tester.tap(highSegment);
@@ -498,7 +488,7 @@ void main() {
 
       // High
       final highSegment = find.descendant(
-        of: find.byType(OcSegmented<NoiseSuppression>),
+        of: find.byType(OcRadioGroup<NoiseSuppression>),
         matching: find.text('High'),
       );
       await tester.tap(highSegment);

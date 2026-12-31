@@ -5,6 +5,7 @@ import 'package:opencord/features/window/native_window.dart';
 import 'package:opencord/features/window/window_mode.dart';
 import 'package:opencord/features/window/window_providers.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
+import 'package:opencord/ui/theme/oc_window_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 
@@ -145,10 +146,6 @@ class GnomeWindowButton extends StatelessWidget {
 
   final MouseCursor cursor;
 
-  /// Windows 11's close button: #C42B1C on hover, a shade lighter pressed.
-  static const Color _closeHover = Color(0xFFC42B1C);
-  static const Color _closePressed = Color(0xFFB22B1E);
-
   /// Hover and press as the runner reports them (Windows' maximize button).
   final CaptionHover native;
 
@@ -172,9 +169,9 @@ class GnomeWindowButton extends StatelessWidget {
           // Closing goes Windows' red, the same on every desktop.
           final close = glyph == WindowGlyph.close;
           final background = pressed
-              ? (close ? _closePressed : colors.accent)
+              ? (close ? WindowColors.closePressed : colors.accent)
               : hovered
-              ? (close ? _closeHover : colors.hover)
+              ? (close ? WindowColors.closeHover : colors.hover)
               : null;
           return SizedBox(
             width: slot?.width ?? extent,
@@ -185,7 +182,7 @@ class GnomeWindowButton extends StatelessWidget {
                 painter: _GlyphPainter(
                   glyph,
                   close && (pressed || hovered)
-                      ? const Color(0xFFFFFFFF)
+                      ? WindowColors.onClose
                       : pressed
                       ? colors.onAccent
                       : focused

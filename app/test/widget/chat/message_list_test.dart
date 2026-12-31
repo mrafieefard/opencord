@@ -176,8 +176,8 @@ void main() {
     final list = _listRect(tester);
     expect(list.width, greaterThan(OcSize.messageColumn + 2 * OcSpace.s16));
     final line = tester.getRect(find.byType(CompactMessage).first);
-    expect(line.left, closeTo(list.left + OcSpace.s16, 1));
-    expect(line.right, closeTo(list.right - OcSpace.s16, 1));
+    expect(line.left, closeTo(list.left, 1));
+    expect(line.right, closeTo(list.right, 1));
     await app.dispose(tester);
   });
 

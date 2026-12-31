@@ -322,18 +322,18 @@ void main() {
     await app.dispose(tester);
   });
 
-  group('six tabs on Windows at 940 px scroll', () {
+  group('six tabs on Windows at 898 px scroll', () {
     // 676 px of room; six tabs at their 32 px floor need 686.
     final strip = stripBounds(
-      width: 940,
+      width: 898,
       arrowsLeft: 8,
-      dividerX: 940 - 138 - 8,
+      dividerX: 898 - 96 - 8,
     );
 
     Future<MockApp> six(WidgetTester tester) async {
       final app = await MockApp.pump(
         tester,
-        size: const Size(940, 800),
+        size: const Size(898, 800),
         platform: TargetPlatform.windows,
         windowInfo: const WindowInfo(chrome: WindowChrome.custom),
       );

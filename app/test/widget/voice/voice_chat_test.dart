@@ -180,83 +180,23 @@ void main() {
   });
 
   testWidgets('chat_button_toggles_twice', (tester) async {
-    // chat_button_toggles_twice, from the dock and, when alone, from the header.
-    // 1. From the dock (wide 1600):
+    // The chat's button is in the header, before joining and in a call.
     final app = await MockApp.pump(tester, size: const Size(1600, 800));
     await _joinGeneral(tester, app);
 
-    final dockChatBtn = find.descendant(
-      of: find.byType(VoiceControlBar),
-      matching: find.byType(VoiceChatButton),
-    );
-
-    // First toggle: open
-    await tester.tap(dockChatBtn);
-    await tester.pumpAndSettle();
-    expect(app.read(voiceViewPrefsProvider).chatOpen, isTrue);
-
-    // First toggle: close
-    await tester.tap(dockChatBtn);
-    await tester.pumpAndSettle();
-    expect(app.read(voiceViewPrefsProvider).chatOpen, isFalse);
-
-    // Second toggle: open
-    await tester.tap(dockChatBtn);
-    await tester.pumpAndSettle();
-    expect(app.read(voiceViewPrefsProvider).chatOpen, isTrue);
-
-    // Second toggle: close
-    await tester.tap(dockChatBtn);
-    await tester.pumpAndSettle();
-    expect(app.read(voiceViewPrefsProvider).chatOpen, isFalse);
-
-    await app.dispose(tester);
-
-    // 2. When alone (narrow 1280): from the header
-    final appNarrow = await MockApp.pump(tester, size: const Size(1280, 800));
-    await _joinGeneral(tester, appNarrow);
-
-    final dockChatBtnNarrow = find.descendant(
-      of: find.byType(VoiceControlBar),
-      matching: find.byType(VoiceChatButton),
-    );
-
-    // Open from dock
-    await tester.tap(dockChatBtnNarrow);
-    await tester.pumpAndSettle();
-    expect(appNarrow.read(voiceViewPrefsProvider).chatOpen, isTrue);
-
-    final headerChatBtn = find.descendant(
+    final button = find.descendant(
       of: find.byType(ChatHeader),
       matching: find.byType(VoiceChatButton),
     );
+    expect(button, findsOneWidget);
 
-    // First toggle from header: close
-    await tester.tap(headerChatBtn);
-    await tester.pumpAndSettle();
-    expect(appNarrow.read(voiceViewPrefsProvider).chatOpen, isFalse);
+    for (final open in [true, false, true, false]) {
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(app.read(voiceViewPrefsProvider).chatOpen, open);
+    }
 
-    // Reopen from dock
-    await tester.tap(
-      find.descendant(
-        of: find.byType(VoiceControlBar),
-        matching: find.byType(VoiceChatButton),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(appNarrow.read(voiceViewPrefsProvider).chatOpen, isTrue);
-
-    // Second toggle from header: close
-    await tester.tap(
-      find.descendant(
-        of: find.byType(ChatHeader),
-        matching: find.byType(VoiceChatButton),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(appNarrow.read(voiceViewPrefsProvider).chatOpen, isFalse);
-
-    await appNarrow.dispose(tester);
+    await app.dispose(tester);
   });
 
   testWidgets('join_prompt_numbers', (tester) async {

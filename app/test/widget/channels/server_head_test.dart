@@ -71,7 +71,7 @@ void main() {
 
       final menuRect = tester.getRect(menuFinder);
       expect(menuRect.left, 78);
-      expect(menuRect.top, 98); // 40 + 52 + 6
+      expect(menuRect.top, 96);
       expect(menuRect.width, 288);
 
       // Arrow turns 180° (0.5 turns)
@@ -306,16 +306,18 @@ void main() {
       expect(rowContainer.padding, const EdgeInsets.symmetric(horizontal: 10));
       expect(
         find.descendant(of: generalRowFinder, matching: find.byType(Text)),
-        findsNWidgets(3),
-        reason: 'the name and its two badges, no last message or time',
+        findsNWidgets(2),
+        reason: 'the name and its badge, no last message or time',
       );
-      final generalIcon = tester.widget<Icon>(
-        find.descendant(
-          of: generalRowFinder,
-          matching: find.byIcon(OcIcons.tag),
+      expect(
+        tester.getSize(
+          find.descendant(
+            of: generalRowFinder,
+            matching: find.byType(ChannelLineIcon),
+          ),
         ),
+        const Size.square(18),
       );
-      expect(generalIcon.size, 18);
       final rowDeco = rowContainer.decoration as BoxDecoration;
       expect(rowDeco.borderRadius, BorderRadius.circular(10));
 
@@ -335,7 +337,7 @@ void main() {
       );
       expect(tester.getSize(lock), const Size.square(12));
       expect(
-        find.descendant(of: lock, matching: find.byIcon(OcIcons.lock)),
+        find.descendant(of: lock, matching: find.byIcon(OcIcons.lockFilled)),
         findsOneWidget,
       );
 

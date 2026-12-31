@@ -358,7 +358,7 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets('device lists show four at a time and scroll the rest', (
+  testWidgets('long device lists stay in the window and scroll the rest', (
     tester,
   ) async {
     final app = await MockApp.pump(tester, size: const Size(1280, 640));
@@ -373,22 +373,35 @@ void main() {
       ],
     );
 
-    for (final (side, first, last) in [
-      ('Input options', 'Microphone 0', 'Microphone 11'),
-      ('Output options', 'Speaker 0', 'Speaker 11'),
+    // The menu lists what the provider already holds when it opens.
+    await app.read(audioDeviceListProvider.notifier).refresh();
+    await tester.pumpAndSettle();
+
+    for (final (side, submenu, first, last) in [
+      ('Input options', 'Input device', 'Microphone 0', 'Microphone 11'),
+      ('Output options', 'Output device', 'Speaker 0', 'Speaker 11'),
     ]) {
       await tester.tap(find.bySemanticsLabel(side));
       await tester.pumpAndSettle();
-      final list = find.ancestor(
-        of: find.text(first),
-        matching: find.byType(ListView),
-      );
+      // The devices are a submenu of the item that names the chosen one.
+      await tester.tap(find.text(submenu));
+      await tester.pumpAndSettle();
+      final list = find
+          .ancestor(
+            of: find.text(first),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first;
       final overflow = tester.takeException();
 
       expect(overflow, isNull);
-      expect(tester.getSize(list).height, 4 * 30, reason: side);
-      expect(find.text(last).hitTestable(), findsNothing, reason: side);
-      await tester.drag(find.text(first), const Offset(0, -2000));
+      // The menu holds to the window and scrolls the rest.
+      expect(tester.getSize(list).height, lessThan(640), reason: side);
+      await tester.dragUntilVisible(
+        find.text(last),
+        list,
+        const Offset(0, -100),
+      );
       await tester.pumpAndSettle();
       expect(find.text(last).hitTestable(), findsOneWidget, reason: side);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

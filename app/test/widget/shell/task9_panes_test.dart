@@ -269,7 +269,7 @@ void main() {
     // The pointer gets more than the bar: 8 on either side of it.
     final progress = find.descendant(
       of: find.byType(MusicProgress),
-      matching: find.byType(Slider),
+      matching: find.byType(OcSlider),
     );
     expect(tester.getSize(progress).height, 20);
     expect(
@@ -287,22 +287,22 @@ void main() {
     // The bar's bottom is 12 into the slider, and the times are 4 under it.
     expect(times.top - tester.getTopLeft(progress).dy, 16);
 
-    // Play button: 48x48.
+    // Play button: 40x40.
     final playBox = tester.widget<AnimatedContainer>(
       find.descendant(
         of: find.byType(MusicTransport),
         matching: find.byWidgetPredicate(
-          (w) => w is AnimatedContainer && w.constraints?.minWidth == 48,
+          (w) => w is AnimatedContainer && w.constraints?.minWidth == 40,
         ),
       ),
     );
-    expect(playBox.constraints?.minWidth, 48);
-    expect(playBox.constraints?.minHeight, 48);
+    expect(playBox.constraints?.minWidth, 40);
+    expect(playBox.constraints?.minHeight, 40);
     final playDecoAtRest = playBox.decoration as BoxDecoration;
     expect(playDecoAtRest.color, colors.surface);
     expect(playDecoAtRest.border?.top.color, colors.border);
 
-    // Search and play track: play button inverts to colors.accent and 48x48
+    // Search and play track: play button inverts to colors.accent and 40x40
     final search = find.descendant(
       of: find.byType(MusicPanel),
       matching: find.bySemanticsLabel('Search for music'),
@@ -333,12 +333,12 @@ void main() {
       find.descendant(
         of: find.byType(MusicTransport),
         matching: find.byWidgetPredicate(
-          (w) => w is AnimatedContainer && w.constraints?.minWidth == 48,
+          (w) => w is AnimatedContainer && w.constraints?.minWidth == 40,
         ),
       ),
     );
-    expect(playButtonPlaying.constraints?.minWidth, 48);
-    expect(playButtonPlaying.constraints?.minHeight, 48);
+    expect(playButtonPlaying.constraints?.minWidth, 40);
+    expect(playButtonPlaying.constraints?.minHeight, 40);
     final playDecoPlaying = playButtonPlaying.decoration as BoxDecoration;
     expect(playDecoPlaying.color, colors.accent);
 

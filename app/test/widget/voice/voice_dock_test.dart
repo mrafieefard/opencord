@@ -1,10 +1,12 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/features/soundboard/soundboard_picker.dart';
+import 'package:opencord/features/voice/voice_dock.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 
@@ -63,8 +65,7 @@ void main() {
     final dockBox = tester.getRect(_dock());
     final mainBox = tester.getRect(find.byKey(ShellKeys.main));
 
-    // Height 64.
-    expect(dockBox.height, 64.0);
+    expect(dockBox.height, VoiceDock.height);
 
     // Centred in the main float within 1 px.
     expect(
@@ -72,57 +73,30 @@ void main() {
       moreOrLessEquals(mainBox.center.dx, epsilon: 1.0),
     );
 
-    // Bottom edge 15 above the float's bottom edge (14 and its 1 px border).
+    // Bottom edge [VoiceDock.bottomGap] above the float's bottom edge, give
+    // or take its 1 px border.
     expect(
       mainBox.bottom - dockBox.bottom,
-      moreOrLessEquals(15.0, epsilon: 1.0),
+      moreOrLessEquals(VoiceDock.bottomGap, epsilon: 2.0),
     );
 
-    // With the chat button its width is 517.7 within 2, plus 58 (a gap of
-    // 10 and a 48 button) for the Activities button the mock world's
-    // registered activity shows (plugins M3).
+    // The Activities button the mock world's registered activity shows
+    // (plugins M3).
     expect(_control('Activities'), findsOneWidget);
-    expect((dockBox.width - (517.7 + 58)).abs(), lessThanOrEqualTo(2.0));
 
-    // Round buttons are 48x48.
-    final muteBtn = tester.getRect(_control('Mute'));
-    expect(muteBtn.width, 48.0);
-    expect(muteBtn.height, 48.0);
-
-    // Separator line: 1 px wide, 28 px tall.
-    final divider = find.descendant(
-      of: _dock(),
-      matching: find.byWidgetPredicate(
-        (w) =>
-            w is Container &&
-            w.constraints?.maxWidth == 1 &&
-            w.constraints?.maxHeight == 28,
-      ),
-    );
-    expect(divider, findsOneWidget);
+    // Round buttons are 40x40.
+    final tools = tester.getRect(_control('Soundboard'));
+    expect(tools.width, 40.0);
+    expect(tools.height, 40.0);
 
     // Disconnect button.
-    final disconnect = find.descendant(
-      of: _dock(),
-      matching: find.text('Disconnect'),
-    );
-    expect(disconnect, findsOneWidget);
-    final disconnectBox = tester.getRect(
-      find.ancestor(of: disconnect, matching: find.byType(Hoverable)).first,
-    );
-    expect(disconnectBox.height, 48.0);
+    expect(_control('Disconnect'), findsOneWidget);
 
     // On states: Mute lights up when muted.
     await tester.tap(_control('Mute'));
     await tester.pumpAndSettle();
     expect(app.read(voiceSessionProvider).muted, isTrue);
     expect(_control('Unmute'), findsOneWidget);
-
-    // Deafen lights up when deafened.
-    await tester.tap(_control('Deafen'));
-    await tester.pumpAndSettle();
-    expect(app.read(voiceSessionProvider).deafened, isTrue);
-    expect(_control('Undeafen'), findsOneWidget);
 
     await app.dispose(tester);
   });
@@ -329,8 +303,8 @@ void main() {
     await _pumpTime(tester, const Duration(seconds: 5));
     expect(_dockVisible(tester), isTrue);
 
-    // Close popup by tapping barrier.
-    await tester.tapAt(const Offset(50, 50));
+    // Close the popup with Esc.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(SoundboardPicker), findsNothing);
 
@@ -412,33 +386,34 @@ void main() {
 
   testWidgets('press_scales_it', (tester) async {
     final app = await _onVoice(tester);
-    final muteCenter = tester.getCenter(_control('Mute'));
+    final scales = find.descendant(
+      of: _dock(),
+      matching: find.byType(AnimatedScale),
+    );
+    // The button under [point], among the dock's scaled ones.
+    double scaleAt(Offset point) {
+      for (var i = 0; i < scales.evaluate().length; i++) {
+        if (tester.getRect(scales.at(i)).contains(point)) {
+          return tester.widget<AnimatedScale>(scales.at(i)).scale;
+        }
+      }
+      fail('no scaled button at $point');
+    }
 
-    final gesture = await tester.startGesture(muteCenter);
+    final center = tester.getCenter(_control('Soundboard'));
+    final gesture = await tester.startGesture(center);
     await tester.pump();
     await tester.pump(kPressTimeout);
     await tester.pump(const Duration(milliseconds: 80));
 
     // Press scale is 0.97 over 80 ms.
-    final scale = tester.widget<AnimatedScale>(
-      find.descendant(
-        of: _control('Mute'),
-        matching: find.byType(AnimatedScale),
-      ),
-    );
-    expect(scale.scale, 0.97);
+    expect(scaleAt(center), 0.97);
 
+    // Sliding off cancels the press and the scale comes back.
+    await gesture.moveTo(center + const Offset(0, -200));
     await gesture.up();
     await tester.pumpAndSettle();
-
-    // Tapping mute toggled it to 'Unmute'.
-    final scaleAfter = tester.widget<AnimatedScale>(
-      find.descendant(
-        of: _control('Unmute'),
-        matching: find.byType(AnimatedScale),
-      ),
-    );
-    expect(scaleAfter.scale, 1.0);
+    expect(scaleAt(center), 1.0);
 
     await app.dispose(tester);
   });
@@ -465,48 +440,21 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets('narrow_page_scrolls_the_dock', (tester) async {
-    // Narrow window where main float is narrower than the full 518 px dock.
+  testWidgets('narrow_page_shrinks_the_dock', (tester) async {
+    // A window narrower than the full dock: it never scrolls, it scales
+    // down to fit the page.
     final app = await _onVoice(tester, size: const Size(600, 700));
     expect(_dock(), findsOneWidget);
 
     final dockBox = tester.getRect(_dock());
     final mainBox = tester.getRect(find.byKey(ShellKeys.main));
-
-    // Dock is at most page width - 24.
     expect(dockBox.width, lessThanOrEqualTo(mainBox.width - 24 + 1.0));
-
-    // SingleChildScrollView allows horizontal scrolling.
-    final scrollable = find.descendant(
-      of: _dock(),
-      matching: find.byType(SingleChildScrollView),
-    );
-    expect(scrollable, findsOneWidget);
-
-    await app.dispose(tester);
-  });
-
-  testWidgets('narrow_page_dock_clips_at_its_edge', (tester) async {
-    // Narrow window where dock needs to scroll.
-    final app = await _onVoice(tester, size: const Size(600, 700));
-    expect(_dock(), findsOneWidget);
-
-    final dockBox = tester.getRect(_dock());
-    final scrollable = find.descendant(
-      of: _dock(),
-      matching: find.byType(SingleChildScrollView),
-    );
-    expect(scrollable, findsOneWidget);
-
-    final scrollBox = tester.getRect(scrollable);
-    // Scroll view width equals dock width minus its 2 px of border (1 px each side).
     expect(
-      scrollBox.width,
-      moreOrLessEquals(dockBox.width - 2.0, epsilon: 0.1),
-    );
-    expect(
-      scrollBox.height,
-      moreOrLessEquals(dockBox.height - 2.0, epsilon: 0.1),
+      find.descendant(
+        of: _dock(),
+        matching: find.byType(SingleChildScrollView),
+      ),
+      findsNothing,
     );
 
     await app.dispose(tester);

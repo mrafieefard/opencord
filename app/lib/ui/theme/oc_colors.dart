@@ -102,7 +102,7 @@ class OcColors extends ThemeExtension<OcColors> {
     hover: const Color(0xFF242529),
     selected: const Color(0xFF2D2E33),
     border: const Color(0xFF2F3035),
-    textMuted: const Color(0xFF83858C),
+    textMuted: const Color(0xFF858585),
     iconDisabled: const Color(0xFF2D2E33),
   );
 

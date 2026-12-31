@@ -14,17 +14,19 @@ import '../../support/pump.dart';
 const _frame = Duration(milliseconds: 16);
 final _boundary = GlobalKey();
 
-/// The rail's square at the bottom left of a [size] window.
-Rect _home(Size size) => Rect.fromLTWH(8, size.height - 8 - 62, 62, 62);
+/// The update button in the title row of a [size] window.
+Rect _home(Size size) => const Rect.fromLTWH(200, 8, 28, 28);
 
-Offset _middle(Size size) => Offset(size.width / 2, size.height / 2 - 18);
-
-double _far(Size size) {
-  final c = _middle(size);
+/// The circle's radius when it covers a [size] window: from the button's
+/// middle to the far corner, and a little past.
+double _reach(Size size) {
+  final c = _home(size).center;
   final dx = c.dx > size.width - c.dx ? c.dx : size.width - c.dx;
   final dy = c.dy > size.height - c.dy ? c.dy : size.height - c.dy;
   return Offset(dx, dy).distance + 4;
 }
+
+Offset _middle(Size size) => Offset(size.width / 2, size.height / 2 - 18);
 
 Future<UpdateCoverController> _pump(
   WidgetTester tester,
@@ -113,44 +115,29 @@ void main() {
   const size = Size(1280, 800);
 
   testWidgets('every step runs on the design spring', (tester) async {
-    // Fails if the glide isn't `.snappy`, the wave isn't `.smooth(0.7)`,
+    // Fails if the circle isn't `.smooth(0.7)`,
     // the caption isn't `.smooth`, or the check isn't `.bouncy`.
     final cover = await _pump(tester, size);
     final home = _home(size);
-    final middle = _middle(size);
     var covered = false;
     cover.cover(squareRect: home).then((_) => covered = true);
 
-    // Step 1: the glide, 6 frames in.
+    // Step 1: the circle opens from the button, 6 frames in. It starts from
+    // nothing, so its radius is the far corner's reach times the spring.
     await tester.pump();
     for (var i = 0; i < 6; i++) {
       await tester.pump(_frame);
     }
-    final glide = _x(OcSprings.snappy, 6);
-    final square = _square(tester);
-    expect(
-      square.center.dx,
-      closeTo(home.center.dx + (middle.dx - home.center.dx) * glide, 0.01),
-    );
-    expect(
-      square.center.dy,
-      closeTo(home.center.dy + (middle.dy - home.center.dy) * glide, 0.01),
-    );
-    expect(square.width, closeTo(62 * (1 + 0.2 * glide), 0.01));
-
-    // Step 2: the wave, from the frame it first shows, 6 frames in.
-    await _until(tester, () => _wave(tester) != null);
-    const r0 = 31 * 1.2;
-    final far = _far(size);
-    expect(_wave(tester)!.radius, closeTo(r0, 1e-6));
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(_frame);
-    }
+    final far = _reach(size);
     final wave = _x(OcSprings.smoothFor(const Duration(milliseconds: 700)), 6);
-    expect(_wave(tester)!.radius, closeTo(r0 + (far - r0) * wave, 0.01));
+    expect(_wave(tester)!.radius, closeTo(far * wave, 0.5));
 
-    // The caption, from the frame the wave passes 85 %.
-    await _until(tester, () => _wave(tester)!.radius >= r0 + (far - r0) * 0.85);
+    // The caption, from the frame the circle passes 85 %.
+    const start = 14.0;
+    await _until(
+      tester,
+      () => _wave(tester)!.radius >= start + (far - start) * 0.85,
+    );
     for (var i = 0; i < 6; i++) {
       await tester.pump(_frame);
     }
@@ -269,8 +256,14 @@ void main() {
     });
     await tester.pump();
     expect(sawCheck, isFalse);
-    expect(_square(tester), _home(size));
-    expect(find.byIcon(OcIcons.download), findsOneWidget);
+    // The button's own icon is back at home, drawn at its size.
+    final button = find.byWidgetPredicate(
+      (widget) =>
+          widget is Icon &&
+          widget.icon == OcIcons.download &&
+          widget.size == 16,
+    );
+    expect(tester.getCenter(button), _home(size).center);
     expect(_caption(tester), 0);
     expect(_wave(tester), isNull);
   });

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/core/mock/mock_world.dart';
 import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/model/permissions.dart';
@@ -225,7 +226,7 @@ void main() {
     // Opening it again lands on the running session: still one.
     await tester.tap(_row('Paint together'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Open'));
+    await tester.tap(find.widgetWithText(OcButton, 'Open').last);
     await tester.pumpAndSettle();
     expect(find.byType(ActivityPicker), findsNothing);
     expect(app.read(activitySessionsProvider(call.server)), hasLength(1));
@@ -265,6 +266,18 @@ void main() {
     await _openPicker(tester);
 
     expect(find.text('This call already has 4 activities.'), findsOneWidget);
+    // The grid builds only the rows in view: bring the last one in.
+    await tester.scrollUntilVisible(
+      find.descendant(
+        of: find.byType(ActivityPicker),
+        matching: find.text('Paint together'),
+      ),
+      100,
+      scrollable: find.descendant(
+        of: find.byType(ActivityPicker),
+        matching: find.byType(Scrollable),
+      ),
+    );
     expect(tester.widget<Hoverable>(_row('Paint together')).onTap, isNull);
     expect(tester.widget<Hoverable>(_row('Game 1')).onTap, isNotNull);
 
