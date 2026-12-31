@@ -69,37 +69,24 @@ Private conversations are routed through a mutually shared server where private 
 ## Server settings
 
 Owners and anyone with **Manage server** choose in **Server settings → Private messages**:
-- **Private messages:** whether this server relays them at all. Off, it refuses private requests with `PRIVATE_MESSAGES_UNAVAILABLE`; apps stop offering it as a relay. `[private_messages] enabled = false` in the config file overrides this switch, which then can't be turned on.
+- **Private messages:** whether this server relays them at all. Off, it refuses private requests with `PRIVATE_MESSAGES_UNAVAILABLE`; apps stop offering it as a relay. `OPENCORD_PRIVATE_ENABLED=false` in the server's environment locks it off: the page says `Private messages are turned off by the server's environment (OPENCORD_PRIVATE_ENABLED).` and the switch can't be turned on. `OPENCORD_PRIVATE_ENABLED=true` only allows it; the switch decides. `enabled = false` in the config file is imported into this switch once, on the first start after an update, and is not read afterwards.
 - **Only between friends:** messages and typing go only between two members who each list the other as a friend (`FRIENDS_ONLY` otherwise). Friend requests still go through, so people can become friends. Apps send their friend lists (`UpdatePrivacy.friend_user_ids`) only to servers with this on, and again whenever a friendship changes; a request accepted through the server, or a friend removed through it, counts at once. Turning it off forgets every list.
 
 ## Offline delivery and retention limits
 
 Servers store undelivered events in `private_pending` until the recipient device connects and acknowledges them with `AckPendingEvents`.
 
-### Server limits (`[private_messages]`)
+### Server limits
 
-Server administrators configure retention in `opencord.toml`:
+Server administrators set retention in **Server settings → Private messages → Waiting messages**, or with `opencord-server setting set <key> <value>`. They are kept in the server's database and apply at once. The file's `[private_messages]` values are imported once, on the first start after an update, and are not read afterwards. A value the environment holds shows `Set by the server's environment (NAME).` and can't be changed in the app.
 
-```toml
-[private_messages]
-# Relay end-to-end encrypted private messages and friend requests.
-enabled = true
+| Setting | Key | Default | Range | Environment variable |
+|---|---|---|---|---|
+| Keep undelivered messages (days an undelivered event waits for an offline device) | `private_messages.undelivered_days` | 30 | 1 to 365 | `OPENCORD_PRIVATE_UNDELIVERED_DAYS` |
+| Most waiting for one device (oldest are dropped past it) | `private_messages.max_pending_per_device` | 5000 | 100 to 100000 | `OPENCORD_PRIVATE_MAX_PENDING_PER_DEVICE` |
+| Forget a device after (days an inactive device may remain before being purged) | `private_messages.device_expiry_days` | 60 | 7 to 365 | `OPENCORD_PRIVATE_DEVICE_EXPIRY_DAYS` |
 
-# Days an undelivered event waits for an offline device (1 to 365).
-undelivered_days = 30
-
-# Maximum pending events buffered per device (100 to 100000). Drops oldest.
-max_pending_per_device = 5000
-
-# Days an inactive device may remain before being purged (7 to 365).
-device_expiry_days = 60
-```
-
-Environment variable overrides:
-- `OPENCORD_PRIVATE_ENABLED`: `true` or `false`
-- `OPENCORD_PRIVATE_UNDELIVERED_DAYS`: `1` to `365`
-- `OPENCORD_PRIVATE_MAX_PENDING_PER_DEVICE`: `100` to `100000`
-- `OPENCORD_PRIVATE_DEVICE_EXPIRY_DAYS`: `7` to `365`
+A value outside the range in the file becomes the nearest allowed one when imported, and the log says so. Values in the environment aren't held to the range.
 
 ### Device and history constraints
 

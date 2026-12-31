@@ -41,22 +41,16 @@ A Lavalink on the same machine or the same Docker network reaches both without f
 
 ## Settings
 
-In `opencord.toml`:
+Music's settings are in **Server settings → Music**, and are kept in the server's database. `opencord.toml` is read for them once, by the import on the first start after an update (README, "Settings and `opencord.toml`"); after that the file isn't read for them. A file is optional and the server never writes it.
 
-```toml
-[music]
-enabled = true
-audio_udp_port = 7712
-bridge_domain = "primary"
-allow_unsafe_sources = false
-```
+| Setting | Where | Environment variable | Meaning |
+|---|---|---|---|
+| Music enabled | Music, "Music enabled" | `OPENCORD_MUSIC_ENABLED` | Music in voice channels. `false` in the file is imported into this switch. `OPENCORD_MUSIC_ENABLED=false` keeps music off and the music port closed; `true` only allows it, and the switch decides |
+| `music.audio_udp_port` | Music, "Music port (UDP)" | `OPENCORD_MUSIC_UDP_PORT` | UDP port Lavalink sends music to. It applies when local voice next starts: at a restart, or by turning **Local voice server** off and on (docs/voice.md). Held by the environment, the app shows `Set by the server's environment (OPENCORD_MUSIC_UDP_PORT).` |
+| Primary domain | Music | | The domain Lavalink connects to at first: `primary`, or another active domain with a trusted certificate. `bridge_domain` in the file is imported into it once |
+| `allow_unsafe_sources` | `opencord.toml`, `[music]` | | Lets members play any `http` or `https` address and, by its path, any file on the Lavalink's machine (Lavalink's `http` and `local` sources). Off unless you trust everyone who can add music |
 
-| Key | Environment variable | Meaning |
-|---|---|---|
-| `enabled` | `OPENCORD_MUSIC_ENABLED` | Music in voice channels |
-| `audio_udp_port` | `OPENCORD_MUSIC_UDP_PORT` | UDP port Lavalink sends music to |
-| `bridge_domain` | | The domain Lavalink connects to at first: `primary`, or another active domain with a trusted certificate. Music settings can change it later |
-| `allow_unsafe_sources` | | Lets members play any `http` or `https` address and, by its path, any file on the Lavalink's machine (Lavalink's `http` and `local` sources). Off unless you trust everyone who can add music |
+A server with `[music] enabled = false` in its file opens the music port after the import, as one whose switch is off always has; its music switch is off. A port that is taken shows no error while the switch is off. If the music port can't be had with the switch on, voice keeps running and the Music page shows why (docs/voice.md, "The local voice server").
 
 ## Lavalink nodes
 

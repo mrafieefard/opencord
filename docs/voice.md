@@ -29,15 +29,15 @@ Media is encrypted in transit (DTLS-SRTP), but the voice node can read it, as on
 | 7711 | UDP | An external voice node's media | Only with external nodes |
 | 7713 | UDP | Music audio from Lavalink to an external voice node | Only with `[music]` on there (`docs/music.md`) |
 
-All of them are set in `opencord.toml` (or `OPENCORD_*` variables): `[server] bind`, `[voice] udp_port`, and the node's own `opencord-voice-node.toml`.
+The main port is `bind` under `[server]` in `opencord.toml` (or `OPENCORD_BIND`). The voice and music ports are set in the app, under Server settings → Voice & video (`voice.udp_port`) and Music (`music.audio_udp_port`), or with `OPENCORD_VOICE_UDP_PORT` and `OPENCORD_MUSIC_UDP_PORT`, which the app then shows as set by the environment. The node's own ports are in its `opencord-voice-node.toml`. A new voice or music port applies when local voice next starts: at a restart, or by turning **Local voice server** off and on.
 
 ## Hosting at home, behind a router
 
 1. **Forward the ports** on the router to the server's machine: 7710 TCP and 7711 UDP. Without the UDP port, people join the voice channel but hear nothing; the app's voice panel stays on "Connecting" and then says it found no route.
-2. **Set the public host.** `public_host` (`OPENCORD_PUBLIC_HOST`) is the name or address people reach the server at, from outside: a domain pointing at your home address, or the address itself. It goes into invite links and the TLS certificate.
-3. **Media follows the main connection.** With `public_address = "auto"` (the default), the app sends media to the host it used to reach the server, so whatever name works for chat works for voice. Set `public_address` only when media must go somewhere else.
+2. **Set the public host.** The public host (Server settings → Domains & network → Invite address, key `server.public_host`, or `OPENCORD_PUBLIC_HOST`) is the name or address people reach the server at, from outside: a domain pointing at your home address, or the address itself. It goes into invite links and the TLS certificate.
+3. **Media follows the main connection.** With the voice address on `auto` (the default; Voice & video → Voice address, key `voice.public_address`, or `OPENCORD_VOICE_PUBLIC_ADDRESS`), the app sends media to the host it used to reach the server, so whatever name works for chat works for voice. Change the voice address only when media must go somewhere else.
 4. **People on your own network.** Many home routers do not let a device reach the house's public address from inside ("NAT loopback" or "hairpin NAT"). If friends outside can talk but you cannot from home, add the server from home by its local address (for example `192.168.1.20:7710`) instead.
-5. **A slow upload.** `max_egress_mbps` under `[voice]` caps what the node sends in total. When it is reached, people get lower video layers first; voice is never cut.
+5. **A slow upload.** `max_egress_mbps` under `[voice]` has no effect: no code limits anything by it, so it caps nothing. A file that has it still loads, and the server logs `voice.max_egress_mbps in the config file has no effect` at start when its value is not 0.
 
 There is no relay over TCP or TURN yet, so a network that blocks all UDP (some offices, some hotel Wi-Fi) cannot join calls.
 
@@ -52,6 +52,20 @@ docker compose logs | grep claim_token
 ```
 
 The compose file publishes 7710/tcp and 7711/udp, and keeps the config, database, certificate and keys in the `opencord-data` volume. Add the server in the app with the claim token from the log to become its owner, then make invites for others with `docker compose exec opencord opencord-server invite create`.
+
+## The local voice server
+
+Server settings → Voice & video starts with **Local voice server** ("Runs voice on this server. Turn it off to use only your other voice nodes."). It is the node and the music bridge inside the server (key `voice.local`).
+
+- **Off and on at once.** The switch needs no restart. Turning it off stops the node and the bridge and lets go of their UDP ports; people in its calls keep their voice states and are placed on another node, or wait for one. Turning it on starts them again and places the waiting people back on it, and their music sessions are told too, so music comes back after off and on. Turning it off asks first: "Nobody can join a call until another voice node connects."
+- **A taken port.** If the voice port can't be had, the switch is refused with the reason: `UDP port {port} is already in use on the server.`, `The server isn't allowed to use UDP port {port}.`, or `Voice couldn't start on UDP port {port}: {error}`. The same happens at the server's start, but then the server still starts, without local voice, logs an error and the page shows the reason. A taken voice port never stops the server, so the owner can open the page and pick another.
+- **The music bridge.** If only the music port can't be had, voice keeps running without music, and the page shows the reason for the music port: the first two sentences above for a taken or forbidden port, otherwise `Music couldn't start on UDP port {port}: {error}`. No error shows while the music switch is off.
+- **Ports apply when local voice next starts:** at a restart, or by turning the switch off and on.
+- **The music bridge's public IPv4.** Lavalink on another machine is told the server's detected public IPv4. When a lookup finds no IPv4 (for example only an IPv6), the bridge keeps the last one it detected, and only then falls back to the voice address when that is an IP address.
+
+### When no voice node is online
+
+With voice on, other nodes listed in `opencord.toml` (`[[voice.external_nodes]]`) and the local voice server off, calls need an external node. If none has been online for 30 seconds, the server sends the owner one `ServerNotice` with the key `voice.offline`, the title "No voice node is online", the body "Nobody can join a call until one connects." and a **Turn on local voice** button. The wait starts over whenever those conditions stop holding: a node connects, local voice runs, or voice or its node list is switched off. A node connecting also allows the next notice. An owner who isn't connected then sees the same state on the Voice & video page.
 
 ## When a call does not work
 

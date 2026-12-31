@@ -3,9 +3,13 @@
 #
 #   docker build -f deploy/Dockerfile -t opencord-server .
 #
-# The server keeps its config, database, TLS certificate and voice keys in
-# /data. It listens on 7710/tcp, sends voice and video over 7711/udp, and
-# takes music from Lavalink on 7712/udp. Tunnels and reverse proxies send
+# The server keeps its database, TLS certificate and voice keys in /data, and
+# reads an optional opencord.toml there (it never writes one). Its settings
+# are changed in the app. The image sets OPENCORD_VOICE_UDP_PORT and
+# OPENCORD_MUSIC_UDP_PORT below, which match the ports it exposes, so the app
+# shows those two ports as set by the environment. It listens on 7710/tcp,
+# sends voice and video over 7711/udp, and takes music from Lavalink on
+# 7712/udp. Tunnels and reverse proxies send
 # plain HTTP to 7710 too (docs/domains.md); a proxy in another container
 # comes from a private network, so the image takes plain HTTP from private
 # ranges. Narrow OPENCORD_PLAIN_HTTP_FROM to the proxy's network, or set it
