@@ -6,10 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/mock/mock_hosting.dart';
 import 'package:opencord/core/mock/mock_repository.dart';
 import 'package:opencord/core/model/hosting.dart';
+import 'package:opencord/core/model/network.dart';
 import 'package:opencord/core/providers/hosting_state.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
+import 'package:opencord/features/shell/navigation.dart';
 
 // The server's settings in the app (server settings plan, Task 9): the
 // provider reads them, keeps what the server answered and reads again on a
@@ -118,5 +120,66 @@ void main() {
       final after = hosting.update({key: null});
       expect(after[key]!.value, after[key]!.defaultValue, reason: key);
     }
+  });
+
+  // The offline notice's button (Task 11). Change that must fail it: using
+  // the server in front instead of the one that sent the notice.
+  test('the button turns local voice on for that server', () {
+    _withApp((async, container, repo, server) {
+      // The notice comes from the owned server while another is in front.
+      final front = repo.servers.last.key;
+      expect(front, isNot(server));
+      container.read(navigationProvider.notifier).openServer(front);
+      repo.hostingOf(server).update({'voice.local': 'false'});
+
+      repo.debugNotice(
+        server,
+        const ServerNotice(
+          key: 'voice.offline',
+          title: 'No voice node is online',
+          body: 'Nobody can join a call until one connects.',
+          action: NoticeAction.turnOnLocalVoice,
+        ),
+      );
+      async.elapse(const Duration(seconds: 1));
+      final notice = container.read(audioNoticeProvider)!;
+      expect(
+        notice.message,
+        'No voice node is online. Nobody can join a call until one connects.',
+      );
+      expect(notice.actionLabel, 'Turn on local voice');
+      notice.onAction!();
+      async.elapse(const Duration(seconds: 1));
+
+      expect(repo.hostingOf(server).read()['voice.local']!.value, 'true');
+      // The one in front was never asked, or it would have refused: its
+      // member isn't the owner.
+      expect(container.read(audioNoticeProvider)!.actionLabel, isNotNull);
+    });
+  });
+
+  test('a refused button shows the reason', () {
+    _withApp((async, container, repo, server) {
+      repo.hostingOf(server)
+        ..update({'voice.local': 'false'})
+        ..held['voice.local'] = 'OPENCORD_VOICE_MODE';
+
+      repo.debugNotice(
+        server,
+        const ServerNotice(
+          key: 'voice.offline',
+          title: 'No voice node is online',
+          body: 'Nobody can join a call until one connects.',
+          action: NoticeAction.turnOnLocalVoice,
+        ),
+      );
+      async.elapse(const Duration(seconds: 1));
+      container.read(audioNoticeProvider)!.onAction!();
+      async.elapse(const Duration(seconds: 1));
+
+      final shown = container.read(audioNoticeProvider)!;
+      expect(shown.message, contains('OPENCORD_VOICE_MODE'));
+      expect(shown.actionLabel, isNull);
+    });
   });
 }

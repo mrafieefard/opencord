@@ -14374,6 +14374,18 @@ impl SseDecode for crate::api::types::NoiseSuppressionMode {
     }
 }
 
+impl SseDecode for crate::api::types::NoticeAction {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::types::NoticeAction::None,
+            1 => crate::api::types::NoticeAction::TurnOnLocalVoice,
+            _ => unreachable!("Invalid variant for NoticeAction: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::types::NoticeSeverity {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -15754,11 +15766,13 @@ impl SseDecode for crate::api::types::ServerNotice {
         let mut var_severity = <crate::api::types::NoticeSeverity>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_body = <String>::sse_decode(deserializer);
+        let mut var_action = <crate::api::types::NoticeAction>::sse_decode(deserializer);
         return crate::api::types::ServerNotice {
             key: var_key,
             severity: var_severity,
             title: var_title,
             body: var_body,
+            action: var_action,
         };
     }
 }
@@ -20216,6 +20230,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::NoiseSuppressionMode>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::NoticeAction {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::None => 0.into_dart(),
+            Self::TurnOnLocalVoice => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::NoticeAction
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::NoticeAction>
+    for crate::api::types::NoticeAction
+{
+    fn into_into_dart(self) -> crate::api::types::NoticeAction {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::types::NoticeSeverity {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -21595,6 +21630,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ServerNotice {
             self.severity.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
             self.body.into_into_dart().into_dart(),
+            self.action.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -25399,6 +25435,22 @@ impl SseEncode for crate::api::types::NoiseSuppressionMode {
     }
 }
 
+impl SseEncode for crate::api::types::NoticeAction {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::types::NoticeAction::None => 0,
+                crate::api::types::NoticeAction::TurnOnLocalVoice => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for crate::api::types::NoticeSeverity {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -26486,6 +26538,7 @@ impl SseEncode for crate::api::types::ServerNotice {
         <crate::api::types::NoticeSeverity>::sse_encode(self.severity, serializer);
         <String>::sse_encode(self.title, serializer);
         <String>::sse_encode(self.body, serializer);
+        <crate::api::types::NoticeAction>::sse_encode(self.action, serializer);
     }
 }
 

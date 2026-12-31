@@ -886,6 +886,7 @@ fn warn(state: &AppState, domain: &Domain, held: &Held, what: &str) {
             severity: proto::NoticeSeverity::Warning as i32,
             title: format!("{}'s certificate expires soon", domain.hostname),
             body: format!("It expires in {days} days. {what}"),
+            ..Default::default()
         }),
         Audience::User(owner),
     );

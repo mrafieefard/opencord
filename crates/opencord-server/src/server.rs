@@ -235,6 +235,7 @@ async fn start_with(
         .network
         .set_listening(local_addr.port(), hosting::local_voice::listening(&state));
     Network::start(&state);
+    hosting::offline::start(&state);
     domains::start(&state);
     certs::start(&state);
     crate::tunnel::restore(&state).await;

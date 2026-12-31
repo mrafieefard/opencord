@@ -7,6 +7,7 @@
 
 pub mod import;
 pub mod local_voice;
+pub mod offline;
 pub mod registry;
 
 use std::collections::{BTreeMap, BTreeSet};

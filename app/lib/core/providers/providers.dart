@@ -30,6 +30,7 @@ import 'package:opencord/core/providers/playback_state.dart';
 import 'package:opencord/core/providers/plugins_state.dart';
 import 'package:opencord/core/providers/presence_state.dart';
 import 'package:opencord/core/providers/private_state.dart';
+import 'package:opencord/core/providers/server_notices.dart';
 import 'package:opencord/core/providers/server_state.dart';
 import 'package:opencord/core/providers/sound_state.dart';
 import 'package:opencord/core/providers/stream_state.dart';
@@ -443,10 +444,8 @@ void _route(Ref ref, RepoEvent event) {
       final tests = lavalinkTestsProvider(serverKey);
       if (ref.exists(tests)) ref.read(tests.notifier).progressed(progress);
       return;
-    case ServerNoticeReceived(:final notice):
-      ref
-          .read(audioNoticeProvider.notifier)
-          .show('${notice.title}. ${notice.body}');
+    case ServerNoticeReceived(:final serverKey, :final notice):
+      showServerNotice(ref, serverKey, notice);
       return;
     case StreamEnded(:final key):
       ref.read(watchingProvider.notifier).ended(key);

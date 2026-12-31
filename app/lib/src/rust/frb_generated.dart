@@ -13511,6 +13511,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NoticeAction dco_decode_notice_action(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return NoticeAction.values[raw as int];
+  }
+
+  @protected
   NoticeSeverity dco_decode_notice_severity(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return NoticeSeverity.values[raw as int];
@@ -14430,13 +14436,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ServerNotice dco_decode_server_notice(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ServerNotice(
       key: dco_decode_String(arr[0]),
       severity: dco_decode_notice_severity(arr[1]),
       title: dco_decode_String(arr[2]),
       body: dco_decode_String(arr[3]),
+      action: dco_decode_notice_action(arr[4]),
     );
   }
 
@@ -18592,6 +18599,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NoticeAction sse_decode_notice_action(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return NoticeAction.values[inner];
+  }
+
+  @protected
   NoticeSeverity sse_decode_notice_severity(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
@@ -19822,11 +19836,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_severity = sse_decode_notice_severity(deserializer);
     var var_title = sse_decode_String(deserializer);
     var var_body = sse_decode_String(deserializer);
+    var var_action = sse_decode_notice_action(deserializer);
     return ServerNotice(
       key: var_key,
       severity: var_severity,
       title: var_title,
       body: var_body,
+      action: var_action,
     );
   }
 
@@ -23656,6 +23672,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_notice_action(NoticeAction self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_notice_severity(
     NoticeSeverity self,
     SseSerializer serializer,
@@ -24635,6 +24657,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_notice_severity(self.severity, serializer);
     sse_encode_String(self.title, serializer);
     sse_encode_String(self.body, serializer);
+    sse_encode_notice_action(self.action, serializer);
   }
 
   @protected

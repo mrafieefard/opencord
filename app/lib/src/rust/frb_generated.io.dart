@@ -832,6 +832,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoiseSuppressionMode dco_decode_noise_suppression_mode(dynamic raw);
 
   @protected
+  NoticeAction dco_decode_notice_action(dynamic raw);
+
+  @protected
   NoticeSeverity dco_decode_notice_severity(dynamic raw);
 
   @protected
@@ -2225,6 +2228,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoiseSuppressionMode sse_decode_noise_suppression_mode(
     SseDeserializer deserializer,
   );
+
+  @protected
+  NoticeAction sse_decode_notice_action(SseDeserializer deserializer);
 
   @protected
   NoticeSeverity sse_decode_notice_severity(SseDeserializer deserializer);
@@ -3976,6 +3982,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     NoiseSuppressionMode self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_notice_action(NoticeAction self, SseSerializer serializer);
 
   @protected
   void sse_encode_notice_severity(

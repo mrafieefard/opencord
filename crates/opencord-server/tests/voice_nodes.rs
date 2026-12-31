@@ -395,3 +395,110 @@ async fn a_node_can_end_voice_states_only_in_its_own_channels() {
     assert_eq!(left.user_id, cluster.owner_id);
     assert_eq!(left.channel_id, None);
 }
+
+// The offline notice (server settings plan, Task 11). The grace period is
+// the watcher's parameter, so these use a short one.
+
+const GRACE: Duration = Duration::from_millis(500);
+const LOOK: Duration = Duration::from_millis(50);
+
+fn is_offline_notice(event: &Event) -> bool {
+    matches!(event, Event::ServerNotice(notice) if notice.key == "voice.offline")
+}
+
+async fn offline_notice(client: &mut TestClient) -> proto::ServerNotice {
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        client.wait_for(|event| match event {
+            Event::ServerNotice(notice) if notice.key == "voice.offline" => Some(notice.clone()),
+            _ => None,
+        }),
+    )
+    .await
+    .expect("the owner was never told")
+}
+
+#[tokio::test]
+async fn the_owner_hears_once_when_every_node_is_gone() {
+    // Change that must fail it: sending at every check instead of once
+    // per wait.
+    let mut cluster = cluster().await;
+    let _watcher = opencord_server::hosting::offline::watch(cluster.server.state(), GRACE, LOOK);
+
+    let notice = offline_notice(&mut cluster.owner).await;
+    cluster
+        .owner
+        .assert_no_event(GRACE * 4, is_offline_notice)
+        .await;
+
+    assert_eq!(notice.title, "No voice node is online");
+    assert_eq!(notice.body, "Nobody can join a call until one connects.");
+    assert_eq!(notice.severity, proto::NoticeSeverity::Warning as i32);
+    assert_eq!(notice.action, proto::NoticeAction::TurnOnLocalVoice as i32);
+}
+
+#[tokio::test]
+async fn a_node_that_reconnects_in_time_causes_no_notice() {
+    // Change that must fail it: sending as soon as the last node is gone.
+    let mut cluster = cluster().await;
+    let a = FakeNode::register(&cluster.server, A, SECRET_A)
+        .await
+        .unwrap();
+    let _watcher = opencord_server::hosting::offline::watch(cluster.server.state(), GRACE, LOOK);
+
+    drop(a);
+    tokio::time::sleep(GRACE / 4).await;
+    let _a = FakeNode::register(&cluster.server, A, SECRET_A)
+        .await
+        .unwrap();
+
+    cluster
+        .owner
+        .assert_no_event(GRACE * 4, is_offline_notice)
+        .await;
+}
+
+#[tokio::test]
+async fn a_node_coming_back_allows_the_next_notice() {
+    let mut cluster = cluster().await;
+    let _watcher = opencord_server::hosting::offline::watch(cluster.server.state(), GRACE, LOOK);
+    offline_notice(&mut cluster.owner).await;
+
+    let a = FakeNode::register(&cluster.server, A, SECRET_A)
+        .await
+        .unwrap();
+    tokio::time::sleep(GRACE).await;
+    drop(a);
+
+    offline_notice(&mut cluster.owner).await;
+}
+
+#[tokio::test]
+async fn no_notice_while_local_voice_runs() {
+    // Change that must fail it: sending although local voice runs.
+    let secrets = tempfile::tempdir().unwrap();
+    let secret = secrets.path().join("a.secret");
+    std::fs::write(&secret, SECRET_A).unwrap();
+    let server = TestServer::start_with(|config| {
+        config.voice.external_nodes = vec![node_config(A, secret)];
+    })
+    .await;
+    let (mut owner, _) = owner(&server).await;
+    assert!(server.state().voice_nodes.embedded().is_some());
+    let _watcher = opencord_server::hosting::offline::watch(server.state(), GRACE, LOOK);
+
+    owner.assert_no_event(GRACE * 4, is_offline_notice).await;
+}
+
+#[tokio::test]
+async fn the_watcher_ends_with_the_server() {
+    let cluster = cluster().await;
+    let watcher = opencord_server::hosting::offline::watch(cluster.server.state(), GRACE, LOOK);
+
+    cluster.server.handle.shutdown().await;
+
+    tokio::time::timeout(Duration::from_secs(5), watcher)
+        .await
+        .expect("the watcher outlived the server")
+        .unwrap();
+}

@@ -810,6 +810,7 @@ async fn apply_check(state: &Arc<AppState>, id: i64, outcome: CheckOutcome) {
                     "{} It stays active meanwhile; certificates wait until it is fixed.",
                     outcome.message
                 ),
+                ..Default::default()
             }),
             Audience::User(owner),
         );

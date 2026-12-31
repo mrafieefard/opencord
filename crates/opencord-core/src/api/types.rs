@@ -1094,6 +1094,14 @@ pub enum NoticeSeverity {
     Warning,
 }
 
+/// A button the app shows with a notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeAction {
+    None,
+    /// Turns the server's local voice on (`voice.local`).
+    TurnOnLocalVoice,
+}
+
 /// Something the owner or admins should know: the public address changed,
 /// a domain's DNS broke, a certificate is about to expire.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1103,6 +1111,7 @@ pub struct ServerNotice {
     pub severity: NoticeSeverity,
     pub title: String,
     pub body: String,
+    pub action: NoticeAction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -228,4 +228,8 @@ ServerNotice serverNoticeFrom(core.ServerNotice notice) => ServerNotice(
     core.NoticeSeverity.info => NoticeSeverity.info,
     core.NoticeSeverity.warning => NoticeSeverity.warning,
   },
+  action: switch (notice.action) {
+    core.NoticeAction.none => NoticeAction.none,
+    core.NoticeAction.turnOnLocalVoice => NoticeAction.turnOnLocalVoice,
+  },
 );
