@@ -686,6 +686,31 @@ void main() {
     await second.dispose();
   });
 
+  // Mutation: read a status with a reason as one that says no (`available:
+  // false`, or `create` asking for `inside` only without a reason) → the
+  // other plugins' pages float too. Fails if a plugin whose page helper
+  // failed takes the choice from the plugins opened after it, or if the
+  // settings row isn't told why its pages float.
+  test('a_plugin_that_fell_back_leaves_the_others_inside', () async {
+    final lines = logLines();
+    final asked = answerStatus(status: {'available': true, 'reason': null});
+    final platform = ChannelWebAreaPlatform(storageRoot: '/d')
+      ..drawInsideFlutter = true;
+    expect((await platform.insideStatus()).reason, isNull);
+    const why = 'the page helper failed.';
+    await fromNative('insideStatus', {'available': true, 'reason': why});
+    final status = await platform.insideStatus();
+    expect(status.available, isTrue);
+    expect(status.reason, why);
+    expect(asked, hasLength(1));
+    final controller = WebAreaController(config(), platform: platform);
+    await pumpEventQueue();
+    final create = sent.singleWhere((call) => call.method == 'create');
+    expect((create.arguments as Map)['inside'], isTrue);
+    expect(lines, isEmpty);
+    await controller.dispose();
+  });
+
   // Mutation: let the exception out of `insideStatus` → a native part
   // that can't answer it (Windows, macOS) keeps the page from opening. The
   // page must open as today, and the status say no.

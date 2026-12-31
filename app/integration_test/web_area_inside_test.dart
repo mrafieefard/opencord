@@ -668,6 +668,20 @@ Future<Map<String, Object?>> _ask(
   return heard.lastWhere((m) => m['t'] == t);
 }
 
+/// After a plugin's pages fell back to floating: the settings row is told
+/// [reason], from the platform's kept answer and from a new question to the
+/// native part, and other plugins may still be drawn inside.
+Future<void> _expectFloatReason(WidgetTester tester, String reason) async {
+  for (final platform in [
+    WebAreaPlatform.instance,
+    ChannelWebAreaPlatform(storageRoot: Directory.systemTemp.path),
+  ]) {
+    final status = await tester.runAsync(platform.insideStatus);
+    expect(status!.available, isTrue);
+    expect(status.reason, reason);
+  }
+}
+
 Map<String, Object?> _report(List<Map<String, Object?>> heard) =>
     heard.lastWhere((m) => m['t'] == 'report');
 
@@ -1804,6 +1818,9 @@ void main() {
   // instead of falling back (settle's `if (others)` → `if (others ||
   // true)`) → the page fails and never loads. Fails if a plugin whose
   // helper can't start doesn't get today's floating page.
+  // Mutation: settle() not telling Dart why pages float → the settings row
+  // goes on as if nothing happened. Fails if the status doesn't say so, or
+  // takes the choice from the other plugins (`available: false`).
   testWidgets(
     'a_plugin_whose_helper_cant_start_gets_floating_pages',
     skip:
@@ -1820,6 +1837,7 @@ void main() {
       // The bundled helper is there: drawing inside is offered, and the
       // helper the test names instead fails as the page is made.
       expect(status!.available, isTrue, reason: status.reason);
+      expect(status.reason, isNull);
       final controller = _controller(_id(7), _animated);
       final heard = _heard(controller);
       await tester.pumpWidget(_placed(controller));
@@ -1838,6 +1856,7 @@ void main() {
         logged: logged,
       );
       await controller.dispose();
+      await _expectFloatReason(tester, 'the page helper is missing.');
     },
   );
 
@@ -1984,6 +2003,7 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         await controller.dispose();
       }
+      await _expectFloatReason(tester, 'the page helper failed.');
     },
   );
 

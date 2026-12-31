@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/settings/app_settings.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
@@ -139,6 +139,46 @@ void main() {
     await _press(tester);
     expect(_switch(tester).value, isFalse);
     expect(saveBarButton('Save changes'), findsNothing);
+    await app.dispose(tester);
+  });
+
+  // Fails if pages that float after their helper failed aren't mentioned (an
+  // available status' reason ignored), if the row keeps saying it when it is
+  // opened again and it no longer holds (the status not asked anew), or if
+  // the switch can't be pressed meanwhile.
+  testWidgets('pages_that_float_for_now_say_why', (tester) async {
+    final app = await MockApp.pump(
+      tester,
+      platform: TargetPlatform.linux,
+      settings: (s) => s.copyWith(pluginPagesInside: true),
+    );
+    app.webAreas.insideAnswer = const WebAreaInsideStatus(available: true);
+    await _openBehavior(tester);
+    expect(_switch(tester).subtitle, _usable);
+
+    Future<void> reopen() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _pumpFor(tester);
+      expect(find.byType(SettingsDialog), findsNothing);
+      await _openBehavior(tester);
+    }
+
+    app.webAreas.insideAnswer = const WebAreaInsideStatus(
+      available: true,
+      reason: 'the page helper failed.',
+    );
+    await reopen();
+    expect(
+      _switch(tester).subtitle,
+      'Some plugin pages float for now: the page helper failed. '
+      'Restart Opencord to try again.',
+    );
+    expect(_switch(tester).value, isTrue);
+    expect(_switch(tester).onChanged, isNotNull);
+
+    app.webAreas.insideAnswer = const WebAreaInsideStatus(available: true);
+    await reopen();
+    expect(_switch(tester).subtitle, _usable);
     await app.dispose(tester);
   });
 

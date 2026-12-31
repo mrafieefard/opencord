@@ -70,6 +70,9 @@ struct _OpencordWebAreaPlugin {
   bool status_asking;
   bool status_available;
   std::string* status_reason;
+  // Available, but the pages of some plugins float for the rest of the run
+  // (`fell_back`): why the last of them does. Empty: none do.
+  std::string* float_reason;
   std::vector<FlMethodCall*>* status_waiting;
 };
 

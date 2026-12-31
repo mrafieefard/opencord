@@ -285,7 +285,8 @@ final class WebAreaPopup {
 
 /// Whether pages can be drawn inside Flutter here (Linux: through the
 /// app's own compositor), and why not when they can't: [reason] is a
-/// sentence for the settings row.
+/// sentence for the settings row. [available] with a [reason]: they can, but
+/// the pages of some plugins float for the rest of the run, and that is why.
 final class WebAreaInsideStatus {
   const WebAreaInsideStatus({required this.available, this.reason});
   final bool available;

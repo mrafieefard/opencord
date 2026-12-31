@@ -55,7 +55,10 @@ class _PluginPagesSectionState extends ConsumerState<PluginPagesSection> {
           title: 'Draw plugin pages inside Opencord (experimental)',
           subtitle: switch (status) {
             null => 'Checking…',
-            WebAreaInsideStatus(available: true) => _usable,
+            WebAreaInsideStatus(available: true, reason: null) => _usable,
+            WebAreaInsideStatus(available: true, :final reason) =>
+              'Some plugin pages float for now: $reason '
+                  'Restart Opencord to try again.',
             WebAreaInsideStatus(:final reason) =>
               'Not available here: ${reason ?? _noReason}',
           },

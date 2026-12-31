@@ -786,6 +786,7 @@ static void opencord_web_area_plugin_dispose(GObject* object) {
     delete self->fell_back;
     delete self->pages_why;
     delete self->status_reason;
+    delete self->float_reason;
     for (FlMethodCall* call : *self->status_waiting) g_object_unref(call);
     delete self->status_waiting;
     self->status_waiting = nullptr;
@@ -812,6 +813,7 @@ static void opencord_web_area_plugin_init(OpencordWebAreaPlugin* self) {
   self->status_asking = false;
   self->status_available = false;
   self->status_reason = new std::string();
+  self->float_reason = new std::string();
   self->status_waiting = new std::vector<FlMethodCall*>();
 }
 

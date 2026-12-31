@@ -7,8 +7,8 @@
 // put two WebKit processes on one directory. A helper that fails before
 // its page drew turns that plugin's pages floating for the rest of the run,
 // once nothing runs on the directory any more (its old helper exited), and
-// the log says why; a page already answered comes back floating by itself
-// (`surface`). The exception is a helper ended by SIGTRAP (WebKit's own
+// the log and the settings row (`insideStatus`) say why; a page already
+// answered comes back floating by itself (`surface`). The exception is a helper ended by SIGTRAP (WebKit's own
 // fatal error, its sandbox most likely): the plugin stays in helpers, and
 // the page shows why (`loadFailed`). A helper that dies after its page drew
 // is as any engine's: `processGone`.
@@ -39,6 +39,9 @@ constexpr const char* kX11 = "X11 sessions aren't supported yet.";
 constexpr const char* kNotBuilt = "this build of Opencord doesn't include it.";
 constexpr const char* kNoWebKit = "WebKitGTK isn't installed.";
 constexpr const char* kNoCompositor = "the page compositor couldn't start.";
+// Why the pages of a plugin that fell back float (float_reason).
+constexpr const char* kHelperMissing = "the page helper is missing.";
+constexpr const char* kHelperFailed = "the page helper failed.";
 // A helper ended by SIGTRAP: g_error(), as WebKitGTK's when it can't start
 // its sandbox (bwrap refused a user namespace).
 constexpr const char* kNoSandbox =
@@ -49,6 +52,12 @@ std::string in_lib(const char* name) {
   g_autofree gchar* path =
       g_build_filename(library_dir().c_str(), name, nullptr);
   return path;
+}
+
+// The helper that runs the pages: the bundle's, or a test's.
+std::string helper_path() {
+  const char* forced = g_getenv("OC_WEB_HELPER_PATH");
+  return forced != nullptr && *forced ? forced : in_lib(kHelper);
 }
 
 // The module's factory, loaded once; null with why.
@@ -90,30 +99,50 @@ void finish_status(OpencordWebAreaPlugin* self, bool available,
   self->status_asking = false;
   self->status_available = available;
   *self->status_reason = reason != nullptr ? reason : "";
+  const char* why = !available                   ? reason
+                    : self->float_reason->empty() ? nullptr
+                                                  : self->float_reason->c_str();
   std::vector<FlMethodCall*> waiting;
   waiting.swap(*self->status_waiting);
   for (FlMethodCall* call : waiting) {
     FlValue* answer = fl_value_new_map();
     fl_value_set_string_take(answer, "available", fl_value_new_bool(available));
     fl_value_set_string_take(answer, "reason",
-                             available ? fl_value_new_null()
-                                       : fl_value_new_string(reason));
+                             why == nullptr ? fl_value_new_null()
+                                            : fl_value_new_string(why));
     respond_ok(call, answer);
     g_object_unref(call);
   }
 }
 
+// Dart keeps its first answer: it is told when the status changes.
+void tell_status(OpencordWebAreaPlugin* self, bool available,
+                 const char* reason) {
+  FlValue* args = fl_value_new_map();
+  fl_value_set_string_take(args, "available", fl_value_new_bool(available));
+  fl_value_set_string_take(args, "reason", fl_value_new_string(reason));
+  tell(self, "insideStatus", args);
+}
+
 // The compositor failed to start in this run (ensure_pages): every later
-// question gets that, and Dart is told now, as it keeps its first answer.
+// question gets that.
 void compositor_failed(OpencordWebAreaPlugin* self) {
   self->status_known = true;
   self->status_asking = false;
   self->status_available = false;
   *self->status_reason = kNoCompositor;
-  FlValue* args = fl_value_new_map();
-  fl_value_set_string_take(args, "available", fl_value_new_bool(false));
-  fl_value_set_string_take(args, "reason", fl_value_new_string(kNoCompositor));
-  tell(self, "insideStatus", args);
+  tell_status(self, false, kNoCompositor);
+}
+
+// A plugin's pages float for the rest of the run, as its helper failed: the
+// status says so, but stays available, as other plugins may still go to a
+// helper. The reason is one of ours, never the helper's own words.
+void plugin_floats(OpencordWebAreaPlugin* self) {
+  const std::string helper = helper_path();
+  *self->float_reason = g_file_test(helper.c_str(), G_FILE_TEST_IS_EXECUTABLE)
+                            ? kHelperFailed
+                            : kHelperMissing;
+  tell_status(self, true, self->float_reason->c_str());
 }
 
 void library_checked(GObject* source, GAsyncResult* result, gpointer data) {
@@ -347,9 +376,7 @@ bool ensure_pages(OpencordWebAreaPlugin* self) {
     }();
     oc::TexturePagesHost mine = host;
     mine.data = self;
-    const char* forced = g_getenv("OC_WEB_HELPER_PATH");
-    const std::string helper =
-        forced != nullptr && *forced ? forced : in_lib(kHelper);
+    const std::string helper = helper_path();
     char* error = nullptr;
     self->pages = factory(
         view, fl_plugin_registrar_get_texture_registrar(self->registrar),
@@ -434,6 +461,7 @@ void settle(OpencordWebAreaPlugin* self) {
     self->fell_back->insert(a.dir);
     tell_log(self, "plugin " + plugin_id(a) +
                        ": its pages float, the page helper failed: " + a.why);
+    plugin_floats(self);
     a.state = AreaState::kWaiting;
   }
   for (auto& [area, a] : *self->areas) {

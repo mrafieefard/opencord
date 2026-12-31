@@ -31,7 +31,8 @@ import 'ranges.dart';
 /// Linux only: `insideStatus` (answered `{available, reason}`), asked once
 /// and kept, until the native part says it changed (native → Dart
 /// `insideStatus`, `{available, reason}`, when the page compositor fails
-/// to start later in the run); `create`'s `inside: true`, sent only when
+/// to start later in the run, or, still available, when a plugin's pages
+/// float as its helper failed); `create`'s `inside: true`, sent only when
 /// [drawInsideFlutter] is on and the status says yes (answered
 /// `{surface: texture, textureId}` when the page is drawn inside, or as
 /// today when it fell back to a floating view); and the native → Dart `popups`
@@ -432,7 +433,7 @@ return await new Promise((resolve) => {
       return null;
     }
     // The status changed in this run (Linux: the page compositor couldn't
-    // start): the next question, the settings row's or a page's, gets it.
+    // start, or a plugin's helper failed): the next question, the settings row's or a page's, gets it.
     if (call.method == 'insideStatus') {
       // Its own line said why, with more detail.
       if (arguments['available'] != true) _saidWhyFloating = true;
