@@ -253,8 +253,9 @@ void main() {
     await _tapSwitch(tester, 'Voice and video');
     expect(scene.changes.dirty, isTrue);
     await _save(tester, scene);
+    // True is the default, so turning it back on is a reset.
     expect(_sent, [
-      {'voice.enabled': 'true'},
+      {'voice.enabled': null},
     ]);
     expect(repo.hostingOf(_dev).read()['voice.enabled']!.value, 'true');
   });
@@ -372,6 +373,30 @@ void main() {
     await tester.tap(find.widgetWithText(OcButton, 'Reset'));
     await _settle(tester, 100);
     await _save(tester, scene);
+    expect(_sent.last, {'voice.max_participants_per_channel': null});
+    expect(find.text('Reset'), findsNothing);
+  });
+
+  _test('typing the default back resets the setting', (tester) async {
+    final scene = await _pump(tester, const ServerVoicePage(serverKey: _dev));
+    final hosting = scene.repo.hostingOf(_dev);
+    final def = hosting
+        .read()
+        .settings
+        .firstWhere((s) => s.key == 'voice.max_participants_per_channel')
+        .defaultValue;
+
+    await tester.enterText(_fieldOn(_people), '50');
+    await _settle(tester, 100);
+    await _save(tester, scene);
+    expect(_sent.last, {'voice.max_participants_per_channel': '50'});
+
+    await tester.enterText(_fieldOn(_people), def);
+    await _settle(tester, 100);
+    await _save(tester, scene);
+
+    // A reset, not the default as a typed value: the server keeps no
+    // override, and the row's Reset button is gone because it is the default.
     expect(_sent.last, {'voice.max_participants_per_channel': null});
     expect(find.text('Reset'), findsNothing);
   });

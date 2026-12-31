@@ -178,7 +178,9 @@ class HostingSectionBody extends ConsumerWidget {
       if (value == null
           ? setting.value != setting.defaultValue
           : value != setting.value) {
-        changes[key] = value;
+        // The default typed back is a reset: the server keeps no override,
+        // and a later change of the default still reaches this server.
+        changes[key] = value == setting.defaultValue ? null : value;
       }
     }
     if (changes.isEmpty) return Future.value();
