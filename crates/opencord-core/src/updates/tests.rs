@@ -17,6 +17,8 @@ use sha2::{Digest, Sha256};
 
 use opencord_update::layout::{self, Layout};
 use opencord_update::pending::{DownloadNote, Pending};
+use opencord_update::release::ManifestError;
+use opencord_update::system::SystemVersion;
 use opencord_update::track::Track;
 
 use super::download::CHUNK;
@@ -145,6 +147,7 @@ fn manifest(base: &str, version: &str, archive: &[u8]) -> Vec<u8> {
                 "url": asset_url(base, version),
                 "size": archive.len(),
                 "sha256": sha256(archive),
+                "min_os": "15.0",
             }
         }
     })
@@ -285,6 +288,40 @@ async fn a_newer_signed_release_is_downloaded_for_prepare() {
             Some(format!("bytes={CHUNK}-{}", 2 * CHUNK - 1)),
             Some(format!("bytes={}-{}", 2 * CHUNK, size - 1)),
         ]
+    );
+}
+
+// Fails if `check` doesn't ask `check_system`, or says "up to date"
+// instead of why there is no update.
+#[tokio::test]
+async fn a_build_for_a_newer_system_is_not_downloaded() {
+    let archive = archive();
+    let server = start(true, |base| {
+        beta_release(base, &archive, |manifest| Some(sign(&signer(), manifest)))
+    })
+    .await;
+    let root = tempfile::tempdir().unwrap();
+    let on = |system| Updater {
+        system: SystemVersion::parse(system),
+        ..updater(root.path(), &server, Track::Beta, "0.0.2-beta.1")
+    };
+
+    let refused = on("14.7.1").check_once().await.unwrap_err();
+
+    assert!(
+        matches!(
+            refused,
+            UpdateError::Manifest(ManifestError::SystemTooOld { .. })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(server.archive_requests(), Vec::<Option<String>>::new());
+    assert!(!Layout::new(root.path()).downloads().exists());
+
+    let taken = on("15.0").check_once().await.unwrap();
+    assert!(
+        matches!(taken, CheckOutcome::Downloaded { .. }),
+        "{taken:?}"
     );
 }
 

@@ -8,6 +8,7 @@ pub mod pending;
 pub mod release;
 pub mod restart;
 pub mod signature;
+pub mod system;
 pub mod track;
 
 pub use archive::{ArchiveError, unpack};
@@ -17,6 +18,7 @@ pub use pending::{DownloadNote, FRESH_FOR, Pending, switchable};
 pub use release::{Asset, Manifest, ManifestError};
 pub use restart::{RESTART_FOR, RestartNote, VoiceNote, WindowNote};
 pub use signature::KeyError;
+pub use system::SystemVersion;
 pub use track::Track;
 
 /// The repository releases come from.

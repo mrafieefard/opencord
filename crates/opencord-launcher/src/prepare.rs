@@ -24,6 +24,7 @@ use opencord_update::layout::{self, Layout};
 use opencord_update::pending::{DownloadNote, Pending};
 use opencord_update::release::{Manifest, ManifestError};
 use opencord_update::signature::{self, KeyError};
+use opencord_update::system::SystemVersion;
 use opencord_update::track::Track;
 
 use crate::{log, now_ms, update};
@@ -106,13 +107,14 @@ impl From<io::Error> for Failure {
 
 /// Prepares the download `note` describes, holding the install lock for
 /// the whole run, and returns the exit code. `key` is the built-in key,
-/// `platform` this system's entry in `release.json`, and `wait` how long
-/// to wait for the lock.
+/// `platform` this system's entry in `release.json`, `system` the version
+/// running now, and `wait` how long to wait for the lock.
 pub fn run(
     layout: &Layout,
     note: &Path,
     key: Result<Option<VerifyingKey>, KeyError>,
     platform: Option<&str>,
+    system: Option<SystemVersion>,
     wait: Duration,
 ) -> i32 {
     let started = Instant::now();
@@ -146,7 +148,7 @@ pub fn run(
     }
     let prepared = key.map_err(Failure::Key).and_then(|key| {
         let platform = platform.ok_or(Failure::Manifest(ManifestError::NoPlatform))?;
-        prepare(layout, &file, key.as_ref(), platform, now_ms())
+        prepare(layout, &file, key.as_ref(), platform, system, now_ms())
     });
     match prepared {
         Ok(version) => {
@@ -220,6 +222,7 @@ fn prepare(
     file: &str,
     key: Option<&VerifyingKey>,
     platform: &str,
+    system: Option<SystemVersion>,
     now: u64,
 ) -> Result<Version, Failure> {
     let downloads = layout.downloads();
@@ -235,6 +238,9 @@ fn prepare(
     }
     let manifest = Manifest::parse(&manifest, &note.tag, platform).map_err(Failure::Manifest)?;
     let track = matching(&manifest, &note, platform)?;
+    manifest
+        .check_system(platform, system)
+        .map_err(Failure::Manifest)?;
 
     let archive = downloads.join(&note.file);
     check_archive(&archive, &note)?;
@@ -501,6 +507,7 @@ mod tests {
                         "url": format!("https://example.com/{FILE}"),
                         "size": self.archive.len(),
                         "sha256": sha256,
+                        "min_os": "15.0",
                     }
                 }
             })
@@ -547,7 +554,7 @@ mod tests {
         note: &Path,
         key: Result<Option<VerifyingKey>, KeyError>,
     ) -> i32 {
-        run(layout, note, key, Some(PLATFORM), WAIT)
+        run(layout, note, key, Some(PLATFORM), None, WAIT)
     }
 
     /// The error file's line, if there is one.
@@ -728,6 +735,28 @@ mod tests {
         assert_eq!(layout.read_pending().unwrap().version, v("0.0.2-beta.2"));
     }
 
+    // Fails if `prepare` doesn't ask `check_system`.
+    #[test]
+    fn a_build_for_a_newer_system_is_not_prepared() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = installed(dir.path(), "0.0.2-beta.1");
+        let note = Download::of("0.0.2-beta.2", app_archive(b"new")).write(&layout);
+        let on = |system| {
+            let system = SystemVersion::parse(system);
+            run(&layout, &note, key(), Some(PLATFORM), system, WAIT)
+        };
+
+        assert_eq!(on("14.7.1"), FAILED);
+
+        nothing_prepared(&layout, "0.0.2-beta.2");
+        assert_eq!(
+            error_line(&layout).unwrap().trim_end(),
+            "manifest: the newest Opencord needs macOS 15.0 or later, and this Mac has 14.7.1"
+        );
+
+        assert_eq!(on("15.0"), PREPARED);
+    }
+
     // Fails if `run` waits for the lock without a limit
     // (`update::lock_install`): the test never ends.
     #[test]
@@ -742,6 +771,7 @@ mod tests {
             &note,
             key(),
             Some(PLATFORM),
+            None,
             Duration::from_millis(200),
         );
 
