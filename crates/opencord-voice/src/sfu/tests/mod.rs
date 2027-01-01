@@ -21,6 +21,7 @@ use str0m_netem::{Netem, NetemConfig};
 
 use super::*;
 
+mod paths;
 mod video;
 
 const NODE_V4: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 7711);
