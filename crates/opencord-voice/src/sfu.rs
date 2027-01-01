@@ -34,6 +34,7 @@ mod allocation;
 mod audio;
 mod meter;
 mod music;
+mod pause;
 mod video;
 
 pub use music::MusicPacket;
@@ -202,6 +203,8 @@ struct Peer {
     audio_out: RateMeter,
     /// Media it may send (plan §14).
     inbound: TokenBucket,
+    /// Its video while its media socket can't keep up.
+    pause: pause::Pause,
 }
 
 impl Peer {
@@ -357,6 +360,7 @@ impl Sfu {
                 loss_cap: None,
                 audio_out: RateMeter::default(),
                 inbound: TokenBucket::new(now, video::inbound_cap(&[])),
+                pause: pause::Pause::default(),
             },
         );
         for other in &others {
@@ -645,10 +649,14 @@ impl Sfu {
                     peer.timeout = at;
                     break;
                 }
-                Ok(Output::Transmit(transmit)) => transmits.push_back(Transmit {
-                    destination: transmit.destination,
-                    contents: transmit.contents.to_vec(),
-                }),
+                Ok(Output::Transmit(transmit)) => {
+                    if !peer.pause.drops(&transmit.contents) {
+                        transmits.push_back(Transmit {
+                            destination: transmit.destination,
+                            contents: transmit.contents.to_vec(),
+                        });
+                    }
+                }
                 Ok(Output::Event(Event::Connected)) => events.push_back(SfuEvent::Connected(id)),
                 Ok(Output::Event(Event::IceConnectionStateChange(
                     IceConnectionState::Disconnected,

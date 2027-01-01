@@ -18,7 +18,7 @@ use str0m::rtp::{ExtensionValues, RtpPacket, RtpWrite, Ssrc};
 
 use super::allocation::{self, Candidate, LayerOption};
 use super::meter::RateMeter;
-use super::{PeerId, Sfu, SfuError, SfuEvent, far_future};
+use super::{PeerId, Sfu, SfuError, SfuEvent, far_future, pause};
 
 /// How often layers are chosen again.
 const ALLOCATE_EVERY: Duration = Duration::from_millis(200);
@@ -304,6 +304,16 @@ impl Sending {
             .filter(|count| *count > 0)?;
         let lost = lost.saturating_sub(lost_before).min(expected);
         Some(lost as f32 / expected as f32)
+    }
+
+    /// Stops forwarding until the next keyframe of the target layer.
+    pub(super) fn pause(&mut self) {
+        self.current = None;
+    }
+
+    /// Whether it waits for a keyframe before anything is forwarded.
+    fn waiting(&self) -> bool {
+        self.target.is_some() && self.current.is_none()
     }
 
     /// Starts forwarding `layer` at the packet `seq`, a keyframe's first:
@@ -609,6 +619,9 @@ impl Sfu {
             let Some(peer) = self.peers.get_mut(&receiver) else {
                 continue;
             };
+            if peer.pause.behind() {
+                continue;
+            }
             let Some(sending) = peer
                 .sending
                 .iter_mut()
@@ -698,6 +711,11 @@ impl Sfu {
             let audio = peer.audio_out.bits_per_second(now);
             let estimated = ((peer.estimate as f64 * VIDEO_SHARE) as u64).saturating_sub(audio);
             let budget = within_loss_cap(peer, estimated, &offers);
+            let (sent, floor) = video_cost(&peer.sending, &offers);
+            let budget = pause::within_pause_cap(peer, now, budget, sent, floor);
+            let waiting = peer.sending.iter().any(Sending::waiting);
+            let may_ask = peer.pause.may_ask(now, waiting);
+            let mut asked = false;
             let offered: Vec<Option<&Offer>> = peer
                 .sending
                 .iter()
@@ -780,11 +798,15 @@ impl Sfu {
                 sending.target = target;
                 match target {
                     None => sending.current = None,
-                    Some(target) if sending.current != Some(target) => {
+                    Some(target) if sending.current != Some(target) && may_ask => {
+                        asked = true;
                         keyframes.push((sending.publisher, sending.track_id.clone(), target));
                     }
                     Some(_) => {}
                 }
+            }
+            if asked {
+                peer.pause.asked(now);
             }
             // The estimator probes up to what the layers everyone asked for
             // may send (a screen's maximum, not its likely cost, so the
@@ -871,15 +893,21 @@ impl Sfu {
     pub(super) fn answer_keyframe_requests(&mut self, now: Instant) {
         let requests = std::mem::take(&mut self.keyframe_requests);
         for (receiver, mid) in requests {
-            let Some(peer) = self.peers.get(&receiver) else {
+            let Some(peer) = self.peers.get_mut(&receiver) else {
                 continue;
             };
+            // A viewer behind, or coming back from it, has its own limit.
+            let waiting = peer.sending.iter().any(Sending::waiting);
+            if !peer.pause.may_ask(now, waiting) {
+                continue;
+            }
             let found = peer.sending.iter().find_map(|sending| {
                 let layer = sending.current.or(sending.target)?;
                 (Mid::from(receive_mid(sending.ssrc).as_str()) == mid)
                     .then(|| (sending.publisher, sending.track_id.clone(), layer))
             });
             if let Some((publisher, track_id, layer)) = found {
+                peer.pause.asked(now);
                 self.request_keyframe(now, publisher, &track_id, layer);
             }
         }
@@ -1043,6 +1071,33 @@ fn within_loss_cap(peer: &mut super::Peer, estimated: u64, offers: &[Offer]) -> 
         peer.loss_cap = Some(cap.max(floor));
     }
     peer.loss_cap.map_or(estimated, |cap| cap.min(estimated))
+}
+
+/// What a receiver's video costs at the layers it gets or is switching
+/// to, and at the lowest layers of what it wants.
+fn video_cost(sending: &[Sending], offers: &[Offer]) -> (u64, u64) {
+    let offer_of = |sending: &Sending| {
+        offers.iter().find(|offer| {
+            offer.publisher == sending.publisher && offer.track_id == sending.track_id
+        })
+    };
+    let cost_of = |sending: &Sending, layer: u8| {
+        offer_of(sending)?
+            .layers
+            .iter()
+            .find(|option| option.index == layer)
+            .map(|option| option.cost)
+    };
+    let sent = sending
+        .iter()
+        .filter_map(|sending| cost_of(sending, sending.target.or(sending.current)?))
+        .sum();
+    let floor = sending
+        .iter()
+        .filter(|sending| sending.want.is_some())
+        .filter_map(|sending| offer_of(sending)?.layers.first().map(|option| option.cost))
+        .sum();
+    (sent, floor)
 }
 
 /// A track as receivers could get it.

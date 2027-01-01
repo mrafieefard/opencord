@@ -202,6 +202,7 @@ impl Runtime {
                 .sfu
                 .next_timeout()
                 .map_or(now + TICK, |at| at.min(now + TICK));
+            let wake = self.media.next_check(now).map_or(wake, |at| at.min(wake));
             tokio::select! {
                 received = self.v4.recv_from(&mut v4_batch.buffers[0]) => {
                     if let Ok(first) = received {
@@ -630,6 +631,16 @@ impl Runtime {
 
     /// Sends what the SFU produced and handles its events.
     fn flush(&mut self) {
+        self.send_transmits();
+        // A media socket falling behind or catching up changes what the
+        // SFU sends.
+        if self.check_behind(Instant::now()) {
+            self.send_transmits();
+        }
+        self.handle_events();
+    }
+
+    fn send_transmits(&mut self) {
         while let Some(transmit) = self.sfu.poll_transmit() {
             if media_socket::is_label(transmit.destination) {
                 let size = transmit.contents.len();
@@ -653,6 +664,9 @@ impl Runtime {
                 }
             }
         }
+    }
+
+    fn handle_events(&mut self) {
         while let Some(event) = self.sfu.poll_event() {
             match event {
                 SfuEvent::Connected(peer) => {

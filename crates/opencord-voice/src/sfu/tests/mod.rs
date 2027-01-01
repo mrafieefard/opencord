@@ -99,6 +99,8 @@ struct Client {
     /// Keyframe requests it received, by rid.
     keyframe_requests: Vec<Option<String>>,
     start: Instant,
+    /// What it sent while taking in a datagram, still to go out.
+    outbox: Vec<Vec<u8>>,
 }
 
 impl Client {
@@ -200,7 +202,7 @@ impl Client {
 
     /// What the client sends now.
     fn drain(&mut self) -> Vec<Vec<u8>> {
-        let mut sent = Vec::new();
+        let mut sent = std::mem::take(&mut self.outbox);
         loop {
             match self.rtc.poll_output().unwrap() {
                 Output::Timeout(_) => return sent,
@@ -399,6 +401,7 @@ impl Net {
             raw: HashMap::new(),
             keyframe_requests: Vec::new(),
             start: self.now,
+            outbox: Vec::new(),
         };
         for other in others {
             client.hear(other);
@@ -594,6 +597,10 @@ impl Net {
             },
         );
         client.rtc.handle_input(input).unwrap();
+        // str0m holds one received RTP packet until it is polled: a second
+        // one taken in first would replace it.
+        let sent = client.drain();
+        client.outbox.extend(sent);
     }
 
     /// Publishers encode the layers the node asks for, as the client does.

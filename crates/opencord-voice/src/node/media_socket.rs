@@ -10,7 +10,9 @@
 //!
 //! The runtime never waits for a socket: a reader task hands packets over
 //! through a bounded channel that drops when full, and a writer task
-//! empties the queue.
+//! empties the queue. While a queue holds video older than
+//! [`VIDEO_PAUSE_AGE`], its peer is behind and gets no video until the
+//! queue holds none (plan Decision 9, `Sfu::set_video_behind`).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
@@ -20,7 +22,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use bytes::Bytes;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use opencord_common::media_queue::SharedQueue;
+use opencord_common::media_queue::{SharedQueue, VIDEO_PAUSE_AGE};
 use opencord_common::voice::{MAX_MEDIA_PACKET, close};
 use opencord_proto::voice::v1 as voice;
 use prost::Message as _;
@@ -30,7 +32,7 @@ use tokio::sync::oneshot;
 use super::VoiceNode;
 use super::gateway::{CLOSE_GRACE, HANDSHAKE_TIMEOUT};
 use super::runtime::{Command, Runtime};
-use crate::sfu::Transmit;
+use crate::sfu::{PeerId, Transmit};
 
 /// Packets from every media socket waiting for the runtime; more are
 /// dropped, as a full UDP receive buffer would.
@@ -41,6 +43,9 @@ const WRITE_STALL: Duration = Duration::from_secs(10);
 /// port 9.
 const LABEL_PREFIX: [u16; 4] = [0x2001, 0x0db8, 0x7463, 0];
 const LABEL_PORT: u16 = 9;
+/// How often queues are looked at while any holds video: well under
+/// [`VIDEO_PAUSE_AGE`].
+const BEHIND_CHECK_EVERY: Duration = Duration::from_millis(20);
 
 /// Whether `address` is in the node's label range. A real datagram from
 /// there is dropped: only a media socket speaks from a label.
@@ -79,8 +84,11 @@ pub struct Attached {
 /// A session's live media socket, as the runtime sees it.
 struct Link {
     session: String,
+    peer: PeerId,
     queue: SharedQueue,
     close: oneshot::Sender<u16>,
+    /// Its video is too old: its peer gets none until the queue is empty.
+    behind: bool,
 }
 
 /// Every live media socket, by label. A label is never reused, so it also
@@ -90,6 +98,8 @@ pub struct MediaLinks {
     /// The last label handed out.
     labels: u64,
     links: HashMap<SocketAddr, Link>,
+    /// Some queue held video at the last look.
+    watching: bool,
 }
 
 impl MediaLinks {
@@ -98,6 +108,32 @@ impl MediaLinks {
             .iter()
             .find(|(_, link)| link.session == session)
             .map(|(label, _)| *label)
+    }
+
+    /// Peers whose queue went over [`VIDEO_PAUSE_AGE`] (`true`), or
+    /// emptied of video (`false`), since the last look.
+    fn behind_changes(&mut self, now: Instant) -> Vec<(PeerId, bool)> {
+        let mut changes = Vec::new();
+        self.watching = false;
+        for link in self.links.values_mut() {
+            let age = link.queue.video_age(now);
+            self.watching |= !age.is_zero();
+            let behind = if link.behind {
+                !age.is_zero()
+            } else {
+                age > VIDEO_PAUSE_AGE
+            };
+            if behind != link.behind {
+                link.behind = behind;
+                changes.push((link.peer, behind));
+            }
+        }
+        changes
+    }
+
+    /// When the queues are next looked at, while any holds video.
+    pub fn next_check(&self, now: Instant) -> Option<Instant> {
+        self.watching.then(|| now + BEHIND_CHECK_EVERY)
     }
 
     /// Queues what the SFU sent to a label; `false` if no socket has it
@@ -142,8 +178,10 @@ impl Runtime {
             label,
             Link {
                 session: session_id.to_owned(),
+                peer,
                 queue: queue.clone(),
                 close,
+                behind: false,
             },
         );
         let attached = Attached {
@@ -161,7 +199,25 @@ impl Runtime {
     pub(super) fn detach_media(&mut self, label: SocketAddr) {
         if let Some(link) = self.media.links.remove(&label) {
             self.sfu.unbind_source(label);
+            self.caught_up(&link);
             link.queue.close();
+        }
+    }
+
+    /// Tells the SFU whose media sockets fell behind or caught up since
+    /// the last look; whether anyone did.
+    pub(super) fn check_behind(&mut self, now: Instant) -> bool {
+        let changes = self.media.behind_changes(now);
+        for (peer, behind) in &changes {
+            self.sfu.set_video_behind(now, *peer, *behind);
+        }
+        !changes.is_empty()
+    }
+
+    /// A socket that was behind is gone: its peer isn't behind any more.
+    fn caught_up(&mut self, link: &Link) {
+        if link.behind {
+            self.sfu.set_video_behind(Instant::now(), link.peer, false);
         }
     }
 
@@ -174,6 +230,7 @@ impl Runtime {
             return;
         };
         self.sfu.unbind_source(label);
+        self.caught_up(&link);
         // The code goes first: the writer reads it before it sees the
         // queue closed.
         if link.close.send(code).is_err() {

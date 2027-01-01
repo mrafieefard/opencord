@@ -15,6 +15,7 @@ use axum::serve::ListenerExt;
 use ed25519_dalek::SigningKey;
 use futures_util::{SinkExt, StreamExt};
 use opencord_common::low_delay::{SEND_BUFFER, limit_unsent};
+use opencord_common::video::{FrameMarking, H264_PAYLOAD_TYPE};
 use opencord_common::voice::{
     AUDIO_MID, OPUS_PAYLOAD_TYPE, SCREEN_AUDIO_MID, receive_mid, rtc_config,
 };
@@ -36,6 +37,9 @@ use str0m::{Candidate, Event, Input, Output, Rtc};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
+
+pub mod publisher;
+pub mod relay;
 
 pub const CHANNEL: i64 = 5;
 pub const WAIT: Duration = Duration::from_secs(10);
@@ -293,6 +297,16 @@ pub fn media_hello(voice_session_id: &str, media_secret: &[u8]) -> Vec<u8> {
     .encode_to_vec()
 }
 
+/// Where the node's media WebSocket listens.
+pub fn media_address(node: &Node) -> SocketAddr {
+    node.media["ws://".len()..]
+        .split('/')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
 /// Opens the media WebSocket and says hello; `receive_buffer` shrinks the
 /// client's TCP receive buffer.
 pub async fn open_media(
@@ -301,12 +315,24 @@ pub async fn open_media(
     media_secret: &[u8],
     receive_buffer: Option<u32>,
 ) -> RawSocket {
-    let address: SocketAddr = node.media["ws://".len()..]
-        .split('/')
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
+    open_media_at(
+        node,
+        media_address(node),
+        voice_session_id,
+        media_secret,
+        receive_buffer,
+    )
+    .await
+}
+
+/// [`open_media`] through `address` (a relay) instead of the node's own.
+pub async fn open_media_at(
+    node: &Node,
+    address: SocketAddr,
+    voice_session_id: &str,
+    media_secret: &[u8],
+    receive_buffer: Option<u32>,
+) -> RawSocket {
     let tcp = tokio::net::TcpSocket::new_v4().unwrap();
     if let Some(size) = receive_buffer {
         tcp.set_recv_buffer_size(size).unwrap();
@@ -363,6 +389,12 @@ pub enum MediaEvent {
         payload: Vec<u8>,
         at: Instant,
     },
+    Video {
+        ssrc: u32,
+        seq: u64,
+        marking: Option<FrameMarking>,
+        at: Instant,
+    },
     /// The media socket closed, with the node's code if it sent one.
     Closed(Option<u16>),
 }
@@ -370,6 +402,8 @@ pub enum MediaEvent {
 enum Drive {
     Talk(Vec<u8>),
     Hear(u32),
+    /// Ready to receive a track on these SSRCs (main, retransmissions).
+    Watch(u32, u32),
     /// Carry on over this media socket.
     Socket(Box<RawSocket>),
     /// Read nothing from the media socket for this long.
@@ -385,8 +419,12 @@ pub struct TcpClient {
     /// Its own half of the transport.
     pub ice_ufrag: String,
     gateway: JoinHandle<()>,
+    /// Sends on the voice gateway.
+    say: UnboundedSender<Payload>,
     last_seq: Arc<AtomicU64>,
     drive: UnboundedSender<Drive>,
+    /// Where its media socket connects: the node, or a relay.
+    media_at: SocketAddr,
     pub media: UnboundedReceiver<MediaEvent>,
 }
 
@@ -404,6 +442,20 @@ impl TcpClient {
     }
 
     pub async fn join_with(node: &Node, user_id: i64, receive_buffer: Option<u32>) -> Self {
+        Self::start(node, user_id, receive_buffer, media_address(node)).await
+    }
+
+    /// Joins with its media socket through `media_at`, a relay.
+    pub async fn join_through(node: &Node, user_id: i64, media_at: SocketAddr) -> Self {
+        Self::start(node, user_id, None, media_at).await
+    }
+
+    async fn start(
+        node: &Node,
+        user_id: i64,
+        receive_buffer: Option<u32>,
+        media_at: SocketAddr,
+    ) -> Self {
         let (ready, mut gateway) = ready_of(node, user_id).await;
         let credentials = IceCreds::new();
         let mut rtc = rtc_config()
@@ -438,6 +490,9 @@ impl TcpClient {
         };
         for participant in &ready.participants {
             hear(&mut rtc, participant.audio_ssrc);
+            for track in &participant.tracks {
+                watch(&mut rtc, track.ssrc, track.rtx_ssrc);
+            }
         }
         send_payload(
             &mut gateway,
@@ -448,8 +503,9 @@ impl TcpClient {
             }),
         )
         .await;
-        let socket = open_media(
+        let socket = open_media_at(
             node,
+            media_at,
             &ready.voice_session_id,
             &ready.media_secret,
             receive_buffer,
@@ -457,16 +513,24 @@ impl TcpClient {
         .await;
         let (drive, commands) = unbounded_channel();
         let (events, media) = unbounded_channel();
+        let (say, said) = unbounded_channel();
         let last_seq = Arc::new(AtomicU64::new(0));
-        let gateway = tokio::spawn(run_gateway(gateway, drive.clone(), Arc::clone(&last_seq)));
+        let gateway = tokio::spawn(run_gateway(
+            gateway,
+            said,
+            drive.clone(),
+            Arc::clone(&last_seq),
+        ));
         tokio::spawn(run_media(rtc, socket, ready.audio_ssrc, commands, events));
         Self {
             user_id,
             ready,
             ice_ufrag: credentials.ufrag,
             gateway,
+            say,
             last_seq,
             drive,
+            media_at,
             media,
         }
     }
@@ -500,7 +564,7 @@ impl TcpClient {
             match event {
                 MediaEvent::Audio { ssrc, payload, at } => heard.push((ssrc, payload, at)),
                 MediaEvent::Closed(_) => closed = true,
-                MediaEvent::Connected => {}
+                MediaEvent::Connected | MediaEvent::Video { .. } => {}
             }
         }
         (heard, closed)
@@ -515,6 +579,19 @@ impl TcpClient {
         self.drive.send(Drive::Hear(ssrc)).unwrap();
     }
 
+    /// Wants `track_id` at a tile `max_height` pixels tall.
+    pub fn want(&self, track_id: &str, max_height: u32) {
+        let wants = voice::MediaSinkWants {
+            wants: vec![voice::SinkWant {
+                track_id: track_id.to_owned(),
+                max_height,
+                ..Default::default()
+            }],
+            music_muted: false,
+        };
+        self.say.send(Payload::MediaSinkWants(wants)).unwrap();
+    }
+
     /// Carries on over `socket`, a media socket opened since.
     pub fn switch(&self, socket: RawSocket) {
         self.drive.send(Drive::Socket(Box::new(socket))).unwrap();
@@ -526,8 +603,9 @@ impl TcpClient {
 
     /// Another media socket for this session, opened with its secret.
     pub async fn open_media(&self, node: &Node) -> RawSocket {
-        open_media(
+        open_media_at(
             node,
+            self.media_at,
             &self.ready.voice_session_id,
             &self.ready.media_secret,
             None,
@@ -563,8 +641,11 @@ impl TcpClient {
             }
         }
         self.gateway.abort();
+        let (say, said) = unbounded_channel();
+        self.say = say;
         self.gateway = tokio::spawn(run_gateway(
             socket,
+            said,
             self.drive.clone(),
             Arc::clone(&self.last_seq),
         ));
@@ -578,9 +659,24 @@ fn hear(rtc: &mut Rtc, ssrc: u32) {
     api.expect_stream_rx(Ssrc::from(ssrc), None, mid.as_str().into(), None);
 }
 
-/// Heartbeats the voice gateway, and has the client hear whoever joins.
+/// Receiving a track on `ssrc`, as a TrackUpdate would set up.
+fn watch(rtc: &mut Rtc, ssrc: u32, rtx_ssrc: u32) {
+    let mid = receive_mid(ssrc);
+    let mut api = rtc.direct_api();
+    // A track's later updates (its layers) name it again.
+    if api.stream_rx(&Ssrc::from(ssrc)).is_some() {
+        return;
+    }
+    api.declare_media(mid.as_str().into(), MediaKind::Video);
+    let rtx = (rtx_ssrc != 0).then(|| Ssrc::from(rtx_ssrc));
+    api.expect_stream_rx(Ssrc::from(ssrc), rtx, mid.as_str().into(), None);
+}
+
+/// Heartbeats the voice gateway, sends what the test says, and has the
+/// client hear whoever joins and receive what they publish.
 async fn run_gateway(
     mut socket: RawSocket,
+    mut said: UnboundedReceiver<Payload>,
     drive: UnboundedSender<Drive>,
     last_seq: Arc<AtomicU64>,
 ) {
@@ -598,14 +694,24 @@ async fn run_gateway(
                     return;
                 }
             }
+            Some(payload) = said.recv() => {
+                if socket.send(Message::Binary(encode(payload).into())).await.is_err() {
+                    return;
+                }
+            }
             message = socket.next() => {
                 let Some(Ok(message)) = message else { return };
                 let Message::Binary(bytes) = message else { continue };
                 let envelope = voice::Envelope::decode(bytes).unwrap();
                 last_seq.fetch_max(envelope.seq, Ordering::Relaxed);
-                if let Some(Payload::ClientConnect(connect)) = envelope.payload
-                    && drive.send(Drive::Hear(connect.audio_ssrc)).is_err()
-                {
+                let next = match envelope.payload {
+                    Some(Payload::ClientConnect(connect)) => Drive::Hear(connect.audio_ssrc),
+                    Some(Payload::TrackUpdate(voice::TrackUpdate {
+                        track: Some(track), ..
+                    })) => Drive::Watch(track.ssrc, track.rtx_ssrc),
+                    _ => continue,
+                };
+                if drive.send(next).is_err() {
                     return;
                 }
             }
@@ -639,6 +745,16 @@ async fn run_media(
                 }
                 Output::Event(Event::Connected) => {
                     let _ = events.send(MediaEvent::Connected);
+                }
+                Output::Event(Event::RtpPacket(packet))
+                    if *packet.header.payload_type == H264_PAYLOAD_TYPE =>
+                {
+                    let _ = events.send(MediaEvent::Video {
+                        ssrc: *packet.header.ssrc,
+                        seq: *packet.seq_no,
+                        marking: packet.header.ext_vals.user_values.get().copied(),
+                        at: Instant::now(),
+                    });
                 }
                 Output::Event(Event::RtpPacket(packet)) => {
                     let _ = events.send(MediaEvent::Audio {
@@ -705,6 +821,7 @@ async fn run_media(
                     seq += 1;
                 }
                 Some(Drive::Hear(ssrc)) => hear(&mut rtc, ssrc),
+                Some(Drive::Watch(ssrc, rtx_ssrc)) => watch(&mut rtc, ssrc, rtx_ssrc),
                 Some(Drive::Socket(new)) => socket = Some(*new),
                 Some(Drive::PauseReading(pause)) => {
                     paused_until = Some(tokio::time::Instant::now() + pause);
