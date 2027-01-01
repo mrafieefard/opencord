@@ -15,13 +15,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum_server::Handle;
-use axum_server::tls_rustls::RustlsConfig;
+use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 use opencord_common::address::Fingerprint;
 use opencord_voice::bridge::{self, BridgeConfig, MusicBridge};
 use opencord_voice::node::{NodeConfig, VoiceNode};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::network::low_delay_stream::LowDelayAcceptor;
 use crate::{http, server, tls, voice};
 use uplink::Uplink;
 
@@ -119,8 +120,9 @@ pub async fn start_on(
         );
     let handle = Handle::new();
     let serve = tokio::spawn(
-        axum_server::from_tcp_rustls(listener, rustls)
+        axum_server::from_tcp(listener)
             .context("could not set up the listener")?
+            .acceptor(acceptor(rustls))
             .handle(handle.clone())
             .serve(app.into_make_service_with_connect_info::<SocketAddr>()),
     );
@@ -193,6 +195,12 @@ impl VoiceNodeHandle {
         self.handle.shutdown();
         let _ = self.serve.await;
     }
+}
+
+/// The voice gateway's acceptor: TLS over connections that requests can
+/// turn low-delay.
+pub fn acceptor(rustls: RustlsConfig) -> RustlsAcceptor<LowDelayAcceptor> {
+    RustlsAcceptor::new(rustls).acceptor(LowDelayAcceptor)
 }
 
 async fn voice_gateway(State(node): State<VoiceNode>, upgrade: WebSocketUpgrade) -> Response {

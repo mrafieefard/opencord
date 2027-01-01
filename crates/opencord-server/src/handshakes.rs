@@ -16,6 +16,8 @@ use axum_server::tls_rustls::RustlsAcceptor;
 use tokio::net::TcpStream;
 use tokio_rustls::server::TlsStream;
 
+use crate::network::low_delay_stream::LowDelayStream;
+
 /// Refusals kept, and for how long.
 const KEPT: usize = 64;
 const KEPT_FOR: Duration = Duration::from_secs(120);
@@ -94,15 +96,15 @@ impl WatchedAcceptor {
     }
 }
 
-type Accepted<S> = io::Result<(TlsStream<TcpStream>, S)>;
+type Accepted<S> = io::Result<(TlsStream<LowDelayStream<TcpStream>>, S)>;
 
-impl<S: Send + 'static> Accept<TcpStream, S> for WatchedAcceptor {
-    type Stream = TlsStream<TcpStream>;
+impl<S: Send + 'static> Accept<LowDelayStream<TcpStream>, S> for WatchedAcceptor {
+    type Stream = TlsStream<LowDelayStream<TcpStream>>;
     type Service = S;
     type Future = Pin<Box<dyn Future<Output = Accepted<S>> + Send>>;
 
-    fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
-        let peer = stream.peer_addr().ok().map(|peer| peer.ip());
+    fn accept(&self, stream: LowDelayStream<TcpStream>, service: S) -> Self::Future {
+        let peer = stream.get_ref().peer_addr().ok().map(|peer| peer.ip());
         let accepting = self.inner.accept(stream, service);
         let refusals = Arc::clone(&self.refusals);
         Box::pin(async move {

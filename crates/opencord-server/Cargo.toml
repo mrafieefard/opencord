@@ -37,7 +37,7 @@ rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-socket2.workspace = true
+socket2 = { workspace = true, features = ["all"] }
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -69,4 +69,6 @@ libc = "0.2.190"
 [dev-dependencies]
 opencord-server = { path = ".", features = ["testing"] }
 tempfile.workspace = true
+# Calls a connection's service directly (tests/low_delay.rs).
+tower-service.workspace = true
 zip.workspace = true

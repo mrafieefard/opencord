@@ -6,6 +6,7 @@ pub mod avatar;
 pub mod blob;
 pub mod channel;
 pub mod limits;
+pub mod low_delay;
 pub mod media_queue;
 pub mod mp4;
 pub mod permissions;
