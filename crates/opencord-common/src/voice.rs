@@ -7,6 +7,13 @@ pub const OPUS_PAYLOAD_TYPE: u8 = 111;
 /// listeners can wait for a lost packet to come again; a voice can't.
 pub const OPUS_RTX_PAYLOAD_TYPE: u8 = 112;
 
+/// The path of a session's media WebSocket, after the gateway's own path.
+pub const MEDIA_PATH: &str = "/media";
+/// The largest packet on the media WebSocket, as on UDP.
+pub const MAX_MEDIA_PACKET: usize = 2048;
+/// Bytes in the secret that opens a session's media WebSocket.
+pub const MEDIA_SECRET_LEN: usize = 32;
+
 /// The media a client sends its microphone on.
 pub const AUDIO_MID: &str = "a";
 

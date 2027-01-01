@@ -35,6 +35,10 @@ pub struct Connection {
 pub struct VoiceSession {
     pub id: String,
     resume_token_hash: [u8; 32],
+    /// SHA-256 of the secret that opens the media WebSocket. The secret
+    /// itself is never kept.
+    #[allow(dead_code)] // read by the media WebSocket (plan Task 5)
+    media_secret_hash: [u8; 32],
     pub user_id: i64,
     pub channel_id: i64,
     /// The main gateway session that joined.
@@ -61,6 +65,7 @@ pub struct ResumeRefused;
 pub struct NewSession {
     pub id: String,
     pub resume_token: Vec<u8>,
+    pub media_secret: Vec<u8>,
     pub user_id: i64,
     pub channel_id: i64,
     pub main_session_id: String,
@@ -76,6 +81,7 @@ impl VoiceSession {
         Self {
             id: new.id,
             resume_token_hash: Sha256::digest(&new.resume_token).into(),
+            media_secret_hash: Sha256::digest(&new.media_secret).into(),
             user_id: new.user_id,
             channel_id: new.channel_id,
             main_session_id: new.main_session_id,
@@ -90,6 +96,14 @@ impl VoiceSession {
             detached_at: None,
             spoke_reported_at: None,
         }
+    }
+
+    /// Whether `secret` is the one this session's `Ready` carried.
+    #[allow(dead_code)] // called by the media WebSocket (plan Task 5)
+    pub fn media_secret_matches(&self, secret: &[u8]) -> bool {
+        let secret_hash: [u8; 32] = Sha256::digest(secret).into();
+        secret.len() == opencord_common::voice::MEDIA_SECRET_LEN
+            && secret_hash == self.media_secret_hash
     }
 
     /// Sends a message that a resume does not repeat.
@@ -213,6 +227,7 @@ mod tests {
     use super::*;
 
     const TOKEN: &[u8] = b"resume";
+    const SECRET: [u8; 32] = [0x5a; 32];
 
     fn connection(id: u64) -> (Connection, mpsc::Receiver<Outbound>) {
         let (outbound, frames) = mpsc::channel(64);
@@ -223,6 +238,7 @@ mod tests {
         VoiceSession::new(NewSession {
             id: "v1".to_owned(),
             resume_token: TOKEN.to_vec(),
+            media_secret: SECRET.to_vec(),
             user_id: 7,
             channel_id: 5,
             main_session_id: "s1".to_owned(),
@@ -330,5 +346,34 @@ mod tests {
             first_frames.try_recv(),
             Ok(Outbound::Close(code)) if code == opencord_common::voice::close::SESSION_REPLACED
         ));
+    }
+
+    #[test]
+    fn only_the_right_secret_matches() {
+        let (connection, _frames) = connection(1);
+        let session = session(connection);
+        let mut one_bit_off = SECRET;
+        one_bit_off[31] ^= 1;
+
+        assert!(session.media_secret_matches(&SECRET));
+        assert!(!session.media_secret_matches(&one_bit_off));
+        assert!(!session.media_secret_matches(&[]));
+        assert!(!session.media_secret_matches(&SECRET[..31]));
+        assert!(!session.media_secret_matches(&[&SECRET[..], &[0x5a][..]].concat()));
+    }
+
+    #[test]
+    fn a_resume_keeps_the_secret_and_debug_shows_none() {
+        let now = Instant::now();
+        let (first, _first_frames) = connection(1);
+        let mut session = session(first);
+        let (second, _second_frames) = connection(2);
+
+        session.resume(TOKEN, 0, second, now).unwrap();
+
+        assert!(session.media_secret_matches(&SECRET));
+        let shown = format!("{session:?}");
+        assert!(!shown.contains("90, 90, 90"), "{shown}");
+        assert!(!shown.contains("5a5a"), "{shown}");
     }
 }

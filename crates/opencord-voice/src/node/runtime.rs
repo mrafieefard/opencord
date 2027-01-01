@@ -12,7 +12,7 @@ use opencord_common::permissions::Permissions;
 use opencord_common::video::{
     H264_FMTP, H264_PAYLOAD_TYPE, H264_RTX_PAYLOAD_TYPE, VIDEO_CLOCK_RATE,
 };
-use opencord_common::voice::{OPUS_PAYLOAD_TYPE, close, speaking};
+use opencord_common::voice::{MEDIA_SECRET_LEN, OPUS_PAYLOAD_TYPE, close, speaking};
 use opencord_proto::voice::v1 as voice;
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -360,9 +360,11 @@ impl Runtime {
         let limits = Some(self.channel_limits(claims.channel_id));
         let session_id = hex::encode(random_bytes::<16>());
         let resume_token = random_bytes::<32>().to_vec();
+        let media_secret = random_bytes::<MEDIA_SECRET_LEN>().to_vec();
         let mut session = VoiceSession::new(NewSession {
             id: session_id.clone(),
             resume_token: resume_token.clone(),
+            media_secret: media_secret.clone(),
             user_id: claims.user_id,
             channel_id: claims.channel_id,
             main_session_id: claims.session_id,
@@ -376,6 +378,7 @@ impl Runtime {
             Payload::Ready(voice::Ready {
                 voice_session_id: session_id.clone(),
                 resume_token,
+                media_secret,
                 audio_ssrc,
                 screen_audio_ssrc,
                 ice_ufrag: transport.ice_ufrag,

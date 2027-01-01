@@ -169,6 +169,16 @@ message Ready {
   repeated Participant participants = 10;
   // The channel's music, when it has a stream (Phase 3 plan §18.4).
   MusicStream music = 12;
+  // Opens this session's media WebSocket (the gateway's path + "/media"),
+  // for networks without UDP. Empty: the node takes media over UDP only.
+  bytes media_secret = 13;
+}
+
+// The first message on the media WebSocket. Every message after it, both
+// ways, is one packet, as it would be over UDP.
+message MediaHello {
+  string voice_session_id = 1;
+  bytes media_secret = 2;
 }
 
 // The client's half of the transport, for str0m's direct API (no SDP).

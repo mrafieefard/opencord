@@ -629,3 +629,127 @@ async fn a_node_can_start_again_on_the_same_port() {
     }
     bridge.stop().await;
 }
+
+/// Joins by hand, as a client that only wants the node's `Ready`.
+async fn ready_of(node: &Node, user_id: i64) -> (opencord_proto::voice::v1::Ready, RawSocket) {
+    use futures_util::SinkExt;
+    use opencord_proto::voice::v1 as voice;
+    use opencord_proto::voice::v1::envelope::Payload;
+
+    let (mut socket, _) = tokio_tungstenite::connect_async(node.gateway.as_str())
+        .await
+        .unwrap();
+    assert!(matches!(next_payload(&mut socket).await, Payload::Hello(_)));
+    send_payload(
+        &mut socket,
+        Payload::Identify(voice::Identify {
+            token: token_for(node, user_id),
+            user_id,
+            session_id: format!("session-{user_id}"),
+            channel_id: CHANNEL,
+            client_caps: Some(voice::ClientCaps {
+                codecs: vec![voice::CodecSupport {
+                    codec: voice::Codec::Opus as i32,
+                    hardware_encode: false,
+                    hardware_decode: false,
+                }],
+                max_decode_height: 0,
+                simulcast: false,
+            }),
+            max_e2ee_version: 0,
+        }),
+    )
+    .await;
+    let Payload::Ready(ready) = next_payload(&mut socket).await else {
+        panic!("expected Ready");
+    };
+    socket.flush().await.unwrap();
+    (ready, socket)
+}
+
+type RawSocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn send_payload(
+    socket: &mut RawSocket,
+    payload: opencord_proto::voice::v1::envelope::Payload,
+) {
+    use futures_util::SinkExt;
+    use prost::Message as _;
+    let envelope = opencord_proto::voice::v1::Envelope {
+        seq: 0,
+        payload: Some(payload),
+    };
+    socket
+        .send(tokio_tungstenite::tungstenite::Message::Binary(
+            envelope.encode_to_vec().into(),
+        ))
+        .await
+        .unwrap();
+}
+
+async fn next_payload(socket: &mut RawSocket) -> opencord_proto::voice::v1::envelope::Payload {
+    use futures_util::StreamExt;
+    use prost::Message as _;
+    loop {
+        let message = tokio::time::timeout(WAIT, socket.next())
+            .await
+            .expect("the node said nothing")
+            .expect("the socket ended")
+            .unwrap();
+        if let tokio_tungstenite::tungstenite::Message::Binary(bytes) = message {
+            return opencord_proto::voice::v1::Envelope::decode(bytes)
+                .unwrap()
+                .payload
+                .expect("an empty envelope");
+        }
+    }
+}
+
+#[tokio::test]
+async fn ready_carries_a_new_secret_for_each_session() {
+    use opencord_proto::voice::v1 as voice;
+    use opencord_proto::voice::v1::envelope::Payload;
+
+    let node = node().await;
+
+    let (first, first_socket) = ready_of(&node, 1).await;
+    let (second, _second_socket) = ready_of(&node, 2).await;
+
+    assert_eq!(
+        first.media_secret.len(),
+        opencord_common::voice::MEDIA_SECRET_LEN
+    );
+    assert_eq!(
+        second.media_secret.len(),
+        opencord_common::voice::MEDIA_SECRET_LEN
+    );
+    assert_ne!(first.media_secret, second.media_secret);
+    assert_ne!(first.media_secret, first.resume_token);
+
+    // A resume is the same session: it gets no new secret, and is accepted.
+    drop(first_socket);
+    let (mut socket, _) = tokio_tungstenite::connect_async(node.gateway.as_str())
+        .await
+        .unwrap();
+    assert!(matches!(next_payload(&mut socket).await, Payload::Hello(_)));
+    send_payload(
+        &mut socket,
+        Payload::Resume(voice::Resume {
+            voice_session_id: first.voice_session_id.clone(),
+            resume_token: first.resume_token.clone(),
+            last_seq: 0,
+        }),
+    )
+    .await;
+    loop {
+        match next_payload(&mut socket).await {
+            Payload::Resumed(_) => break,
+            // Sequenced messages the resume repeats come first or after.
+            other => assert!(
+                !matches!(other, Payload::Ready(_)),
+                "a resume got a new Ready"
+            ),
+        }
+    }
+}
