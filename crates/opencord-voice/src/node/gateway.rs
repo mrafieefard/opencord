@@ -19,7 +19,7 @@ use super::session::{Connection, Outbound, encode};
 use super::tracks::MAX_TRACK_ID;
 
 /// Time a client has to answer Hello.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Messages a client may send per [`RATE_PERIOD`] (plan §14).
 const RATE_BURST: u32 = 50;
 const RATE_PERIOD: Duration = Duration::from_secs(10);
@@ -33,7 +33,7 @@ const OUTBOUND_CAPACITY: usize = 256;
 const MAX_TOKEN_BYTES: usize = 4096;
 const MAX_ICE_FIELD: usize = 256;
 /// How long a closed connection is read on for the client's answering close.
-const CLOSE_GRACE: Duration = Duration::from_secs(1);
+pub(super) const CLOSE_GRACE: Duration = Duration::from_secs(1);
 
 static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
 

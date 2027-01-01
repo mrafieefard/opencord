@@ -22,7 +22,7 @@ use opencord_voice::node::{NodeConfig, VoiceNode};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::network::low_delay_stream::LowDelayAcceptor;
+use crate::network::low_delay_stream::{LowDelay, LowDelayAcceptor};
 use crate::{http, server, tls, voice};
 use uplink::Uplink;
 
@@ -112,6 +112,7 @@ pub async fn start_on(
     let rustls = RustlsConfig::from_config(Arc::new(tls::server_config(&tls)?));
     let app = Router::new()
         .route("/voice", get(voice_gateway))
+        .route(&http::voice_media_path(), get(voice_media))
         .with_state(node.clone())
         .merge(
             Router::new()
@@ -205,6 +206,15 @@ pub fn acceptor(rustls: RustlsConfig) -> RustlsAcceptor<LowDelayAcceptor> {
 
 async fn voice_gateway(State(node): State<VoiceNode>, upgrade: WebSocketUpgrade) -> Response {
     http::voice_gateway_upgrade(node, upgrade)
+}
+
+async fn voice_media(
+    State(node): State<VoiceNode>,
+    low_delay: Option<axum::Extension<LowDelay>>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let low_delay = low_delay.map(|axum::Extension(low_delay)| low_delay);
+    http::voice_media_upgrade(node, low_delay, upgrade)
 }
 
 #[derive(serde::Deserialize)]

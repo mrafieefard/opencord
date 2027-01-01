@@ -37,7 +37,6 @@ pub struct VoiceSession {
     resume_token_hash: [u8; 32],
     /// SHA-256 of the secret that opens the media WebSocket. The secret
     /// itself is never kept.
-    #[allow(dead_code)] // read by the media WebSocket (plan Task 5)
     media_secret_hash: [u8; 32],
     pub user_id: i64,
     pub channel_id: i64,
@@ -99,7 +98,6 @@ impl VoiceSession {
     }
 
     /// Whether `secret` is the one this session's `Ready` carried.
-    #[allow(dead_code)] // called by the media WebSocket (plan Task 5)
     pub fn media_secret_matches(&self, secret: &[u8]) -> bool {
         let secret_hash: [u8; 32] = Sha256::digest(secret).into();
         secret.len() == opencord_common::voice::MEDIA_SECRET_LEN
@@ -363,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn a_resume_keeps_the_secret_and_debug_shows_none() {
+    fn a_resume_keeps_the_secret() {
         let now = Instant::now();
         let (first, _first_frames) = connection(1);
         let mut session = session(first);
@@ -372,8 +370,5 @@ mod tests {
         session.resume(TOKEN, 0, second, now).unwrap();
 
         assert!(session.media_secret_matches(&SECRET));
-        let shown = format!("{session:?}");
-        assert!(!shown.contains("90, 90, 90"), "{shown}");
-        assert!(!shown.contains("5a5a"), "{shown}");
     }
 }

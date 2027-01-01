@@ -144,6 +144,9 @@ pub struct Sfu {
     next_id: PeerId,
     peers: HashMap<PeerId, Peer>,
     by_source: HashMap<SocketAddr, PeerId>,
+    /// Made-up sources, each one peer's media socket: their packets go to
+    /// that peer only, never through the search of every peer.
+    labels: HashMap<SocketAddr, PeerId>,
     channels: HashMap<i64, Channel>,
     transmits: VecDeque<Transmit>,
     events: VecDeque<SfuEvent>,
@@ -268,6 +271,7 @@ impl Sfu {
             next_id: 1,
             peers: HashMap::new(),
             by_source: HashMap::new(),
+            labels: HashMap::new(),
             channels: HashMap::new(),
             transmits: VecDeque::new(),
             events: VecDeque::new(),
@@ -430,6 +434,17 @@ impl Sfu {
         }
     }
 
+    /// Packets from `source` come from `peer` alone: the node made the
+    /// address up for one of its media sockets.
+    pub fn bind_source(&mut self, source: SocketAddr, peer: PeerId) {
+        self.labels.insert(source, peer);
+    }
+
+    /// `source` is no longer anyone's.
+    pub fn unbind_source(&mut self, source: SocketAddr) {
+        self.labels.remove(&source);
+    }
+
     /// Removes a participant; the others stop receiving its media.
     pub fn remove_peer(&mut self, id: PeerId) {
         let track_ids: Vec<String> = self
@@ -450,6 +465,7 @@ impl Sfu {
         };
         peer.rtc.disconnect();
         self.by_source.retain(|_, peer_id| *peer_id != id);
+        self.labels.retain(|_, peer_id| *peer_id != id);
         let channel_id = peer.setup.channel_id;
         let others = match self.channels.get_mut(&channel_id) {
             Some(channel) => {
@@ -530,25 +546,26 @@ impl Sfu {
                 contents,
             },
         );
-        let known = self
-            .by_source
-            .get(&source)
-            .copied()
-            .filter(|id| self.peers.get(id).is_some_and(|p| p.rtc.accepts(&input)));
-        let id = match known {
-            Some(id) => id,
-            None => {
-                let Some(id) = self
-                    .peers
-                    .iter()
-                    .find(|(_, peer)| peer.rtc.accepts(&input))
-                    .map(|(id, _)| *id)
-                else {
-                    return;
-                };
-                self.by_source.insert(source, id);
-                id
-            }
+        let accepts = |id: &PeerId| self.peers.get(id).is_some_and(|p| p.rtc.accepts(&input));
+        let id = if let Some(bound) = self.labels.get(&source).copied() {
+            // A media socket speaks for its own peer or for nobody.
+            let Some(id) = Some(bound).filter(accepts) else {
+                return;
+            };
+            id
+        } else if let Some(id) = self.by_source.get(&source).copied().filter(accepts) {
+            id
+        } else {
+            let Some(id) = self
+                .peers
+                .iter()
+                .find(|(_, peer)| peer.rtc.accepts(&input))
+                .map(|(id, _)| *id)
+            else {
+                return;
+            };
+            self.by_source.insert(source, id);
+            id
         };
         let moved = self.peers.get(&id).is_some_and(|peer| {
             peer.address != Some(source) && signed_nomination(data, &peer.ice_password)

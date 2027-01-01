@@ -20,6 +20,7 @@ use crate::token::UsedTokens;
 use runtime::{Command, Runtime};
 
 mod gateway;
+mod media_socket;
 mod runtime;
 mod session;
 mod tracks;
@@ -182,6 +183,9 @@ impl std::fmt::Debug for VoiceNode {
 
 struct Inner {
     commands: mpsc::UnboundedSender<Command>,
+    /// Packets from media sockets, bounded: when the runtime is behind,
+    /// they are dropped.
+    media_packets: mpsc::Sender<media_socket::MediaPacket>,
     udp_port: u16,
     heartbeat_interval: Duration,
     counters: Arc<Counters>,
@@ -216,6 +220,7 @@ impl VoiceNode {
         )?;
         let (events_tx, events) = mpsc::unbounded_channel();
         let (commands, receiver) = mpsc::unbounded_channel();
+        let (media_packets, media_receiver) = mpsc::channel(media_socket::PACKET_QUEUE);
         let counters = Arc::new(Counters::default());
         let (stopped_tx, stopped) = watch::channel(false);
         let runtime = Runtime {
@@ -231,12 +236,14 @@ impl VoiceNode {
             pending: HashMap::new(),
             limits: HashMap::new(),
             counters: Arc::clone(&counters),
+            media: media_socket::MediaLinks::default(),
         };
-        tokio::spawn(runtime.run(receiver, stopped_tx));
+        tokio::spawn(runtime.run(receiver, media_receiver, stopped_tx));
         Ok((
             Self {
                 inner: Arc::new(Inner {
                     commands,
+                    media_packets,
                     udp_port,
                     heartbeat_interval: config.heartbeat_interval,
                     counters,
@@ -292,6 +299,12 @@ impl VoiceNode {
     /// §9.2–9.3).
     pub async fn serve_proxied(&self, socket: WebSocket, media_host: Option<String>) {
         gateway::serve(self.clone(), socket, media_host).await;
+    }
+
+    /// Serves one media WebSocket (`/voice/media`) until it closes: its
+    /// packets are a voice session's media, as datagrams would be on UDP.
+    pub async fn serve_media(&self, socket: WebSocket) {
+        media_socket::serve(self.clone(), socket).await;
     }
 
     /// Ends every voice session (clients wait for the main server to send
