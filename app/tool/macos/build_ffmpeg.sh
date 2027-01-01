@@ -10,7 +10,7 @@
 #   app/tool/macos/build_ffmpeg.sh <prefix>
 #
 # The dylibs are universal (x86_64 and arm64; one is a cross build), need
-# macOS 13 (D34), and are named @rpath/libavcodec.N.dylib and so on. Then
+# macOS 15, and are named @rpath/libavcodec.N.dylib and so on. Then
 # build the app with FFMPEG_DIR=<prefix> (the podspec links them and the
 # Runner copies them into the app). Needs Xcode's command line tools, nasm,
 # pkg-config, meson and ninja.
@@ -20,7 +20,7 @@ dav1d_version=1.5.5
 dav1d_sha256=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
 ffmpeg_version=9.0.2
 ffmpeg_sha256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
-min_macos=13.0
+min_macos=15.0
 
 prefix=${1:?usage: build_ffmpeg.sh <prefix>}
 mkdir -p "$prefix"

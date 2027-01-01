@@ -943,7 +943,7 @@ jobs:
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
             <key>CFBundleVersion</key><string>$GITHUB_RUN_NUMBER</string>
-            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>LSMinimumSystemVersion</key><string>15.0</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict>
           </plist>
@@ -1292,13 +1292,13 @@ jobs:
             echo "| Platform | Installer | Without installing |"
             echo "| --- | --- | --- |"
             echo "| Windows (x64) | [opencord-setup-windows-x64.exe]($base/opencord-setup-windows-x64.exe) | [opencord-windows-x64.zip]($base/opencord-windows-x64.zip) |"
-            echo "| macOS (Apple silicon and Intel) | [opencord-setup-macos.dmg]($base/opencord-setup-macos.dmg) | [opencord-macos.zip]($base/opencord-macos.zip) |"
+            echo "| macOS 15 and up (Apple silicon and Intel) | [opencord-setup-macos.dmg]($base/opencord-setup-macos.dmg) | [opencord-macos.zip]($base/opencord-macos.zip) |"
             echo "| Linux (x64) | [opencord-setup-linux-x64]($base/opencord-setup-linux-x64) | [opencord-linux-x64.tar.gz]($base/opencord-linux-x64.tar.gz) |"
             # The APK is in the release only when it was signed with Opencord's key.
             if [[ -f dist/opencord-android.apk ]]; then
               echo "| Android 8.0 and up | [opencord-android.apk]($base/opencord-android.apk) | |"
             fi
-            echo "| iPhone (iOS 16.4 and up) | [opencord-ios-unsigned.ipa]($base/opencord-ios-unsigned.ipa) | |"
+            echo "| iPhone (iOS 18 and up) | [opencord-ios-unsigned.ipa]($base/opencord-ios-unsigned.ipa) | |"
             echo
             echo "The installers install for you alone, with no administrator needed, and keep Opencord on the newest **$CHANNEL** build: it checks for updates each time it starts. Settings → About switches the track. A copy run from the zip or tarball doesn't update itself."
             echo
