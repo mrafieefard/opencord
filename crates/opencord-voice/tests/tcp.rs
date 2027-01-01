@@ -508,14 +508,23 @@ async fn a_slow_tcp_viewer_gets_a_smaller_picture_and_whole_sound() {
     while let Ok(Some(event)) = tokio::time::timeout_at(end, viewer.media.recv()).await {
         record(event, &mut video, &mut heard);
     }
+    let sent_then = sent.lock().unwrap().clone();
+    let heard_then = heard.len();
+    // Then on, well past the time a pause lowers the budget for: the
+    // picture must not stop once that ends.
+    let end = tokio::time::Instant::now() + WATCHED_AFTER - Duration::from_secs(10);
+    while let Ok(Some(event)) = tokio::time::timeout_at(end, viewer.media.recv()).await {
+        record(event, &mut video, &mut heard);
+    }
     talking.abort();
 
-    let sent = sent.lock().unwrap().clone();
+    let sent = sent_then;
+    let heard = &heard[..heard_then];
     // Frames sent in the 10 s, but not in its last 800 ms: those may
     // still be on their way.
     let last_measured = sent
         .iter()
-        .rposition(|at| Instant::now() - *at >= Duration::from_millis(800))
+        .rposition(|at| *sent.last().unwrap() - *at >= Duration::from_millis(800))
         .unwrap();
     let measured = first_measured..=last_measured;
     let on_time = heard[measured_from..]
@@ -561,8 +570,25 @@ async fn a_slow_tcp_viewer_gets_a_smaller_picture_and_whole_sound() {
         on_time * 100 >= count * 99,
         "{on_time} of {count} frames within 400 ms"
     );
-    assert!(!layers_after.is_empty(), "the picture stopped");
+    // Every 5 s after settling has video.
+    let windows = (WATCHED_AFTER.as_secs() / 5) as u32;
+    let empty: Vec<u32> = (0..windows)
+        .filter(|window| {
+            let from = settled + Duration::from_secs(5) * *window;
+            let to = from + Duration::from_secs(5);
+            !video.iter().any(|(at, _)| *at >= from && *at < to)
+        })
+        .collect();
+    assert!(
+        empty.is_empty(),
+        "no video in these 5 s windows after settling: {empty:?}"
+    );
 }
+
+/// How long the slow viewer is watched once settled: more than the 20 s
+/// a pause lowers its budget for (`sfu/pause.rs`, `PAUSE_HOLD`), plus a
+/// few seconds.
+const WATCHED_AFTER: Duration = Duration::from_secs(30);
 
 // The relays the tests above and later ones use (common/relay.rs).
 
@@ -680,6 +706,73 @@ async fn the_tcp_relay_cuts_freezes_and_refuses_media_connections_only() {
     assert!(round_trip(&mut allowed, 100, WAIT).await.is_some());
 
     assert!(round_trip(&mut other, 100, WAIT).await.is_some());
+}
+
+#[tokio::test]
+async fn a_cut_resets_at_once_and_delivers_nothing_queued() {
+    let relay = TcpRelay::start(tcp_echo().await).await;
+    let mut media = through(&relay, MEDIA_REQUEST).await;
+    relay.slow_media(1_000_000, Duration::from_millis(300));
+    // On its way: 300 ms to the echo, 300 ms back.
+    media.write_all(&[7; 1000]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let cut_at = Instant::now();
+    relay.cut_media();
+    let mut rest = [0; 1000];
+    let ended = tokio::time::timeout(WAIT, media.read(&mut rest))
+        .await
+        .unwrap();
+    let after = cut_at.elapsed();
+
+    assert!(
+        matches!(&ended, Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset),
+        "{ended:?}"
+    );
+    assert!(after < Duration::from_millis(100), "after {after:?}");
+}
+
+/// A node-side server that writes as fast as it may, counting what its
+/// socket took.
+async fn tcp_firehose() -> (SocketAddr, Arc<std::sync::atomic::AtomicU64>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let written = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let count = Arc::clone(&written);
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        socket2::SockRef::from(&stream)
+            .set_send_buffer_size(4096)
+            .unwrap();
+        let mut request = vec![0; 4096];
+        assert!(stream.read(&mut request).await.unwrap() > 0, "no request");
+        let chunk = vec![7; 1500];
+        while stream.write_all(&chunk).await.is_ok() {
+            count.fetch_add(1500, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    (address, written)
+}
+
+#[tokio::test]
+async fn an_app_that_stops_reading_backs_up_to_the_node() {
+    let (node, written) = tcp_firehose().await;
+    let relay = TcpRelay::start(node).await;
+    relay.slow_media(8_000_000, Duration::from_millis(50));
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let mut app = socket.connect(relay.address()).await.unwrap();
+    app.write_all(MEDIA_REQUEST).await.unwrap();
+    // The app reads nothing from here on.
+
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let before = written.load(std::sync::atomic::Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let grown = written.load(std::sync::atomic::Ordering::Relaxed) - before;
+
+    // At 8 Mbit/s an unbounded relay would take 1 MB more in that second.
+    assert!(grown < 50_000, "the node wrote {grown} more bytes");
+    drop(app);
 }
 
 /// A UDP server that sends back what it gets, and the sources it saw.

@@ -814,6 +814,7 @@ impl Sfu {
             // audio included.
             let desired = desired_video as f64 * (1.0 + allocation::UPGRADE_HEADROOM) / VIDEO_SHARE;
             let desired_bitrate = (desired.ceil() as u64 + audio) * u64::from(desired_video > 0);
+            let desired_bitrate = pause::desired_bitrate(peer, desired_bitrate, audio);
             peer.rtc
                 .bwe()
                 .set_desired_bitrate(Bitrate::bps(desired_bitrate));

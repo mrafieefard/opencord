@@ -7,10 +7,11 @@
 //! in [`KEYFRAME_FOR_SLOW_EVERY`] for each such viewer, so the others'
 //! picture and bitrate don't change. Sound never pauses.
 //!
-//! Falling behind counts as congestion: for [`PAUSE_HOLD`], the viewer's
-//! video budget drops to half of what it was being sent, but never below
-//! the lowest layers of what it wants, and its downlink isn't probed
-//! while it is behind.
+//! Falling behind counts as congestion: for [`PAUSE_HOLD`], and after
+//! that until its estimate carries them again, the viewer's video budget
+//! drops to half of what it was being sent, but never below the lowest
+//! layers of what it wants. While it is behind its downlink isn't probed
+//! and the estimator is told it wants its sound alone.
 
 use std::time::{Duration, Instant};
 
@@ -99,14 +100,25 @@ pub(super) fn within_pause_cap(
     if pause.behind {
         // Not calm: no probe, and no estimate taken on trust.
         peer.congested = Some(now);
-    } else if !lately {
+    } else if !lately && budget >= floor {
+        // Lifted only once the estimate alone carries the lowest layers
+        // again: otherwise no video would go, the queue would never age,
+        // and nothing would bring the picture back.
         pause.cap = None;
     }
     // While a viewer's pauses hold its budget, they stop its video, not
-    // the estimate: it falls while no video goes (and with what was
-    // dropped), and could keep it off for good. If even the lowest layers
-    // don't fit, the queue ages and the viewer pauses again.
+    // the estimate: it falls while no video goes, and could keep it off
+    // for good. If even the lowest layers don't fit, the queue ages and
+    // the viewer pauses again.
     pause.cap.map_or(budget, |cap| cap.min(budget).max(floor))
+}
+
+/// What the estimator is told a viewer wants: while it is behind, its
+/// sound alone. Padding str0m would send to probe for more is dropped
+/// (it is video), and the viewer would report it lost, dragging its
+/// estimate down for nothing.
+pub(super) fn desired_bitrate(peer: &Peer, wanted: u64, audio: u64) -> u64 {
+    if peer.pause.behind { audio } else { wanted }
 }
 
 impl Sfu {

@@ -918,3 +918,34 @@ fn a_slow_viewer_costs_the_publisher_one_keyframe_in_five_seconds() {
         "gaps or repeats for Carol"
     );
 }
+
+#[test]
+fn a_viewer_whose_estimate_fell_while_behind_keeps_its_lowest_layer() {
+    // Bob's link carries less than the lowest layer; he falls behind once
+    // and his estimate sinks below it. When the pause's 20 s are over he
+    // must still get the lowest layer: with no video, his queue would
+    // never age again, and nothing would bring the picture back.
+    let mut net = Net::new();
+    let (alice, bob, _) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 180)]);
+    net.run(Duration::from_secs(3));
+    assert_eq!(net.clients[bob].last_layer(track.ssrc), Some(0));
+    net.limit_downlink(
+        bob,
+        Some(NetemConfig::new().link(Bitrate::kbps(100), DataSize::bytes(5_000))),
+    );
+    net.run(Duration::from_secs(3));
+    behind(&mut net, bob, true);
+    net.run(Duration::from_millis(500));
+    behind(&mut net, bob, false);
+
+    net.run(Duration::from_secs(25));
+
+    let lately = net.now - Duration::from_secs(3);
+    assert!(
+        !net.clients[bob].video_on(track.ssrc, lately).is_empty(),
+        "the picture stopped for good"
+    );
+}

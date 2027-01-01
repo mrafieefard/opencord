@@ -4,22 +4,21 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use opencord_common::voice::MEDIA_PATH;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UdpSocket};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 /// The most a relay reads at once: a shaped link moves about a packet at
 /// a time.
 const CHUNK: usize = 1500;
-/// The relay's receive buffers on a shaped connection (Linux doubles it).
+/// The relay's socket buffers on a media connection (Linux doubles them).
 /// What waits for a slow link waits at the node, in its queue, not here.
 const SHAPED_BUFFER: u32 = 4096;
 
@@ -103,7 +102,8 @@ impl TcpRelay {
         });
     }
 
-    /// Open media connections break at once, both ways.
+    /// Open media connections break at once, both ways, with an RST:
+    /// nothing queued in the relay is delivered after it.
     pub fn cut_media(&self) {
         for control in lock(&self.state).media.drain(..) {
             control.cut.send_replace(true);
@@ -160,7 +160,13 @@ async fn relay_tcp(
     }
     let socket = TcpSocket::new_v4().unwrap();
     if media {
+        // Small buffers both ways on both sockets: what waits, waits at
+        // the ends, not in the relay's kernel buffers.
         socket.set_recv_buffer_size(SHAPED_BUFFER).unwrap();
+        socket.set_send_buffer_size(SHAPED_BUFFER).unwrap();
+        socket2::SockRef::from(&app)
+            .set_send_buffer_size(SHAPED_BUFFER as usize)
+            .unwrap();
     }
     let Ok(mut node) = socket.connect(to).await else {
         return;
@@ -174,103 +180,160 @@ async fn relay_tcp(
         let _ = tokio::io::copy_bidirectional(&mut app, &mut node).await;
         return;
     }
-    let (cut, cut_seen) = watch::channel(false);
+    let (cut, mut cut_seen) = watch::channel(false);
     let (frozen, frozen_seen) = watch::channel(false);
     lock(&state).media.push(Control { cut, frozen });
-    let (app_read, app_write) = app.into_split();
-    let (node_read, mut node_write) = node.into_split();
-    if node_write.write_all(&first).await.is_err() {
+    if node.write_all(&first).await.is_err() {
         return;
     }
-    let up = tokio::spawn(pump(
+    // Second handles on both sockets: a cut closes them with an RST
+    // (SO_LINGER 0), once the pumps holding them are gone.
+    let app_socket = second_handle(&app);
+    let node_socket = second_handle(&node);
+    // `tokio::io::split` halves don't shut the socket down when dropped,
+    // so nothing but the RST goes out after a cut.
+    let (app_read, app_write) = tokio::io::split(app);
+    let (node_read, node_write) = tokio::io::split(node);
+    let mut up = tokio::spawn(pump(
         app_read,
         node_write,
         shaping.clone(),
         frozen_seen.clone(),
     ));
-    let down = tokio::spawn(pump(node_read, app_write, shaping, frozen_seen));
-    let mut cut_seen = cut_seen;
-    // Either way ending, or a cut, ends both: the sockets drop.
-    let (mut up, mut down) = (up, down);
-    tokio::select! {
-        _ = cut_seen.wait_for(|cut| *cut) => {}
-        _ = &mut up => {}
-        _ = &mut down => {}
+    let mut down = tokio::spawn(pump(node_read, app_write, shaping, frozen_seen));
+    // Either way ending, or a cut, ends both.
+    let was_cut = tokio::select! {
+        _ = cut_seen.wait_for(|cut| *cut) => true,
+        _ = &mut up => false,
+        _ = &mut down => false,
+    };
+    if was_cut {
+        for socket in [&app_socket, &node_socket] {
+            socket.set_linger(Some(Duration::ZERO)).unwrap();
+        }
     }
     up.abort();
     down.abort();
+    // Cancelled or done, either way the halves are dropped after this.
+    let _ = up.await;
+    let _ = down.await;
 }
 
-/// Carries one way: reads no faster than the link's rate (so a slow link
-/// backs up into the sender's socket, as a real one does), and writes each
-/// chunk `delay` after it was read.
+#[cfg(unix)]
+fn second_handle(stream: &TcpStream) -> socket2::Socket {
+    use std::os::fd::AsFd;
+    socket2::Socket::from(stream.as_fd().try_clone_to_owned().unwrap())
+}
+
+#[cfg(windows)]
+fn second_handle(stream: &TcpStream) -> socket2::Socket {
+    use std::os::windows::io::AsSocket;
+    socket2::Socket::from(stream.as_socket().try_clone_to_owned().unwrap())
+}
+
+/// Bytes read but not yet written, shared by one direction's reader and
+/// writer.
+#[derive(Default)]
+struct Backlog {
+    bytes: AtomicUsize,
+    drained: Notify,
+}
+
+/// How much a direction holds before its reader stops: what the link
+/// carries in its delay, plus a few chunks. A slow reader at the far end
+/// then backs up into the near end's socket, as on a real route.
+fn backlog_limit(shaping: Shaping) -> usize {
+    let in_flight = shaping.rate.map_or(0, |rate| {
+        (rate as f64 / 8.0 * shaping.delay.as_secs_f64()) as usize
+    });
+    in_flight + 4 * CHUNK
+}
+
+/// Carries one way: reads no faster than the link's rate, and no further
+/// ahead of the writer than [`backlog_limit`] (so a slow link or a slow
+/// reader backs up into the sender's socket, as a real one does), and
+/// writes each chunk `delay` after it was read.
 async fn pump(
-    mut from: OwnedReadHalf,
-    to: OwnedWriteHalf,
+    mut from: ReadHalf<TcpStream>,
+    to: WriteHalf<TcpStream>,
     shaping: watch::Receiver<Shaping>,
     frozen: watch::Receiver<bool>,
 ) {
+    let backlog = Backlog::default();
     let (line, delayed) = mpsc::unbounded_channel::<(Instant, Vec<u8>)>();
-    let writer = tokio::spawn(write_delayed(to, delayed, frozen.clone()));
-    let mut free_at = Instant::now();
-    let mut buffer = vec![0; CHUNK];
-    loop {
-        let mut watching = frozen.clone();
-        if watching.wait_for(|frozen| !*frozen).await.is_err() {
-            break;
-        }
-        let read = tokio::select! {
-            read = from.read(&mut buffer) => read,
-            // Frozen while waiting: read nothing more.
-            _ = watching.wait_for(|frozen| *frozen) => continue,
-        };
-        let size = match read {
-            Ok(0) | Err(_) => break,
-            Ok(size) => size,
-        };
-        if *frozen.borrow() {
-            // Read just as it froze: it goes nowhere, as on a dead route.
-            continue;
-        }
-        let Shaping { rate, delay } = *shaping.borrow();
-        let now = Instant::now();
-        let sent_at = match rate {
-            Some(rate) => {
-                let start = free_at.max(now);
-                let time = Duration::from_secs_f64(size as f64 * 8.0 / rate as f64);
-                free_at = start + time;
-                free_at
+    let reading = async {
+        let mut free_at = Instant::now();
+        let mut buffer = vec![0; CHUNK];
+        loop {
+            let mut watching = frozen.clone();
+            if watching.wait_for(|frozen| !*frozen).await.is_err() {
+                break;
             }
-            None => now,
-        };
-        if line
-            .send((sent_at + delay, buffer[..size].to_vec()))
-            .is_err()
-        {
-            break;
+            // Register before looking, so a drain in between isn't missed.
+            let drained = backlog.drained.notified();
+            if backlog.bytes.load(Ordering::Acquire) > backlog_limit(*shaping.borrow()) {
+                drained.await;
+                continue;
+            }
+            let read = tokio::select! {
+                read = from.read(&mut buffer) => read,
+                // Frozen while waiting: read nothing more.
+                _ = watching.wait_for(|frozen| *frozen) => continue,
+            };
+            let size = match read {
+                Ok(0) | Err(_) => break,
+                Ok(size) => size,
+            };
+            if *frozen.borrow() {
+                // Read just as it froze: it goes nowhere, as on a dead route.
+                continue;
+            }
+            let Shaping { rate, delay } = *shaping.borrow();
+            let now = Instant::now();
+            let sent_at = match rate {
+                Some(rate) => {
+                    let start = free_at.max(now);
+                    let time = Duration::from_secs_f64(size as f64 * 8.0 / rate as f64);
+                    free_at = start + time;
+                    free_at
+                }
+                None => now,
+            };
+            backlog.bytes.fetch_add(size, Ordering::AcqRel);
+            if line
+                .send((sent_at + delay, buffer[..size].to_vec()))
+                .is_err()
+            {
+                break;
+            }
+            // The next read waits for the link to be free.
+            tokio::time::sleep_until(free_at).await;
         }
-        // The next read waits for the link to be free.
-        tokio::time::sleep_until(free_at).await;
-    }
-    drop(line);
+        drop(line);
+    };
     // The writer ends once the line is empty, or its side broke.
-    let _ = writer.await;
+    tokio::join!(
+        reading,
+        write_delayed(to, delayed, &backlog, frozen.clone())
+    );
 }
 
 async fn write_delayed(
-    mut to: OwnedWriteHalf,
+    mut to: WriteHalf<TcpStream>,
     mut delayed: mpsc::UnboundedReceiver<(Instant, Vec<u8>)>,
+    backlog: &Backlog,
     frozen: watch::Receiver<bool>,
 ) {
     while let Some((at, data)) = delayed.recv().await {
         tokio::time::sleep_until(at).await;
-        if *frozen.borrow() {
-            continue;
-        }
-        if to.write_all(&data).await.is_err() {
+        let written = *frozen.borrow() || to.write_all(&data).await.is_ok();
+        backlog.bytes.fetch_sub(data.len(), Ordering::AcqRel);
+        backlog.drained.notify_one();
+        if !written {
             return;
         }
     }
+    // Over: the far end sees the close.
     let _ = to.shutdown().await;
 }
 
