@@ -167,8 +167,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
           actions: [
             if (notice.actionLabel case final label?)
               ToastAction(
-                // Unmute is the only action a voice notice offers.
-                icon: OcIcons.mic,
+                // Unmute, the common one, has the microphone.
+                icon: notice.actionIcon ?? OcIcons.mic,
                 label: label,
                 onPressed: notice.onAction ?? () {},
               ),

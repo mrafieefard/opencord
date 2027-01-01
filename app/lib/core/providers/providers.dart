@@ -6,6 +6,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show IconData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/hotkeys.dart';
@@ -1296,10 +1297,19 @@ final audioDeviceListProvider =
 /// notice replaces the last, even with the same words.
 @immutable
 class AudioNotice {
-  const AudioNotice(this.message, {this.actionLabel, this.onAction});
+  const AudioNotice(
+    this.message, {
+    this.actionLabel,
+    this.actionIcon,
+    this.onAction,
+  });
 
   final String message;
   final String? actionLabel;
+
+  /// What the action's round button shows, since its label is only a
+  /// tooltip; the microphone, for Unmute, when null.
+  final IconData? actionIcon;
   final VoidCallback? onAction;
 }
 
@@ -1336,12 +1346,17 @@ class AudioNoticeNotifier extends Notifier<AudioNotice?> {
     );
   }
 
-  void show(String message, {String? actionLabel, VoidCallback? onAction}) =>
-      state = AudioNotice(
-        message,
-        actionLabel: actionLabel,
-        onAction: onAction,
-      );
+  void show(
+    String message, {
+    String? actionLabel,
+    IconData? actionIcon,
+    VoidCallback? onAction,
+  }) => state = AudioNotice(
+    message,
+    actionLabel: actionLabel,
+    actionIcon: actionIcon,
+    onAction: onAction,
+  );
 }
 
 /// Whether hotkeys work while Opencord is in the background; null until

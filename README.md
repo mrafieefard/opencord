@@ -264,7 +264,7 @@ endpoint = "wss://voice1.example.com:7712"
 secret_file = "voice1.secret"
 ```
 
-Restart the main server. It logs `a voice node registered` when the node has connected. The server's own node takes calls too, unless you turn off **Local voice server** in Voice & Video to use only external nodes. With it off and external nodes listed, the owner gets a notice with a **Turn on local voice** button if no node has been online for 30 seconds.
+Restart the main server. It logs `a voice node registered` when the node has connected. The server's own node takes calls too, unless you turn off **Local voice server** in Voice & Video to use only external nodes. With it off and external nodes listed, the owner gets a notice with a button to turn local voice on if no node has been online for 30 seconds.
 
 ## Changing database queries
 
