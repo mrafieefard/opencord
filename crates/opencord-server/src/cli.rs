@@ -11,7 +11,7 @@ use crate::config::Config;
 use crate::db::meta::ServerMeta;
 use crate::db::{self, invites};
 use crate::hosting::registry::{self, SETTINGS};
-use crate::hosting::{Hosting, SAVED_PREFIX, Sources, import, saved_offline};
+use crate::hosting::{Hosting, SAVED_PREFIX, Sources, import, resolve_offline, saved_offline};
 use crate::state::now_ms;
 use crate::tls;
 use tracing_subscriber::EnvFilter;
@@ -105,7 +105,9 @@ pub async fn create_invite(
     })
 }
 
-pub async fn reset_claim_token(config: &Config) -> anyhow::Result<OwnerLink> {
+/// A new claim token, as a link to the host and port saved in the app.
+pub async fn reset_claim_token(sources: Sources) -> anyhow::Result<OwnerLink> {
+    let config = &resolve_offline(sources).await?;
     let pool = open_database(config).await?;
     let claim_token = bootstrap::reset_claim_token(&pool).await?;
     Ok(OwnerLink {
@@ -544,7 +546,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         assert!(create_invite(&config(&dir), None, None).await.is_err());
-        assert!(reset_claim_token(&config(&dir)).await.is_err());
+        assert!(
+            reset_claim_token(Sources::from_config(config(&dir)))
+                .await
+                .is_err()
+        );
         let sources = Sources::from_config(config(&dir));
         assert!(
             change_setting(&sources, "uploads.max_file_mb", Some("5"))

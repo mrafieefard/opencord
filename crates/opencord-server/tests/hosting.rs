@@ -455,6 +455,37 @@ async fn an_invite_made_before_the_first_start_after_an_update_names_the_files_h
     assert_eq!(link.address.host, "chat.example");
 }
 
+#[tokio::test]
+async fn a_reset_claim_token_link_names_the_host_saved_in_the_app() {
+    // Change that must fail it: `reset-claim-token` reading the host from
+    // the file and the environment only, not the one saved in the app.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencord.toml");
+    let env = quiet_with(&[("OPENCORD_VOICE_ENABLED", "false")]);
+    start(&path, &env).await.shutdown().await;
+    let pool = db::connect(&dir.path().join("data").join(db::DATABASE_FILE))
+        .await
+        .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    db::meta::put(
+        &mut conn,
+        "hosting.server.public_host",
+        Some("chat.example"),
+    )
+    .await
+    .unwrap();
+    db::meta::put(&mut conn, "hosting.server.public_port", Some("7443"))
+        .await
+        .unwrap();
+    drop(conn);
+    pool.close().await;
+
+    let link = cli::reset_claim_token(read(&path, &env)).await.unwrap();
+
+    assert_eq!(link.address.host, "chat.example");
+    assert_eq!(link.address.port, 7443);
+}
+
 // Changing the settings from the app (feature 1, Task 4).
 
 use opencord_common::permissions::Permissions;

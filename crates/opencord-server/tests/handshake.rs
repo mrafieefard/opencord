@@ -7,6 +7,7 @@ use common::{TestClient, TestServer, key, owner};
 use opencord_common::permissions::Permissions;
 use opencord_proto::v1 as proto;
 use opencord_server::config::Config;
+use opencord_server::hosting::Sources;
 use proto::envelope::Payload;
 
 #[tokio::test]
@@ -109,7 +110,7 @@ async fn a_claim_token_reset_while_running_works_without_a_restart() {
     owner(&server).await;
     let mut config = Config::default();
     config.server.data_dir = server.dir.path().join("data");
-    let token = opencord_server::cli::reset_claim_token(&config)
+    let token = opencord_server::cli::reset_claim_token(Sources::from_config(config))
         .await
         .unwrap()
         .claim_token;

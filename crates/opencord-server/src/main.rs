@@ -73,7 +73,7 @@ async fn run() -> anyhow::Result<()> {
             Ok(())
         }
         Command::ResetClaimToken => {
-            println!("{}", cli::reset_claim_token(&sources.base).await?);
+            println!("{}", cli::reset_claim_token(sources).await?);
             Ok(())
         }
     }
