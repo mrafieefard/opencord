@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../radio_dot.dart';
 import '../theme.dart';
 import '../view.dart';
 import 'popup_menu.dart';
@@ -172,15 +173,27 @@ class _OptionTileState extends State<_OptionTile> {
         child: Container(
           color: bg,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontFamily: theme.text.fontFamily ?? 'Inter',
-              fontSize: 14,
-              color: widget.isSelected
-                  ? theme.colors['accent']!
-                  : theme.colors['text']!,
-            ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontFamily: theme.text.fontFamily ?? 'Inter',
+                    fontSize: 14,
+                    color: widget.isSelected
+                        ? theme.colors['accent']!
+                        : theme.colors['text']!,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              RadioDot(
+                value: widget.isSelected,
+                dot: theme.colors['accent']!,
+                border: theme.colors['text_muted']!,
+              ),
+            ],
           ),
         ),
       ),

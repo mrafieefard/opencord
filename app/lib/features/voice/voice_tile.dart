@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:opencord/core/model/sound.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/features/soundboard/soundboard_ring.dart';
+import 'package:opencord/features/voice/voice_dock.dart';
 
 import 'package:opencord/ui/motion/flip_box.dart';
 import 'package:opencord/ui/motion/oc_spring.dart';
@@ -13,6 +14,7 @@ import 'package:opencord/ui/motion/spring_value.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
+import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/avatar.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
@@ -28,6 +30,8 @@ class VoiceTileView extends StatelessWidget {
     this.screen = false,
     this.muted = false,
     this.deafened = false,
+    this.serverMuted = false,
+    this.serverDeafened = false,
     this.mutedHere = false,
     this.camera = false,
     this.paused = false,
@@ -39,9 +43,10 @@ class VoiceTileView extends StatelessWidget {
     this.onTap,
     this.onSecondaryTap,
     this.onWatch,
-    this.onStopWatching,
+    this.watching = false,
     this.viewers,
     this.onViewers,
+    this.onBringBack,
     this.picture,
   });
 
@@ -57,6 +62,10 @@ class VoiceTileView extends StatelessWidget {
   /// By themselves or by a moderator.
   final bool muted;
   final bool deafened;
+
+  /// A moderator did it: its mark is red.
+  final bool serverMuted;
+  final bool serverDeafened;
 
   /// Muted on this device only (the per-user menu, desktop UI plan §17.3).
   final bool mutedHere;
@@ -90,12 +99,18 @@ class VoiceTileView extends StatelessWidget {
   /// they click Watch (§9.5).
   final VoidCallback? onWatch;
 
-  /// A watched screen, shown large: stops watching it.
-  final VoidCallback? onStopWatching;
+  /// Someone else's screen, being watched: unless [small], nothing lies on
+  /// the stream but its sharer's name, which comes and goes with the dock.
+  final bool watching;
 
   /// This device's own screen: how many watch, and who.
   final int? viewers;
   final VoidCallback? onViewers;
+
+  /// Set while the tile is in a window of its own: it says so in place of the
+  /// picture, shows no speaking or sound (the window does), and this closes
+  /// the window.
+  final VoidCallback? onBringBack;
 
   static const double _avatar = 72, _smallAvatar = 36, _liveInset = 10;
 
@@ -107,17 +122,47 @@ class VoiceTileView extends StatelessWidget {
     screen ? "$name's screen, ${paused ? 'paused' : 'live'}" : name,
     if (screen && mutedHere) 'sound muted by you',
     if (!screen && camera) paused ? 'camera paused' : 'camera on',
-    if (!screen && deafened) 'deafened' else if (!screen && muted) 'muted',
+    if (!screen && serverMuted) 'server muted',
+    if (!screen && serverDeafened)
+      'server deafened'
+    else if (!screen && deafened)
+      'deafened'
+    else if (!screen && muted && !serverMuted)
+      'muted',
     if (!screen && mutedHere) 'muted by you',
-    if (!screen && speaking) 'speaking',
-    if (!screen && sound != null) 'playing ${sound!.name}',
+    if (!screen && onBringBack == null) ...[
+      if (speaking) 'speaking',
+      if (sound != null) 'playing ${sound!.name}',
+    ],
+    if (onBringBack != null) 'in another window',
   ].join(', ');
+
+  /// What the name carries; a moderator's marks, which show beside their
+  /// own, are the ones marked true.
+  List<(IconData, bool)> get _marks {
+    if (screen) {
+      return [(mutedHere ? OcIcons.volumeOff : OcIcons.monitor, false)];
+    }
+    return [
+      if (serverMuted) (OcIcons.micOff, true),
+      if (serverDeafened)
+        (OcIcons.headsetOff, true)
+      else if (deafened)
+        (OcIcons.headsetOff, false)
+      else if (muted && !serverMuted)
+        (OcIcons.micOff, false)
+      else if (mutedHere && !serverMuted)
+        (OcIcons.volumeOff, false),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
     final radius = BorderRadius.circular(OcRadius.tile);
-    final playing = !screen ? sound : null;
+    // Who speaks, and their sounds, show where the tile is.
+    final away = onBringBack != null;
+    final playing = !screen && !away ? sound : null;
     return Hoverable(
       onTap: onTap,
       onSecondaryTap: onSecondaryTap,
@@ -134,7 +179,7 @@ class VoiceTileView extends StatelessWidget {
             border: Border.all(color: colors.border),
           ),
           // Drawn over the content so speaking never moves anything.
-          foregroundDecoration: speaking && !screen
+          foregroundDecoration: speaking && !screen && !away && playing == null
               ? BoxDecoration(
                   borderRadius: radius,
                   border: Border.all(color: colors.text, width: 2),
@@ -145,21 +190,33 @@ class VoiceTileView extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (screen)
+                if (onBringBack case final bringBack?)
+                  _TilePrompt(
+                    words: 'In another window',
+                    action: 'Bring back',
+                    onPressed: bringBack,
+                    small: small,
+                    icon: OcIcons.openInNew,
+                  )
+                else if (screen)
                   if (video case final feed? when feed.textureId != null)
                     // Shared text stays whole: fitted, never cropped.
                     VideoFeedView(feed: feed, fit: BoxFit.contain)
                   else if (onWatch case final watch?)
-                    _WatchPrompt(name: name, small: small, onWatch: watch)
+                    _TilePrompt(
+                      words: '$name is live',
+                      action: 'Watch',
+                      onPressed: watch,
+                      small: small,
+                    )
                   else if (!small)
                     const ScreenFeed()
                   else
                     const SizedBox.shrink()
                 else if (video case final feed? when feed.textureId != null)
-                  VideoFeedView(
-                    feed: feed,
-                    fit: focused ? BoxFit.contain : BoxFit.cover,
-                  )
+                  // Shown large, the tile has the camera's shape: filling it
+                  // crops nothing, and nothing jumps as it grows.
+                  VideoFeedView(feed: feed)
                 else if (camera)
                   const _CameraSilhouette()
                 else
@@ -180,7 +237,7 @@ class VoiceTileView extends StatelessWidget {
                   ),
                 // A stream not watched yet keeps its Watch prompt; its
                 // badge says it's paused.
-                if (paused && (screen ? onWatch == null : camera))
+                if (!away && paused && (screen ? onWatch == null : camera))
                   PausedVideoOverlay(
                     label: screen ? 'Screen share paused' : 'Camera paused',
                   ),
@@ -190,22 +247,13 @@ class VoiceTileView extends StatelessWidget {
                   bottom: small ? OcSpace.s4 : OcSpace.s8,
                   child: Align(
                     alignment: Alignment.bottomLeft,
-                    child: _NamePill(
-                      name: name,
-                      icon: screen
-                          ? (mutedHere ? OcIcons.volumeOff : OcIcons.monitor)
-                          : deafened
-                          ? OcIcons.headsetOff
-                          : muted
-                          ? OcIcons.micOff
-                          : mutedHere
-                          ? OcIcons.volumeOff
-                          : null,
-                      small: small,
+                    child: _WithDock(
+                      follows: watching && !small && !away,
+                      child: _NamePill(name: name, marks: _marks, small: small),
                     ),
                   ),
                 ),
-                if (screen && !small)
+                if (screen && !small && !watching && !away)
                   Positioned(
                     top: _liveInset,
                     right: _liveInset,
@@ -224,15 +272,12 @@ class VoiceTileView extends StatelessWidget {
                     child: ExcludeSemantics(
                       child: Text(
                         emoji,
-                        style: TextStyle(fontSize: small ? 14 : 20),
+                        style: TextStyle(
+                          fontFamily: OcText.emojiFamily,
+                          fontSize: small ? 14 : 20,
+                        ),
                       ),
                     ),
-                  ),
-                if (onStopWatching case final stop? when focused)
-                  Positioned(
-                    right: OcSpace.s8,
-                    bottom: OcSpace.s8,
-                    child: OcButton(label: 'Stop watching', onPressed: stop),
                   ),
               ],
             ),
@@ -276,11 +321,37 @@ class VideoFeedView extends StatelessWidget {
   }
 }
 
+/// Fades [child] out with the dock while it [follows] it.
+class _WithDock extends StatelessWidget {
+  const _WithDock({required this.follows, required this.child});
+
+  final bool follows;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final visible =
+        !follows || (VoiceDockActivity.of(context)?.visible ?? true);
+    return AnimatedOpacity(
+      opacity: visible ? 1 : 0,
+      duration: OcMotion.of(context).fadeQuick,
+      curve: OcMotion.curve,
+      child: child,
+    );
+  }
+}
+
 class _NamePill extends StatelessWidget {
-  const _NamePill({required this.name, required this.icon, this.small = false});
+  const _NamePill({
+    required this.name,
+    required this.marks,
+    this.small = false,
+  });
 
   final String name;
-  final IconData? icon;
+
+  /// Icons before the name; the true ones are a moderator's, in red.
+  final List<(IconData, bool)> marks;
   final bool small;
 
   static const double _fontSize = 12.5, _padding = 3, _icon = 16;
@@ -306,8 +377,12 @@ class _NamePill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         spacing: 5,
         children: [
-          if (icon case final icon?)
-            Icon(icon, size: _icon, color: colors.text),
+          for (final (icon, byServer) in marks)
+            Icon(
+              icon,
+              size: _icon,
+              color: byServer ? colors.recording : colors.text,
+            ),
           Flexible(
             child: Text(
               name,
@@ -326,37 +401,53 @@ class _NamePill extends StatelessWidget {
   }
 }
 
-/// Someone's screen before watching it (§9.5): they are live, and Watch.
-class _WatchPrompt extends StatelessWidget {
-  const _WatchPrompt({
-    required this.name,
+/// Words and a button where a tile's picture would be: a stream to Watch
+/// (§9.5), or a picture to bring back from its own window.
+class _TilePrompt extends StatelessWidget {
+  const _TilePrompt({
+    required this.words,
+    required this.action,
+    required this.onPressed,
     required this.small,
-    required this.onWatch,
+    this.icon,
   });
 
-  final String name;
+  final String words;
+  final String action;
+  final VoidCallback onPressed;
   final bool small;
-  final VoidCallback onWatch;
 
-  /// The words, the gap and the button. A tile shorter than this says nothing:
+  /// Stands for the prompt on a tile with no room for it.
+  final IconData? icon;
+
+  /// The words, the gap and the button. A tile shorter than this has no prompt:
   /// a click on it opens it large, with the prompt.
   static const double _needs = 58, _button = 32;
+
+  static const double _icon = 20;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
     final scaler = MediaQuery.textScalerOf(context);
-    final words = OcText.bodyStrong;
+    final style = OcText.bodyStrong;
     return LayoutBuilder(
       builder: (context, constraints) {
         final height = constraints.maxHeight;
-        if (small || height < _needs) return const SizedBox.shrink();
+        if (small || height < _needs) {
+          return switch (icon) {
+            final icon? => Center(
+              child: Icon(icon, size: _icon, color: colors.textSecondary),
+            ),
+            null => const SizedBox.shrink(),
+          };
+        }
         // Centred on the tile, but kept between the LIVE mark and the name
         // pill: with large text, the words go before anything overlaps.
         final top = VoiceTileView._liveInset + _LivePill.heightFor(scaler);
         final bottom = height - OcSpace.s8 - _NamePill.heightFor(scaler);
         final full =
-            scaler.scale(words.fontSize!) * words.height! +
+            scaler.scale(style.fontSize!) * style.height! +
             OcSpace.s8 +
             _button;
         final withWords = full <= bottom - top;
@@ -377,16 +468,16 @@ class _WatchPrompt extends StatelessWidget {
               children: [
                 if (withWords)
                   Text(
-                    '$name is live',
+                    words,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: words.copyWith(color: colors.text),
+                    style: style.copyWith(color: colors.text),
                   ),
                 OcButton.primary(
-                  label: 'Watch',
+                  label: action,
                   height: _button,
                   pressedScale: 0.97,
-                  onPressed: onWatch,
+                  onPressed: onPressed,
                 ),
               ],
             ),

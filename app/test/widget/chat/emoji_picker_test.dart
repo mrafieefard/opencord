@@ -103,9 +103,10 @@ void main() {
       tester,
       Builder(
         builder: (context) => TextButton(
-          onPressed: () async => result = await pickReaction(
+          onPressed: () => pickReaction(
             context,
             anchor: globalRectOf(context),
+            onPicked: (emoji) => result = emoji,
           ),
           child: const Text('react'),
         ),
@@ -132,6 +133,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(result, '🎉');
-    expect(find.byType(EmojiPicker), findsNothing);
+    // The full list stays open for more.
+    expect(find.byType(EmojiPicker), findsOneWidget);
   });
 }

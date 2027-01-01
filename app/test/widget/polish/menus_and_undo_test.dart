@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/ui/widgets/toast.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/features/channels/voice_panel.dart';
 import 'package:opencord/features/chat/bubble.dart';
@@ -75,7 +76,7 @@ void main() {
 
       expect(_menuLabels(tester), [
         'Mark as read',
-        'Mute notifications',
+        'Notifications',
         'Invite people',
         'Server settings',
         'Copy address',
@@ -92,6 +93,8 @@ void main() {
       expect(_menuLabels(tester), [
         'Join',
         'Open in view',
+        'Open chat',
+        'Notifications',
         'Copy link',
         'Edit channel',
         'Delete channel',
@@ -164,7 +167,7 @@ void main() {
       expect(app.read(voiceSessionProvider).connected, isFalse);
       expect(find.text('Left General'), findsOneWidget);
 
-      await tester.tap(find.text('Undo'));
+      await tester.tap(find.byKey(toastActionKey('Undo')));
       await _pumpFor(tester, const Duration(milliseconds: 300));
 
       expect(
@@ -192,7 +195,7 @@ void main() {
       await _pumpFor(tester, const Duration(milliseconds: 600));
       expect(find.text('Reaction removed'), findsOneWidget);
 
-      await tester.tap(find.text('Undo'));
+      await tester.tap(find.byKey(toastActionKey('Undo')));
       await _pumpFor(tester, const Duration(milliseconds: 600));
 
       expect(

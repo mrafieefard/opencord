@@ -59,6 +59,9 @@ class OcMotion {
   /// Message arrival and removal fade.
   Duration get message => _maybe(100);
 
+  /// A page scrolling to a heading picked in the settings' navigation.
+  Duration get scroll => _maybe(280);
+
   /// Settings' save bar rising from the bottom, as Discord's does.
   Duration get saveBar => _maybe(200);
 }

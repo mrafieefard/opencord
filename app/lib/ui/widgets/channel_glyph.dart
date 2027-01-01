@@ -3,17 +3,24 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'package:opencord/core/model/channel_kind.dart';
+import 'package:opencord/ui/theme/oc_channel_icons.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 
-IconData channelIcon(ChannelKind kind) => switch (kind) {
-  ChannelKind.text => OcIcons.tag,
-  ChannelKind.announcement => OcIcons.campaign,
-  ChannelKind.voice => OcIcons.volumeUp,
-  ChannelKind.category => OcIcons.expandMore,
-  ChannelKind.plugin => OcIcons.extension,
-};
+/// A channel's icon: the one it was given ([icon], a Solar name), or else
+/// its kind's. A name this build doesn't know shows the kind's too.
+///
+/// Draw it with a plain [Icon]: channel icons never move.
+IconData channelIcon(ChannelKind kind, [String icon = '']) =>
+    channelIconSet[icon] ??
+    switch (kind) {
+      ChannelKind.text => OcIcons.tag,
+      ChannelKind.announcement => OcIcons.campaign,
+      ChannelKind.voice => OcIcons.volumeUp,
+      ChannelKind.category => OcIcons.expandMore,
+      ChannelKind.plugin => OcIcons.extension,
+    };
 
 /// The rounded square in front of a channel row (§4.2), inverted when the
 /// row is selected, with a small lock for read-only or private channels.
@@ -26,6 +33,7 @@ class ChannelGlyph extends StatelessWidget {
     this.locked = false,
     this.ringColor,
     this.iconFile,
+    this.icon = '',
     this.unavailable = false,
   });
 
@@ -40,6 +48,9 @@ class ChannelGlyph extends StatelessWidget {
   /// Optional local file path for custom plugin channel icon.
   final String? iconFile;
 
+  /// The icon the channel was given, if any; it wins over [iconFile].
+  final String icon;
+
   /// Greyed out when unavailable.
   final bool unavailable;
 
@@ -51,19 +62,21 @@ class ChannelGlyph extends StatelessWidget {
         : selected
         ? colors.onAccent
         : colors.textSecondary;
-    Widget iconWidget;
-    if (iconFile != null && iconFile!.isNotEmpty) {
-      iconWidget = Image.file(
-        File(iconFile!),
-        width: size * 0.5,
-        height: size * 0.5,
-        color: unavailable ? colors.textMuted : null,
-        errorBuilder: (_, _, _) =>
-            Icon(channelIcon(kind), size: size * 0.5, color: iconColor),
-      );
-    } else {
-      iconWidget = Icon(channelIcon(kind), size: size * 0.5, color: iconColor);
-    }
+    final fallback = Icon(
+      channelIcon(kind, icon),
+      size: size * 0.5,
+      color: iconColor,
+    );
+    final file = channelIconSet.containsKey(icon) ? null : iconFile;
+    final iconWidget = file == null || file.isEmpty
+        ? fallback
+        : Image.file(
+            File(file),
+            width: size * 0.5,
+            height: size * 0.5,
+            color: unavailable ? colors.textMuted : null,
+            errorBuilder: (_, _, _) => fallback,
+          );
     final glyph = Container(
       width: size,
       height: size,
@@ -92,9 +105,8 @@ class ChannelGlyph extends StatelessWidget {
               ),
               alignment: Alignment.center,
               child: Icon(
-                OcIcons.lock,
+                OcIcons.lockFilled,
                 size: 10,
-                fill: 1,
                 color: colors.textSecondary,
               ),
             ),

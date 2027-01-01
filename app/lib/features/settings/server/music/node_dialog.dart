@@ -8,10 +8,10 @@ import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
@@ -288,7 +288,7 @@ class _NodeDialogState extends ConsumerState<LavalinkNodeDialog> {
           const SizedBox(height: OcSpace.s16),
           const SectionLabel('Priority'),
           const SizedBox(height: OcSpace.s8),
-          ChoiceChips<LavalinkPriority>(
+          OcRadioGroup<LavalinkPriority>(
             options: [
               for (final priority in LavalinkPriority.values)
                 (priority, priority.label),

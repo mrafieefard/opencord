@@ -4,8 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/features/settings/user/settings_draft.dart';
 import 'package:opencord/core/settings/app_settings.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
-import 'package:opencord/ui/theme/oc_metrics.dart';
-import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/settings.dart';
 
 /// Appearance (§8.1): theme, font size and reduce motion.
@@ -14,90 +12,50 @@ class AppearancePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colors = context.oc;
     final settings = ref.watch(shownAppSettingsProvider);
     final update = ref.read(clientSettingsDraftProvider.notifier).updateApp;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return SettingsSection(
+      title: 'Appearance',
       children: [
-        SettingsSection(
+        SettingsField(
           title: 'Theme',
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(OcSpace.s12),
-              child: SettingsChoiceCards<ThemePreference>(
-                value: settings.theme,
-                onChanged: (theme) => update((s) => s.copyWith(theme: theme)),
-                options: const [
-                  ChoiceCardOption(
-                    value: ThemePreference.system,
-                    label: 'System',
-                    description: 'Follows your desktop',
-                    preview: ThemeMiniature.system(),
-                  ),
-                  ChoiceCardOption(
-                    value: ThemePreference.dark,
-                    label: 'Dark',
-                    preview: ThemeMiniature(OcColors.dark),
-                  ),
-                  ChoiceCardOption(
-                    value: ThemePreference.light,
-                    label: 'Light',
-                    preview: ThemeMiniature(OcColors.light),
-                  ),
-                ],
+          child: SettingsChoiceCards<ThemePreference>(
+            value: settings.theme,
+            onChanged: (theme) => update((s) => s.copyWith(theme: theme)),
+            options: const [
+              ChoiceCardOption(
+                value: ThemePreference.system,
+                label: 'System',
+                description: 'Follows your desktop',
+                preview: ThemeMiniature.system(),
               ),
-            ),
-          ],
+              ChoiceCardOption(
+                value: ThemePreference.dark,
+                label: 'Dark',
+                preview: ThemeMiniature(OcColors.dark),
+              ),
+              ChoiceCardOption(
+                value: ThemePreference.light,
+                label: 'Light',
+                preview: ThemeMiniature(OcColors.light),
+              ),
+            ],
+          ),
         ),
-        const SizedBox(height: OcSpace.s24),
-        SettingsSection(
-          title: 'Text',
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                OcSpace.s16,
-                OcSpace.s12,
-                OcSpace.s16,
-                OcSpace.s4,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Font size',
-                      style: OcText.body.copyWith(color: colors.text),
-                    ),
-                  ),
-                  Text(
-                    '${settings.fontSize.round()} px',
-                    style: OcText.small.copyWith(color: colors.textSecondary),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: OcSpace.s4),
-              child: Slider(
-                value: settings.fontSize,
-                min: AppSettings.minFontSize,
-                max: AppSettings.maxFontSize,
-                divisions: (AppSettings.maxFontSize - AppSettings.minFontSize)
-                    .round(),
-                label: '${settings.fontSize.round()} px',
-                semanticFormatterCallback: (value) => '${value.round()} pixels',
-                onChanged: (value) =>
-                    update((s) => s.copyWith(fontSize: value.roundToDouble())),
-              ),
-            ),
-            SettingsSwitchRow(
-              title: 'Reduce motion',
-              subtitle: 'Turns off animations that only decorate',
-              value: settings.reduceMotion,
-              onChanged: (value) =>
-                  update((s) => s.copyWith(reduceMotion: value)),
-            ),
-          ],
+        SettingsSliderRow(
+          title: 'Font size',
+          value: settings.fontSize.round(),
+          min: AppSettings.minFontSize.round(),
+          max: AppSettings.maxFontSize.round(),
+          shown: '${settings.fontSize.round()} px',
+          onChanged: (value) =>
+              update((s) => s.copyWith(fontSize: value.toDouble())),
+        ),
+        SettingsSwitchRow(
+          title: 'Reduce motion',
+          subtitle: 'Turns off animations that only decorate',
+          value: settings.reduceMotion,
+          onChanged: (value) => update((s) => s.copyWith(reduceMotion: value)),
         ),
       ],
     );

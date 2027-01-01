@@ -69,7 +69,7 @@ pub fn announce(state: &AppState, voice_state: proto::VoiceState, channels: &[i6
                 .plugins
                 .observe_in(&guild, kind, crate::plugins::events::Scope::AnyOf(channels));
         }
-        current.map(|channel_id| guild.channel_permissions(user_id, channel_id).bits())
+        current.map(|channel_id| states::voice_permissions(&guild, user_id, channel_id).bits())
     };
     for left in channels.iter().copied().filter(|c| Some(*c) != current) {
         disconnect_from_node(state, user_id, left);
@@ -211,8 +211,7 @@ pub fn server_update(
         user_id: voice_state.user_id,
         channel_id: voice_state.channel_id,
         session_id: voice_state.session_id.clone(),
-        permissions: guild
-            .channel_permissions(voice_state.user_id, voice_state.channel_id)
+        permissions: states::voice_permissions(guild, voice_state.user_id, voice_state.channel_id)
             .bits(),
         limits: guild
             .channels
@@ -235,21 +234,25 @@ pub fn server_update(
 
 /// Gives every voice state whose channel has no node one, with a fresh
 /// token: after a node went away, or when one registers or starts. While no
-/// node is available, people keep their voice state and wait.
+/// node is available, people keep their voice state and wait. A channel
+/// whose node went away is placed here even if someone joining gave it a
+/// node since: the people who were in it already haven't heard.
 pub async fn place_unassigned(state: &AppState) {
     let _writes = state.write_lock().await;
-    let assigned: HashSet<i64> = state.voice_nodes.assigned().into_iter().collect();
-    let updates: Vec<(String, proto::VoiceServerUpdate)> = {
+    let (assigned, unplaced) = state.voice_nodes.to_place();
+    let (updates, waiting): (Vec<(String, proto::VoiceServerUpdate)>, HashSet<i64>) = {
         let guild = state.guild();
         let voice = state.voice();
-        voice
+        let waiting = voice.all().map(|vs| vs.channel_id).collect();
+        let updates = voice
             .all()
-            .filter(|vs| !assigned.contains(&vs.channel_id))
+            .filter(|vs| !assigned.contains(&vs.channel_id) || unplaced.contains(&vs.channel_id))
             .filter_map(|vs| {
                 let update = server_update(state, &guild, &voice, vs)?;
                 Some((vs.session_id.clone(), update))
             })
-            .collect()
+            .collect();
+        (updates, waiting)
     };
     let mut placed: Vec<i64> = updates
         .iter()
@@ -257,6 +260,7 @@ pub async fn place_unassigned(state: &AppState) {
         .collect();
     placed.sort_unstable();
     placed.dedup();
+    state.voice_nodes.settle(&placed, &waiting);
     for (session_id, update) in updates {
         send_server_update(state, &session_id, update);
     }
@@ -292,12 +296,8 @@ pub fn reconcile(state: &AppState) {
                 ));
                 continue;
             }
-            let suppress = states::suppressed(&guild, voice_state.user_id, voice_state.channel_id);
-            if suppress != voice_state.suppress {
-                let updated = VoiceState {
-                    suppress,
-                    ..voice_state
-                };
+            let updated = states::settled(&guild, voice_state.clone());
+            if updated != voice_state {
                 announcements.push((voice.to_proto(&updated), updated.channel_id));
                 voice.put(updated);
             }
@@ -306,6 +306,7 @@ pub fn reconcile(state: &AppState) {
     for (voice_state, channel_id) in announcements {
         announce(state, voice_state, &[channel_id]);
     }
+    end_afk_activities(state);
     // Permissions may have changed without anyone becoming suppressed:
     // the nodes need them (priority speaker).
     let updates: Vec<(i64, NodeCommand)> = {
@@ -327,7 +328,8 @@ pub fn reconcile(state: &AppState) {
                             server_deaf: moderation.deaf,
                             suppress: vs.suppress,
                         },
-                        permissions: guild.channel_permissions(vs.user_id, vs.channel_id).bits(),
+                        permissions: states::voice_permissions(&guild, vs.user_id, vs.channel_id)
+                            .bits(),
                     },
                 )
             })
@@ -337,6 +339,18 @@ pub fn reconcile(state: &AppState) {
         state.voice_nodes.send(channel_id, command);
     }
     streams::reconcile(state);
+}
+
+/// Ends the activities of a call that became the AFK channel's.
+fn end_afk_activities(state: &AppState) {
+    let afk = state.guild().voice_settings.afk_channel_id;
+    let Some(channel_id) = afk else {
+        return;
+    };
+    for session in state.plugins.activities.sessions_in(channel_id) {
+        let reason = proto::ActivityEndReason::Unavailable;
+        crate::plugins::activities::end(state, session.id, reason);
+    }
 }
 
 /// Ends voice states whose session is gone, or has been without a

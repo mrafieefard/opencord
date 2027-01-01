@@ -8,6 +8,8 @@ pub const NAME_MAX_CHARS: usize = 32;
 pub const CHANNEL_NAME_MAX_CHARS: usize = 100;
 pub const ROLE_NAME_MAX_CHARS: usize = 100;
 pub const TOPIC_MAX_CHARS: usize = 1_024;
+/// The longest Solar icon name a channel can be given.
+pub const CHANNEL_ICON_MAX_CHARS: usize = 64;
 pub const SERVER_NAME_MAX_CHARS: usize = 100;
 pub const SERVER_DESCRIPTION_MAX_CHARS: usize = 1_000;
 /// Kick and ban reasons.

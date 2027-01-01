@@ -132,6 +132,7 @@ abstract interface class CoreApi {
     String? emoji,
   );
 
+  void soundboardStopPreview();
   void soundboardCloseDraft(int draftId);
 
   core.GeneratedIdentity identityGenerate();
@@ -165,7 +166,15 @@ abstract interface class CoreApi {
     int channelId,
     String content,
     String nonce,
+    int? replyToId,
   );
+
+  Future<void> toggleReaction(String serverKey, int messageId, String emoji);
+
+  Future<void> pinMessage(String serverKey, int messageId, bool pinned);
+
+  /// The latest pin first.
+  Future<List<core.Message>> fetchPins(String serverKey, int channelId);
 
   Future<core.Message> editMessage(
     String serverKey,
@@ -564,6 +573,7 @@ abstract interface class CoreApi {
     required String content,
     required String nonce,
     required List<core.OutgoingFile> files,
+    int? replyToId,
   });
 
   Future<void> stageUpload({
@@ -1161,6 +1171,8 @@ class FrbCoreApi implements CoreApi {
   );
 
   @override
+  void soundboardStopPreview() => frb.soundboardStopPreview();
+  @override
   void soundboardCloseDraft(int draftId) =>
       frb.soundboardCloseDraft(draftId: BigInt.from(draftId));
 
@@ -1222,12 +1234,30 @@ class FrbCoreApi implements CoreApi {
     int channelId,
     String content,
     String nonce,
+    int? replyToId,
   ) => frb.sendMessage(
     serverKey: serverKey,
     channelId: channelId,
     content: content,
     nonce: nonce,
+    replyToId: replyToId,
   );
+
+  @override
+  Future<void> toggleReaction(String serverKey, int messageId, String emoji) =>
+      frb.toggleReaction(
+        serverKey: serverKey,
+        messageId: messageId,
+        emoji: emoji,
+      );
+
+  @override
+  Future<void> pinMessage(String serverKey, int messageId, bool pinned) => frb
+      .pinMessage(serverKey: serverKey, messageId: messageId, pinned: pinned);
+
+  @override
+  Future<List<core.Message>> fetchPins(String serverKey, int channelId) =>
+      frb.fetchPins(serverKey: serverKey, channelId: channelId);
 
   @override
   Future<core.Message> editMessage(
@@ -1918,12 +1948,14 @@ class FrbCoreApi implements CoreApi {
     required String content,
     required String nonce,
     required List<core.OutgoingFile> files,
+    int? replyToId,
   }) => frb_attachments.sendMessageWithFiles(
     serverKey: serverKey,
     channelId: channelId,
     content: content,
     nonce: nonce,
     files: files,
+    replyToId: replyToId,
   );
 
   @override

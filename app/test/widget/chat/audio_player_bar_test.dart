@@ -126,7 +126,7 @@ void main() {
     expect(app.read(playbackProvider).item, entries[1].item);
 
     await tester.tap(_inBar(find.byTooltip('Stop')));
-    await _pumpFor(tester, const Duration(milliseconds: 100));
+    await _pumpFor(tester, const Duration(milliseconds: 600));
     expect(app.read(playbackProvider).item, isNull);
     expect(_inBar(find.byTooltip('Stop')), findsNothing);
     await app.dispose(tester);
@@ -170,6 +170,12 @@ void main() {
     addTearDown(mouse.removePointer);
     await mouse.addPointer(location: Offset.zero);
     await mouse.moveTo(tester.getCenter(find.byType(AudioPlayerBar)));
+    // Only a move after the bar has settled (800 ms of the wall clock, as
+    // it is measured with `DateTime.now`) opens the queue.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 900)),
+    );
+    await mouse.moveBy(const Offset(3, 0));
     await _pumpFor(tester, const Duration(milliseconds: 500));
     expect(find.text('song.m4a'), findsOneWidget, reason: 'in the queue');
     expect(find.textContaining('Voice message'), findsAtLeastNWidgets(3));

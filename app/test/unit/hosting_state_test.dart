@@ -12,6 +12,7 @@ import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/ui/theme/oc_icons.dart';
 
 // The server's settings in the app (server settings plan, Task 9): the
 // provider reads them, keeps what the server answered and reads again on a
@@ -148,6 +149,7 @@ void main() {
         'No voice node is online. Nobody can join a call until one connects.',
       );
       expect(notice.actionLabel, 'Turn on local voice');
+      expect(notice.actionIcon, OcIcons.dns);
       notice.onAction!();
       async.elapse(const Duration(seconds: 1));
 

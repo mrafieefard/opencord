@@ -14,6 +14,7 @@ use crate::gateway::session::ACTIVITIES;
 use crate::permissions::require_channel;
 use crate::plugins::activities::{self, Session};
 use crate::state::now_ms;
+use crate::voice::states;
 
 fn unavailable() -> ApiError {
     ApiError::new(
@@ -42,6 +43,9 @@ pub async fn start(ctx: &Ctx<'_>, request: proto::StartActivity) -> Result<Respo
         return Err(ApiError::invalid_argument(
             "join the call to start an activity",
         ));
+    }
+    if states::is_afk(&state.guild(), request.channel_id) {
+        return Err(ApiError::forbidden(states::AFK_ONLY_LISTENS));
     }
     require_channel(
         &state.guild(),

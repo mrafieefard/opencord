@@ -6,8 +6,27 @@ import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
+import 'package:opencord/ui/widgets/settings_outline.dart';
+import 'package:opencord/ui/widgets/oc_slider.dart';
+import 'package:opencord/ui/widgets/rolling_text.dart';
+
+/// Tells a row that it is in a [SettingsSection]'s box.
+class _InSection extends InheritedWidget {
+  const _InSection({required super.child});
+
+  @override
+  bool updateShouldNotify(_InSection old) => false;
+}
+
+/// The space at a row's sides: inside a section, clear of its border; on its
+/// own, none, so that the row lines up with whatever is above and below it.
+double _sideOf(BuildContext context) =>
+    context.dependOnInheritedWidgetOfExactType<_InSection>() == null
+    ? 0
+    : OcSpace.s16;
 
 /// A bordered group of settings rows separated by dividers (§8).
 class SettingsSection extends StatelessWidget {
@@ -28,6 +47,17 @@ class SettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final section = _build(context);
+    // A heading of the page, unless it sits in another section's box.
+    final heading = title;
+    if (heading == null ||
+        context.getInheritedWidgetOfExactType<_InSection>() != null) {
+      return section;
+    }
+    return OutlineHeading(title: heading, child: section);
+  }
+
+  Widget _build(BuildContext context) {
     final colors = context.oc;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -57,15 +87,17 @@ class SettingsSection extends StatelessWidget {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(OcRadius.section - 1),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < children.length; i++) ...[
-                  if (i > 0) Divider(height: 1, color: colors.border),
-                  children[i],
+            child: _InSection(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < children.length; i++) ...[
+                    if (i > 0) Divider(height: 1, color: colors.border),
+                    children[i],
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -84,6 +116,7 @@ class SettingsSection extends StatelessWidget {
 
 /// A row with a title, optional subtitle and something on the right.
 /// Tappable rows get a chevron unless they bring their own trailing widget.
+/// Outside a section it has no space at its sides and no hover fill.
 class SettingsRow extends StatelessWidget {
   const SettingsRow({
     super.key,
@@ -114,20 +147,21 @@ class SettingsRow extends StatelessWidget {
     // A row that is itself the control speaks for its content, subtitle
     // included; otherwise what is in it (buttons too) is read as it is.
     final control = onTap != null || toggled != null;
+    final side = _sideOf(context);
+    final boxed = side > 0;
     return Hoverable(
       onTap: onTap,
-      focusRadius: BorderRadius.zero,
+      focusRadius: boxed
+          ? BorderRadius.zero
+          : BorderRadius.circular(OcRadius.row),
       semanticLabel: control ? [title, ?subtitle].join('\n') : null,
       toggled: toggled,
       cursor: SystemMouseCursors.basic,
       builder: (context, state) => AnimatedContainer(
         duration: OcMotion.of(context).hover,
         constraints: const BoxConstraints(minHeight: 52),
-        padding: const EdgeInsets.symmetric(
-          horizontal: OcSpace.s16,
-          vertical: OcSpace.s10,
-        ),
-        color: onTap != null && state.active ? colors.hover : null,
+        padding: EdgeInsets.symmetric(horizontal: side, vertical: OcSpace.s10),
+        color: boxed && onTap != null && state.active ? colors.hover : null,
         child: Row(
           children: [
             if (icon != null) ...[
@@ -299,6 +333,8 @@ class SettingsChoiceCards<T> extends StatelessWidget {
                                           .copyWith(color: colors.text),
                                 ),
                               ),
+                              const SizedBox(width: OcSpace.s8),
+                              OcRadio(value: chosen, pressed: state.pressed),
                             ],
                           ),
                           if (option.description != null) ...[
@@ -348,13 +384,9 @@ class SettingsSliderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
+    final side = _sideOf(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        OcSpace.s16,
-        OcSpace.s12,
-        OcSpace.s16,
-        OcSpace.s4,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: side, vertical: OcSpace.s12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -366,18 +398,18 @@ class SettingsSliderRow extends StatelessWidget {
                   style: OcText.body.copyWith(color: colors.text),
                 ),
               ),
-              Text(
+              RollingText(
                 shown,
                 style: OcText.small.copyWith(color: colors.textSecondary),
               ),
             ],
           ),
-          Slider(
+          const SizedBox(height: OcSpace.s6),
+          OcSlider(
             value: value.clamp(min, max).toDouble(),
             min: min.toDouble(),
             max: max.toDouble(),
             divisions: (max - min) ~/ step,
-            label: shown,
             semanticFormatterCallback: (_) => shown,
             onChanged: (raw) => onChanged(raw.round()),
           ),
@@ -397,8 +429,9 @@ class SettingsField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.oc;
+    final side = _sideOf(context);
     return Padding(
-      padding: const EdgeInsets.all(OcSpace.s16),
+      padding: EdgeInsets.symmetric(horizontal: side, vertical: OcSpace.s16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

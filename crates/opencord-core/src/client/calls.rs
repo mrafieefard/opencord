@@ -9,7 +9,7 @@ use std::collections::hash_map::Entry;
 
 use opencord_proto::v1 as proto;
 
-use crate::api::types::VoiceFocus;
+use crate::api::types::{VoiceFocus, VoiceState};
 use crate::media::{MediaCall, MediaFocus};
 
 /// The most calls a focus may name.
@@ -97,6 +97,31 @@ impl Call {
         (state.self_mute, state.self_deaf, state.self_video) == (self.mute, self.deaf, self.video)
             && state.self_video_paused == (self.video && self.video_paused)
             && state.self_stream_paused == (state.self_stream && self.stream_paused)
+    }
+
+    /// Takes the server's flags for this call, now in `state`'s channel.
+    /// Returns whether it turned the camera off: the AFK channel does, to
+    /// someone moved there or whose channel became it.
+    pub fn follow(&mut self, channel_id: i64, state: &VoiceState) -> bool {
+        let entered = self.channel_id != channel_id || !self.suppress;
+        let camera_off = entered && self.drop_refused_camera(state.suppress, state.self_video);
+        self.channel_id = channel_id;
+        self.server_mute = state.server_mute;
+        self.server_deaf = state.server_deaf;
+        self.suppress = state.suppress;
+        camera_off
+    }
+
+    /// The server suppressed this call and holds its camera off though it
+    /// was asked on: the AFK channel. Turns it off here too, or it would be
+    /// asked for again and again. Returns whether it did.
+    pub fn drop_refused_camera(&mut self, suppress: bool, self_video: bool) -> bool {
+        let refused = suppress && self.video && !self_video;
+        if refused {
+            self.video = false;
+            self.video_paused = false;
+        }
+        refused
     }
 
     /// Mute and deafen as media applies them: the server's too.
@@ -299,6 +324,55 @@ mod tests {
     }
 
     /// The phone path, and the desktop before its first focus.
+    #[test]
+    fn joining_where_the_camera_is_refused_leaves_nothing_to_send_again() {
+        let mut voice = Voice::default();
+        let mut joining = Call::joined(2, false, false);
+        joining.video = true;
+        let answer = proto::VoiceState {
+            channel_id: Some(2),
+            suppress: true,
+            ..proto::VoiceState::default()
+        };
+        let call = voice.joined("a", joining);
+        assert!(!call.held_by(&answer));
+        assert!(call.drop_refused_camera(answer.suppress, answer.self_video));
+        assert!(call.held_by(&answer));
+    }
+
+    #[test]
+    fn being_suppressed_elsewhere_turns_the_camera_off() {
+        let mut call = Call::joined(1, false, false);
+        call.video = true;
+        // A state from before the server heard of the camera changes nothing.
+        let mut state = VoiceState {
+            user_id: 1,
+            channel_id: Some(1),
+            self_mute: false,
+            self_deaf: false,
+            self_video: false,
+            self_stream: false,
+            server_mute: false,
+            server_deaf: false,
+            suppress: false,
+            self_video_paused: false,
+            self_stream_paused: false,
+            this_device: true,
+        };
+        assert!(!call.follow(1, &state));
+        assert!(call.video);
+        // Moved to where the server keeps it off.
+        state.suppress = true;
+        assert!(call.follow(2, &state));
+        assert!(!call.video);
+        assert_eq!(call.channel_id, 2);
+        // Without Speak but with the camera allowed, it stays.
+        call.video = true;
+        state.self_video = true;
+        assert!(!call.follow(3, &state));
+        assert!(call.video);
+    }
+
     #[test]
     fn a_call_without_a_focus_behaves_as_before() {
         let mut voice = Voice::default();

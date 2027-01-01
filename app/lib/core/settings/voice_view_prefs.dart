@@ -54,6 +54,12 @@ class VoiceViewPrefsNotifier extends Notifier<VoiceViewPrefs> {
 
   void toggleChat() => _save(state.copyWith(chatOpen: !state.chatOpen));
 
+  /// Shows a voice channel's chat beside its tiles, or alone when there is
+  /// no room for both.
+  void showChat() {
+    if (!state.chatOpen) _save(state.copyWith(chatOpen: true));
+  }
+
   void toggleHideNonVideo() =>
       _save(state.copyWith(hideNonVideo: !state.hideNonVideo));
 

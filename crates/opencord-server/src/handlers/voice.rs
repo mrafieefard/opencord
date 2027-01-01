@@ -9,8 +9,10 @@ use proto::response::Result as Response;
 
 use super::{Ctx, ack};
 use crate::error::ApiError;
-use crate::permissions::{require_channel, require_outranks_member};
-use crate::voice::states::{self, Moderation, SelfFlags, VoiceState, check_join, suppressed};
+use crate::permissions::require_channel;
+use crate::voice::states::{
+    self, Moderation, SelfFlags, VoiceState, check_join, settled, suppressed,
+};
 use crate::voice::{self, announce, send_server_update, server_update};
 
 pub async fn update_voice_state(
@@ -25,15 +27,18 @@ pub async fn update_voice_state(
     let Some(channel_id) = request.channel_id else {
         return Ok(Response::VoiceState(leave(ctx)));
     };
-    let flags = SelfFlags {
-        mute: request.self_mute,
-        deaf: request.self_deaf,
-        video: request.self_video,
-        stream: request.self_stream,
-    };
     let (shown, previous_channel, update) = {
         let guild = ctx.state.guild();
         let mut voice_states = ctx.state.voice();
+        // The AFK channel drops these rather than refusing them: a client
+        // still sending them must be able to deafen.
+        let afk = states::is_afk(&guild, channel_id);
+        let flags = SelfFlags {
+            mute: request.self_mute,
+            deaf: request.self_deaf,
+            video: request.self_video && !afk,
+            stream: request.self_stream && !afk,
+        };
         check_join(
             &guild,
             &voice_states,
@@ -123,6 +128,9 @@ pub async fn server_deafen(
     .await
 }
 
+/// Voice moderation (mute, deafen, move, disconnect) asks for the permission
+/// in the channel and nothing of rank (D105): it can be undone, unlike a
+/// kick, a ban or a role.
 async fn moderate(
     ctx: &Ctx<'_>,
     user_id: i64,
@@ -135,9 +143,6 @@ async fn moderate(
         let mut voice_states = ctx.state.voice();
         let current = connected(&voice_states, user_id)?;
         require_channel(&guild, ctx.user_id, current.channel_id, needed)?;
-        if user_id != ctx.user_id {
-            require_outranks_member(&guild, ctx.user_id, user_id)?;
-        }
         let mut moderation = voice_states.moderation(user_id);
         change(&mut moderation);
         voice_states.set_moderation(user_id, moderation);
@@ -168,9 +173,6 @@ pub async fn move_member(ctx: &Ctx<'_>, request: proto::MoveMember) -> Result<Re
         if destination.kind != ChannelKind::Voice {
             return Err(ApiError::invalid_argument("that is not a voice channel"));
         }
-        if request.user_id != ctx.user_id {
-            require_outranks_member(&guild, ctx.user_id, request.user_id)?;
-        }
         if current.channel_id == destination.id {
             return Ok(Response::VoiceState(voice_states.to_proto(&current)));
         }
@@ -185,11 +187,13 @@ pub async fn move_member(ctx: &Ctx<'_>, request: proto::MoveMember) -> Result<Re
         if u32::try_from(present).unwrap_or(u32::MAX) >= cap {
             return Err(ApiError::voice_channel_full());
         }
-        let moved = VoiceState {
-            channel_id: destination.id,
-            suppress: suppressed(&guild, request.user_id, destination.id),
-            ..current.clone()
-        };
+        let moved = settled(
+            &guild,
+            VoiceState {
+                channel_id: destination.id,
+                ..current.clone()
+            },
+        );
         let update =
             server_update(ctx.state, &guild, &voice_states, &moved).ok_or_else(no_voice_node)?;
         voice_states.put(moved.clone());
@@ -216,9 +220,6 @@ pub async fn disconnect_member(
             current.channel_id,
             Permissions::MOVE_MEMBERS,
         )?;
-        if request.user_id != ctx.user_id {
-            require_outranks_member(&guild, ctx.user_id, request.user_id)?;
-        }
         voice_states.remove(request.user_id);
         current
     };

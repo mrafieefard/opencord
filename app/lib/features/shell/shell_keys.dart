@@ -30,8 +30,6 @@ abstract final class ShellKeys {
   static const dock = Key('float-dock');
   static const tiles = Key('float-tiles');
   static const stage = Key('float-stage');
-  static const search = Key('float-search');
-  static const memSearch = Key('float-memSearch');
   static const railPop = Key('float-railPop');
   static const srvMenu = Key('float-srvMenu');
   static const scrim = Key('float-scrim');
@@ -64,8 +62,6 @@ abstract final class ShellKeys {
     'dock': dock,
     'tiles': tiles,
     'stage': stage,
-    'search': search,
-    'memSearch': memSearch,
     'railPop': railPop,
     'srvMenu': srvMenu,
     'scrim': scrim,

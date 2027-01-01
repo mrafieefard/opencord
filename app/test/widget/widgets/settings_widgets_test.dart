@@ -148,7 +148,7 @@ void main() {
         OcIcons.tag,
         OcIcons.campaign,
         OcIcons.volumeUp,
-        OcIcons.lock,
+        OcIcons.lockFilled,
       ]),
     );
     expect(selected.color, OcColors.dark.onAccent);

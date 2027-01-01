@@ -11,6 +11,7 @@ import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
+import 'package:opencord/ui/widgets/oc_slider.dart';
 
 class AudioCard extends ConsumerStatefulWidget {
   const AudioCard({
@@ -179,41 +180,29 @@ class _AudioCardState extends ConsumerState<AudioCard> {
 
             // Seek slider
             if (durationMs > 0)
-              SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 2,
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 4,
-                  ),
-                  activeTrackColor: colors.text,
-                  inactiveTrackColor: colors.border,
-                  thumbColor: colors.text,
-                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 8),
+              OcSlider.compact(
+                value: currentPosMs.toDouble().clamp(
+                  0.0,
+                  durationMs.toDouble(),
                 ),
-                child: Slider(
-                  value: currentPosMs.toDouble().clamp(
-                    0.0,
-                    durationMs.toDouble(),
-                  ),
-                  max: durationMs.toDouble(),
-                  onChangeStart: (v) {
-                    setState(() {
-                      _draggingSeek = true;
-                      _dragPositionMs = v;
-                    });
-                  },
-                  onChanged: (v) {
-                    setState(() {
-                      _dragPositionMs = v;
-                    });
-                  },
-                  onChangeEnd: (v) {
-                    setState(() {
-                      _draggingSeek = false;
-                    });
-                    ref.read(playbackProvider.notifier).seek(_item, v.toInt());
-                  },
-                ),
+                max: durationMs.toDouble(),
+                onChangeStart: (v) {
+                  setState(() {
+                    _draggingSeek = true;
+                    _dragPositionMs = v;
+                  });
+                },
+                onChanged: (v) {
+                  setState(() {
+                    _dragPositionMs = v;
+                  });
+                },
+                onChangeEnd: (v) {
+                  setState(() {
+                    _draggingSeek = false;
+                  });
+                  ref.read(playbackProvider.notifier).seek(_item, v.toInt());
+                },
               ),
           ],
         ),

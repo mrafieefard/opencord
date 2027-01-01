@@ -31,6 +31,20 @@ final class InviteAppLink extends AppLink {
   int get hashCode => link.hashCode;
 }
 
+/// `opencord://host:port?claim=TOKEN#fp=…`, what a server without an owner
+/// prints. It opens the Add server dialog, which makes you the owner.
+final class OwnerAppLink extends AppLink {
+  const OwnerAppLink(this.link);
+
+  final String link;
+
+  @override
+  bool operator ==(Object other) => other is OwnerAppLink && other.link == link;
+
+  @override
+  int get hashCode => link.hashCode;
+}
+
 /// `opencord://host:port/c/<channel>[/<message>]`, what "Copy link" makes.
 final class ChannelAppLink extends AppLink {
   const ChannelAppLink(this.server, this.channel, [this.message]);
@@ -102,6 +116,8 @@ AppLink? parseAppLink(String text) {
   }
   final server = _serverOf(uri);
   switch (uri.pathSegments) {
+    case [] when (uri.queryParameters['claim'] ?? '').isNotEmpty:
+      return OwnerAppLink(trimmed);
     case ['invite', final code] when code.isNotEmpty:
       return InviteAppLink(trimmed);
     case ['c', final channel]:
@@ -132,6 +148,9 @@ Future<void> openAppLink(
       navigation.openConversation(peer);
     case FriendsAppLink():
       navigation.openFriends();
+    // Also for a server already added: a new link takes ownership back.
+    case OwnerAppLink(:final link):
+      return showAddServer(context, link: link);
     case InviteAppLink(link: final invite):
       final key = parseAppLinkServer(invite);
       final known = servers.where((server) => server.key == key).firstOrNull;

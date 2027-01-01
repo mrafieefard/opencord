@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "media_window.h"
+#include "popout_window.h"
 #include "tray_channel.h"
 #include "win32_window.h"
 #include "window_channel.h"
@@ -40,6 +41,9 @@ class FlutterWindow : public Win32Window {
 
   // The media viewer's own window (D86).
   std::unique_ptr<MediaWindowChannel> media_window_;
+
+  // The windows of members of a call.
+  std::unique_ptr<PopoutWindowChannel> popout_window_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

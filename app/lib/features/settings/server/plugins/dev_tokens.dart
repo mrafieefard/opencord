@@ -15,6 +15,7 @@ import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
 import 'package:opencord/ui/widgets/settings.dart';
 import 'package:opencord/ui/widgets/toast.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// The dev tokens section of a plugin's page (§17.3).
 class DevTokensSection extends ConsumerStatefulWidget {
@@ -345,6 +346,7 @@ class _CreateDevTokenDialogState extends ConsumerState<_CreateDevTokenDialog> {
                       color: colors.text,
                       fontSize: 12,
                     ),
+                    contextMenuBuilder: ocTextMenu,
                   ),
                   const SizedBox(height: OcSpace.s8),
                   Align(
@@ -393,6 +395,7 @@ class _CreateDevTokenDialogState extends ConsumerState<_CreateDevTokenDialog> {
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             decoration: ocInputDecoration(context, hint: '7'),
+            contextMenuBuilder: ocTextMenu,
           ),
           if (_error != null) ...[
             const SizedBox(height: OcSpace.s12),

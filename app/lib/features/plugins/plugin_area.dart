@@ -22,6 +22,7 @@ import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord_web_area/opencord_web_area.dart';
@@ -402,6 +403,7 @@ class PluginAreaState extends ConsumerState<PluginArea>
                       fontSize: 12,
                       color: colors.textSecondary,
                     ),
+                    contextMenuBuilder: ocTextMenu,
                   ),
                 ),
               ],

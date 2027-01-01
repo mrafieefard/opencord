@@ -3,6 +3,7 @@
 
 pub(crate) mod cache;
 pub mod clipboard;
+pub(crate) mod convert_song;
 pub(crate) mod download;
 pub mod exif;
 pub mod range_reader;

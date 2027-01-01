@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/features/servers/rail_popover.dart';
+import 'package:opencord/ui/widgets/popup_route.dart';
 import 'package:opencord/ui/theme/oc_update_colors.dart';
 import 'package:opencord/features/updates/restart_handoff.dart';
 import 'package:opencord/features/updates/update_restart.dart';
@@ -23,7 +24,6 @@ const _floatSize = OcFloats.rail;
 const _tileSize = 46.0;
 const _tileRadius = 14.0;
 const _iconSize = 26.0;
-const _iconWeight = 500.0;
 
 /// How far the square rises as it arrives, and the arrow drops in.
 const _rise = 14.0;
@@ -104,6 +104,21 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
       _shown.value = 1;
       _arrow.value = 1;
     }
+  }
+
+  Size? _window;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The popover is placed by where the square was.
+    final window = MediaQuery.sizeOf(context);
+    if (_window != null && _window != window) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _hidePopoverNow();
+      });
+    }
+    _window = window;
   }
 
   @override
@@ -231,6 +246,8 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
   // The rail's popover, with the rail's timings (`ServerRail`).
 
   void _showPopover() {
+    // As the rail's popovers: not behind a menu.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
     final box =
         ref.read(updateSquareHomeKeyProvider).currentContext?.findRenderObject()
             as RenderBox?;
@@ -245,7 +262,8 @@ class _UpdateSquareState extends ConsumerState<UpdateSquare>
       _popOpacity.value = 0;
     }
     _popLeaving = false;
-    setState(() => _popAt = Offset(right + OcFloats.gap, center.dy));
+    final at = Offset(right + OcFloats.gap, center.dy);
+    setState(() => _popAt = at - layerOrigin(context));
     if (!_popover.isShowing) _popover.show();
     if (motion.reduced) {
       _popScale.value = 1;
@@ -447,7 +465,7 @@ class UpdateTileFace extends StatelessWidget {
 
   /// The tile at rest: `elevated` in the dark theme, `hover` in the light.
   static Color restColor(OcColors colors) =>
-      colors == OcColors.dark ? colors.elevated : colors.hover;
+      colors.isDark ? colors.elevated : colors.hover;
 
   final Color color;
   final double wash;
@@ -460,14 +478,7 @@ class UpdateTileFace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(_tileRadius);
-    Widget glyph(Color color) => Icon(
-      icon,
-      size: _iconSize,
-      weight: _iconWeight,
-      fill: 0,
-      opticalSize: 24,
-      color: color,
-    );
+    Widget glyph(Color color) => Icon(icon, size: _iconSize, color: color);
     final whiteness = white.clamp(0.0, 1.0);
     return Container(
       width: _tileSize,

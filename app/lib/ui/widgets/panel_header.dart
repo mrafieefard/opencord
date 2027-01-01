@@ -12,11 +12,16 @@ class PanelHeader extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.only(left: 16, right: 8),
     this.color,
+    this.onDoubleTap,
   });
 
   final Widget child;
   final EdgeInsets padding;
   final Color? color;
+
+  /// A double click where [child] takes no pointer. It lies behind it, so
+  /// its buttons answer at once.
+  final VoidCallback? onDoubleTap;
 
   @override
   Widget build(BuildContext context) {
@@ -27,9 +32,23 @@ class PanelHeader extends StatelessWidget {
         color: color ?? colors.sidebar,
         border: Border(bottom: BorderSide(color: colors.border)),
       ),
-      padding: padding,
-      alignment: Alignment.centerLeft,
-      child: child,
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          if (onDoubleTap != null)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onDoubleTap: onDoubleTap,
+              ),
+            ),
+          // Fills the width, as the content did before it had a layer under it.
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(padding: padding, child: child),
+          ),
+        ],
+      ),
     );
   }
 }

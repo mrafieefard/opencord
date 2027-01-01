@@ -330,7 +330,6 @@ class _Badges extends StatelessWidget {
       UnreadBadge(count: 128),
       UnreadBadge(count: 1250),
       UnreadBadge(count: 12, muted: true),
-      MentionBadge(),
       LivePill(),
       ConnectionDot(connected: true),
       ConnectionDot(connected: false),
@@ -551,8 +550,9 @@ class _Overlays extends StatelessWidget {
           onPressed: () => showOcToast(
             context,
             'Reaction removed',
-            actionLabel: 'Undo',
-            onAction: () {},
+            actions: [
+              ToastAction(icon: OcIcons.undo, label: 'Undo', onPressed: () {}),
+            ],
           ),
         ),
       ]),

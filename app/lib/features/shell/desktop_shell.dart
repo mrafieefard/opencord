@@ -17,6 +17,7 @@ import 'package:opencord/features/channels/channel_sidebar.dart';
 import 'package:opencord/features/channels/user_panel.dart';
 import 'package:opencord/features/channels/voice_panel.dart';
 import 'package:opencord/features/chat/attachment_drop.dart';
+import 'package:opencord/features/chat/audio_player_bar.dart';
 import 'package:opencord/features/chat/chat_area.dart';
 import 'package:opencord/features/chat/chat_controller.dart';
 import 'package:opencord/features/chat/composer.dart';
@@ -40,7 +41,7 @@ import 'package:opencord/features/shell/pane_button.dart';
 import 'package:opencord/features/shell/pane_switch.dart';
 import 'package:opencord/features/shell/shell_drawer.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
-import 'package:opencord/features/updates/update_square.dart';
+import 'package:opencord/features/shell/expanded_page.dart';
 import 'package:opencord/features/shell/shell_layout.dart';
 import 'package:opencord/features/shell/shell_splitter.dart';
 import 'package:opencord/features/shell/shortcuts.dart';
@@ -64,6 +65,7 @@ import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/widgets/notched_float.dart';
 import 'package:opencord/ui/widgets/oc_float.dart';
+import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/widgets/toast.dart';
 
 /// The desktop window: rail, channel sidebar, main column and member panel
@@ -87,6 +89,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
 
   /// [_membersDrawer] is on its way out: the page's notch is already opening.
   bool _membersDrawerClosing = false;
+
+  /// Whether the page was asked to be expanded when the shell was last built.
+  bool _pageExpandedBefore = false;
   final _sidebarDrawerKey = GlobalKey<ShellDrawerState>();
   final _membersDrawerKey = GlobalKey<ShellDrawerState>();
   ShellLayout _layout = ShellLayout.wide;
@@ -159,8 +164,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
         showOcToast(
           context,
           notice.message,
-          actionLabel: notice.actionLabel,
-          onAction: notice.onAction,
+          actions: [
+            if (notice.actionLabel case final label?)
+              ToastAction(
+                // Unmute, the common one, has the microphone.
+                icon: notice.actionIcon ?? OcIcons.mic,
+                label: label,
+                onPressed: notice.onAction ?? () {},
+              ),
+          ],
         );
       }
     });
@@ -387,6 +399,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
         !ref.read(repositoryProvider).capabilities.soundboard) {
       return;
     }
+    if (voice.deafened) {
+      showOcToast(context, 'Undeafen to use the soundboard.');
+      return;
+    }
     final size = MediaQuery.sizeOf(context);
     showSoundboardPicker(
       context,
@@ -572,6 +588,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                               constraints.maxWidth,
                             );
                             _layout = layout;
+                            // The channel list gives the page its room.
+                            final asked = ref.watch(pageExpandedProvider);
+                            final expanded =
+                                layout.sidebarInline && serverView && asked;
+                            // Only a page just expanded has panels to lower.
+                            final justAsked = asked && !_pageExpandedBefore;
+                            _pageExpandedBefore = asked;
+                            final listTaken = layout.sidebarInline && !expanded;
                             final window = constraints.maxWidth;
                             final defaultWidth = layout.sidebarWidth;
                             final savedWidth = ref.watch(sidebarWidthProvider);
@@ -584,9 +608,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                     (OcFloats.gap +
                                         OcFloats.rail +
                                         OcFloats.gap +
-                                        (layout.sidebarInline
-                                            ? targetWidth
-                                            : 0) +
+                                        (listTaken ? targetWidth : 0) +
                                         OcFloats.gap +
                                         OcFloats.gap) -
                                     OcFloats.voiceChat -
@@ -622,7 +644,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                 window -
                                     OcFloats.rail -
                                     4 * OcFloats.gap -
-                                    (layout.sidebarInline
+                                    (listTaken
                                         ? targetWidth.clamp(
                                             OcFloats.leftMin,
                                             OcFloats.leftMax,
@@ -693,9 +715,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                   builder: (context, notch, _) => ShellMetrics(
                                     mainInner: ShellMetrics.mainInnerFor(
                                       window: constraints.maxWidth,
-                                      left: layout.sidebarInline
-                                          ? currentSidebarWidth
-                                          : 0,
+                                      left: listTaken ? currentSidebarWidth : 0,
                                       side: slotOpen ? paneWidth : 0,
                                     ),
                                     // Only a server's page has a notch, and it
@@ -728,42 +748,47 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                                           .stretch,
                                                   children: [
                                                     Expanded(
-                                                      child: OcFloat(
+                                                      // Three floats of
+                                                      // its own.
+                                                      child: KeyedSubtree(
                                                         key: ShellKeys.rail,
                                                         child: ServerRail(),
                                                       ),
                                                     ),
-                                                    UpdateSquare(),
                                                   ],
                                                 ),
                                               ),
-                                              if (layout.sidebarInline) ...[
-                                                const SizedBox(
-                                                  width: OcFloats.gap,
-                                                ),
-                                                SizedBox(
-                                                  key: ShellKeys.left,
+                                              if (layout.sidebarInline)
+                                                _ListSlot(
+                                                  open: !expanded,
                                                   width: currentSidebarWidth,
-                                                  child: const _LeftColumn(),
+                                                  child: _LeftColumn(
+                                                    panels: !expanded,
+                                                  ),
                                                 ),
-                                              ],
                                               const SizedBox(
                                                 width: OcFloats.gap,
                                               ),
                                               Expanded(
-                                                child: _MainColumn(
-                                                  layout: layout,
-                                                  paneOpen: paneOpen,
-                                                  onOpenPane: _openRightPanel,
-                                                  voiceChatAlone:
-                                                      voiceChatAlone,
-                                                  onOpenSidebar:
-                                                      layout.sidebarInline
-                                                      ? null
-                                                      : () => setState(
-                                                          () => _sidebarDrawer =
-                                                              true,
-                                                        ),
+                                                // Toasts sit at the bottom
+                                                // of the main column, the
+                                                // same place on every page.
+                                                child: ToastAnchor(
+                                                  child: _MainColumn(
+                                                    layout: layout,
+                                                    paneOpen: paneOpen,
+                                                    onOpenPane: _openRightPanel,
+                                                    voiceChatAlone:
+                                                        voiceChatAlone,
+                                                    onOpenSidebar:
+                                                        layout.sidebarInline
+                                                        ? null
+                                                        : () => setState(
+                                                            () =>
+                                                                _sidebarDrawer =
+                                                                    true,
+                                                          ),
+                                                  ),
                                                 ),
                                               ),
                                               if (layout.membersInline)
@@ -798,7 +823,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                         ),
                                         // Over the floats, so their hit areas
                                         // can reach 4 into each.
-                                        if (layout.sidebarInline)
+                                        if (listTaken)
                                           _leftSplitter(
                                             width: currentSidebarWidth,
                                             min: minWidth,
@@ -810,6 +835,25 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                             width: paneWidth,
                                             min: sideMin,
                                             max: sideMax,
+                                          ),
+                                        if (expanded)
+                                          Positioned.fill(
+                                            // Keyed: a splitter coming or
+                                            // going before it must not
+                                            // make it anew, which raises
+                                            // its panels.
+                                            key: const ValueKey('auto-hide'),
+                                            child: AutoHideColumn(
+                                              raised: justAsked,
+                                              left:
+                                                  OcFloats.gap * 2 +
+                                                  OcFloats.rail,
+                                              width: currentSidebarWidth,
+                                              list: const _LeftColumn(
+                                                panels: false,
+                                              ),
+                                              panels: const _LeftPanels(),
+                                            ),
                                           ),
                                         if (!layout.sidebarInline &&
                                             _sidebarDrawer)
@@ -900,9 +944,61 @@ class _SplitterDrag {
   }
 }
 
+/// The left column's place beside the rail, the gap before it included. It
+/// closes toward the rail, its content keeping its width.
+class _ListSlot extends StatelessWidget {
+  const _ListSlot({
+    required this.open,
+    required this.width,
+    required this.child,
+  });
+
+  final bool open;
+  final double width;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return SpringValue(
+      target: open ? 1 : 0,
+      spring: OcSpring.pane,
+      falling: OcSpring.paneOut,
+      immediate: MediaQuery.disableAnimationsOf(context),
+      builder: (context, value, column) {
+        final shown = value.clamp(0.0, 1.0);
+        final full = OcFloats.gap + width;
+        return SizedBox(
+          width: full * shown,
+          // Gone, it keeps its place in the list.
+          child: Offstage(
+            offstage: shown == 0,
+            child: ClipRect(
+              // At rest nothing is cut, and the floats keep their shadows.
+              clipBehavior: shown < 1 ? Clip.hardEdge : Clip.none,
+              child: OverflowBox(
+                alignment: Alignment.centerRight,
+                minWidth: full,
+                maxWidth: full,
+                child: column,
+              ),
+            ),
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.only(left: OcFloats.gap),
+        child: KeyedSubtree(key: ShellKeys.left, child: child),
+      ),
+    );
+  }
+}
+
 /// The left column: head slot, channels float, voice panel and user panel (§2).
 class _LeftColumn extends ConsumerWidget {
-  const _LeftColumn();
+  const _LeftColumn({this.panels = true});
+
+  /// Off while they float over an expanded page on their own.
+  final bool panels;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -921,6 +1017,22 @@ class _LeftColumn extends ConsumerWidget {
             child: homeShown ? const HomeSidebar() : const ChannelSidebar(),
           ),
         ),
+        if (panels) const _LeftPanels(),
+      ],
+    );
+  }
+}
+
+/// The voice panel and user panel under the channels float.
+class _LeftPanels extends StatelessWidget {
+  const _LeftPanels();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         const _VoiceCardSlot(),
         const SizedBox(height: OcFloats.gap),
         ConstrainedBox(
@@ -1093,6 +1205,8 @@ class _MainColumn extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Its own float above the main page, on every page.
+          const AudioPlayerBar(),
           Expanded(
             child: Stack(
               children: [

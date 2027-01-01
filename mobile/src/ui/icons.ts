@@ -37,7 +37,7 @@ export const icons = {
   leave: { ios: 'phone.down.fill', android: 'call_end' },
   leaveServer: { ios: 'rectangle.portrait.and.arrow.right', android: 'logout' },
   music: { ios: 'music.note', android: 'music_note' },
-  soundboard: { ios: 'waveform', android: 'graphic_eq' },
+  soundboard: { ios: 'hifispeaker', android: 'speaker' },
   star: { ios: 'star', android: 'star' },
   starFill: { ios: 'star.fill', android: 'star' },
   play: { ios: 'play.fill', android: 'play_arrow' },

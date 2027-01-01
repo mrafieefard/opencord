@@ -96,10 +96,18 @@ class UnreadLine extends StatelessWidget {
 
 /// The top of a channel's history (§4.5).
 class StartOfChannel extends StatelessWidget {
-  const StartOfChannel({super.key, required this.kind, required this.name});
+  const StartOfChannel({
+    super.key,
+    required this.kind,
+    required this.name,
+    this.icon = '',
+  });
 
   final ChannelKind kind;
   final String name;
+
+  /// The icon the channel was given, if any.
+  final String icon;
 
   @override
   Widget build(BuildContext context) {
@@ -115,7 +123,7 @@ class StartOfChannel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ChannelGlyph(kind: kind, size: 64),
+          ChannelGlyph(kind: kind, icon: icon, size: 64),
           const SizedBox(height: OcSpace.s12),
           Text(
             'Welcome to $title',

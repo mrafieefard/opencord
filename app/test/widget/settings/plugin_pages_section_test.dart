@@ -27,7 +27,7 @@ Future<void> _pumpFor(WidgetTester tester, [int ms = 300]) async {
 Finder _inDialog(Finder finder) =>
     find.descendant(of: find.byType(SettingsDialog), matching: finder);
 
-/// Opens User settings on Windows & behavior.
+/// Opens User settings on General.
 Future<void> _openBehavior(WidgetTester tester) async {
   await tester.tap(
     find.byWidgetPredicate(
@@ -35,7 +35,7 @@ Future<void> _openBehavior(WidgetTester tester) async {
     ),
   );
   await _pumpFor(tester);
-  await tester.tap(_inDialog(find.text('Windows & behavior')));
+  await tester.tap(_inDialog(find.text('General')));
   await _pumpFor(tester);
 }
 

@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -306,6 +308,44 @@ void main() {
 
         expect(newest, hasLength(50));
         expect(oldest.length + newest.length, 10000);
+      });
+    });
+
+    test('hands back the bytes of a file that was uploaded to it', () {
+      withMock((async, repo, events) {
+        final key = repo.servers.first.key;
+        final channelId = readyOf(
+          events,
+          key,
+        ).snapshot.channels.firstWhere((c) => !c.isCategory).id;
+        final script = Uint8List.fromList(utf8.encode('print("hello")\n'));
+
+        late Message sent;
+        repo
+            .sendMessageWithFiles(
+              key,
+              channelId,
+              '',
+              nonce: 'script',
+              files: [
+                StagedFile(
+                  id: 'a',
+                  name: 'hello.py',
+                  size: script.length,
+                  bytes: script,
+                ),
+              ],
+            )
+            .then((m) => sent = m);
+        async.elapse(const Duration(milliseconds: 500));
+
+        Uint8List? read;
+        repo
+            .attachmentBytes(key, sent.attachments.single.id)
+            .then((bytes) => read = bytes);
+        async.elapse(const Duration(milliseconds: 500));
+
+        expect(read, script);
       });
     });
 

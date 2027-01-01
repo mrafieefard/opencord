@@ -266,10 +266,13 @@ class _SoundRow extends StatelessWidget {
               child: switch (sound.emoji) {
                 final emoji? => Text(
                   emoji,
-                  style: const TextStyle(fontSize: 18),
+                  style: const TextStyle(
+                    fontFamily: OcText.emojiFamily,
+                    fontSize: 18,
+                  ),
                 ),
                 null => Icon(
-                  OcIcons.musicNote,
+                  OcIcons.speaker,
                   size: OcSize.iconInline,
                   color: colors.textSecondary,
                 ),
@@ -367,6 +370,7 @@ class _EditSoundState extends ConsumerState<_EditSound> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.oc;
     return OcDialog(
       title: 'Edit sound',
       actions: [
@@ -389,6 +393,9 @@ class _EditSoundState extends ConsumerState<_EditSound> {
                 builder: (anchor) => OcIconButton(
                   icon: OcIcons.mood,
                   tooltip: _emoji == null ? 'Choose an emoji' : 'Change emoji',
+                  size: OcIconButtonSize.field,
+                  borderRadius: BorderRadius.circular(OcRadius.input),
+                  fill: (lit) => lit ? colors.selected : colors.hover,
                   onPressed: () async {
                     final emoji = await showEmojiPicker(
                       anchor,
@@ -403,7 +410,13 @@ class _EditSoundState extends ConsumerState<_EditSound> {
                 ),
               ),
               if (_emoji case final emoji?) ...[
-                Text(emoji, style: const TextStyle(fontSize: 20)),
+                Text(
+                  emoji,
+                  style: const TextStyle(
+                    fontFamily: OcText.emojiFamily,
+                    fontSize: 20,
+                  ),
+                ),
                 OcIconButton(
                   icon: OcIcons.close,
                   tooltip: 'Remove emoji',

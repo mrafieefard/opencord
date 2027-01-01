@@ -55,10 +55,9 @@ void main() {
     app.repository.debugVoiceElsewhere();
     await tester.pumpAndSettle();
 
-    expect(
-      find.text('Your call in ${voice.name} moved to another device.'),
-      findsOneWidget,
-    );
+    final server0 = app.read(serverProvider(server)).data!.info.name;
+    expect(find.text('Your call moved to another device'), findsOneWidget);
+    expect(find.text('${voice.name} · $server0'), findsOneWidget);
     await tester.tap(find.text('Reconnect'));
     await tester.pumpAndSettle();
 
@@ -76,10 +75,7 @@ void main() {
 
     final app = await _startedAfterClosingIn(tester, server, voice.id);
 
-    expect(
-      find.text('Opencord closed while you were in ${voice.name}.'),
-      findsOneWidget,
-    );
+    expect(find.text('Your call ended when Opencord closed'), findsOneWidget);
     expect(find.text('Reconnect'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     await app.dispose(tester);
@@ -94,10 +90,9 @@ void main() {
     app.repository.debugRejoinRefused('missing permission: connect');
     await tester.pumpAndSettle();
 
+    expect(find.text("Couldn't get back into your call"), findsOneWidget);
     expect(
-      find.text(
-        "Couldn't get back into ${voice.name}: missing permission: connect",
-      ),
+      find.text('${voice.name} · missing permission: connect'),
       findsOneWidget,
     );
     await tester.pump(const Duration(seconds: 1));

@@ -31,7 +31,8 @@ DateTime _time(int milliseconds) => DateTime.fromMillisecondsSinceEpoch(
   milliseconds.clamp(-_furthest, _furthest),
 );
 
-Message messageFrom(core.Message message) => Message(
+/// [selfId] is this user on that server, to tell their own reactions.
+Message messageFrom(core.Message message, {int? selfId}) => Message(
   id: message.id,
   channelId: message.channelId,
   authorId: message.authorId,
@@ -46,7 +47,20 @@ Message messageFrom(core.Message message) => Message(
   commandUserId: message.commandUserId,
   commandState: commandRunStateFrom(message.commandState),
   attachments: [for (final a in message.attachments) attachmentFrom(a)],
+  replyToId: message.replyToId,
+  reactions: reactionsFrom(message.reactions, selfId),
+  pinned: message.pinned,
+  systemEvent: message.isPinNotice ? SystemEvent.messagePinned : null,
 );
+
+List<Reaction> reactionsFrom(List<core.Reaction> list, int? selfId) => [
+  for (final r in list)
+    Reaction(
+      emoji: r.emoji,
+      userIds: [for (final id in r.userIds) id.toInt()],
+      me: selfId != null && r.userIds.any((id) => id.toInt() == selfId),
+    ),
+];
 
 Attachment attachmentFrom(core.Attachment a) => Attachment(
   id: a.id,
@@ -137,6 +151,7 @@ Channel channelFrom(core.Channel channel) => Channel(
   pluginState: channel.pluginState == null
       ? null
       : pluginChannelStateFrom(channel.pluginState!),
+  icon: channel.icon,
 );
 
 VoiceParticipant participantFrom(core.VoiceState state) => VoiceParticipant(

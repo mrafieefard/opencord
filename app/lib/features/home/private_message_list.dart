@@ -202,12 +202,12 @@ class _PrivateMessageListState extends ConsumerState<PrivateMessageList> {
     return top;
   }
 
-  void _showContextMenu(
+  Future<void> _showContextMenu(
     BuildContext context,
     Offset position,
     PrivateMessage message,
   ) {
-    showOcMenu(
+    return showOcMenu(
       context: context,
       position: position,
       entries: [
@@ -309,15 +309,22 @@ class _PrivateMessageListState extends ConsumerState<PrivateMessageList> {
         id: m.id,
         sent: m.state == PrivateSendState.sent,
         registry: _onScreen,
-        child: _row(
-          context,
-          m,
-          index,
-          messages,
-          peerName,
-          contact?.relayServerKey ?? '',
-          links,
-          colors,
+        child: Padding(
+          // A message's highlight spans the list; the rest keep off the
+          // edges.
+          padding: EdgeInsets.symmetric(
+            horizontal: m.kind == PrivateMessageKind.text ? 0 : OcSpace.s16,
+          ),
+          child: _row(
+            context,
+            m,
+            index,
+            messages,
+            peerName,
+            contact?.relayServerKey ?? '',
+            links,
+            colors,
+          ),
         ),
       );
     }
@@ -331,15 +338,13 @@ class _PrivateMessageListState extends ConsumerState<PrivateMessageList> {
     final loadingOlder = state.loading;
     return LayoutBuilder(
       builder: (context, constraints) {
-        // Compact lines use the whole width.
-        const side = OcSpace.s16;
         return CustomScrollView(
           controller: scroll,
           center: _newerKey,
           anchor: 1,
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(side, OcSpace.s12, side, 0),
+              padding: const EdgeInsets.only(top: OcSpace.s12),
               sliver: SliverList.builder(
                 itemCount: split + (loadingOlder ? 1 : 0),
                 findChildIndexCallback: (key) =>
@@ -351,7 +356,7 @@ class _PrivateMessageListState extends ConsumerState<PrivateMessageList> {
             ),
             SliverPadding(
               key: _newerKey,
-              padding: EdgeInsets.fromLTRB(side, 0, side, OcSpace.s12),
+              padding: const EdgeInsets.only(bottom: OcSpace.s12),
               sliver: SliverList.builder(
                 itemCount: messages.length - split,
                 findChildIndexCallback: (key) =>
@@ -469,12 +474,16 @@ class _PrivateMessageListState extends ConsumerState<PrivateMessageList> {
         ? ref.read(localIdentityProvider)?.displayName ?? 'You'
         : peerName;
 
-    void showMenu(Rect anchor) =>
+    Future<void> showMenu(Rect anchor) =>
         _showContextMenu(context, Offset(anchor.right, anchor.bottom), m);
     return Hoverable(
       onSecondaryTap: (pos) => _showContextMenu(context, pos, m),
       semanticLabel: m.content,
+      // The row lights up instead of taking a ring.
+      showFocusRing: false,
       builder: (context, state) => _HoverBarAnchor(
+        first: isFirst,
+        focused: state.focused,
         onMore: showMenu,
         builder: (anchor) => anchor(
           CompactMessage(
@@ -599,9 +608,19 @@ class _SelfAvatar extends ConsumerWidget {
 /// the bar. Bubbles get none: their only button would be More, and
 /// right-click opens the same menu.
 class _HoverBarAnchor extends StatefulWidget {
-  const _HoverBarAnchor({required this.onMore, required this.builder});
+  const _HoverBarAnchor({
+    required this.first,
+    required this.focused,
+    required this.onMore,
+    required this.builder,
+  });
 
-  final ValueChanged<Rect> onMore;
+  /// A group's first line, which has room above its highlight.
+  final bool first;
+
+  /// The row has the keyboard focus.
+  final bool focused;
+  final Future<void> Function(Rect anchor) onMore;
 
   /// Builds the row, wrapping the compact line in `anchor`.
   final Widget Function(Widget Function(Widget child) anchor) builder;
@@ -614,12 +633,15 @@ class _HoverBarAnchorState extends State<_HoverBarAnchor> {
   final _link = LayerLink();
   final _bar = OverlayPortalController();
   final _hovered = ValueNotifier(false);
+  final _lit = ValueNotifier(true);
   var _overRow = false;
   var _overBar = false;
+  var _menuOpen = false;
 
   @override
   void dispose() {
     _hovered.dispose();
+    _lit.dispose();
     super.dispose();
   }
 
@@ -630,10 +652,21 @@ class _HoverBarAnchorState extends State<_HoverBarAnchor> {
 
   void _scheduleHide() {
     scheduleMicrotask(() {
-      if (!mounted || _overRow || _overBar) return;
+      if (!mounted || _overRow || _overBar || _menuOpen) return;
       _hovered.value = false;
       if (_bar.isShowing) _bar.hide();
     });
+  }
+
+  /// The row stays lit and the bar up while its menu is open.
+  Future<void> _more(Rect anchor) async {
+    _menuOpen = true;
+    try {
+      await widget.onMore(anchor);
+    } finally {
+      _menuOpen = false;
+      if (mounted) _scheduleHide();
+    }
   }
 
   @override
@@ -657,7 +690,10 @@ class _HoverBarAnchorState extends State<_HoverBarAnchor> {
             showWhenUnlinked: false,
             targetAnchor: Alignment.topRight,
             followerAnchor: Alignment.bottomRight,
-            offset: const Offset(-OcSpace.s16, HoverActionBar.overlap),
+            offset: Offset(
+              -OcSpace.s16,
+              MessageItem.gapAbove(widget.first) + HoverActionBar.overlap,
+            ),
             child: MouseRegion(
               onEnter: (_) {
                 _overBar = true;
@@ -667,12 +703,12 @@ class _HoverBarAnchorState extends State<_HoverBarAnchor> {
                 _overBar = false;
                 _scheduleHide();
               },
-              child: HoverActionBar(onMore: widget.onMore),
+              child: HoverActionBar(onMore: _more),
             ),
           ),
         ),
         child: MessageHover(
-          hovered: _hovered,
+          hovered: widget.focused ? _lit : _hovered,
           child: widget.builder(
             (child) => CompositedTransformTarget(link: _link, child: child),
           ),

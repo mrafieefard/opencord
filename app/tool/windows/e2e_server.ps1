@@ -135,7 +135,7 @@ function Start-E2EServer {
     Start-E2EServerProcess -Log 'server.log' | Out-Null
 
     # The token is in the first start's log; drop colour codes before reading it.
-    $script:E2E.Claim = Wait-E2ELogMatch -Log 'server.log' -Pattern 'claim_token=([A-Za-z0-9_-]+)' `
+    $script:E2E.Claim = Wait-E2ELogMatch -Log 'server.log' -Pattern '[?]claim=([A-Za-z0-9]+)' `
         -What 'The server did not start'
 }
 

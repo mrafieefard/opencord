@@ -30,14 +30,7 @@ void main() {
       await launch(tester, profile: _profile);
 
       await createIdentity(tester, 'Owner');
-      await startAddingServer(tester, _server);
-      await tester.tap(find.text("I'm the owner"));
-      await tester.pump();
-      await tester.enterText(
-        find.bySemanticsLabel('Owner claim token'),
-        _claim,
-      );
-      await tester.pump();
+      await startAddingServer(tester, 'opencord://$_server?claim=$_claim');
       await tester.tap(find.widgetWithText(OcButton, 'Join'));
       // A self-signed server: the fingerprint is shown and trusted (TOFU).
       await waitFor(tester, find.widgetWithText(OcButton, 'Trust and connect'));

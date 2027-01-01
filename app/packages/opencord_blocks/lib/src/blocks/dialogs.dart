@@ -178,6 +178,7 @@ class _QuickDialogWidgetState extends State<_QuickDialogWidget> {
                       ),
                     ),
                   ),
+                  contextMenuBuilder: theme.textMenu,
                 ),
               ],
               const SizedBox(height: 20),

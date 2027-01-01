@@ -8,8 +8,9 @@ void registerFontLicenses() {
     for (final (package, file) in const [
       ('Inter', 'Inter-OFL.txt'),
       ('JetBrains Mono', 'JetBrainsMono-OFL.txt'),
-      ('Material Symbols', 'MaterialSymbols-Apache-2.0.txt'),
+      ('Solar Icons', 'Solar-CC-BY-4.0.txt'),
       ('emoji-data', 'emoji-data-MIT.txt'),
+      ('Twemoji', 'Twemoji-CC-BY-4.0.txt'),
       (
         'OpenH264 Video Codec provided by Cisco Systems, Inc.',
         'OpenH264-BINARY_LICENSE.txt',

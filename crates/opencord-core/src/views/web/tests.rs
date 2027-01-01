@@ -233,6 +233,7 @@ fn plugin_channel(id: i64, plugin_id: &str) -> Channel {
         plugin_id: Some(plugin_id.into()),
         type_key: Some("board".into()),
         plugin_state: None,
+        icon: String::new(),
     }
 }
 

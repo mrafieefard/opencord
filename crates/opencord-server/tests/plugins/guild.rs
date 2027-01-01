@@ -346,6 +346,7 @@ async fn a_plugin_cannot_kick_someone_above_its_role() {
             content: "kick".to_owned(),
             nonce: String::new(),
             attachment_ids: vec![],
+            reply_to_id: None,
         }))
         .await;
 

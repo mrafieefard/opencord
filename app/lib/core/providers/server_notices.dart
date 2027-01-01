@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/model/network.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/ui/theme/oc_icons.dart';
 
 /// Shows a notice from the server [serverKey] as a message. A notice with
 /// a button runs its action for that server, not for the one in front.
@@ -15,6 +16,7 @@ void showServerNotice(Ref ref, String serverKey, ServerNotice notice) {
       audio.show(
         message,
         actionLabel: 'Turn on local voice',
+        actionIcon: OcIcons.dns,
         onAction: () => _turnOnLocalVoice(ref, serverKey),
       );
   }

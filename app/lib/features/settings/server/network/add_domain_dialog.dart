@@ -15,9 +15,11 @@ import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
 import 'package:opencord/ui/widgets/toast.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// Adding a domain (Phase 3 plan §6.1), in two steps: its name and kind,
 /// then what to set up for it: the DNS records, or the proxy.
@@ -158,7 +160,7 @@ class _AddDomainDialogState extends ConsumerState<AddDomainDialog> {
           const SizedBox(height: OcSpace.s16),
           const SectionLabel('How it reaches this server'),
           const SizedBox(height: OcSpace.s8),
-          ChoiceChips<DomainKind>(
+          OcRadioGroup<DomainKind>(
             options: const [
               (DomainKind.own, 'Its DNS points here'),
               (DomainKind.reverseProxy, 'Through a reverse proxy'),
@@ -363,6 +365,7 @@ class _CopyLine extends StatelessWidget {
             child: SelectableText(
               label,
               style: OcText.mono.copyWith(color: colors.text),
+              contextMenuBuilder: ocTextMenu,
             ),
           ),
           OcIconButton(

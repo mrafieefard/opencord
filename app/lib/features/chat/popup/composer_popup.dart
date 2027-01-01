@@ -13,9 +13,11 @@ import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
+import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/avatar.dart';
 import 'package:opencord/ui/widgets/pop_in.dart';
 import 'package:opencord/ui/widgets/popup_route.dart';
+import 'package:opencord/ui/widgets/channel_glyph.dart';
 
 /// The popup's sizes, from the approved prototype.
 abstract final class PopupMetrics {
@@ -279,7 +281,10 @@ class ComposerPopupState extends State<ComposerPopup> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OcRaised(child: Builder(builder: _popup));
+
+  Widget _popup(BuildContext context) {
     final colors = context.oc;
     return PopIn(
       child: Material(
@@ -502,8 +507,32 @@ class _RowContent extends StatelessWidget {
             Text(role, style: muted),
           ],
         ],
+        EveryoneSuggestion() => [
+          Icon(
+            OcIcons.group,
+            size: OcSize.iconRow,
+            color: colors.textSecondary,
+          ),
+          const SizedBox(width: OcSpace.s10),
+          Flexible(child: oneLine('everyone', name)),
+        ],
+        RoleSuggestion(:final role) => [
+          Icon(
+            OcIcons.group,
+            size: OcSize.iconRow,
+            color: colors.textSecondary,
+          ),
+          const SizedBox(width: OcSpace.s10),
+          Flexible(child: oneLine(role.name, name)),
+          const SizedBox(width: OcSpace.s8),
+          Text('role', style: muted),
+        ],
         ChannelSuggestion(:final channel) => [
-          Icon(OcIcons.tag, size: OcSize.iconRow, color: colors.textSecondary),
+          Icon(
+            channelIcon(channel.kind, channel.icon),
+            size: OcSize.iconRow,
+            color: colors.textSecondary,
+          ),
           const SizedBox(width: OcSpace.s10),
           Flexible(child: oneLine(channel.name, name)),
         ],
@@ -519,10 +548,16 @@ class _RowContent extends StatelessWidget {
           ],
           Expanded(child: oneLine(choice.name, name)),
         ],
-        EmojiSuggestion(:final emoji) => [
+        EmojiSuggestion(:final emoji, :final char) => [
           SizedBox(
             width: 24,
-            child: Text(emoji.char, style: const TextStyle(fontSize: 18)),
+            child: Text(
+              char,
+              style: const TextStyle(
+                fontFamily: OcText.emojiFamily,
+                fontSize: 18,
+              ),
+            ),
           ),
           const SizedBox(width: OcSpace.s10),
           Flexible(child: oneLine(':${emoji.shortcode}:', name)),

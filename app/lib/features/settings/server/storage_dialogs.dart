@@ -8,9 +8,9 @@ import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
-import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 
@@ -277,7 +277,6 @@ class _S3DialogState extends ConsumerState<S3Dialog> {
     return OcDialog(
       title: isEdit ? 'Edit bucket' : 'Connect a bucket',
       width: 520,
-      showClose: true,
       actions: [
         OcButton(label: 'Cancel', onPressed: () => Navigator.of(context).pop()),
         OcButton.primary(
@@ -292,7 +291,7 @@ class _S3DialogState extends ConsumerState<S3Dialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             // Provider Preset Buttons
-            ChoiceChips<S3Provider>(
+            OcRadioGroup<S3Provider>(
               options: [for (final p in S3Provider.values) (p, p.label)],
               value: _provider,
               onChanged: _applyPreset,

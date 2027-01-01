@@ -416,6 +416,79 @@ async fn moderators_mute_deafen_move_and_disconnect() {
 }
 
 #[tokio::test]
+async fn voice_moderation_ignores_rank_and_kicking_does_not() {
+    let mut room = room().await;
+    let lounge = create_voice_channel(&mut room.owner, "Lounge").await;
+    let (mut peer, peer_ready) = join(&room.server, 3, &room.invite).await;
+    let peer_id = self_id(&peer_ready);
+    let allowed = Permissions::MUTE_MEMBERS
+        | Permissions::DEAFEN_MEMBERS
+        | Permissions::MOVE_MEMBERS
+        | Permissions::KICK_MEMBERS;
+    let Response::Role(mods) = room
+        .owner
+        .ok(Request::CreateRole(proto::CreateRole {
+            name: "Mods".to_owned(),
+            permissions: allowed.bits(),
+            ..Default::default()
+        }))
+        .await
+    else {
+        panic!("expected a role");
+    };
+    for user_id in [room.member_id, peer_id] {
+        room.owner
+            .ok(Request::AddMemberRole(proto::AddMemberRole {
+                user_id,
+                role_id: mods.id,
+            }))
+            .await;
+    }
+    room.owner.ok(join_voice(room.voice)).await;
+    peer.ok(join_voice(room.voice)).await;
+
+    // The owner ranks above the moderator, the peer level with them.
+    for user_id in [room.owner_id, peer_id] {
+        let value = true;
+        room.member
+            .ok(Request::ServerMuteMember(proto::ServerMuteMember {
+                user_id,
+                value,
+            }))
+            .await;
+        room.member
+            .ok(Request::ServerDeafenMember(proto::ServerDeafenMember {
+                user_id,
+                value,
+            }))
+            .await;
+        let moved = voice_state(
+            room.member
+                .ok(Request::MoveMember(proto::MoveMember {
+                    user_id,
+                    channel_id: lounge,
+                }))
+                .await,
+        );
+        assert_eq!(moved.channel_id, Some(lounge));
+        room.member
+            .ok(Request::DisconnectMember(proto::DisconnectMember {
+                user_id,
+            }))
+            .await;
+
+        let kicked = room
+            .member
+            .error(Request::KickMember(proto::KickMember {
+                user_id,
+                reason: None,
+            }))
+            .await;
+        assert_eq!(code(&kicked), proto::ErrorCode::Forbidden);
+    }
+}
+
+#[tokio::test]
 async fn losing_sight_of_the_channel_or_the_server_ends_the_voice_state() {
     let mut room = room().await;
     let (mut third, third_ready) = join(&room.server, 3, &room.invite).await;
@@ -690,6 +763,7 @@ async fn a_voice_channel_holds_a_chat_for_those_who_can_see_it() {
             content: "can you hear me?".to_owned(),
             nonce: "n1".to_owned(),
             attachment_ids: Vec::new(),
+            reply_to_id: None,
         }))
         .await
     {
@@ -742,6 +816,7 @@ async fn a_voice_channel_holds_a_chat_for_those_who_can_see_it() {
             content: "and now?".to_owned(),
             nonce: "n2".to_owned(),
             attachment_ids: Vec::new(),
+            reply_to_id: None,
         }))
         .await;
     assert_eq!(code(&refused), proto::ErrorCode::Forbidden);
@@ -765,6 +840,7 @@ async fn a_voice_channel_with_its_chat_off_takes_no_messages() {
             content: "anyone?".to_owned(),
             nonce: "n1".to_owned(),
             attachment_ids: Vec::new(),
+            reply_to_id: None,
         }))
         .await;
 
@@ -846,6 +922,57 @@ async fn people_idle_for_the_timeout_are_moved_to_the_afk_channel() {
             _ => false,
         })
         .await;
+}
+
+#[tokio::test]
+async fn the_afk_channel_only_listens() {
+    let mut room = room().await;
+    let afk = create_voice_channel(&mut room.owner, "AFK").await;
+    let set_afk = |channel_id: i64| {
+        Request::UpdateVoiceSettings(proto::UpdateVoiceSettings {
+            afk_channel_id: Some(channel_id),
+            ..Default::default()
+        })
+    };
+    let camera_on = proto::UpdateVoiceState {
+        channel_id: Some(afk),
+        self_video: true,
+        ..Default::default()
+    };
+    let share = Request::CreateStream(proto::CreateStream {
+        channel_id: afk,
+        source_kind: proto::StreamSourceKind::Screen as i32,
+        resolution: proto::ScreenShareResolution::ScreenShareResolution720p as i32,
+        fps: 30,
+        has_audio: false,
+    });
+    // On camera and live in what is still an ordinary channel.
+    voice_state(room.owner.ok(Request::UpdateVoiceState(camera_on)).await);
+    room.owner.ok(share.clone()).await;
+
+    // Making it the AFK channel ends both and suppresses.
+    room.owner.ok(set_afk(afk)).await;
+    room.owner
+        .wait_for(|event| match event {
+            Event::VoiceStateUpdate(proto::VoiceStateUpdate {
+                voice_state: Some(state),
+            }) if state.suppress && !state.self_video && !state.self_stream => Some(()),
+            _ => None,
+        })
+        .await;
+
+    // Joining or staying with the camera flag on is accepted without it,
+    // so deafening still works.
+    let update = proto::UpdateVoiceState {
+        self_deaf: true,
+        ..camera_on
+    };
+    let state = voice_state(room.owner.ok(Request::UpdateVoiceState(update)).await);
+    assert!(state.self_deaf);
+    assert!(!state.self_video);
+    assert!(state.suppress);
+    let refused = room.owner.error(share).await;
+    assert_eq!(code(&refused), proto::ErrorCode::Forbidden);
 }
 
 #[tokio::test]

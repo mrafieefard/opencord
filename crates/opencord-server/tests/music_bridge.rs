@@ -373,3 +373,128 @@ async fn music_plays_again_after_local_voice_restarts() {
     assert_eq!(ready["op"], 2, "the new bridge lets Lavalink in: {ready}");
     assert_eq!(second.stats().connections, 1);
 }
+
+/// An external voice node configured that never connects: music stays set
+/// up while local voice is off, and the channel has no node then.
+fn with_a_node_configured(config: &mut opencord_server::config::Config) {
+    config.voice.external_nodes = vec![ExternalNode {
+        endpoint: "wss://a.example:7712".to_owned(),
+        secret_file: std::env::temp_dir().join("opencord-no-such-node.secret"),
+    }];
+}
+
+fn local_switch(on: bool) -> Kind {
+    Kind::UpdateHostingSettings(proto::UpdateHostingSettings {
+        changes: vec![proto::HostingChange {
+            key: "voice.local".to_owned(),
+            value: Some(on.to_string()),
+        }],
+    })
+}
+
+/// A Lavalink player that starts while its channel has no voice node (local
+/// voice off, no other node) plays on, is not taken for failed, and gets
+/// its voice state once the channel is placed (laptop findings 2027-01-01,
+/// section 1).
+#[tokio::test]
+async fn a_player_started_while_the_channel_has_no_node_gets_its_voice_state_once_placed() {
+    // Change that must fail it: `Player::update` counting the voice state
+    // as given when `voice()` found no node for the channel.
+    let Room {
+        server,
+        mut owner,
+        voice,
+        lavalink,
+        ..
+    } = room_with(with_a_node_configured).await;
+    owner.ok(local_switch(false)).await;
+    let found = search(&mut owner, voice, "song").await;
+    owner.ok(enqueue(voice, found)).await;
+    fake_plays(&lavalink, voice, "song 1").await;
+    until(&mut owner, voice, "playing without a node", |session| {
+        playing(session, "song 1") && !session.waiting_for_node
+    })
+    .await;
+    assert!(voice_states(&lavalink, voice).is_empty());
+
+    owner.ok(local_switch(true)).await;
+
+    eventually(
+        "the player gets a voice state once the channel is placed",
+        Duration::from_secs(5),
+        || voice_states(&lavalink, voice).len() == 1,
+    )
+    .await;
+    let given = voice_states(&lavalink, voice)[0].clone();
+    let mut socket = websocket(&server, "/?v=8").await.unwrap();
+    let user_id = server.handle.lavalink().user_id();
+    let ready = identify(&mut socket, voice, user_id, &given).await;
+    assert_eq!(ready["op"], 2, "the bridge lets Lavalink in: {ready}");
+    until(&mut owner, voice, "still playing, not failed", |session| {
+        playing(session, "song 1") && !session.waiting_for_node
+    })
+    .await;
+    assert!(lavalink.fake.destroyed.lock().unwrap().is_empty());
+}
+
+/// The same for a player that moves to another Lavalink node while the
+/// channel has no voice node: the new node's player gets the voice state.
+#[tokio::test]
+async fn a_player_moved_while_the_channel_has_no_node_gets_its_voice_state_once_placed() {
+    // Change that must fail it: `Player::bridge_moved` saying no when the
+    // player has had no voice state yet and the channel now has a node.
+    let Room {
+        server,
+        mut owner,
+        voice,
+        lavalink,
+        node,
+        ..
+    } = room_with(with_a_node_configured).await;
+    let other = FakeLavalink::start(PASSWORD).await;
+    let other_node = add_node(&mut owner, "Other", &other).await;
+    owner.ok(local_switch(false)).await;
+    let found = search(&mut owner, voice, "song").await;
+    owner.ok(enqueue(voice, found[..2].to_vec())).await;
+    until(&mut owner, voice, "playing without a node", |session| {
+        playing(session, "song 1")
+    })
+    .await;
+    let (first, first_node, second) = if lavalink.fake.player(voice).is_some() {
+        (&lavalink, node, &other)
+    } else {
+        (&other, other_node, &lavalink)
+    };
+    fake_plays(first, voice, "song 1").await;
+    owner
+        .ok(Kind::UpdateLavalinkNode(proto::UpdateLavalinkNode {
+            node_id: first_node,
+            draining: Some(true),
+            ..Default::default()
+        }))
+        .await;
+    owner.ok(playback(voice, Action::Next)).await;
+    fake_plays(second, voice, "song 2").await;
+    until(
+        &mut owner,
+        voice,
+        "moved, playing without a node",
+        |session| playing(session, "song 2") && !session.waiting_for_node,
+    )
+    .await;
+    assert!(voice_states(second, voice).is_empty());
+
+    owner.ok(local_switch(true)).await;
+
+    eventually(
+        "the moved player gets a voice state once the channel is placed",
+        Duration::from_secs(5),
+        || voice_states(second, voice).len() == 1,
+    )
+    .await;
+    let given = voice_states(second, voice)[0].clone();
+    let mut socket = websocket(&server, "/?v=8").await.unwrap();
+    let user_id = server.handle.lavalink().user_id();
+    let ready = identify(&mut socket, voice, user_id, &given).await;
+    assert_eq!(ready["op"], 2, "the bridge lets Lavalink in: {ready}");
+}

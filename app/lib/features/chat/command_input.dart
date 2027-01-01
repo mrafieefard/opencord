@@ -16,6 +16,7 @@ import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// Why a command can't be used here now, for its dimmed line in the list
 /// (§19.6); null when it can. The server checks again.
@@ -606,6 +607,7 @@ class _CommandInputState extends ConsumerState<CommandInput> {
                     contentPadding: const EdgeInsets.symmetric(vertical: 4),
                   ),
                   onSubmitted: (_) => unawaited(_run()),
+                  contextMenuBuilder: ocTextMenu,
                 ),
               ),
             ),

@@ -14,6 +14,7 @@ async fn send_msg(client: &mut TestClient, channel_id: i64, content: &str) {
             content: content.to_owned(),
             nonce: String::new(),
             attachment_ids: vec![],
+            reply_to_id: None,
         }))
         .await;
 }

@@ -39,6 +39,8 @@ bool FlutterWindow::OnCreate() {
 
   media_window_ = std::make_unique<MediaWindowChannel>(
       GetHandle(), flutter_controller_->engine()->messenger());
+  popout_window_ = std::make_unique<PopoutWindowChannel>(
+      GetHandle(), flutter_controller_->engine()->messenger());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     // Started minimized to the tray (desktop UI plan §15).
@@ -61,6 +63,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   // Its view first, while the engine still runs.
+  popout_window_ = nullptr;
   media_window_ = nullptr;
   tray_channel_ = nullptr;
   window_channel_ = nullptr;

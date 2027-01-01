@@ -89,12 +89,14 @@ Future<Message> sendMessageWithFiles({
   required String content,
   required String nonce,
   required List<OutgoingFile> files,
+  PlatformInt64? replyToId,
 }) => RustLib.instance.api.crateApiAttachmentsSendMessageWithFiles(
   serverKey: serverKey,
   channelId: channelId,
   content: content,
   nonce: nonce,
   files: files,
+  replyToId: replyToId,
 );
 
 /// Starts uploading a file as soon as the composer stages it, as

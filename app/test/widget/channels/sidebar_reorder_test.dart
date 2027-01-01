@@ -37,6 +37,28 @@ Future<void> _drag(WidgetTester tester, Finder from, Offset to) async {
   await _pumpFor(tester, const Duration(milliseconds: 800));
 }
 
+/// Starts dragging [from], waits for the list to settle around the drag,
+/// then drops on where [to] says, measured then.
+Future<void> _dragTo(
+  WidgetTester tester,
+  Finder from,
+  Offset Function() to,
+) async {
+  final start = tester.getCenter(from);
+  final gesture = await tester.startGesture(start);
+  await tester.pump(const Duration(milliseconds: 100));
+  await gesture.moveBy(const Offset(0, -20));
+  await _pumpFor(tester, const Duration(milliseconds: 400));
+  final here = start - const Offset(0, 20);
+  final end = to();
+  for (var step = 1; step <= 10; step++) {
+    await gesture.moveTo(Offset.lerp(here, end, step / 10)!);
+    await tester.pump(const Duration(milliseconds: 30));
+  }
+  await gesture.up();
+  await _pumpFor(tester, const Duration(milliseconds: 800));
+}
+
 Channel _named(MockApp app, String server, String name) => app
     .read(serverProvider(server))
     .data!
@@ -50,10 +72,10 @@ void main() {
   ) async {
     final app = await MockApp.pump(tester);
 
-    await _drag(
+    await _dragTo(
       tester,
       _row('off-topic'),
-      tester.getCenter(_row('general')) - const Offset(0, 20),
+      () => tester.getTopLeft(_row('general')) + const Offset(0, 4),
     );
 
     expect(
@@ -66,10 +88,10 @@ void main() {
   testWidgets('a voice channel drags by its own line', (tester) async {
     final app = await MockApp.pump(tester, size: const Size(1440, 1300));
 
-    await _drag(
+    await _dragTo(
       tester,
       _row('Pairing'),
-      tester.getTopLeft(_row('General')) + const Offset(0, 2),
+      () => tester.getTopLeft(_row('General')) + const Offset(0, 2),
     );
 
     expect(
@@ -92,6 +114,94 @@ void main() {
       _named(app, _dev, 'Voice').position,
       lessThan(_named(app, _dev, 'Information').position),
     );
+    await app.dispose(tester);
+  });
+
+  testWidgets('a channel drags into another category (§16)', (tester) async {
+    final app = await MockApp.pump(tester);
+
+    await _dragTo(
+      tester,
+      _row('help'),
+      () => tester.getCenter(_row('welcome')) + const Offset(0, 8),
+    );
+
+    final help = _named(app, _dev, 'help');
+    final information = _named(app, _dev, 'Information');
+    expect(help.parentId, information.id);
+    expect(help.position, greaterThan(_named(app, _dev, 'welcome').position));
+    expect(
+      help.position,
+      greaterThan(_named(app, _dev, 'announcements').position),
+    );
+    await app.dispose(tester);
+  });
+
+  testWidgets('a channel drags out of every category', (tester) async {
+    final app = await MockApp.pump(tester);
+    expect(
+      find.text('No category'),
+      findsNothing,
+      reason: 'only shown while a channel is dragged',
+    );
+
+    await _dragTo(
+      tester,
+      _row('off-topic'),
+      () => tester.getCenter(find.text('No category')),
+    );
+
+    expect(_named(app, _dev, 'off-topic').parentId, isNull);
+    final groups = channelTree(
+      app.read(serverProvider(_dev)).data!.channels.values,
+    );
+    expect(groups.first.category, isNull);
+    expect(groups.first.channels.map((c) => c.name), ['off-topic']);
+    expect(find.text('No category'), findsNothing);
+    await app.dispose(tester);
+  });
+
+  testWidgets('a channel drops into a collapsed category by its name', (
+    tester,
+  ) async {
+    final app = await MockApp.pump(tester);
+    await tester.tap(_row('INFORMATION'));
+    await _pumpFor(tester, const Duration(milliseconds: 400));
+    expect(find.text('welcome'), findsNothing);
+
+    await _dragTo(
+      tester,
+      _row('help'),
+      () => tester.getCenter(_row('INFORMATION')),
+    );
+
+    final help = _named(app, _dev, 'help');
+    expect(help.parentId, _named(app, _dev, 'Information').id);
+    expect(
+      help.position,
+      greaterThan(_named(app, _dev, 'welcome').position),
+      reason: 'at the end of the category',
+    );
+    await app.dispose(tester);
+  });
+
+  testWidgets('a text channel dropped among voice channels stays before them', (
+    tester,
+  ) async {
+    final app = await MockApp.pump(tester, size: const Size(1440, 1300));
+
+    await _dragTo(
+      tester,
+      _row('help'),
+      () => tester.getCenter(_row('Pairing')) + const Offset(0, 8),
+    );
+
+    final help = _named(app, _dev, 'help');
+    expect(help.parentId, _named(app, _dev, 'Voice').id);
+    final voiceGroup = channelTree(
+      app.read(serverProvider(_dev)).data!.channels.values,
+    ).firstWhere((group) => group.category?.name == 'Voice');
+    expect(voiceGroup.channels.first.name, 'help');
     await app.dispose(tester);
   });
 

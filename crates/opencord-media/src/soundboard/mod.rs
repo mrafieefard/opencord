@@ -31,6 +31,8 @@ pub enum SoundError {
     TooLarge,
     #[error("this kind of file can't be used: {0}")]
     Unsupported(String),
+    #[error("sounds can be cut from at most 10 minutes of audio")]
+    TooLong,
     #[error("the file has no sound in it")]
     Empty,
     #[error(transparent)]

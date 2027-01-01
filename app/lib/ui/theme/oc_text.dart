@@ -6,10 +6,17 @@ abstract final class OcText {
   static const String fontFamily = 'Inter';
   static const String monoFamily = 'JetBrainsMono';
 
+  /// The bundled emoji font. A string that is one emoji names it as its
+  /// family: Inter draws some itself (❤️ ⚠️), in black, and a fallback never
+  /// gets those.
+  static const String emojiFamily = 'Twemoji';
+
   /// Color emoji, named so they win over whatever font the system would
   /// pick for a glyph Inter lacks (a monochrome symbol font, on some Linux
-  /// systems). Each system has one of them.
+  /// systems). The bundled Twemoji comes first, so emoji look the same
+  /// everywhere; the system's are for anything newer than it.
   static const List<String> emojiFamilies = [
+    emojiFamily,
     'Noto Color Emoji',
     'Apple Color Emoji',
     'Segoe UI Emoji',

@@ -217,8 +217,8 @@ void main() {
     expect(msgListFinder, findsOneWidget);
     final listLeft = tester.getRect(msgListFinder).left;
 
-    // In compact mode, lines use the standard side padding of 16
-    const expectedPadding = 16.0;
+    // In compact mode, lines line up with the list's edges: no side inset.
+    const expectedPadding = 0.0;
     final sliverPadding = tester.widget<SliverPadding>(
       find
           .descendant(of: msgListFinder, matching: find.byType(SliverPadding))
@@ -233,14 +233,14 @@ void main() {
       closeTo(expectedPadding, 0.5),
     );
 
-    // Avatar left edge is at listLeft + 16 (list padding) + 16 (message padding) = 407
+    // Avatar left edge is at listLeft + 16 (the message's padding) = 391
     final avatarFinder = find.descendant(
       of: msgListFinder,
       matching: find.byType(OcAvatar),
     );
     expect(avatarFinder, findsWidgets);
     final avatarLeft = tester.getRect(avatarFinder.first).left;
-    expect(avatarLeft, closeTo(listLeft + 32.0, 1.5));
+    expect(avatarLeft, closeTo(listLeft + 16.0, 1.5));
 
     await app.dispose(tester);
   });

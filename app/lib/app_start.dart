@@ -39,6 +39,7 @@ import 'package:opencord/features/desktop/tray.dart';
 import 'package:opencord/features/desktop/tray_binding.dart';
 import 'package:opencord/features/links/app_links.dart';
 import 'package:opencord/features/media_window/media_window_service.dart';
+import 'package:opencord/features/popout/popout_window_service.dart';
 import 'package:opencord/features/onboarding/startup_failed_app.dart';
 import 'package:opencord/features/updates/restart_handoff.dart';
 import 'package:opencord/features/updates/restart_note.dart';
@@ -222,6 +223,7 @@ Future<ProviderContainer> startApp({
               defaultTargetPlatform == TargetPlatform.windows ||
               defaultTargetPlatform == TargetPlatform.macOS))
         mediaWindowServiceProvider.overrideWithValue(ChannelMediaWindow()),
+      popoutWindowServiceProvider.overrideWithValue(ChannelPopoutWindow()),
       if (notifications != null)
         notificationServiceProvider.overrideWithValue(notifications),
       if (!mock && desktop)

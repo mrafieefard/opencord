@@ -10,6 +10,10 @@ import 'package:opencord/features/servers/server_rail.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/ui/motion/oc_spring.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
+import 'package:opencord/ui/theme/oc_theme.dart';
+import 'package:opencord/core/providers/voice_calls.dart';
+import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/widgets/badges.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
@@ -48,10 +52,10 @@ void main() {
         expect(size.height, 52.0);
       }
 
-      // Top padding 8.
+      // Inside its own float: the 1 px border, then 4.
       final railBox = tester.getRect(find.byType(ServerRail));
       final privateBox = tester.getRect(railItem('Private'));
-      expect(privateBox.top - railBox.top, 8.0);
+      expect(privateBox.top - railBox.top, 5.0);
 
       // Items in the servers list are 6 px apart.
       final devBox = tester.getRect(railItem('Opencord Dev'));
@@ -103,6 +107,23 @@ void main() {
       expect(arrowCenter.dy, closeTo(popRect.center.dy, 1.0));
 
       await mouse.removePointer();
+      await app.dispose(tester);
+    });
+
+    testWidgets('no_popover_under_a_context_menu', (tester) async {
+      final app = await MockApp.pump(tester);
+      final dev = tester.getCenter(railItem('Opencord Dev'));
+      await tester.tapAt(dev, buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Copy address'), findsOneWidget);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.byKey(ServerRail.privateKey)));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(RailPopover), findsNothing);
       await app.dispose(tester);
     });
 
@@ -350,6 +371,56 @@ void main() {
       await app.dispose(tester);
     });
 
+    // Flutter 3.44's OverlayPortal puts its child under a semantics node it
+    // grafts the popover onto. With the three floats under it, hovering the
+    // rail left their semantics nodes orphaned in the real app
+    // ('!child.attached'), so the portal sits beside them.
+    testWidgets('the_floats_are_not_inside_the_popover_portal', (tester) async {
+      final app = await MockApp.pump(tester);
+
+      for (final key in [
+        ServerRail.privateKey,
+        ServerRail.serversKey,
+        ServerRail.addKey,
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byType(OverlayPortal),
+            matching: find.byKey(key),
+          ),
+          findsNothing,
+          reason: '$key',
+        );
+      }
+      await app.dispose(tester);
+    });
+
+    testWidgets('the_popover_shows_with_the_semantics_tree_on', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final app = await MockApp.pump(tester);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(700, 400));
+
+      await mouse.moveTo(tester.getCenter(railItem('Opencord Dev')));
+      await tester.pumpAndSettle();
+      final shown = find.byKey(ShellKeys.railPop).evaluate().length;
+      final popover = tester.getRect(find.byKey(ShellKeys.railPop));
+      final item = tester.getRect(railItem('Opencord Dev'));
+      await mouse.moveTo(tester.getCenter(find.byKey(ServerRail.privateKey)));
+      await tester.pumpAndSettle();
+      await mouse.moveTo(const Offset(700, 400));
+      await tester.pumpAndSettle();
+
+      expect(shown, 1);
+      expect(popover.center.dy, moreOrLessEquals(item.center.dy, epsilon: 1));
+      expect(popover.left, greaterThan(item.right));
+      expect(find.byKey(ShellKeys.railPop), findsNothing);
+      expect(find.bySemanticsLabel('Private messages'), findsOneWidget);
+      await mouse.removePointer();
+      await app.dispose(tester);
+      semantics.dispose();
+    });
+
     testWidgets('leaving_hides_after_90_ms', (tester) async {
       final app = await MockApp.pump(tester);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -459,28 +530,56 @@ void main() {
       await app.dispose(tester);
     });
 
-    testWidgets('the_rule_shows_and_servers_sit_below_it', (tester) async {
+    testWidgets('private_servers_and_add_each_float_on_their_own', (
+      tester,
+    ) async {
+      // Fails if the three parts share one float again, if the gaps between
+      // them aren't the shell's, or if the two ends stop being squares.
       final app = await MockApp.pump(tester);
       final rail = tester.getRect(find.byType(ServerRail));
-      final private = tester.getRect(railItem('Private'));
-      final dev = tester.getRect(railItem('Opencord Dev'));
+      final private = tester.getRect(find.byKey(ServerRail.privateKey));
+      final servers = tester.getRect(find.byKey(ServerRail.serversKey));
+      final add = tester.getRect(find.byKey(ServerRail.addKey));
 
-      // 6, then the rule's 2 + 1 + 2, then 6.
-      expect(dev.top - private.bottom, 17.0);
+      expect(private.size, const Size(OcFloats.rail, OcFloats.rail));
+      expect(add.size, const Size(OcFloats.rail, OcFloats.rail));
+      expect(private.top, rail.top);
+      expect(servers.top - private.bottom, OcFloats.gap);
+      expect(add.top - servers.bottom, OcFloats.gap);
+      expect(add.bottom, rail.bottom);
 
-      final rule = tester.getRect(
+      // Each icon 8 from its float's edges, border included.
+      final privateIcon = tester.getRect(
         find
-            .byWidgetPredicate(
-              (w) =>
-                  w is ColoredBox &&
-                  w.color == tester.element(find.byType(ServerRail)).oc.border,
+            .descendant(
+              of: railItem('Private'),
+              matching: find.byType(TweenAnimationBuilder<double>),
             )
             .first,
       );
-      expect(rule.top, private.bottom + 8);
-      expect(rule.height, 1.0);
-      expect(rule.left, rail.left + 18);
-      expect(rule.right, rail.right - 18);
+      expect(privateIcon.top - private.top, 8.0);
+      expect(private.bottom - privateIcon.bottom, 8.0);
+      final devIcon = tester.getRect(
+        find
+            .descendant(
+              of: railItem('Opencord Dev'),
+              matching: find.byType(TweenAnimationBuilder<double>),
+            )
+            .first,
+      );
+      expect(devIcon.top - servers.top, 8.0);
+
+      // No rule any more: the gap divides them.
+      final border = tester.element(find.byType(ServerRail)).oc.border;
+      expect(
+        find.descendant(
+          of: find.byType(ServerRail),
+          matching: find.byWidgetPredicate(
+            (w) => w is ColoredBox && w.color == border,
+          ),
+        ),
+        findsNothing,
+      );
 
       await app.dispose(tester);
     });
@@ -489,6 +588,8 @@ void main() {
       tester,
     ) async {
       final app = await MockApp.pump(tester);
+      // Badges that arrive with the data pop in: measure them settled.
+      await tester.pumpAndSettle();
       final railFloat = tester.getRect(find.byKey(ShellKeys.rail));
       Rect icon(String name) => tester.getRect(
         find
@@ -510,7 +611,8 @@ void main() {
           matching: find.byType(UnreadBadge),
         ),
       );
-      expect(badge.top, dev.top - 4);
+      // New messages at the bottom right.
+      expect(badge.bottom, dev.bottom + 4);
       expect(badge.right, dev.right + 4);
 
       final homelab = icon('Homelab');
@@ -520,7 +622,8 @@ void main() {
           matching: find.byIcon(OcIcons.sync),
         ),
       );
-      expect(chip, homelab.bottomRight + const Offset(3 - 9, 3 - 9));
+      // Top right, where the speaker would be: 18 across, 4 out.
+      expect(chip, homelab.topRight + const Offset(4 - 9, -4 + 9));
 
       await app.dispose(tester);
     });
@@ -574,6 +677,235 @@ void main() {
 
       await mouse.removePointer();
       await app.dispose(tester);
+    });
+
+    testWidgets('private_has_no_pill_only_a_fill', (tester) async {
+      // Fails if the private button grows the left pill when open or
+      // hovered, or stops filling with the accent when open.
+      final app = await MockApp.pump(tester);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      final item = railItem('Private');
+      final pill = find
+          .descendant(of: item, matching: find.byType(AnimatedContainer))
+          .first;
+
+      app.read(navigationProvider.notifier).openHome();
+      await mouse.moveTo(tester.getCenter(item));
+      await tester.pumpAndSettle();
+
+      expect(tester.getSize(pill).height, 0.0);
+      expect(tester.widget<RailItemView>(item).selected, isTrue);
+      final colors = tester.element(item).oc;
+      final fill = tester.widget<AnimatedContainer>(
+        find
+            .descendant(of: item, matching: find.byType(AnimatedContainer))
+            .at(1),
+      );
+      expect((fill.decoration! as BoxDecoration).color, colors.accent);
+
+      await mouse.removePointer();
+      await app.dispose(tester);
+    });
+
+    testWidgets('private_keeps_the_hovered_shape_at_rest', (tester) async {
+      // Fails if the private button rounds off when nothing hovers it, while
+      // a server icon still does.
+      final app = await MockApp.pump(tester);
+      double radius(String name) {
+        final fill = tester.widget<AnimatedContainer>(
+          find
+              .descendant(
+                of: railItem(name),
+                matching: find.byType(AnimatedContainer),
+              )
+              .at(1),
+        );
+        final r = (fill.decoration! as BoxDecoration).borderRadius!;
+        return (r as BorderRadius).topLeft.x;
+      }
+
+      expect(tester.widget<RailItemView>(railItem('Private')).selected, false);
+      expect(radius('Private'), OcRadius.serverIconActive);
+      expect(radius('Homelab'), OcRadius.serverIcon);
+
+      await app.dispose(tester);
+    });
+
+    testWidgets('a_call_puts_a_speaker_top_right_green_only_in_front', (
+      tester,
+    ) async {
+      // Fails if the speaker isn't at the top right, its badge isn't green
+      // for the front tab's call, or stays green for a call in a tab behind.
+      Future<Color?> speaker(RailVoice voice) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(OcColors.dark),
+            home: Center(
+              child: RailItemView(id: 'x', name: 'Opencord Dev', voice: voice),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final chip = find.byKey(const Key('rail-voice'));
+        if (chip.evaluate().isEmpty) return null;
+        final fill = find.descendant(
+          of: chip,
+          matching: find.byType(AnimatedContainer),
+        );
+        final ringed = tester.getRect(chip);
+        final icon = tester.getRect(fill);
+        final square = tester.getRect(
+          find.byType(TweenAnimationBuilder<double>).first,
+        );
+        // The new messages badge's size and ring, as far out.
+        expect(icon.size, const Size(18, 18));
+        expect(icon.top, square.top - 4);
+        expect(icon.right, square.right + 4);
+        expect(ringed, icon.inflate(railBadgeRing));
+        expect(
+          (tester
+                      .widget<Container>(
+                        find
+                            .descendant(
+                              of: chip,
+                              matching: find.byType(Container),
+                            )
+                            .first,
+                      )
+                      .decoration!
+                  as BoxDecoration)
+              .color,
+          OcColors.dark.sidebar,
+        );
+        // One colour for the speaker either way.
+        expect(
+          tester
+              .widget<Icon>(
+                find.descendant(of: chip, matching: find.byType(Icon)),
+              )
+              .color,
+          OcColors.dark.text,
+        );
+        final box =
+            tester.widget<AnimatedContainer>(fill).decoration! as BoxDecoration;
+        return box.color;
+      }
+
+      final colors = OcColors.dark;
+      expect(await speaker(RailVoice.none), isNull);
+      expect(await speaker(RailVoice.front), colors.live);
+      expect(await speaker(RailVoice.background), colors.sidebar);
+    });
+
+    testWidgets('reconnecting_takes_the_speakers_place', (tester) async {
+      // Fails if a disconnected server in a call shows the speaker, or both.
+      Future<void> pump(RailConnection connection) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(OcColors.dark),
+            home: Center(
+              child: RailItemView(
+                id: 'x',
+                name: 'Opencord Dev',
+                voice: RailVoice.front,
+                connection: connection,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await pump(RailConnection.connecting);
+      expect(find.byKey(const Key('rail-voice')), findsNothing);
+      expect(find.byIcon(OcIcons.sync), findsOneWidget);
+      final square = tester.getRect(
+        find.byType(TweenAnimationBuilder<double>).first,
+      );
+      final chip = tester.getRect(find.byKey(const Key('rail-connection')));
+      // 18 px inside a ring of the rail's colour.
+      expect(chip.size, const Size.square(18 + 2 * railBadgeRing));
+      expect(
+        chip.topRight,
+        square.topRight + const Offset(4 + railBadgeRing, -4 - railBadgeRing),
+      );
+
+      await pump(RailConnection.failed);
+      expect(find.byIcon(OcIcons.error), findsOneWidget);
+      expect(find.byKey(const Key('rail-voice')), findsNothing);
+
+      await pump(RailConnection.connected);
+      expect(find.byKey(const Key('rail-connection')), findsNothing);
+      expect(find.byKey(const Key('rail-voice')), findsOneWidget);
+    });
+
+    testWidgets('badges_pop_in_and_shrink_away', (tester) async {
+      // Fails if a badge appears or goes in one jump, or still animates under
+      // reduced motion.
+      Future<void> pump(int mentions, {bool reduced = false}) =>
+          tester.pumpWidget(
+            MediaQuery(
+              data: MediaQueryData(disableAnimations: reduced),
+              child: MaterialApp(
+                theme: buildTheme(OcColors.dark),
+                home: Center(
+                  child: RailItemView(
+                    id: 'x',
+                    name: 'Opencord Dev',
+                    mentions: mentions,
+                  ),
+                ),
+              ),
+            ),
+          );
+      final badge = find.byType(UnreadBadge);
+      double scale() => tester
+          .widget<ScaleTransition>(
+            find.ancestor(of: badge, matching: find.byType(ScaleTransition)),
+          )
+          .scale
+          .value;
+
+      await pump(0);
+      await pump(3);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(scale(), inExclusiveRange(0.5, 1.0));
+      await tester.pumpAndSettle();
+      expect(scale(), 1.0);
+
+      await pump(0);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(badge, findsOneWidget, reason: 'it shrinks away first');
+      expect(scale(), lessThan(1.0));
+      await tester.pumpAndSettle();
+      expect(badge, findsNothing);
+
+      await pump(0, reduced: true);
+      await pump(3, reduced: true);
+      await tester.pump();
+      expect(scale(), 1.0);
+    });
+
+    test('only_the_front_tabs_server_is_live', () {
+      // Fails if a call in a tab behind counts as the front one, or a server
+      // with no call gets a speaker.
+      const calls = VoiceCallsState(
+        frontTab: 2,
+        byTab: {
+          1: OwnCall(tabId: 1, serverKey: 'a', channelId: 1),
+          2: OwnCall(tabId: 2, serverKey: 'b', channelId: 1),
+        },
+      );
+      expect(railVoiceOf(calls, 'a'), RailVoice.background);
+      expect(railVoiceOf(calls, 'b'), RailVoice.front);
+      expect(railVoiceOf(calls, 'c'), RailVoice.none);
+      // The front tab has no call: none is live.
+      const behind = VoiceCallsState(
+        frontTab: 3,
+        byTab: {1: OwnCall(tabId: 1, serverKey: 'a', channelId: 1)},
+      );
+      expect(railVoiceOf(behind, 'a'), RailVoice.background);
     });
 
     testWidgets('coming_back_while_it_fades_brings_it_back', (tester) async {
@@ -710,20 +1042,6 @@ void main() {
           matching: find.textContaining('friend request'),
         ),
         findsOneWidget,
-      );
-
-      // Divider line after Private in rail has height 1 and margin 18 each side.
-      final divider = tester.widget<Padding>(
-        find.byWidgetPredicate(
-          (w) =>
-              w is Padding &&
-              w.padding ==
-                  const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
-        ),
-      );
-      expect(
-        divider.padding,
-        const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
       );
 
       // Add server popover.

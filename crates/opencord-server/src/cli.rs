@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use opencord_common::address::{Fingerprint, InviteLink, ServerAddress};
+use opencord_common::address::{Fingerprint, InviteLink, OwnerLink, ServerAddress};
 
 use crate::bootstrap::{self, BootstrapError};
 use crate::config::Config;
 use crate::db::meta::ServerMeta;
 use crate::db::{self, invites};
 use crate::hosting::registry::{self, SETTINGS};
-use crate::hosting::{Hosting, SAVED_PREFIX, Sources, import, saved_offline};
+use crate::hosting::{Hosting, SAVED_PREFIX, Sources, import, resolve_offline, saved_offline};
 use crate::state::now_ms;
 use crate::tls;
 use tracing_subscriber::EnvFilter;
@@ -41,7 +41,7 @@ pub enum Command {
         #[command(subcommand)]
         action: InviteCommand,
     },
-    /// Issue a new owner claim token. Whoever uses it becomes the owner,
+    /// Print a new owner link. Whoever uses it becomes the owner,
     /// replacing the current one.
     ResetClaimToken,
     /// Show or change the server's settings. A change applies when the
@@ -105,9 +105,19 @@ pub async fn create_invite(
     })
 }
 
-pub async fn reset_claim_token(config: &Config) -> anyhow::Result<String> {
+/// A new claim token, as a link to the host and port saved in the app.
+pub async fn reset_claim_token(sources: Sources) -> anyhow::Result<OwnerLink> {
+    let config = &resolve_offline(sources).await?;
     let pool = open_database(config).await?;
-    Ok(bootstrap::reset_claim_token(&pool).await?)
+    let claim_token = bootstrap::reset_claim_token(&pool).await?;
+    Ok(OwnerLink {
+        address: ServerAddress {
+            host: config.server.public_host.to_ascii_lowercase(),
+            port: config.public_port(),
+        },
+        claim_token,
+        fingerprint: Some(fingerprint(config)?),
+    })
 }
 
 /// What `setting set` and `setting reset` print.
@@ -536,7 +546,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         assert!(create_invite(&config(&dir), None, None).await.is_err());
-        assert!(reset_claim_token(&config(&dir)).await.is_err());
+        assert!(
+            reset_claim_token(Sources::from_config(config(&dir)))
+                .await
+                .is_err()
+        );
         let sources = Sources::from_config(config(&dir));
         assert!(
             change_setting(&sources, "uploads.max_file_mb", Some("5"))

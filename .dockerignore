@@ -5,5 +5,4 @@ app
 .github
 .superpowers
 .codegraph
-docs
 **/*.log

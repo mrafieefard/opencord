@@ -99,7 +99,7 @@ void main() {
       (tester) async {
         final app = await MockApp.pump(tester, platform: platform);
         await _openSettings(tester);
-        await _page(tester, 'Windows & behavior');
+        await _page(tester, 'General');
 
         final rows = [
           _inPage(find.textContaining('minimizes to the tray')),
@@ -119,7 +119,7 @@ void main() {
   testWidgets('Appearance changes wait for the save bar', (tester) async {
     final app = await MockApp.pump(tester, platform: TargetPlatform.linux);
     await _openSettings(tester);
-    await _page(tester, 'Appearance');
+    await _page(tester, 'General');
     final before = app.read(appSettingsProvider);
 
     await tester.tap(_inPage(find.text('Light')));
@@ -143,7 +143,7 @@ void main() {
   testWidgets('appearance_has_no_density', (tester) async {
     final app = await MockApp.pump(tester, platform: TargetPlatform.linux);
     await _openSettings(tester);
-    await _page(tester, 'Appearance');
+    await _page(tester, 'General');
 
     expect(_inPage(find.text('Message density')), findsNothing);
     expect(_inPage(find.text('Comfortable')), findsNothing);
@@ -155,7 +155,7 @@ void main() {
   testWidgets('Appearance offers no window frame choice', (tester) async {
     final app = await MockApp.pump(tester, platform: TargetPlatform.linux);
     await _openSettings(tester);
-    await _page(tester, 'Appearance');
+    await _page(tester, 'General');
 
     expect(_inPage(find.text('Window frame')), findsNothing);
     expect(_inPage(find.text('Your desktop draws the frame')), findsNothing);
@@ -165,7 +165,7 @@ void main() {
   testWidgets('the font size slider scales text', (tester) async {
     final app = await MockApp.pump(tester, platform: TargetPlatform.linux);
     await _openSettings(tester);
-    await _page(tester, 'Appearance');
+    await _page(tester, 'General');
     final slider = _inPage(find.byType(Slider)).first;
     await tester.scrollUntilVisible(
       slider,
@@ -199,7 +199,7 @@ void main() {
     final app = await MockApp.pump(tester, platform: TargetPlatform.linux);
     final before = app.repository.identity!.fingerprint;
     await _openSettings(tester);
-    await _page(tester, 'Identity & keys');
+    await _page(tester, 'Security');
 
     await tester.tap(_inPage(find.text('Export identity backup')));
     await _pumpFor(tester, const Duration(milliseconds: 500));
@@ -278,7 +278,7 @@ void main() {
   testWidgets('a trusted server can be forgotten', (tester) async {
     final app = await MockApp.pump(tester, platform: TargetPlatform.linux);
     await _openSettings(tester);
-    await _page(tester, 'Trusted servers');
+    await _page(tester, 'Security');
 
     await tester.tap(_inPage(find.widgetWithText(OcButton, 'Forget')).last);
     await _pumpFor(tester, const Duration(milliseconds: 300));
@@ -307,7 +307,7 @@ void main() {
   ) async {
     final app = await MockApp.pump(tester, platform: TargetPlatform.linux);
     await _openSettings(tester);
-    await _page(tester, 'About');
+    await _page(tester, 'General');
 
     expect(_inPage(find.text("This copy doesn't update itself")), findsOne);
     expect(_inPage(find.text('Beta')), findsNothing);
@@ -329,6 +329,7 @@ void main() {
     await _openSettings(tester);
     await _page(tester, 'About');
     expect(_inPage(find.text('0.0.2-canary.1')), findsOneWidget);
+    await _page(tester, 'General');
 
     // Cancelled: nothing changes.
     final stable = _inPage(find.text('Stable'));
@@ -362,7 +363,7 @@ void main() {
   ) async {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
     // Noise suppression's Off; Attenuation further down says Off too.
     final off = _inPage(find.text('Off')).first;
@@ -391,7 +392,7 @@ void main() {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
 
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
     final meters = _inPage(find.byType(InputLevelMeter)).evaluate().length;
     final on = app.repository.levelMeterOn;
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -412,7 +413,7 @@ void main() {
   ) async {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
     await tester.ensureVisible(_inPage(find.text('When I speak')));
     await tester.pump();
@@ -426,6 +427,8 @@ void main() {
       ),
       matching: find.byType(Slider),
     );
+    await tester.ensureVisible(lowerBy);
+    await tester.pump();
     await tester.drag(lowerBy, const Offset(400, 0));
     await tester.pump();
     await _saveChanges(tester);
@@ -447,7 +450,7 @@ void main() {
     expect(codec.sent, [true]);
 
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
     final row = _inPage(find.text(ciscoOpenH264Credit));
     await tester.ensureVisible(row);
     await tester.pump();
@@ -469,7 +472,7 @@ void main() {
       overrides: [ciscoOpenH264Provider.overrideWithValue(codec)],
     );
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
     expect(find.text('Try again'), findsNothing);
 
     codec.statuses.add(
@@ -515,7 +518,7 @@ void main() {
   ) async {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
     expect(_inPage(find.text(ciscoOpenH264Credit)), findsNothing);
     await app.dispose(tester);
@@ -599,41 +602,46 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets('(Task 11) the_section_is_after_noise_suppression', (
-    tester,
-  ) async {
+  testWidgets('everything about the microphone is one section', (tester) async {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
-    final noiseSuppression = _inPage(
+    final microphone = _inPage(
       find.byWidgetPredicate(
-        (w) => w is SettingsSection && w.title == 'Noise suppression',
+        (w) => w is SettingsSection && w.title == 'Microphone',
       ),
     );
-    final micTest = _inPage(
-      find.byWidgetPredicate(
-        (w) => w is SettingsSection && w.title == 'Microphone test',
-      ),
-    );
-    final volume = _inPage(
-      find.byWidgetPredicate(
-        (w) => w is SettingsSection && w.title == 'Volume',
-      ),
-    );
+    Finder inMic(Finder finder) =>
+        find.descendant(of: microphone, matching: finder);
+    for (final title in ['Input device', 'Input mode', 'Noise suppression']) {
+      expect(inMic(find.text(title)), findsOneWidget, reason: title);
+    }
+    expect(inMic(find.text('Input volume')), findsOneWidget);
+    expect(inMic(find.byType(MicTestPanel)), findsOneWidget);
+    // Not sections of their own any more.
+    for (final title in [
+      'Devices',
+      'Input mode',
+      'Noise suppression',
+      'Volume',
+    ]) {
+      expect(
+        find.byWidgetPredicate((w) => w is SettingsSection && w.title == title),
+        findsNothing,
+        reason: title,
+      );
+    }
 
-    expect(micTest, findsOneWidget);
+    // In the order a person sets a microphone up.
+    double top(String text) => tester.getTopLeft(inMic(find.text(text))).dy;
+    expect(top('Input device'), lessThan(top('Input mode')));
+    expect(top('Input mode'), lessThan(top('Noise suppression')));
+    expect(top('Noise suppression'), lessThan(top('Input volume')));
     expect(
-      find.descendant(of: micTest, matching: find.byType(MicTestPanel)),
-      findsOneWidget,
+      tester.getTopLeft(inMic(find.byType(MicTestPanel))).dy,
+      greaterThan(top('Input volume')),
     );
-
-    final noiseTop = tester.getTopLeft(noiseSuppression).dy;
-    final micTestTop = tester.getTopLeft(micTest).dy;
-    final volumeTop = tester.getTopLeft(volume).dy;
-
-    expect(noiseTop, lessThan(micTestTop));
-    expect(micTestTop, lessThan(volumeTop));
 
     await app.dispose(tester);
   });
@@ -643,7 +651,7 @@ void main() {
   ) async {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
     const expectedNote =
         'Hear what Opencord sends. Use headphones, or you may hear an echo.';
@@ -688,7 +696,7 @@ void main() {
     expect(app.container.read(voiceSessionProvider).deafened, isFalse);
 
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
     const expectedNote =
         "Hear what Opencord sends. You're deafened until you stop. Use headphones, or you may hear an echo.";
@@ -717,7 +725,7 @@ void main() {
   testWidgets('(Task 11) leaving_the_page_ends_it', (tester) async {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
     final testBtn = _inPage(find.widgetWithText(OcButton, 'Test'));
     await tester.ensureVisible(testBtn);
@@ -727,7 +735,7 @@ void main() {
     expect(app.container.read(micTestProvider), isTrue);
     expect(app.repository.micTest, isTrue);
 
-    await _page(tester, 'Appearance');
+    await _page(tester, 'General');
     await _pumpFor(tester, const Duration(milliseconds: 300));
 
     expect(app.container.read(micTestProvider), isFalse);
@@ -739,7 +747,7 @@ void main() {
   testWidgets('(Task 11) closing_settings_ends_it', (tester) async {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
     final testBtn = _inPage(find.widgetWithText(OcButton, 'Test'));
     await tester.ensureVisible(testBtn);
@@ -762,7 +770,7 @@ void main() {
   testWidgets('(Task 11) it_hears_the_draft', (tester) async {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
     final savedNoise =
         app.container.read(audioSettingsProvider).noiseSuppression ??
@@ -784,7 +792,7 @@ void main() {
     // Change input volume in draft
     final volumeSection = _inPage(
       find.byWidgetPredicate(
-        (w) => w is SettingsSection && w.title == 'Volume',
+        (w) => w is SettingsSection && w.title == 'Microphone',
       ),
     );
     final slider = find
@@ -821,7 +829,7 @@ void main() {
   testWidgets('(Task 11) saving_during_a_test_keeps_the_saved', (tester) async {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
     final testBtn = _inPage(find.widgetWithText(OcButton, 'Test'));
     await tester.ensureVisible(testBtn);
@@ -861,7 +869,7 @@ void main() {
   testWidgets('(Task 11) it_always_starts_off', (tester) async {
     final app = await MockApp.pump(tester);
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
 
     final testBtn = _inPage(find.widgetWithText(OcButton, 'Test'));
     await tester.ensureVisible(testBtn);
@@ -876,7 +884,7 @@ void main() {
 
     // Reopen settings
     await _openSettings(tester);
-    await _page(tester, 'Voice & audio');
+    await _page(tester, 'Voice & Video');
     expect(app.container.read(micTestProvider), isFalse);
     expect(app.repository.micTest, isFalse);
     expect(_inPage(find.text('Test')), findsOneWidget);

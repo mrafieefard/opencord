@@ -24,9 +24,23 @@ enum EmojiCategory {
 /// One emoji, with the names people type for it (`:thumbsup:`).
 @immutable
 class Emoji {
-  const Emoji(this.char, this.name, this.shortcodes, this.category);
+  const Emoji(
+    this.char,
+    this.name,
+    this.shortcodes,
+    this.category, {
+    this.tones = const [],
+  });
 
   final String char;
+
+  /// [char] in each of the five skin tones, light to dark; empty when it
+  /// takes none.
+  final List<String> tones;
+
+  /// [char] in skin tone [tone]: 1 to 5, or 0 for the default yellow.
+  String toned(int tone) =>
+      tone < 1 || tone > tones.length ? char : tones[tone - 1];
 
   /// "thumbs up sign".
   final String name;
@@ -50,12 +64,20 @@ final Map<String, Emoji> _byShortcode = {
 };
 
 final Map<String, Emoji> _byChar = {
-  for (final emoji in emojiData) emoji.char: emoji,
+  for (final emoji in emojiData)
+    for (final char in [emoji.char, ...emoji.tones]) char: emoji,
 };
 
 Emoji? emojiForShortcode(String code) => _byShortcode[code];
 
+/// The emoji [char] is, in any skin tone.
 Emoji? emojiForChar(String char) => _byChar[char];
+
+/// [char] in skin tone [tone], when it is an emoji that takes one.
+String tonedChar(String char, int tone) => _byChar[char]?.toned(tone) ?? char;
+
+/// [char] without its skin tone, as usage and favorites remember it.
+String baseChar(String char) => _byChar[char]?.char ?? char;
 
 /// Emoji matching [query], for the picker's search and the `:`
 /// autocomplete (§4.6): an exact shortcode first, then shortcodes that start

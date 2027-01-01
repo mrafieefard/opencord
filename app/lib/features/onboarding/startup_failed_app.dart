@@ -6,6 +6,7 @@ import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// What shows when Opencord cannot start at all (its data folder cannot
 /// be opened, say): why, and Quit, instead of a window that never appears.
@@ -51,6 +52,7 @@ class StartupFailedApp extends StatelessWidget {
                       reason,
                       textAlign: TextAlign.center,
                       style: OcText.body.copyWith(color: colors.textSecondary),
+                      contextMenuBuilder: ocTextMenu,
                     ),
                     const SizedBox(height: OcSpace.s24),
                     OcButton.primary(

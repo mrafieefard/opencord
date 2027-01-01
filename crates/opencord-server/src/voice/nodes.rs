@@ -2,7 +2,7 @@
 //! channel (Phase 2 plan §3.4). Everyone in a channel is on the same node;
 //! a channel keeps its node until it is empty.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use opencord_common::address::Fingerprint;
@@ -89,6 +89,11 @@ struct Inner {
     embedded: Option<Embedded>,
     external: HashMap<String, External>,
     assignments: HashMap<i64, NodeId>,
+    /// Channels whose node went away and whose people haven't all been
+    /// told where to go next. Someone joining one meanwhile gives it a
+    /// node, so having a node doesn't mean everyone there knows it:
+    /// only [`VoiceNodes::settle`] takes a channel out.
+    unplaced: HashSet<i64>,
     next_generation: u64,
     embedded_generations: u64,
 }
@@ -110,6 +115,7 @@ impl Inner {
             .collect();
         for channel in &lost {
             self.assignments.remove(channel);
+            self.unplaced.insert(*channel);
         }
         lost
     }
@@ -124,6 +130,7 @@ impl Inner {
             .collect();
         for channel in &lost {
             self.assignments.remove(channel);
+            self.unplaced.insert(*channel);
         }
         lost
     }
@@ -252,11 +259,14 @@ impl VoiceNodes {
         })
     }
 
-    /// Where `channel_id`'s music goes in: the bridge where its node runs.
-    /// Picks the channel's node now if it has none.
+    /// Where `channel_id`'s music goes in: the bridge where its node runs;
+    /// `None` while the channel has no node. Never picks one: only placing
+    /// the channel's people does, so that they are told where it is
+    /// (`voice::place_unassigned`). Music asks for every frame, and may
+    /// ask between a node going away and that placing.
     pub fn music_target(&self, channel_id: i64) -> Option<MusicTarget> {
-        let mut inner = self.lock();
-        Some(match self.assign(&mut inner, channel_id)? {
+        let inner = self.lock();
+        Some(match inner.assignments.get(&channel_id).cloned()? {
             NodeId::Embedded => MusicTarget::Embedded,
             NodeId::External(id) => {
                 let bridge = inner
@@ -307,12 +317,39 @@ impl VoiceNodes {
 
     /// The channel is empty: its next participant may get another node.
     pub fn release(&self, channel_id: i64) {
-        self.lock().assignments.remove(&channel_id);
+        let mut inner = self.lock();
+        inner.assignments.remove(&channel_id);
+        inner.unplaced.remove(&channel_id);
     }
 
     /// Channels served now.
     pub fn assigned(&self) -> Vec<i64> {
         self.lock().assignments.keys().copied().collect()
+    }
+
+    /// For placing people: the channels that have a node, and the
+    /// channels whose node went away since their people were last placed,
+    /// even if someone joining gave them a node meanwhile. People in a
+    /// channel of the first set that isn't in the second know their node.
+    pub fn to_place(&self) -> (HashSet<i64>, HashSet<i64>) {
+        let inner = self.lock();
+        let assigned = inner.assignments.keys().copied().collect();
+        (assigned, inner.unplaced.clone())
+    }
+
+    /// The people of `placed` were told where their channel is now. A
+    /// channel that has no node (it got none, or lost it again since)
+    /// stays to place, unless nobody is `waiting` in it any more.
+    pub fn settle(&self, placed: &[i64], waiting: &HashSet<i64>) {
+        let Inner {
+            unplaced,
+            assignments,
+            ..
+        } = &mut *self.lock();
+        unplaced.retain(|channel| {
+            waiting.contains(channel)
+                && !(placed.contains(channel) && assignments.contains_key(channel))
+        });
     }
 
     /// An external node is available. If it was registered already, the old

@@ -9,9 +9,9 @@ import 'package:opencord/features/voice/screen_source_picker.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
 import 'package:opencord/ui/widgets/settings.dart';
 
@@ -154,7 +154,7 @@ class _ScreenshareDialogState extends ConsumerState<_ScreenshareDialog> {
           if (!widget.pickingSource) ...[
             const SectionLabel('Resolution'),
             const SizedBox(height: OcSpace.s6),
-            ChoiceChips<ScreenShareResolution>(
+            OcRadioGroup<ScreenShareResolution>(
               options: [
                 for (final resolution in ScreenShareResolution.values)
                   (resolution, resolution.label),
@@ -169,7 +169,7 @@ class _ScreenshareDialogState extends ConsumerState<_ScreenshareDialog> {
             const SizedBox(height: OcSpace.s16),
             const SectionLabel('Frame rate'),
             const SizedBox(height: OcSpace.s6),
-            ChoiceChips<int>(
+            OcRadioGroup<int>(
               options: [
                 for (final fps in ScreenShareQuality.frameRates)
                   (fps, '$fps fps'),

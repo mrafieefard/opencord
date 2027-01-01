@@ -73,7 +73,7 @@ async fn run() -> anyhow::Result<()> {
             Ok(())
         }
         Command::ResetClaimToken => {
-            println!("{}", cli::reset_claim_token(&sources.base).await?);
+            println!("{}", cli::reset_claim_token(sources).await?);
             Ok(())
         }
     }
@@ -81,15 +81,12 @@ async fn run() -> anyhow::Result<()> {
 
 async fn serve(sources: Sources, log: cli::LogControl) -> anyhow::Result<()> {
     let handle = server::start_from(sources, Some(log)).await?;
-    let config = handle.state().config();
-    let public_address = format!("{}:{}", config.server.public_host, config.public_port());
     info!(address = %handle.local_addr, "listening");
     info!(fingerprint = %format_fingerprint(&handle.fingerprint), "TLS certificate");
-    if let Some(token) = &handle.claim_token {
+    if let Some(link) = &handle.owner_link {
         warn!(
-            address = %public_address,
-            claim_token = %token,
-            "this server has no owner yet: add it in the app with this claim token to become the owner",
+            owner_link = %link,
+            "this server has no owner yet: add it in the app with this link to become the owner (it works once)",
         );
     }
     if let Some(link) = &handle.invite_link {

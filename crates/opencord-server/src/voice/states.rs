@@ -195,13 +195,49 @@ pub fn left(user_id: i64, session_id: &str) -> proto::VoiceState {
     }
 }
 
+/// Why the AFK channel refuses a camera, a screen share or an activity.
+pub const AFK_ONLY_LISTENS: &str = "in the AFK channel you can only listen";
+
+/// Whether `channel_id` is the server's AFK channel, where people only
+/// listen (D107): no microphone, camera, screen share, soundboard or
+/// activities.
+pub fn is_afk(guild: &Guild, channel_id: i64) -> bool {
+    guild.voice_settings.afk_channel_id == Some(channel_id)
+}
+
+/// What a voice in the channel may do: its permissions there, and in the
+/// AFK channel none of those for sending anything.
+pub fn voice_permissions(guild: &Guild, user_id: i64, channel_id: i64) -> Permissions {
+    let permissions = guild.channel_permissions(user_id, channel_id);
+    if !is_afk(guild, channel_id) {
+        return permissions;
+    }
+    permissions.difference(
+        Permissions::SPEAK
+            | Permissions::PRIORITY_SPEAKER
+            | Permissions::VIDEO
+            | Permissions::SCREENSHARE
+            | Permissions::USE_SOUNDBOARD
+            | Permissions::START_ACTIVITIES,
+    )
+}
+
 /// Whether the user may not speak in the channel: no SPEAK there, or it is
 /// the AFK channel.
 pub fn suppressed(guild: &Guild, user_id: i64, channel_id: i64) -> bool {
-    guild.voice_settings.afk_channel_id == Some(channel_id)
-        || !guild
-            .channel_permissions(user_id, channel_id)
-            .contains(Permissions::SPEAK)
+    !voice_permissions(guild, user_id, channel_id).contains(Permissions::SPEAK)
+}
+
+/// `state` as its channel allows it: suppressed or not, and in the AFK
+/// channel with its camera off.
+pub fn settled(guild: &Guild, state: VoiceState) -> VoiceState {
+    let afk = is_afk(guild, state.channel_id);
+    VoiceState {
+        suppress: suppressed(guild, state.user_id, state.channel_id),
+        self_video: state.self_video && !afk,
+        self_video_paused: state.self_video_paused && !afk,
+        ..state
+    }
 }
 
 /// The voice channel `user_id` may enter with `flags`, or why not. Users

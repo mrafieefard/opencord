@@ -91,10 +91,11 @@ pub async fn send_message_with_files(
     content: String,
     nonce: String,
     files: Vec<OutgoingFile>,
+    reply_to_id: Option<i64>,
 ) -> Result<Message, CoreError> {
     on_runtime(move |client| async move {
         client
-            .send_message_with_files(&server_key, channel_id, content, nonce, files)
+            .send_reply_with_files(&server_key, channel_id, content, nonce, files, reply_to_id)
             .await
     })
     .await

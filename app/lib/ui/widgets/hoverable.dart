@@ -4,6 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 
+/// Where what opened a popup is (global). A press there only closes the
+/// popup: the right button's always, and the left button's with [primary], as
+/// on a button that opens it by a click.
+typedef OpenerZone = ({Rect rect, bool primary});
+
 /// What the pointer and keyboard are doing to a [Hoverable].
 @immutable
 class HoverState {
@@ -45,6 +50,27 @@ class Hoverable extends StatefulWidget {
     this.onHover,
     this.onFocusChange,
   });
+
+  /// The surface whose tap or context menu is running, and whether it is a
+  /// tap.
+  static _HoverableState? _acting;
+  static bool _tapping = false;
+
+  /// Keeps the surface whose tap or context menu is running, and those it
+  /// sits in, lit until the returned callback runs, so what opened a popup
+  /// stays in view.
+  static VoidCallback holdOpener() => _acting?._hold() ?? () {};
+
+  /// Where the surface being tapped is (global); null otherwise, including
+  /// for a context menu.
+  static Rect? get tappedRect => _tapping ? _acting?._rect() : null;
+
+  /// Where the surface being tapped or right-clicked is, and whether by a
+  /// tap; null otherwise.
+  static OpenerZone? get pressed => switch (_acting) {
+    final surface? => (rect: surface._rect(), primary: _tapping),
+    null => null,
+  };
 
   /// Lets tests find the focus ring.
   static const focusRingKey = Key('hoverable-focus-ring');
@@ -91,6 +117,9 @@ class _HoverableState extends State<Hoverable> {
   bool _focused = false;
   bool _showFocusRing = false;
 
+  /// Popups opened from here that are still open.
+  int _holds = 0;
+
   bool get _interactive =>
       widget.onTap != null ||
       widget.onDoubleTap != null ||
@@ -100,6 +129,49 @@ class _HoverableState extends State<Hoverable> {
 
   void _set(VoidCallback change) {
     if (mounted) setState(change);
+  }
+
+  /// Runs a tap or a context menu, noting this surface as its opener.
+  void _act(VoidCallback run, {required bool tap}) {
+    final (previous, wasTap) = (Hoverable._acting, Hoverable._tapping);
+    Hoverable._acting = this;
+    Hoverable._tapping = tap;
+    try {
+      run();
+    } finally {
+      Hoverable._acting = previous;
+      Hoverable._tapping = wasTap;
+    }
+  }
+
+  VoidCallback _hold() {
+    final held = [this];
+    context.visitAncestorElements((element) {
+      if (element is StatefulElement && element.state is _HoverableState) {
+        held.add(element.state as _HoverableState);
+      }
+      return true;
+    });
+    for (final surface in held) {
+      surface._set(() => surface._holds++);
+    }
+    return () {
+      for (final surface in held) {
+        surface._release();
+      }
+    };
+  }
+
+  void _release() {
+    if (!mounted) return;
+    setState(() => _holds--);
+    // The pointer left while the popup was open.
+    if (_holds == 0 && !_hovered) widget.onHover?.call(false);
+  }
+
+  Rect _rect() {
+    final box = context.findRenderObject()! as RenderBox;
+    return box.localToGlobal(Offset.zero) & box.size;
   }
 
   Offset _center() {
@@ -119,11 +191,17 @@ class _HoverableState extends State<Hoverable> {
   @override
   Widget build(BuildContext context) {
     final state = HoverState(
-      hovered: _hovered,
+      hovered: _hovered || _holds > 0,
       pressed: _pressed,
       focused: _focused,
     );
-    final onSecondaryTap = widget.onSecondaryTap;
+    final onTap = widget.onTap == null
+        ? null
+        : () => _act(() => widget.onTap?.call(), tap: true);
+    final secondary = widget.onSecondaryTap;
+    final onSecondaryTap = secondary == null
+        ? null
+        : (Offset at) => _act(() => secondary(at), tap: false);
     return Semantics(
       button: widget.button && widget.onTap != null && widget.toggled == null,
       label: widget.semanticLabel,
@@ -137,7 +215,7 @@ class _HoverableState extends State<Hoverable> {
         },
         onExit: (_) {
           _set(() => _hovered = false);
-          widget.onHover?.call(false);
+          if (_holds == 0) widget.onHover?.call(false);
         },
         child: FocusableActionDetector(
           enabled: _interactive,
@@ -158,9 +236,9 @@ class _HoverableState extends State<Hoverable> {
             },
           },
           actions: {
-            if (widget.onTap != null)
+            if (onTap != null)
               ActivateIntent: CallbackAction<ActivateIntent>(
-                onInvoke: (_) => widget.onTap?.call(),
+                onInvoke: (_) => onTap(),
               ),
             if (onSecondaryTap != null)
               _ContextMenuIntent: CallbackAction<_ContextMenuIntent>(
@@ -169,7 +247,7 @@ class _HoverableState extends State<Hoverable> {
           },
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: widget.onTap,
+            onTap: onTap,
             onTapDown: widget.onTap == null
                 ? null
                 : (_) => _set(() => _pressed = true),

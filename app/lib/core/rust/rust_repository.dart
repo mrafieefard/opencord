@@ -26,7 +26,8 @@ import 'package:opencord/core/model/stream.dart';
 import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/model/voice.dart';
-import 'package:opencord/core/providers/activity_state.dart';
+import 'package:opencord/core/providers/mention_rules.dart';
+import 'package:opencord/core/providers/server_state.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord_web_area/opencord_web_area.dart' show WebAreaResponse;
 import 'package:opencord/core/rust/command_mapping.dart';
@@ -82,6 +83,9 @@ class RustRepository implements OpencordRepository {
       ownScreenPicker: video.ownScreenPicker,
       lowerOtherApps: _core.audioAttenuationSupported(),
       activities: true,
+      reactions: true,
+      pins: true,
+      replies: true,
     );
   }
 
@@ -534,6 +538,10 @@ class RustRepository implements OpencordRepository {
     core.ReadySnapshot ready,
   ) async {
     final selfId = ready.selfUser.id;
+    // Roles, members and overwrites, to tell who mentions the user.
+    final data = ServerData.fromSnapshot(
+      snapshotFrom(ready, lastMessages: const {}, readStates: const {}),
+    );
     const readable = Permissions(
       1 | 4, // view channel, read history
     );
@@ -577,7 +585,9 @@ class RustRepository implements OpencordRepository {
         _positions.start(server, channel);
         return;
       }
-      final messages = [for (final message in recent) messageFrom(message)];
+      final messages = [
+        for (final message in recent) messageFrom(message, selfId: selfId),
+      ];
       final newest = messages.first;
       last[channel] = newest;
       var position = _positions.of(server, channel);
@@ -592,7 +602,7 @@ class RustRepository implements OpencordRepository {
       read[channel] = ReadState(
         lastReadId: position,
         unread: unseen.length,
-        mentions: unseen.where((m) => mentionsUser(m.content, selfId)).length,
+        mentions: unseen.where((m) => mentionsMe(m, data)).length,
       );
     }
 
@@ -606,6 +616,9 @@ class RustRepository implements OpencordRepository {
     ]);
     return (last: last, read: read);
   }
+
+  /// This user on [server], once its Ready came.
+  int? _selfOf(String server) => _snapshots[server]?.self.id;
 
   void _forward(String server, core.CoreEventPayload payload) {
     if (payload case core.CoreEventPayload_ChannelCreate(:final field0)
@@ -621,12 +634,29 @@ class RustRepository implements OpencordRepository {
       core.CoreEventPayload_Ready() => null,
       core.CoreEventPayload_MessageCreate(:final field0) => MessageCreated(
         server,
-        messageFrom(field0),
+        messageFrom(field0, selfId: _selfOf(server)),
       ),
       core.CoreEventPayload_MessageUpdate(:final field0) => MessageUpdated(
         server,
-        messageFrom(field0),
+        messageFrom(field0, selfId: _selfOf(server)),
       ),
+      core.CoreEventPayload_MessageReactions(
+        :final channelId,
+        :final messageId,
+        :final reactions,
+      ) =>
+        MessageReactionsChanged(
+          server,
+          channelId,
+          messageId,
+          reactionsFrom(reactions, _selfOf(server)),
+        ),
+      core.CoreEventPayload_MessagePin(
+        :final channelId,
+        :final messageId,
+        :final pinned,
+      ) =>
+        MessagePinChanged(server, channelId, messageId, pinned),
       core.CoreEventPayload_MessageDelete(:final channelId, :final messageId) =>
         MessageDeleted(server, channelId, messageId),
       core.CoreEventPayload_ChannelCreate(:final field0) ||
@@ -977,13 +1007,10 @@ class RustRepository implements OpencordRepository {
   // Servers -----------------------------------------------------------------
 
   @override
-  Future<AddServerResult> addServer(
-    String linkOrAddress, {
-    String? claimToken,
-  }) async {
+  Future<AddServerResult> addServer(String linkOrAddress) async {
     appLog('adding a server', name: 'servers');
     final result = addServerFrom(
-      await _call(() => _core.serverAdd(linkOrAddress, claimToken)),
+      await _call(() => _core.serverAdd(linkOrAddress, null)),
     );
     appLog('adding a server: ${result.runtimeType}', name: 'servers');
     if (result is ServerAdded) _refreshServers();
@@ -1036,10 +1063,13 @@ class RustRepository implements OpencordRepository {
     final newestFirst = await _call(
       () => _core.fetchMessages(serverKey, channelId, before, limit),
     );
-    return [for (final message in newestFirst.reversed) messageFrom(message)];
+    final self = _selfOf(serverKey);
+    return [
+      for (final message in newestFirst.reversed)
+        messageFrom(message, selfId: self),
+    ];
   }
 
-  /// Phase 1 has no replies; the UI does not offer them ([capabilities]).
   @override
   Future<Message> sendMessage(
     String serverKey,
@@ -1048,7 +1078,10 @@ class RustRepository implements OpencordRepository {
     required String nonce,
     int? replyToId,
   }) async => messageFrom(
-    await _call(() => _core.sendMessage(serverKey, channelId, content, nonce)),
+    await _call(
+      () => _core.sendMessage(serverKey, channelId, content, nonce, replyToId),
+    ),
+    selfId: _selfOf(serverKey),
   );
 
   @override
@@ -1059,6 +1092,7 @@ class RustRepository implements OpencordRepository {
     String content,
   ) async => messageFrom(
     await _call(() => _core.editMessage(serverKey, messageId, content)),
+    selfId: _selfOf(serverKey),
   );
 
   @override
@@ -1073,18 +1107,13 @@ class RustRepository implements OpencordRepository {
   void markRead(String serverKey, int channelId, int messageId) =>
       _positions.save(serverKey, channelId, messageId);
 
-  static const _later = RepoException(
-    RepoErrorKind.other,
-    'This comes in a later version of Opencord.',
-  );
-
   @override
   Future<void> toggleReaction(
     String serverKey,
     int channelId,
     int messageId,
     String emoji,
-  ) => Future.error(_later);
+  ) => _call(() => _core.toggleReaction(serverKey, messageId, emoji));
 
   @override
   Future<void> setPinned(
@@ -1092,11 +1121,14 @@ class RustRepository implements OpencordRepository {
     int channelId,
     int messageId, {
     required bool pinned,
-  }) => Future.error(_later);
+  }) => _call(() => _core.pinMessage(serverKey, messageId, pinned));
 
   @override
-  Future<List<Message>> fetchPins(String serverKey, int channelId) async =>
-      const [];
+  Future<List<Message>> fetchPins(String serverKey, int channelId) async {
+    final self = _selfOf(serverKey);
+    final pins = await _call(() => _core.fetchPins(serverKey, channelId));
+    return [for (final pin in pins) messageFrom(pin, selfId: self)];
+  }
 
   // Channels ----------------------------------------------------------------
 
@@ -1179,6 +1211,7 @@ class RustRepository implements OpencordRepository {
     int? bitrate,
     int? userLimit,
     bool? textInVoice,
+    String? icon,
   }) async => channelFrom(
     await _call(
       () => _core.updateChannel(
@@ -1191,6 +1224,7 @@ class RustRepository implements OpencordRepository {
           bitrate: bitrate,
           userLimit: userLimit,
           textInVoice: textInVoice,
+          icon: icon,
         ),
       ),
     ),
@@ -2282,6 +2316,9 @@ class RustRepository implements OpencordRepository {
   );
 
   @override
+  void stopSoundPreview() => _now(_core.soundboardStopPreview);
+
+  @override
   void closeSoundDraft(int draftId) =>
       _now(() => _core.soundboardCloseDraft(draftId));
 
@@ -2641,6 +2678,7 @@ class RustRepository implements OpencordRepository {
     String content, {
     required String nonce,
     required List<StagedFile> files,
+    int? replyToId,
   }) async => messageFrom(
     await _call(
       () => _core.sendMessageWithFiles(
@@ -2649,8 +2687,10 @@ class RustRepository implements OpencordRepository {
         content: content,
         nonce: nonce,
         files: [for (final f in files) _outgoing(f)],
+        replyToId: replyToId,
       ),
     ),
+    selfId: _selfOf(serverKey),
   );
 
   @override

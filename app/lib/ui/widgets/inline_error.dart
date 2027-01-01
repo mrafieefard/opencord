@@ -21,7 +21,7 @@ class InlineError extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 1),
-            child: Icon(OcIcons.error, size: 16, fill: 0, color: colors.text),
+            child: Icon(OcIcons.error, size: 16, color: colors.text),
           ),
           const SizedBox(width: 6),
           Expanded(

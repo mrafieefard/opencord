@@ -10,11 +10,11 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/popover.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
 import 'package:opencord/ui/widgets/toast.dart';
@@ -235,7 +235,7 @@ class _InviteDialogState extends ConsumerState<InviteDialog> {
           const SizedBox(height: OcSpace.s20),
           const SectionLabel('Expire after'),
           const SizedBox(height: OcSpace.s8),
-          ChoiceChips<Duration?>(
+          OcRadioGroup<Duration?>(
             options: InviteDialog.expiries,
             value: _expiry,
             onChanged: (value) => setState(() => _expiry = value),
@@ -243,7 +243,7 @@ class _InviteDialogState extends ConsumerState<InviteDialog> {
           const SizedBox(height: OcSpace.s16),
           const SectionLabel('Max uses'),
           const SizedBox(height: OcSpace.s8),
-          ChoiceChips<int?>(
+          OcRadioGroup<int?>(
             options: InviteDialog.limits,
             value: _limit,
             onChanged: (value) => setState(() => _limit = value),

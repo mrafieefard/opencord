@@ -103,7 +103,9 @@ TabFace? watchCrumbFace(WidgetRef ref) {
     avatar: FaceAvatar.server,
     serverKey: serverKey ?? '',
     mid: serverName,
-    glyph: channel == null ? OcIcons.tag : channelIcon(channel.kind),
+    glyph: channel == null
+        ? OcIcons.tag
+        : channelIcon(channel.kind, channel.icon),
     name: channel?.name.replaceFirst(RegExp(r'^#'), '') ?? '',
   );
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/core/mock/mock_world.dart';
 import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/model/permissions.dart';
@@ -158,8 +159,8 @@ void main() {
 
     // By plugin name: Cards before Paint.
     expect(
-      tester.getTopLeft(find.text('Poker night')).dy,
-      lessThan(tester.getTopLeft(find.text('Paint together')).dy),
+      tester.getTopLeft(find.text('Poker night')).dx,
+      lessThan(tester.getTopLeft(find.text('Paint together')).dx),
     );
     // No description: the plugin's name instead.
     expect(
@@ -175,6 +176,8 @@ void main() {
     );
 
     await tester.tap(find.text('Poker night'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
     await tester.pumpAndSettle();
 
     expect(find.byType(ActivityPicker), findsNothing);
@@ -220,8 +223,10 @@ void main() {
       findsNothing,
     );
 
-    // Pressing it again lands on the running session: still one.
+    // Opening it again lands on the running session: still one.
     await tester.tap(_row('Paint together'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OcButton, 'Open').last);
     await tester.pumpAndSettle();
     expect(find.byType(ActivityPicker), findsNothing);
     expect(app.read(activitySessionsProvider(call.server)), hasLength(1));
@@ -261,6 +266,18 @@ void main() {
     await _openPicker(tester);
 
     expect(find.text('This call already has 4 activities.'), findsOneWidget);
+    // The grid builds only the rows in view: bring the last one in.
+    await tester.scrollUntilVisible(
+      find.descendant(
+        of: find.byType(ActivityPicker),
+        matching: find.text('Paint together'),
+      ),
+      100,
+      scrollable: find.descendant(
+        of: find.byType(ActivityPicker),
+        matching: find.byType(Scrollable),
+      ),
+    );
     expect(tester.widget<Hoverable>(_row('Paint together')).onTap, isNull);
     expect(tester.widget<Hoverable>(_row('Game 1')).onTap, isNotNull);
 
@@ -318,6 +335,8 @@ void main() {
 
       await tester.tap(find.text('Paint together'));
       await tester.pump();
+      await tester.tap(find.text('Start'));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(ActivityPicker), findsNothing);
@@ -330,7 +349,7 @@ void main() {
     });
   }
 
-  // Road: dock button → VoiceDockActivityNotifier.hold while the popover is
+  // Road: dock button → VoiceDockActivityNotifier.hold while the dialog is
   // open → release when it closes.
   testWidgets('the dock stays while the picker is open', (tester) async {
     final app = await _onVoice(tester);

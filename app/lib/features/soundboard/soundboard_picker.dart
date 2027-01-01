@@ -137,7 +137,9 @@ class _SoundboardPickerState extends ConsumerState<SoundboardPicker> {
     final repository = ref.read(repositoryProvider);
 
     // Why nothing can be played here now, if so.
+    final afk = ref.watch(inAfkChannelProvider);
     final blocked = switch (settings) {
+      _ when afk => afkHint,
       _ when settings?.soundboardEnabled == false =>
         'The soundboard is turned off on this server',
       _ when voice.deafened || (self?.serverDeafened ?? false) =>
@@ -385,10 +387,13 @@ class _SoundTile extends ConsumerWidget {
               child: switch (sound.emoji) {
                 final emoji? => Text(
                   emoji,
-                  style: const TextStyle(fontSize: 16),
+                  style: const TextStyle(
+                    fontFamily: OcText.emojiFamily,
+                    fontSize: 16,
+                  ),
                 ),
                 null => Icon(
-                  OcIcons.musicNote,
+                  OcIcons.speaker,
                   size: OcSize.iconInline,
                   color: colors.textSecondary,
                 ),

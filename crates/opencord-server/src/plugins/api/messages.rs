@@ -137,6 +137,7 @@ pub fn install(lua: &Lua, env: &Arc<PluginEnv>) -> mlua::Result<()> {
                                 content,
                                 nonce: String::new(),
                                 attachment_ids: created_ids.clone(),
+                                reply_to_id: None,
                             };
                             let resp = handlers::messages::send(&ctx, request).await;
                             if resp.is_err() {

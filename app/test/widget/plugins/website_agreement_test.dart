@@ -228,6 +228,8 @@ void main() {
       await _pumpFor(tester, 400);
       await tester.tap(find.text('Paint together').last);
       await _pumpFor(tester, 400);
+      await tester.tap(find.widgetWithText(OcButton, 'Start').last);
+      await _pumpFor(tester, 400);
     }
 
     await pick();
@@ -319,7 +321,7 @@ void main() {
       size: const Size(1440, 1000),
       platform: TargetPlatform.linux,
     );
-    await _openSettings(tester, 'Windows & behavior');
+    await _openSettings(tester, 'General');
     expect(_inSettings(find.text('PLUGIN STORAGE')), findsOneWidget);
     expect(
       _inSettings(find.text('No plugin has stored anything.')),
@@ -343,7 +345,7 @@ void main() {
       ),
     ]);
     app.webAreas.storageSizes[_storage] = 2048;
-    await _openSettings(tester, 'Windows & behavior');
+    await _openSettings(tester, 'General');
 
     expect(
       _inSettings(find.text('Support Tickets on Opencord Dev')),
@@ -362,6 +364,8 @@ void main() {
       ),
       matching: find.widgetWithText(OcButton, 'Clear'),
     );
+    await tester.ensureVisible(clear);
+    await tester.pump();
     await tester.tap(clear);
     await _pumpFor(tester);
 
@@ -387,9 +391,12 @@ void main() {
     _withScreen(app);
     app.repository.storedWebApps.add(_ticketsStorage());
     final opened = await _openAgreed(tester, app);
-    await _openSettings(tester, 'Windows & behavior');
+    await _openSettings(tester, 'General');
 
-    await tester.tap(_inSettings(find.widgetWithText(OcButton, 'Clear')).last);
+    final clear = _inSettings(find.widgetWithText(OcButton, 'Clear')).last;
+    await tester.ensureVisible(clear);
+    await tester.pump();
+    await tester.tap(clear);
     await _pumpFor(tester);
 
     final disposed = _callAt(app, 'dispose:${opened.area}');

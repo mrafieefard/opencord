@@ -75,6 +75,9 @@ void main() {
     await tester.tap(_inMenu(find.text('Share sound')));
     await _pumpFor(tester, const Duration(milliseconds: 300));
     expect(app.read(ownScreenShareProvider)?.audio, isFalse);
+    // A toggle leaves its menu open.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _pumpFor(tester, const Duration(milliseconds: 300));
 
     await tester.tap(_control('Screen share options'));
     await _pumpFor(tester, const Duration(milliseconds: 300));
