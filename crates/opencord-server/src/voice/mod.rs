@@ -235,21 +235,25 @@ pub fn server_update(
 
 /// Gives every voice state whose channel has no node one, with a fresh
 /// token: after a node went away, or when one registers or starts. While no
-/// node is available, people keep their voice state and wait.
+/// node is available, people keep their voice state and wait. A channel
+/// whose node went away is placed here even if someone joining gave it a
+/// node since: the people who were in it already haven't heard.
 pub async fn place_unassigned(state: &AppState) {
     let _writes = state.write_lock().await;
-    let assigned: HashSet<i64> = state.voice_nodes.assigned().into_iter().collect();
-    let updates: Vec<(String, proto::VoiceServerUpdate)> = {
+    let (assigned, unplaced) = state.voice_nodes.to_place();
+    let (updates, waiting): (Vec<(String, proto::VoiceServerUpdate)>, HashSet<i64>) = {
         let guild = state.guild();
         let voice = state.voice();
-        voice
+        let waiting = voice.all().map(|vs| vs.channel_id).collect();
+        let updates = voice
             .all()
-            .filter(|vs| !assigned.contains(&vs.channel_id))
+            .filter(|vs| !assigned.contains(&vs.channel_id) || unplaced.contains(&vs.channel_id))
             .filter_map(|vs| {
                 let update = server_update(state, &guild, &voice, vs)?;
                 Some((vs.session_id.clone(), update))
             })
-            .collect()
+            .collect();
+        (updates, waiting)
     };
     let mut placed: Vec<i64> = updates
         .iter()
@@ -257,6 +261,7 @@ pub async fn place_unassigned(state: &AppState) {
         .collect();
     placed.sort_unstable();
     placed.dedup();
+    state.voice_nodes.settle(&placed, &waiting);
     for (session_id, update) in updates {
         send_server_update(state, &session_id, update);
     }

@@ -627,6 +627,8 @@ async fn players_move_now_and_before_their_node_is_deleted() {
 
 #[tokio::test]
 async fn a_restart_keeps_the_music_playing_on_its_node() {
+    // Change that must fail it: `Player::bridge_moved` saying no when the
+    // player's voice state waits and the channel now has a node.
     let Room {
         server,
         mut owner,
@@ -648,19 +650,29 @@ async fn a_restart_keeps_the_music_playing_on_its_node() {
     let server = server.restart(|_| {}).await;
     let mut owner = TestClient::connect(&server, key(1)).await;
     owner.identify("owner", None, None).await.unwrap();
+    // Voice states don't outlive the restart: the channel has a voice node
+    // again, and its bridge a voice state, once someone is back in it.
+    owner.ok(join_voice(voice)).await;
 
     // The node kept the player: it only gets a new voice state.
     let deadline = Instant::now() + Duration::from_secs(10);
-    let update = loop {
+    let since = loop {
         let players = lavalink.fake.players.lock().unwrap().clone();
-        if let Some((_, body)) = players[updates..].iter().find(|(guild, _)| *guild == voice) {
-            break body.clone();
+        let since: Vec<serde_json::Value> = players[updates..]
+            .iter()
+            .filter(|(guild, _)| *guild == voice)
+            .map(|(_, body)| body.clone())
+            .collect();
+        if since.iter().any(|body| body.get("voice").is_some()) {
+            break since;
         }
-        assert!(Instant::now() < deadline, "no new voice state");
+        assert!(Instant::now() < deadline, "no new voice state: {since:?}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
-    assert!(update.get("voice").is_some(), "{update}");
-    assert!(update.get("track").is_none(), "the track goes on: {update}");
+    assert!(
+        since.iter().all(|body| body.get("track").is_none()),
+        "the track goes on: {since:?}"
+    );
     let now = until(&mut owner, voice, "still playing", |now| {
         playing(now, "song 1")
     })

@@ -995,6 +995,17 @@ impl FakeNode {
         }
     }
 
+    /// The next frame of music for `channel_id`, skipping other commands.
+    async fn music_frame(&mut self, channel_id: i64) -> internal::MusicFrame {
+        loop {
+            if let Control::MusicFrame(frame) = self.recv().await
+                && frame.channel_id == channel_id
+            {
+                return frame;
+            }
+        }
+    }
+
     /// The next command about `user_id`, skipping others.
     async fn command_for(&mut self, user_id: i64) -> Control {
         loop {
@@ -1057,6 +1068,56 @@ async fn turning_local_voice_off_moves_the_call_to_another_node() {
         matches!(&command, Control::ParticipantUpdate(update) if update.self_mute),
         "{command:?}"
     );
+}
+
+/// The uploaded song's player asks where its music goes every 20 ms. Here
+/// it asks between local voice taking its node out and the placing of
+/// the call: the asking must not place the channel, and everyone in the
+/// call still hears where to go. Steps through `local_voice::stop` by
+/// hand, so the moment is certain.
+#[tokio::test]
+async fn a_song_asking_while_local_voice_stops_leaves_nobody_behind() {
+    // Change that must fail it: `VoiceNodes::music_target` placing a
+    // channel that has no node (`self.assign` instead of a look-up).
+    let secrets = tempfile::tempdir().unwrap();
+    let secret_file = secrets.path().join("a.secret");
+    std::fs::write(&secret_file, SECRET_A).unwrap();
+    let server = TestServer::start_with(|config| {
+        config.voice.external_nodes = vec![ExternalNode {
+            endpoint: NODE_A.to_owned(),
+            secret_file: secret_file.clone(),
+        }];
+    })
+    .await;
+    let (mut owner, ready) = owner(&server).await;
+    let voice = channel_id(&ready, "General");
+    owner.ok(join_voice(voice)).await;
+    let code = invite(&mut owner, None).await;
+    let (mut member, _) = join(&server, 2, &code).await;
+    member.ok(join_voice(voice)).await;
+    assert_eq!(server_update(&mut member).await.endpoint, "");
+    let mut a = FakeNode::register(&server, NODE_A, SECRET_A).await;
+    common::music::play_uploaded_song(&server, &mut owner, &media_token(&ready), voice, 20.0).await;
+    let state = server.state();
+
+    let (embedded, freed) = state.voice_nodes.remove_embedded().unwrap();
+    assert_eq!(freed, [voice]);
+    let asked = state.voice_nodes.music_target(voice);
+    assert_eq!(asked, None, "the channel has no node until it is placed");
+    assert_eq!(state.voice_nodes.node_of(voice), None);
+    opencord_server::voice::place_unassigned(state).await;
+
+    assert_eq!(server_update(&mut owner).await.endpoint, NODE_A);
+    assert_eq!(server_update(&mut member).await.endpoint, NODE_A);
+    assert_eq!(
+        a.music_frame(voice).await.channel_id,
+        voice,
+        "the song follows"
+    );
+    embedded.node.stop().await;
+    if let Some(bridge) = embedded.bridge {
+        bridge.stop().await;
+    }
 }
 
 #[tokio::test]

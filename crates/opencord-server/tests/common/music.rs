@@ -260,3 +260,110 @@ pub async fn room_with(customize: impl FnOnce(&mut opencord_server::config::Conf
         media_token: ready.media_token.as_ref().unwrap().token.clone(),
     }
 }
+
+/// A 16-bit PCM WAV file of a tone at `hz`.
+pub fn tone_wav(seconds: f32, hz: f32) -> Vec<u8> {
+    let rate = 48_000u32;
+    let frames = (rate as f32 * seconds) as usize;
+    let mut data = Vec::new();
+    for n in 0..frames {
+        let t = n as f32 / rate as f32;
+        let value = (0.4 * (std::f32::consts::TAU * hz * t).sin() * 32_767.0) as i16;
+        data.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut file = b"RIFF".to_vec();
+    file.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    file.extend_from_slice(b"WAVEfmt ");
+    file.extend_from_slice(&16u32.to_le_bytes());
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&rate.to_le_bytes());
+    file.extend_from_slice(&(rate * 2).to_le_bytes());
+    file.extend_from_slice(&2u16.to_le_bytes());
+    file.extend_from_slice(&16u16.to_le_bytes());
+    file.extend_from_slice(b"data");
+    file.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    file.extend_from_slice(&data);
+    file
+}
+
+/// Uploads a tone of `seconds` as `tone.wav` and plays it in `voice`, on
+/// this server with no Lavalink; returns once it plays. `token` is the
+/// client's media token.
+pub async fn play_uploaded_song(
+    server: &TestServer,
+    client: &mut TestClient,
+    token: &str,
+    voice: i64,
+    seconds: f32,
+) {
+    let song = tone_wav(seconds, 440.0);
+    let upload_id = match client
+        .ok(Kind::CreateUpload(proto::CreateUpload {
+            channel_id: voice,
+            filename: "tone.wav".to_owned(),
+            size_bytes: song.len() as u64,
+            kind: proto::AttachmentKind::Music.into(),
+            width: None,
+            height: None,
+            duration_ms: None,
+            view_id: None,
+        }))
+        .await
+    {
+        Response::Upload(upload) => upload,
+        other => panic!("expected an upload, got {other:?}"),
+    };
+    let auth = format!("Bearer {token}");
+    let path = format!("/media/uploads/{}", upload_id.upload_id);
+    for (index, piece) in song.chunks(upload_id.piece_bytes as usize).enumerate() {
+        let offset = (index * upload_id.piece_bytes as usize).to_string();
+        let (status, _) = server
+            .send_http(
+                "PUT",
+                &path,
+                &[("Authorization", &auth), ("Upload-Offset", &offset)],
+                piece,
+            )
+            .await;
+        assert_eq!(status, 200);
+    }
+    let (status, _) = server
+        .send_http(
+            "POST",
+            &format!("{path}/finish"),
+            &[("Authorization", &auth)],
+            &[],
+        )
+        .await;
+    assert_eq!(status, 202);
+    client
+        .wait_for(|event| match event {
+            proto::event::Kind::UploadReady(ready)
+                if ready.attachment.as_ref().map(|a| a.id) == Some(upload_id.upload_id) =>
+            {
+                Some(())
+            }
+            proto::event::Kind::UploadFailed(failed) if failed.upload_id == upload_id.upload_id => {
+                panic!("the song was refused: {failed:?}")
+            }
+            _ => None,
+        })
+        .await;
+    let found = match client
+        .ok(Kind::MusicFindLocal(proto::MusicFindLocal {
+            channel_id: voice,
+            sha256: <sha2::Sha256 as sha2::Digest>::digest(&song).to_vec(),
+            size_bytes: song.len() as u64,
+        }))
+        .await
+    {
+        Response::MusicLocalMatch(found) => found.result.expect("the song is kept"),
+        other => panic!("expected a match, got {other:?}"),
+    };
+    client.ok(enqueue(voice, vec![found.result_id])).await;
+    until(client, voice, "playing the uploaded song", |session| {
+        playing(session, "tone")
+    })
+    .await;
+}
