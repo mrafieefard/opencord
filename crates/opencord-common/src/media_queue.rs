@@ -21,6 +21,12 @@ pub const VIDEO_PAUSE_AGE: Duration = Duration::from_millis(250);
 pub const VIDEO_MAX_AGE: Duration = Duration::from_millis(500);
 /// Control packets waiting at most; the oldest goes first.
 pub const CONTROL_LIMIT: usize = 256;
+/// Sound packets waiting at most. 500 ms of ten talkers at 20 ms is 250, so
+/// in use the age rule decides, not this count.
+pub const AUDIO_LIMIT: usize = 1024;
+/// Video packets waiting at most. 500 ms of 8 Mbit/s is about 420 packets;
+/// this leaves room for several streams and retransmissions.
+pub const VIDEO_LIMIT: usize = 4096;
 
 /// What a packet is, in the order the classes are sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,8 +86,21 @@ impl MediaQueue {
                 }
                 self.control.push_back(packet);
             }
-            PacketClass::Audio => self.audio.push_back((now, packet)),
-            PacketClass::Video => self.video.push_back((now, packet)),
+            // A count cap, not an age check: a stuck writer never pops.
+            PacketClass::Audio => {
+                if self.audio.len() >= AUDIO_LIMIT {
+                    self.audio.pop_front();
+                    self.dropped.audio = self.dropped.audio.saturating_add(1);
+                }
+                self.audio.push_back((now, packet));
+            }
+            PacketClass::Video => {
+                if self.video.len() >= VIDEO_LIMIT {
+                    // As with age, a rest without its start is useless.
+                    self.drop_all_video();
+                }
+                self.video.push_back((now, packet));
+            }
         }
     }
 
@@ -101,13 +120,18 @@ impl MediaQueue {
                 break;
             }
             self.audio.pop_front();
-            self.dropped.audio += 1;
+            self.dropped.audio = self.dropped.audio.saturating_add(1);
         }
         // A rest of a frame without its start is useless: all of it goes.
         if self.video_age(now) > VIDEO_MAX_AGE {
-            self.dropped.video += self.video.len() as u32;
-            self.video.clear();
+            self.drop_all_video();
         }
+    }
+
+    fn drop_all_video(&mut self) {
+        let count = u32::try_from(self.video.len()).unwrap_or(u32::MAX);
+        self.dropped.video = self.dropped.video.saturating_add(count);
+        self.video.clear();
     }
 
     /// Age of the oldest waiting video packet; zero if none.
@@ -326,6 +350,25 @@ mod tests {
         q.push(t, video(2));
         assert_eq!(q.pop(t + ms(600)), None);
         assert_eq!(q.take_dropped(), Dropped { audio: 1, video: 1 });
+    }
+
+    #[test]
+    fn a_stalled_writer_cannot_make_the_queue_grow_without_end() {
+        let t = Instant::now();
+        let mut q = MediaQueue::new();
+        // No pop at all, as when the socket is stuck in a write.
+        for i in 0..10_000u32 {
+            q.push(t, rtp(111, false, (i % 251) as u8));
+            q.push(t, rtp(H264_PAYLOAD_TYPE, false, (i % 251) as u8));
+            q.push(t, stun(0));
+            assert!(q.audio.len() <= AUDIO_LIMIT);
+            assert!(q.video.len() <= VIDEO_LIMIT);
+            assert!(q.control.len() <= CONTROL_LIMIT);
+        }
+        let dropped = q.take_dropped();
+        assert_eq!(dropped.audio as usize, 10_000 - AUDIO_LIMIT);
+        assert!(dropped.video > 0);
+        assert_eq!(dropped.video as usize + q.video.len(), 10_000);
     }
 
     #[tokio::test]
