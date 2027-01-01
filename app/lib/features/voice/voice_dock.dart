@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -33,6 +34,10 @@ import 'package:opencord/ui/widgets/state_icon.dart';
 /// Moving the pointer anywhere over the main float shows the dock and
 /// restarts a 2.5 s timer. Hides on exit or timer expire, unless held by
 /// a pointer on it, keyboard focus inside it, or an open popup.
+///
+/// Not over an opened activity (a [DockQuietZone]): there the pointer is
+/// the activity's, and the dock stays away until it is somewhere else, the
+/// strip under the activity included.
 class VoiceDockActivityNotifier extends ChangeNotifier {
   VoiceDockActivityNotifier({
     this.hideDelay = const Duration(milliseconds: 2500),
@@ -46,6 +51,7 @@ class VoiceDockActivityNotifier extends ChangeNotifier {
   bool _pointerOnDock = false;
   bool _dockFocused = false;
   int _popupCount = 0;
+  int _quietZones = 0;
   bool _disposed = false;
 
   bool get visible => _visible;
@@ -54,11 +60,29 @@ class VoiceDockActivityNotifier extends ChangeNotifier {
   int get popupCount => _popupCount;
   bool get isHeld => _pointerOnDock || _dockFocused || _popupCount > 0;
 
+  /// The pointer is over an opened activity.
+  bool get pointerQuiet => _quietZones > 0;
+
   void ping() {
+    if (_disposed || pointerQuiet) return;
     final wasHidden = !_visible;
     _visible = true;
     _resetHideTimer();
     if (wasHidden) notifyListeners();
+  }
+
+  /// The pointer entered ([inside]) or left an opened activity. Entering
+  /// hides the dock at once, unless something holds it.
+  void setPointerInQuietZone(bool inside) {
+    if (_disposed) return;
+    _quietZones = math.max(0, _quietZones + (inside ? 1 : -1));
+    if (!inside || isHeld || !_visible) {
+      if (!inside) _resetHideTimer();
+      return;
+    }
+    _cancelHideTimer();
+    _visible = false;
+    notifyListeners();
   }
 
   void onExit() {
@@ -199,6 +223,55 @@ class _VoiceDockActivityScopeState extends State<VoiceDockActivityScope> {
       ),
     );
   }
+}
+
+/// Around an opened activity: while the pointer is over it, the voice dock
+/// stays hidden, so nothing of Opencord's draws over the activity. The dock
+/// comes back when the pointer is anywhere else, the strip under the
+/// activity included.
+class DockQuietZone extends StatefulWidget {
+  const DockQuietZone({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<DockQuietZone> createState() => _DockQuietZoneState();
+}
+
+class _DockQuietZoneState extends State<DockQuietZone> {
+  VoiceDockActivityNotifier? _activity;
+  bool _inside = false;
+
+  void _set(bool inside) {
+    if (_inside == inside) return;
+    _inside = inside;
+    _activity?.setPointerInQuietZone(inside);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final activity = VoiceDockActivity.maybeOf(context);
+    if (activity != _activity) {
+      if (_inside) _activity?.setPointerInQuietZone(false);
+      _activity = activity;
+      if (_inside) activity?.setPointerInQuietZone(true);
+    }
+  }
+
+  @override
+  void dispose() {
+    // The tile going away with the pointer on it gives the dock back.
+    if (_inside) _activity?.setPointerInQuietZone(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => _set(true),
+    onExit: (_) => _set(false),
+    child: widget.child,
+  );
 }
 
 /// The voice dock (§5.14): separate floating containers inside the voice view,

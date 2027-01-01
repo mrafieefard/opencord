@@ -119,7 +119,7 @@ void main() {
   });
 
   // The narrowest window (940×560): Open goes large, and back in the grid
-  // the opened tile still has a row of its own.
+  // the opened tile is a tile of the grid.
   testWidgets('an opened tile in the narrowest window overflows nothing', (
     tester,
   ) async {
@@ -137,7 +137,7 @@ void main() {
     await _settle(tester);
 
     expect(tester.takeException(), isNull);
-    expect(tester.getSize(_activity(session.id)).width, greaterThan(200));
+    expect(tester.getSize(_activity(session.id)).width, greaterThan(100));
     expect(_inActivity(session.id, find.byType(PluginArea)), findsOneWidget);
     await app.dispose(tester);
   });

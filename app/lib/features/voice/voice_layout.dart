@@ -101,23 +101,9 @@ Size fitTiles(Size area, int count, {double gap = tileGap}) {
   return Size(width, width / _tileAspect);
 }
 
-/// The least height a wide row wants, and the share of the stage the tiles
-/// above the wide rows get at the least and at the most.
-const double _wideHeight = 200;
-const double _aboveWideMin = 0.2, _aboveWideMax = 0.3;
-
 /// Where a grid of [count] tiles goes in [area]: the group, centred, and each
 /// tile in it. A short last row starts at the left, as the prototype's does.
-///
-/// The tiles at [wide] are opened activities: pages, with no shape of their
-/// own. Each gets a row across the whole stage, under the others, and they
-/// share the height the others leave.
-({Rect group, List<Rect> tiles}) gridLayout(
-  Size area,
-  int count, {
-  Set<int> wide = const {},
-}) {
-  if (wide.isNotEmpty) return _wideLayout(area, count, wide);
+({Rect group, List<Rect> tiles}) gridLayout(Size area, int count) {
   final tile = fitTiles(area, count);
   final columns = tileColumns(count, _groupLimit(area.width, count));
   final rows = count == 0 ? 0 : (count / columns).ceil();
@@ -142,7 +128,8 @@ const double _aboveWideMin = 0.2, _aboveWideMax = 0.3;
   );
 }
 
-/// What a camera sends, for a tile shown large with no video to go by.
+/// What a camera sends, for a tile shown large with no video to go by. An
+/// activity's window has it too, the shape of a shared screen.
 const double wideAspect = 16 / 9;
 
 /// The largest tile of the shape [aspect] (width over height) in [area], in
@@ -154,84 +141,6 @@ Rect centredTile(Rect area, [double aspect = wideAspect]) {
     center: area.center,
     width: width,
     height: width / aspect,
-  );
-}
-
-({Rect group, List<Rect> tiles}) _wideLayout(
-  Size area,
-  int count,
-  Set<int> wide,
-) {
-  final others = count - wide.length;
-  final stage = math.max(0.0, area.height);
-  final above = _largestFit(
-    Size(
-      area.width,
-      (stage - wide.length * (_wideHeight + tileGap)).clamp(
-        stage * _aboveWideMin,
-        stage * _aboveWideMax,
-      ),
-    ),
-    others,
-  );
-  final top = others == 0 ? 0.0 : above.group.height + tileGap;
-  final height = math.max(
-    0.0,
-    (stage - top - tileGap * (wide.length - 1)) / wide.length,
-  );
-  final left = (area.width - above.group.width) / 2;
-  var nextOther = 0, nextWide = 0;
-  return (
-    group: Offset.zero & area,
-    tiles: [
-      for (var index = 0; index < count; index++)
-        if (wide.contains(index))
-          Rect.fromLTWH(
-            0,
-            top + nextWide++ * (height + tileGap),
-            area.width,
-            height,
-          )
-        else
-          Offset(
-                left +
-                    (nextOther % above.columns) * (above.tile.width + tileGap),
-                (nextOther++ ~/ above.columns) * (above.tile.height + tileGap),
-              ) &
-              above.tile,
-    ],
-  );
-}
-
-/// The columns that give [count] 16:10 tiles in [area] the most width: above
-/// a wide row the height is short, so they go side by side rather than in
-/// [gridColumns]' shape.
-({int columns, Size tile, Size group}) _largestFit(Size area, int count) {
-  if (count <= 0) return (columns: 1, tile: Size.zero, group: Size.zero);
-  final limit = _groupLimit(area.width, count);
-  var columns = 1;
-  var width = 0.0;
-  for (var tried = 1; tried <= count; tried++) {
-    final rows = (count / tried).ceil();
-    final fits = math.min(
-      (limit - tileGap * (tried - 1)) / tried,
-      (area.height - tileGap * (rows - 1)) / rows * _tileAspect,
-    );
-    // As large with more columns is as large with fewer rows.
-    if (fits > 0 && fits >= width) {
-      columns = tried;
-      width = fits;
-    }
-  }
-  final tile = Size(width, width / _tileAspect);
-  final rows = (count / columns).ceil();
-  return (
-    columns: columns,
-    tile: tile,
-    group: Size(
-      columns * tile.width + (columns - 1) * tileGap,
-      math.max(0, rows * tile.height + (rows - 1) * tileGap),
-    ),
   );
 }
 

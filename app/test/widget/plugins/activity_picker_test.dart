@@ -157,15 +157,11 @@ void main() {
     final call = _call(app);
     await _openPicker(tester);
 
-    // By plugin name: Cards before Paint.
+    // Under its plugin's name, by plugin name: Cards before Paint.
+    expect(find.text('CARDS'), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('Poker night')).dx,
-      lessThan(tester.getTopLeft(find.text('Paint together')).dx),
-    );
-    // No description: the plugin's name instead.
-    expect(
-      find.descendant(of: _row('Poker night'), matching: find.text('Cards')),
-      findsOneWidget,
+      tester.getTopLeft(find.text('Poker night')).dy,
+      lessThan(tester.getTopLeft(find.text('Paint together')).dy),
     );
     expect(
       find.descendant(
@@ -175,9 +171,8 @@ void main() {
       findsOneWidget,
     );
 
+    // One press starts it: no choosing first, no button to press after.
     await tester.tap(find.text('Poker night'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Start'));
     await tester.pumpAndSettle();
 
     expect(find.byType(ActivityPicker), findsNothing);
@@ -223,10 +218,13 @@ void main() {
       findsNothing,
     );
 
-    // Opening it again lands on the running session: still one.
+    // It offers Open, and pressing it lands on the running session: still
+    // one.
+    expect(
+      find.descendant(of: _row('Paint together'), matching: find.text('Open')),
+      findsOneWidget,
+    );
     await tester.tap(_row('Paint together'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(OcButton, 'Open').last);
     await tester.pumpAndSettle();
     expect(find.byType(ActivityPicker), findsNothing);
     expect(app.read(activitySessionsProvider(call.server)), hasLength(1));
@@ -335,8 +333,6 @@ void main() {
 
       await tester.tap(find.text('Paint together'));
       await tester.pump();
-      await tester.tap(find.text('Start'));
-      await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(ActivityPicker), findsNothing);
@@ -374,6 +370,97 @@ void main() {
       find.ancestor(of: _dock(), matching: find.byType(IgnorePointer)).first,
     );
     expect(after.ignoring, isTrue);
+    await app.dispose(tester);
+  });
+
+  // Road: the picker's design → ActivityChoices → a press → the pick →
+  // MockRepository.startActivity → activitySessionsProvider. The same
+  // activity starts whichever design shows it.
+  group('every design starts what is pressed', () {
+    setUp(() => activityPickerDesign.value = 0);
+    tearDown(() => activityPickerDesign.value = 0);
+
+    for (final (design, name) in [
+      (0, 'Rows'),
+      (1, 'Cinema'),
+      (2, 'Spotlight'),
+    ]) {
+      testWidgets(name, (tester) async {
+        activityPickerDesign.value = design;
+        final app = await _onVoice(
+          tester,
+          world: (server) => server.pluginActivities.add(_poker),
+        );
+        final call = _call(app);
+        await _openPicker(tester);
+
+        await tester.tap(find.text('Paint together'));
+        await tester.pumpAndSettle();
+        // Spotlight shows it first, starts it with its own button.
+        if (design == 2) {
+          expect(find.byType(ActivityPicker), findsOneWidget);
+          await tester.tap(find.widgetWithText(OcButton, 'Start'));
+          await tester.pumpAndSettle();
+        }
+
+        expect(find.byType(ActivityPicker), findsNothing);
+        final sessions = app
+            .read(activitySessionsProvider(call.server))
+            .values
+            .toList();
+        expect(sessions.map((s) => s.activityKey), ['paint']);
+        await app.dispose(tester);
+      });
+    }
+  });
+
+  // Road: the search field → ActivityChoices.matching → the list. Shown
+  // from six activities up (Rows); Enter starts the first match.
+  testWidgets('a long list has a search, and Enter starts the first match', (
+    tester,
+  ) async {
+    activityPickerDesign.value = 0;
+    addTearDown(() => activityPickerDesign.value = 0);
+    final extra = [
+      for (final name in ['Uno', 'Chess', 'Poker', 'Go', 'Darts'])
+        PluginActivity(
+          pluginId: 'games',
+          activityKey: name.toLowerCase(),
+          name: name,
+          description: 'Play $name',
+          pluginName: 'Games',
+        ),
+    ];
+    final app = await _onVoice(
+      tester,
+      world: (server) => server.pluginActivities.addAll(extra),
+    );
+    final call = _call(app);
+    await _openPicker(tester);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('Darts'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'chess');
+    await tester.pumpAndSettle();
+    expect(find.text('Chess'), findsOneWidget);
+    expect(find.text('Darts'), findsNothing);
+    expect(find.text('Paint together'), findsNothing);
+
+    await tester.enterText(find.byType(TextField), 'zzz');
+    await tester.pumpAndSettle();
+    expect(find.text('No activity matches "zzz".'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'chess');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.byType(ActivityPicker), findsNothing);
+    expect(
+      app
+          .read(activitySessionsProvider(call.server))
+          .values
+          .map((s) => s.activityKey),
+      ['chess'],
+    );
     await app.dispose(tester);
   });
 }
