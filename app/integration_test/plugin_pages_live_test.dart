@@ -70,7 +70,11 @@ void main() {
     late int counter, map, general;
     if (_phase == 'first') {
       await createIdentity(tester, 'Pages');
-      final added = await repository.addServer(_invite, claimToken: _claim);
+      final added = await repository.addServer(
+        _claim.isEmpty
+            ? _invite
+            : '$_invite${_invite.contains('?') ? '&' : '?'}claim=$_claim',
+      );
       server = (added as ServerAdded).server.key;
       await _ready(tester, container, server);
       for (final (zip, pluginId) in [

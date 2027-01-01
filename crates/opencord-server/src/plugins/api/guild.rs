@@ -294,6 +294,7 @@ fn install_channels(lua: &Lua, env: &Arc<PluginEnv>) -> mlua::Result<()> {
                             bitrate: None,
                             user_limit: None,
                             text_in_voice: None,
+                            icon: None,
                         };
                         channels::update(&ctx, req).await
                     })

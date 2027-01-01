@@ -512,7 +512,7 @@ void main() {
       find
           .descendant(
             of: find.byType(SettingsDialog),
-            matching: find.text('Voice & video'),
+            matching: find.text('Voice & Video'),
           )
           .first,
     );

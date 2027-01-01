@@ -25,6 +25,7 @@ String _preview(WidgetRef ref, ChannelRef channel, Message message) {
     messageSummary(message),
     user: (id) => data?.authorOf(id).name,
     channel: (id) => data?.channels[id]?.name,
+    role: (id) => data?.roles[id]?.name,
   );
 }
 
@@ -54,13 +55,18 @@ Future<void> _unpin(
     showOcToast(
       context,
       'Message unpinned',
-      actionLabel: 'Undo',
-      onAction: () => repository.setPinned(
-        channel.server,
-        channel.channel,
-        message.id,
-        pinned: true,
-      ),
+      actions: [
+        ToastAction(
+          icon: OcIcons.undo,
+          label: 'Undo',
+          onPressed: () => repository.setPinned(
+            channel.server,
+            channel.channel,
+            message.id,
+            pinned: true,
+          ),
+        ),
+      ],
     );
   } on RepoException catch (error) {
     if (context.mounted) showOcToast(context, error.message);

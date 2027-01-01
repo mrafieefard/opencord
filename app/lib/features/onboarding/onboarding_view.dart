@@ -12,6 +12,7 @@ import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord/ui/widgets/toast.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 enum _Step { choose, create, restore }
 
@@ -184,6 +185,7 @@ class _OnboardingViewState extends ConsumerState<OnboardingView> {
             child: SelectableText(
               _draft!.fingerprint.replaceAll('-', ' '),
               style: OcText.mono.copyWith(fontSize: 16, color: colors.text),
+              contextMenuBuilder: ocTextMenu,
             ),
           ),
           const SizedBox(height: OcSpace.s16),

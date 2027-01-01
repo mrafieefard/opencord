@@ -9,7 +9,7 @@ import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/model/presence.dart';
 import 'package:opencord/core/model/server.dart';
 import 'package:opencord/core/providers/providers.dart';
-import 'package:opencord/core/settings/local_prefs.dart';
+import 'package:opencord/features/channels/notify_menu.dart';
 import 'package:opencord/features/dialogs/create_channel_dialog.dart';
 import 'package:opencord/features/dialogs/invite_dialog.dart';
 import 'package:opencord/features/servers/server_rail.dart';
@@ -45,7 +45,6 @@ class _ServerHeadState extends ConsumerState<ServerHead> {
     String name,
     String serverKey,
   ) async {
-    final muted = ref.read(notificationPrefsProvider).serverMuted(serverKey);
     final data = ref.read(serverProvider(serverKey)).data;
     final invite = data?.can(Permissions.createInvite) ?? false;
     final manage = data?.can(Permissions.manageChannels) ?? false;
@@ -87,13 +86,7 @@ class _ServerHeadState extends ConsumerState<ServerHead> {
             ),
           if (invite || manage || canOpenServerSettings(data))
             const OcMenuDivider(),
-          OcMenuItem(
-            label: muted ? 'Unmute notifications' : 'Mute notifications',
-            icon: muted ? OcIcons.notifications : OcIcons.notificationsOff,
-            onSelected: () => ref
-                .read(notificationPrefsProvider.notifier)
-                .toggleServer(serverKey),
-          ),
+          notifyMenu(ref, serverKey),
           OcMenuItem(
             label: 'Copy server address',
             icon: OcIcons.link,
@@ -208,7 +201,6 @@ class _ServerHeadState extends ConsumerState<ServerHead> {
                               Icon(
                                 failed ? OcIcons.error : OcIcons.sync,
                                 size: 12,
-                                fill: 0,
                                 color: colors.textMuted,
                               ),
                             const SizedBox(width: 6),

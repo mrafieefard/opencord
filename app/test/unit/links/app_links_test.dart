@@ -63,4 +63,15 @@ void main() {
       }
     });
   });
+
+  test('a link with a claim and no path is an owner link', () {
+    final link = 'opencord://host:7710?claim=abc#fp=${'ab' * 32}';
+
+    expect(parseAppLink(link), OwnerAppLink(link));
+    expect(
+      parseAppLink('opencord://host/?claim=abc'),
+      const OwnerAppLink('opencord://host/?claim=abc'),
+    );
+    expect(parseAppLink('opencord://host?claim='), isNull);
+  });
 }

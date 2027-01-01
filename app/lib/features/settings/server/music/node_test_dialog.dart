@@ -10,6 +10,7 @@ import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// A node's connection test (Phase 3 plan §12.9): three steps, each with
 /// ✓ or ✕ and what to do when it failed. It starts when the dialog opens.
@@ -136,6 +137,7 @@ class _StepRow extends StatelessWidget {
                   SelectableText(
                     step.detail,
                     style: OcText.small.copyWith(color: colors.textSecondary),
+                    contextMenuBuilder: ocTextMenu,
                   ),
               ],
             ),

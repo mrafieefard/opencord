@@ -13,11 +13,11 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 import 'package:opencord/ui/widgets/popover.dart';
@@ -207,7 +207,7 @@ class _ServerCommandsPageState extends ConsumerState<ServerCommandsPage>
               children: [
                 SettingsField(
                   title: 'Results go to',
-                  child: ChoiceChips<bool>(
+                  child: OcRadioGroup<bool>(
                     options: const [
                       (true, 'The channel'),
                       (false, 'Only the user'),
@@ -297,6 +297,7 @@ class _CommandRow extends ConsumerWidget {
       entries: [
         OcMenuItem(
           label: 'All channels',
+          toggle: true,
           checked: chosen.isEmpty,
           onSelected: () => onChannels(const []),
         ),
@@ -306,6 +307,7 @@ class _CommandRow extends ConsumerWidget {
             label: channel.kind == ChannelKind.voice
                 ? '${channel.name} (voice chat)'
                 : '#${channel.name}',
+            toggle: true,
             checked: chosen.contains(channel.id),
             onSelected: () => onChannels(
               chosen.contains(channel.id)

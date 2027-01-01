@@ -29,7 +29,8 @@ const _fonts = {
     'Inter-Bold.ttf',
   ],
   'JetBrainsMono': ['JetBrainsMono-Regular.ttf'],
-  'MaterialSymbolsRounded': ['MaterialSymbolsRounded.ttf'],
+  'Solar': ['Solar.ttf'],
+  'SolarChannels': ['SolarChannels.ttf'],
 };
 
 Future<void> _loadAppFonts() async {

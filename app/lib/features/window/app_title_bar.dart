@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/features/tabs/tab_layout.dart';
+import 'package:opencord/features/updates/update_button.dart';
 import 'package:opencord/features/window/drag_area.dart';
 import 'package:opencord/features/window/window_buttons.dart';
 import 'package:opencord/features/window/window_mode.dart';
@@ -38,19 +39,21 @@ class AppTitleBar extends ConsumerWidget {
   /// window buttons on that side, else 8 px from the edge.
   final Widget? plus;
 
-  /// A Linux button's hit area here: its 24 px circle then sits 6 from the
-  /// next one.
-  static const double _linuxButtonExtent = 30;
+  /// A Linux button's side: the squares touch.
+  static const double _linuxButtonExtent = windowButtonSize;
 
-  /// The row's padding beside Linux buttons, which with their hit areas puts
-  /// the outermost circle `OcFloats.gap` from the window's edge.
-  static const double _linuxButtonInset = 5;
+  /// The row's padding beside Linux buttons: none, the outermost square
+  /// is against the window's edge, as high as the bar.
+  static const double _linuxButtonInset = 0;
 
   /// The room for macOS's traffic lights: `bandWidth` in
   /// `MainFlutterWindow.swift`.
   static const double _lightsWidth = 78;
 
   static const double _centerWidthFactor = 0.56;
+
+  /// Between the `+` and the update button.
+  static const double _updateGap = 4;
 
   /// The divider's gap to the window buttons on its right: Windows' caption
   /// buttons, or the Linux buttons' area.
@@ -76,6 +79,7 @@ class AppTitleBar extends ConsumerWidget {
     final right = linux && layout.right.isNotEmpty
         ? _linuxButtonInset
         : OcFloats.gap;
+    final updateShown = updateButtonShown(ref);
     final rightButtons = linux ? layout.right.length : 0;
     final arrowsLeft =
         left + (linux ? layout.left.length * _linuxButtonExtent : 0);
@@ -99,8 +103,20 @@ class AppTitleBar extends ConsumerWidget {
               width: width,
               arrowsLeft: arrowsLeft,
               dividerX: dividerX,
+              trailing: plus != null && updateShown
+                  ? plusWidth + _updateGap
+                  : 0,
             );
-            return _row(context, left, right, linux, caption, bounds, dividerX);
+            return _row(
+              context,
+              left,
+              right,
+              linux,
+              caption,
+              bounds,
+              dividerX,
+              updateShown,
+            );
           },
         ),
       ),
@@ -115,6 +131,7 @@ class AppTitleBar extends ConsumerWidget {
     bool caption,
     StripBounds bounds,
     double? dividerX,
+    bool updateShown,
   ) => Stack(
     children: [
       const Positioned.fill(child: WindowDragArea()),
@@ -133,17 +150,25 @@ class AppTitleBar extends ConsumerWidget {
           child: Row(
             children: [
               if (linux)
-                const LinuxWindowButtons(
-                  side: ButtonSide.left,
-                  extent: _linuxButtonExtent,
+                const Align(
+                  alignment: Alignment.center,
+                  child: LinuxWindowButtons(
+                    side: ButtonSide.left,
+                    extent: _linuxButtonExtent,
+                    height: OcFloats.titleBar,
+                  ),
                 ),
               Expanded(
                 child: Align(alignment: Alignment.centerLeft, child: leading),
               ),
               if (linux)
-                const LinuxWindowButtons(
-                  side: ButtonSide.right,
-                  extent: _linuxButtonExtent,
+                const Align(
+                  alignment: Alignment.center,
+                  child: LinuxWindowButtons(
+                    side: ButtonSide.right,
+                    extent: _linuxButtonExtent,
+                    height: OcFloats.titleBar,
+                  ),
                 ),
             ],
           ),
@@ -165,6 +190,12 @@ class AppTitleBar extends ConsumerWidget {
           left: bounds.plusX,
           top: 6,
           child: plus,
+        ),
+      if (plus != null && updateShown)
+        Positioned(
+          left: bounds.plusX + plusWidth + _updateGap,
+          top: 6,
+          child: const UpdateButton(),
         ),
       if (caption)
         const Positioned(top: 0, right: 0, child: WindowsCaptionButtons()),

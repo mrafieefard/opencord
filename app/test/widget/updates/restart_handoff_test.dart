@@ -10,8 +10,9 @@ import 'package:opencord/features/updates/restart_handoff.dart';
 import 'package:opencord/features/updates/restart_note.dart';
 import 'package:opencord/features/updates/update_cover.dart';
 import 'package:opencord/features/updates/update_service.dart';
-import 'package:opencord/features/updates/update_square.dart';
+import 'package:opencord/features/updates/update_button.dart';
 import 'package:opencord/features/window/native_window.dart';
+import 'package:opencord/ui/theme/oc_icons.dart';
 
 import '../../support/app.dart';
 import '../../support/fake_updates.dart';
@@ -92,7 +93,7 @@ void main() {
   /// started.
   Future<void> click(WidgetTester tester) async {
     final before = launcher.runs.length;
-    await tester.tap(find.byKey(UpdateSquare.floatKey));
+    await tester.tap(find.byKey(UpdateButton.key_));
     for (var i = 0; i < 300 && launcher.runs.length == before; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
@@ -260,21 +261,31 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets('the_cover_square_lifts_out_of_the_rail_square', (tester) async {
-    // Fails if the hand-off doesn't hold the rail's square (two squares
-    // show as the cover plays) or starts the cover elsewhere.
+  testWidgets('the_cover_opens_from_the_title_button', (tester) async {
+    // Fails if the hand-off doesn't hold the title row's button (two
+    // buttons show as the cover plays) or draws the cover's own elsewhere.
     final app = await pump(tester);
-    final rail = tester.getRect(find.byKey(UpdateSquare.floatKey));
-    await tester.tap(find.byKey(UpdateSquare.floatKey));
+    final rail = tester.getRect(find.byKey(UpdateButton.key_));
+    await tester.tap(find.byKey(UpdateButton.key_));
     await tester.pump();
     expect(app.read(updateSquareHeldProvider), isTrue);
-    final cover = tester.getRect(find.byKey(UpdateCover.squareKey));
-    expect((cover.center - rail.center).distance, lessThan(6));
+    final cover = tester.getCenter(
+      find.descendant(
+        of: find.byType(UpdateCover),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Icon &&
+              widget.icon == OcIcons.download &&
+              widget.size == 16,
+        ),
+      ),
+    );
+    expect((cover - rail.center).distance, lessThan(6));
     final opacity = tester
-        .widgetList<Opacity>(
+        .widgetList<AnimatedOpacity>(
           find.ancestor(
-            of: find.byKey(UpdateSquare.floatKey),
-            matching: find.byType(Opacity),
+            of: find.byKey(UpdateButton.key_),
+            matching: find.byType(AnimatedOpacity),
           ),
         )
         .first;

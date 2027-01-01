@@ -13,7 +13,7 @@ use crate::guild::{Guild, Member, PluginUser, User};
 use crate::plugins::permissions::PluginPermission::{self, *};
 
 /// How many kinds `proto::event::Kind` has.
-const KINDS: usize = 60;
+const KINDS: usize = 62;
 
 /// A distinct number per kind. There's no catch-all arm, so a new kind
 /// stops this building until it's given a number and a row in `table`.
@@ -79,6 +79,8 @@ fn number(kind: &Kind) -> usize {
         Kind::ActivitySessionCreate(_) => 57,
         Kind::ActivitySessionUpdate(_) => 58,
         Kind::ActivitySessionDelete(_) => 59,
+        Kind::MessageReactions(_) => 60,
+        Kind::MessagePin(_) => 61,
     }
 }
 
@@ -219,6 +221,8 @@ fn table() -> Vec<(Kind, Expected)> {
         (Kind::StorageUpdate(Default::default()), None),
         (Kind::PendingEvent(Default::default()), None),
         (Kind::PrivateTypingStart(Default::default()), None),
+        (Kind::MessageReactions(Default::default()), None),
+        (Kind::MessagePin(Default::default()), None),
         (Kind::PrivateSettingsUpdate(Default::default()), None),
         (Kind::PluginUpdate(Default::default()), None),
         (Kind::PluginRemove(Default::default()), None),

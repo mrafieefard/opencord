@@ -8,12 +8,13 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord/ui/widgets/popover.dart';
+import 'package:opencord/ui/widgets/channel_glyph.dart';
 
 /// Form fields for a plugin's configuration (§17.2, review focus §6).
 class PluginConfigFields extends ConsumerWidget {
@@ -95,7 +96,7 @@ class PluginConfigFields extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 6),
-            ChoiceChips<String>(
+            OcRadioGroup<String>(
               options: [for (final c in field.choices) (c, c)],
               value: currentChoice,
               onChanged: (newVal) => onChanged(field.key, newVal),
@@ -125,9 +126,7 @@ class PluginConfigFields extends ConsumerWidget {
             _PickerOption(
               id: ch.id,
               name: '#${ch.name}',
-              icon: ch.kind == ChannelKind.voice
-                  ? OcIcons.volumeUp
-                  : OcIcons.tag,
+              icon: channelIcon(ch.kind, ch.icon),
             ),
         ];
         return _ConfigPicker(
@@ -292,6 +291,11 @@ class _ConfigPicker extends StatelessWidget {
                                     color: opt.color ?? colors.text,
                                   ),
                                 ),
+                              ),
+                              const SizedBox(width: OcSpace.s8),
+                              OcRadio(
+                                value: opt.id == selectedId,
+                                pressed: state.pressed,
                               ),
                             ],
                           ),

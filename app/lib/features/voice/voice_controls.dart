@@ -65,7 +65,7 @@ Future<void> toggleCamera(BuildContext context, WidgetRef ref) async {
 }
 
 /// Goes live (§9.1); while live, offers a new source or quality, or
-/// stopping. [anchor] is where the menu opens (a global rectangle).
+/// stopping. The menu keeps clear of [anchor] (a global rectangle).
 Future<void> screenshareControl(
   BuildContext context,
   WidgetRef ref, {
@@ -79,7 +79,8 @@ Future<void> screenshareControl(
   final sharing = ref.read(ownScreenShareProvider.notifier);
   await showOcMenu(
     context: context,
-    position: (anchor ?? Rect.zero).topCenter,
+    position: (anchor ?? Rect.zero).bottomCenter,
+    anchor: anchor,
     entries: [
       OcMenuItem(
         label: 'Change source',
@@ -121,34 +122,54 @@ Future<void> screenshareControl(
             ? null
             : () => _changeQuality(context, ref, server, share.quality),
       ),
+      // These two follow the share while the menu is open: choosing the sound
+      // leaves the menu where it is.
       if (ref.read(screenAudioSupportProvider).value?.supported ?? false)
-        OcMenuItem(
-          label: 'Share sound',
-          icon: OcIcons.volumeUp,
-          checked: share?.audio ?? false,
-          onSelected: share == null
-              ? null
-              : () async {
-                  final navigator = Navigator.of(context);
-                  await _sharing(
-                    context,
-                    () => sharing.changeQuality(
-                      server,
-                      share.quality,
-                      audio: !share.audio,
-                    ),
-                  );
-                  if (!share.audio) await _askSoundFrom(navigator);
-                },
+        OcMenuCustom(
+          (_) => Consumer(
+            builder: (_, ref, _) {
+              final share = ref.watch(ownScreenShareProvider);
+              return OcMenuToggle(
+                label: 'Share sound',
+                icon: OcIcons.volumeUp,
+                checked: share?.audio ?? false,
+                onChanged: share == null
+                    ? null
+                    : (audio) async {
+                        final navigator = Navigator.of(context);
+                        await _sharing(
+                          context,
+                          () => sharing.changeQuality(
+                            server,
+                            share.quality,
+                            audio: audio,
+                          ),
+                        );
+                        if (audio) await _askSoundFrom(navigator);
+                      },
+              );
+            },
+          ),
         ),
-      if (share != null && share.audio && share.source == StreamSource.window)
-        OcMenuItem(
-          label: share.audioFrom == null
-              ? 'Sound from…'
-              : 'Sound from ${share.audioFrom}…',
-          icon: OcIcons.musicNote,
-          onSelected: () => chooseSoundFrom(context),
+      OcMenuCustom(
+        (_) => Consumer(
+          builder: (_, ref, _) {
+            final share = ref.watch(ownScreenShareProvider);
+            if (share == null ||
+                !share.audio ||
+                share.source != StreamSource.window) {
+              return const SizedBox.shrink();
+            }
+            return OcMenuAction(
+              label: share.audioFrom == null
+                  ? 'Sound from…'
+                  : 'Sound from ${share.audioFrom}…',
+              icon: OcIcons.musicNote,
+              onSelected: () => chooseSoundFrom(context),
+            );
+          },
         ),
+      ),
       const OcMenuDivider(),
       OcMenuItem(
         label: 'Stop sharing',
@@ -278,29 +299,33 @@ Future<void> leaveVoice(BuildContext context, WidgetRef ref) async {
   final toast = ocToaster(context);
   toast(
     name == null ? 'Left voice' : 'Left $name',
-    actionLabel: 'Undo',
-    onAction: () => _joinOrSay(
-      session,
-      toast,
-      server,
-      channel,
-      serverName: data?.info.name,
-    ),
+    actions: [
+      ToastAction(
+        icon: OcIcons.undo,
+        label: 'Undo',
+        onPressed: () => _joinOrSay(
+          session,
+          toast,
+          server,
+          channel,
+          serverName: data?.info.name,
+        ),
+      ),
+    ],
   );
   await session.leave();
 }
 
 /// The voice view's control bar (§4.10): floats inside the voice view as [VoiceDock].
 class VoiceControlBar extends StatelessWidget {
-  const VoiceControlBar({super.key, required this.channel, this.chat = false});
+  const VoiceControlBar({super.key, required this.channel});
 
   final ChannelRef channel;
 
   /// The channel's text chat is on (§5.3).
-  final bool chat;
 
   @override
   Widget build(BuildContext context) {
-    return VoiceDock(channel: channel, chat: chat);
+    return VoiceDock(channel: channel);
   }
 }

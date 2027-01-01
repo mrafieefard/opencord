@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -6,6 +7,7 @@ import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/events.dart';
 import 'package:opencord/core/settings/voice_view_prefs.dart';
+import 'package:opencord/features/channels/channel_row.dart';
 import 'package:opencord/features/channels/user_panel.dart';
 import 'package:opencord/features/chat/chat_header.dart';
 import 'package:opencord/features/chat/composer.dart';
@@ -178,83 +180,23 @@ void main() {
   });
 
   testWidgets('chat_button_toggles_twice', (tester) async {
-    // chat_button_toggles_twice, from the dock and, when alone, from the header.
-    // 1. From the dock (wide 1600):
+    // The chat's button is in the header, before joining and in a call.
     final app = await MockApp.pump(tester, size: const Size(1600, 800));
     await _joinGeneral(tester, app);
 
-    final dockChatBtn = find.descendant(
-      of: find.byType(VoiceControlBar),
-      matching: find.byType(VoiceChatButton),
-    );
-
-    // First toggle: open
-    await tester.tap(dockChatBtn);
-    await tester.pumpAndSettle();
-    expect(app.read(voiceViewPrefsProvider).chatOpen, isTrue);
-
-    // First toggle: close
-    await tester.tap(dockChatBtn);
-    await tester.pumpAndSettle();
-    expect(app.read(voiceViewPrefsProvider).chatOpen, isFalse);
-
-    // Second toggle: open
-    await tester.tap(dockChatBtn);
-    await tester.pumpAndSettle();
-    expect(app.read(voiceViewPrefsProvider).chatOpen, isTrue);
-
-    // Second toggle: close
-    await tester.tap(dockChatBtn);
-    await tester.pumpAndSettle();
-    expect(app.read(voiceViewPrefsProvider).chatOpen, isFalse);
-
-    await app.dispose(tester);
-
-    // 2. When alone (narrow 1280): from the header
-    final appNarrow = await MockApp.pump(tester, size: const Size(1280, 800));
-    await _joinGeneral(tester, appNarrow);
-
-    final dockChatBtnNarrow = find.descendant(
-      of: find.byType(VoiceControlBar),
-      matching: find.byType(VoiceChatButton),
-    );
-
-    // Open from dock
-    await tester.tap(dockChatBtnNarrow);
-    await tester.pumpAndSettle();
-    expect(appNarrow.read(voiceViewPrefsProvider).chatOpen, isTrue);
-
-    final headerChatBtn = find.descendant(
+    final button = find.descendant(
       of: find.byType(ChatHeader),
       matching: find.byType(VoiceChatButton),
     );
+    expect(button, findsOneWidget);
 
-    // First toggle from header: close
-    await tester.tap(headerChatBtn);
-    await tester.pumpAndSettle();
-    expect(appNarrow.read(voiceViewPrefsProvider).chatOpen, isFalse);
+    for (final open in [true, false, true, false]) {
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(app.read(voiceViewPrefsProvider).chatOpen, open);
+    }
 
-    // Reopen from dock
-    await tester.tap(
-      find.descendant(
-        of: find.byType(VoiceControlBar),
-        matching: find.byType(VoiceChatButton),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(appNarrow.read(voiceViewPrefsProvider).chatOpen, isTrue);
-
-    // Second toggle from header: close
-    await tester.tap(
-      find.descendant(
-        of: find.byType(ChatHeader),
-        matching: find.byType(VoiceChatButton),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(appNarrow.read(voiceViewPrefsProvider).chatOpen, isFalse);
-
-    await appNarrow.dispose(tester);
+    await app.dispose(tester);
   });
 
   testWidgets('join_prompt_numbers', (tester) async {
@@ -409,5 +351,113 @@ void main() {
     expect(align.widthFactor, 0.8);
 
     await app.dispose(tester);
+  });
+
+  group('the chat icon on a voice channel row', () {
+    Finder rowOf(String name) =>
+        find.byWidgetPredicate((w) => w is ChannelRowView && w.name == name);
+    Finder buttonOf(String name, String key) =>
+        find.descendant(of: rowOf(name), matching: find.byKey(ValueKey(key)));
+
+    Future<void> hover(WidgetTester tester, String name) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(rowOf(name)));
+      addTearDown(mouse.removePointer);
+      // In steps, so the buttons' slide in plays out.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+    }
+
+    int channelNamed(MockApp app, String name) => app
+        .read(serverProvider(_dev))
+        .data!
+        .channels
+        .values
+        .firstWhere((c) => c.name == name)
+        .id;
+
+    testWidgets('sits before the gear, only while hovered', (tester) async {
+      final app = await MockApp.pump(tester, size: const Size(1600, 1000));
+      await tester.pumpAndSettle();
+
+      expect(buttonOf('Pairing', 'channel-chat').hitTestable(), findsNothing);
+      await hover(tester, 'Pairing');
+      final chat = tester.getRect(buttonOf('Pairing', 'channel-chat'));
+      final gear = tester.getRect(buttonOf('Pairing', 'channel-settings'));
+      expect(buttonOf('Pairing', 'channel-chat').hitTestable(), findsOneWidget);
+      expect(chat.right, lessThanOrEqualTo(gear.left));
+      expect(chat.center.dy, moreOrLessEquals(gear.center.dy, epsilon: 0.5));
+      expect(
+        find.descendant(
+          of: rowOf('general'),
+          matching: find.byKey(const ValueKey('channel-chat')),
+        ),
+        findsNothing,
+        reason: 'text channels are already their chat',
+      );
+      await app.dispose(tester);
+    });
+
+    testWidgets('opens the chat beside the tiles without joining', (
+      tester,
+    ) async {
+      final app = await MockApp.pump(tester, size: const Size(1600, 1000));
+      await tester.pumpAndSettle();
+      expect(app.read(voiceViewPrefsProvider).chatOpen, isFalse);
+
+      await hover(tester, 'Pairing');
+      await tester.tap(buttonOf('Pairing', 'channel-chat'));
+      await tester.pumpAndSettle();
+
+      expect(app.read(currentChannelProvider), channelNamed(app, 'Pairing'));
+      expect(app.read(voiceSessionProvider).channelId, isNull);
+      expect(app.read(voiceViewPrefsProvider).chatOpen, isTrue);
+      expect(
+        find.descendant(
+          of: find.byKey(ShellKeys.side),
+          matching: find.text('Chat · Pairing'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(VoiceView), findsOneWidget);
+      await app.dispose(tester);
+    });
+
+    testWidgets('opens the chat alone in a narrow window', (tester) async {
+      final app = await MockApp.pump(tester, size: const Size(1000, 800));
+      await tester.pumpAndSettle();
+
+      await hover(tester, 'Pairing');
+      await tester.tap(buttonOf('Pairing', 'channel-chat'));
+      await tester.pumpAndSettle();
+
+      expect(app.read(currentChannelProvider), channelNamed(app, 'Pairing'));
+      expect(find.byType(VoiceView), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(ShellKeys.main),
+          matching: find.byType(MessageList),
+        ),
+        findsOneWidget,
+      );
+      await app.dispose(tester);
+    });
+
+    testWidgets('is not there when the channel has no chat', (tester) async {
+      final app = await MockApp.pump(tester, size: const Size(1600, 1000));
+      await tester.pumpAndSettle();
+      final server = app.repository.mockServer(_dev);
+      final id = channelNamed(app, 'Pairing');
+      final noChat = server.channels[id]!.copyWith(textInVoice: false);
+      server.channels[id] = noChat;
+      app.repository.emit(ChannelUpserted(_dev, noChat));
+      await tester.pumpAndSettle();
+
+      await hover(tester, 'Pairing');
+      expect(buttonOf('Pairing', 'channel-chat'), findsNothing);
+      expect(buttonOf('Pairing', 'channel-settings'), findsOneWidget);
+      await app.dispose(tester);
+    });
   });
 }

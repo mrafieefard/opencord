@@ -84,6 +84,8 @@ pub struct Channel {
     pub text_in_voice: bool,
     /// Plugin channels only, always set for them.
     pub plugin: Option<PluginChannelRef>,
+    /// The Solar icon shown instead of the kind's; empty for none.
+    pub icon: String,
 }
 
 /// The plugin that draws a plugin channel, and the channel type it
@@ -189,6 +191,7 @@ impl Guild {
                     user_limit: u32::try_from(row.user_limit)
                         .map_err(|_| corrupt("channel", row.id))?,
                     text_in_voice: row.text_in_voice,
+                    icon: row.icon,
                 };
                 Ok((channel.id, channel))
             })
@@ -462,6 +465,7 @@ impl Channel {
             text_in_voice: self.text_in_voice,
             plugin_id: self.plugin.as_ref().map(|plugin| plugin.plugin_id.clone()),
             type_key: self.plugin.as_ref().map(|plugin| plugin.type_key.clone()),
+            icon: self.icon.clone(),
         }
     }
 
@@ -487,6 +491,7 @@ impl Channel {
                 .map_or(proto::PluginChannelState::Unspecified, |plugin| {
                     types.state(plugin)
                 }) as i32,
+            icon: self.icon.clone(),
         }
     }
 

@@ -38,6 +38,7 @@ mod tests {
                     content: "hello".into(),
                     nonce: "n-1".into(),
                     attachment_ids: Vec::new(),
+                    reply_to_id: None,
                 })),
             })),
         };

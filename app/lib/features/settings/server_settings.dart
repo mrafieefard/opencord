@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
-import 'package:opencord/features/settings/server/channels_page.dart';
 import 'package:opencord/features/settings/server/invites_bans_pages.dart';
 import 'package:opencord/features/settings/server/members_page.dart';
 import 'package:opencord/features/settings/server/commands_page.dart';
@@ -20,12 +19,9 @@ import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 
 /// The server settings pages the current user may open (§8.2): each only
-/// with the permission it needs. [channel] is the one Channels starts on.
-List<SettingsPage> serverSettingsPages(
-  ServerData data,
-  String serverKey, {
-  int? channel,
-}) => [
+/// with the permission it needs. A channel's own settings open from its row
+/// in the channel list instead.
+List<SettingsPage> serverSettingsPages(ServerData data, String serverKey) => [
   if (data.can(Permissions.manageServer))
     SettingsPage(
       id: 'overview',
@@ -39,7 +35,7 @@ List<SettingsPage> serverSettingsPages(
       data.can(Permissions.manageServer))
     SettingsPage(
       id: 'voice',
-      label: 'Voice & video',
+      label: 'Voice & Video',
       icon: OcIcons.graphicEq,
       group: 'Server',
       builder: (_) => ServerVoicePage(serverKey: serverKey),
@@ -58,7 +54,7 @@ List<SettingsPage> serverSettingsPages(
     SettingsPage(
       id: 'soundboard',
       label: 'Soundboard',
-      icon: OcIcons.musicNote,
+      icon: OcIcons.speaker,
       group: 'Server',
       builder: (_) => ServerSoundboardPage(serverKey: serverKey),
     ),
@@ -70,21 +66,13 @@ List<SettingsPage> serverSettingsPages(
       group: 'Server',
       builder: (_) => ServerPrivateMessagesPage(serverKey: serverKey),
     ),
-  if (data.can(Permissions.manageChannels))
-    SettingsPage(
-      id: 'channels',
-      label: 'Channels',
-      icon: OcIcons.tag,
-      group: 'Server',
-      builder: (_) =>
-          ServerChannelsPage(serverKey: serverKey, initialChannel: channel),
-    ),
   if (data.can(Permissions.manageRoles))
     SettingsPage(
       id: 'roles',
       label: 'Roles',
       icon: OcIcons.shieldPerson,
       group: 'Server',
+      fills: true,
       builder: (_) => ServerRolesPage(serverKey: serverKey),
     ),
   if (data.can(Permissions.managePlugins))
@@ -113,7 +101,7 @@ List<SettingsPage> serverSettingsPages(
     SettingsPage(
       id: 'music',
       label: 'Music',
-      icon: OcIcons.headphones,
+      icon: OcIcons.musicNote,
       group: 'Hosting',
       builder: (_) => ServerMusicPage(serverKey: serverKey),
     ),
@@ -164,11 +152,10 @@ Future<void> showServerSettings(
   WidgetRef ref, {
   required String serverKey,
   String? page,
-  int? channel,
 }) async {
   final data = ref.read(serverProvider(serverKey)).data;
   if (data == null) return;
-  final pages = serverSettingsPages(data, serverKey, channel: channel);
+  final pages = serverSettingsPages(data, serverKey);
   if (pages.isEmpty) return;
   await showSettingsDialog(
     context,

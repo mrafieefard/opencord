@@ -39,7 +39,7 @@ const IDLE_PAUSED: Duration = Duration::from_millis(100);
 const MIN_SPEED: f32 = 0.25;
 const MAX_SPEED: f32 = 4.0;
 
-fn init() {
+pub(super) fn init() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
         if let Err(error) = ffmpeg::init() {

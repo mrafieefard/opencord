@@ -369,14 +369,31 @@ impl Media {
     /// engine when there is one, otherwise through an engine started for
     /// it with the microphone off.
     pub fn preview(&self, samples: Arc<[f32]>, gain: f32) {
+        self.play_here(samples, gain, false);
+    }
+
+    /// [`Self::preview`] for the trim editor: it replaces the last one, and
+    /// [`Self::stop_preview`] stops it.
+    pub fn preview_replacing(&self, samples: Arc<[f32]>, gain: f32) {
+        self.play_here(samples, gain, true);
+    }
+
+    fn play_here(&self, samples: Arc<[f32]>, gain: f32, replacing: bool) {
+        let play = |engine: &AudioEngine, samples| {
+            if replacing {
+                engine.play_preview(samples, gain);
+            } else {
+                engine.play_own_sound(samples, gain);
+            }
+        };
         let length = Duration::from_secs_f64(samples.len() as f64 / 48_000.0);
         let mut state = self.lock();
         if let Some(shared) = &state.engine {
-            shared.engine.play_own_sound(samples, gain);
+            play(&shared.engine, samples);
             return;
         }
         if let Some(engine) = &state.mic_test_engine {
-            engine.play_own_sound(samples, gain);
+            play(engine, samples);
             return;
         }
         state.previews += 1;
@@ -399,7 +416,7 @@ impl Media {
         }
         if let Some((owner, engine)) = &mut state.preview_engine {
             *owner = preview;
-            engine.play_own_sound(samples, gain);
+            play(engine, samples);
         }
         // Closed when the last preview has played out.
         let media = self.preview_closer();
@@ -407,6 +424,20 @@ impl Media {
             tokio::time::sleep(length + PREVIEW_TAIL).await;
             media.close_preview(preview);
         });
+    }
+
+    /// Stops what [`Self::preview_replacing`] is playing, if anything.
+    pub fn stop_preview(&self) {
+        let state = self.lock();
+        if let Some(shared) = &state.engine {
+            shared.engine.stop_preview();
+        }
+        if let Some(engine) = &state.mic_test_engine {
+            engine.stop_preview();
+        }
+        if let Some((_, engine)) = &state.preview_engine {
+            engine.stop_preview();
+        }
     }
 
     fn preview_closer(&self) -> PreviewCloser {

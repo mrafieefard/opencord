@@ -2,7 +2,7 @@
 
 ## Every change is a pull request
 
-Nothing is committed or pushed straight to `beta`, `canary` or `main`. Each push to them is a release (docs/releasing.md), so a mistake pushed there becomes a broken release, and every fix after it another one.
+Nothing is committed or pushed straight to `beta`, `canary` or `main`. Each push to them is a release (`.superpowers/docs/releasing.md`), so a mistake pushed there becomes a broken release, and every fix after it another one.
 
 1. **Branch.** Each change gets its own branch from the branch it will go into: `feat/…`, `fix/…`, `ci/…`, `docs/…`.
 2. **Check before pushing.** `.github/check.sh` runs the checks CI runs on Linux: format, clippy and tests for the server's and the app's crates, `flutter analyze` and `flutter test`. Everything passes before the branch is pushed. A check that fails for a reason that has nothing to do with the change is still reported, not skipped.
@@ -13,6 +13,14 @@ Nothing is committed or pushed straight to `beta`, `canary` or `main`. Each push
 
 Moving work between release tracks (`beta` → `canary` → `main`) is a pull request too.
 
+## Docs and plans
+
+The docs aren't in the repository for now: only the README is. They are kept in `.superpowers/docs/` in the main checkout, which git ignores, so a worktree or another machine doesn't have them unless they are copied there.
+
+- A comment that names `docs/…` means `.superpowers/docs/…`. The rules for writing code here are in `.superpowers/docs/GEMINI.md`, "How to write code here".
+- New specs and plans go in `.superpowers/docs/superpowers/specs/` and `.superpowers/docs/superpowers/plans/`, and decisions in `.superpowers/docs/decisions.md`. Never commit them, and never create `docs/` again.
+- A branch from before the change still has `docs/`. When it merges, copy what it changed there into `.superpowers/docs/` first, then remove its `docs/`.
+
 ## Build commands
 
-Start every `cargo`, `flutter`, `dart` and `flutter_rust_bridge_codegen` command with `source .superpowers/sdd/media/env.sh &&` (GEMINI.md says why); for the phone apps, every `yarn`, `npx`, `ubrn`, `adb`, `emulator` and Gradle command starts with `source mobile/scripts/env.sh &&`. Check `df -h /` before the full checks. Never run `cargo clean` without asking.
+Start every `cargo`, `flutter`, `dart` and `flutter_rust_bridge_codegen` command with `source .superpowers/sdd/media/env.sh &&` (without it, builds keep incremental caches and debug info, and fill the nearly full disk); for the phone apps, every `yarn`, `npx`, `ubrn`, `adb`, `emulator` and Gradle command starts with `source mobile/scripts/env.sh &&`. Check `df -h /` before the full checks. Never run `cargo clean` without asking.

@@ -14,7 +14,7 @@ void main() {
       'sidebar': ('#121214', '#FFFFFF'),
       'chat': ('#0E0E10', '#F3F3F5'),
       'surface': ('#18181B', '#FFFFFF'),
-      'elevated': ('#1F1F23', '#FFFFFF'),
+      'elevated': ('#1B1C1F', '#FFFFFF'),
       'hover': ('#1C1C20', '#F2F2F4'),
       'selected': ('#27272C', '#E7E7EA'),
       'border': ('#222226', '#E3E3E7'),
@@ -71,8 +71,24 @@ void main() {
     });
   });
 
+  test('only dark has other tokens on what floats', () {
+    expect(OcColors.dark.raised, same(OcColors.darkRaised));
+    expect(OcColors.darkRaised.raised, same(OcColors.darkRaised));
+    expect(OcColors.light.raised, same(OcColors.light));
+    for (final name in ['text', 'textSecondary', 'textMuted']) {
+      expect(
+        contrastRatio(
+          OcColors.darkRaised.byName(name),
+          OcColors.darkRaised.elevated,
+        ),
+        greaterThanOrEqualTo(4.5),
+        reason: name,
+      );
+    }
+  });
+
   test('no token carries a hue', () {
-    for (final colors in [OcColors.dark, OcColors.light]) {
+    for (final colors in [OcColors.dark, OcColors.darkRaised, OcColors.light]) {
       for (final color in [...colors.all.values, ...colors.avatarShades]) {
         expect(isNeutral(color), isTrue, reason: hex(color));
       }

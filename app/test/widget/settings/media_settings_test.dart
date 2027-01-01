@@ -361,13 +361,17 @@ void main() {
   testWidgets('cache_row_clears', (tester) async {
     final app = await MockApp.pump(tester, platform: TargetPlatform.linux);
     await _openUserSettings(tester);
-    await _page(tester, 'Windows & behavior');
+    await _page(tester, 'About');
 
-    expect(_inSettings(find.text('12.0 MB')), findsOneWidget);
+    expect(_inSettings(find.text('Media cache: 12.0 MB')), findsOneWidget);
+    await tester.ensureVisible(
+      _inSettings(find.widgetWithText(OcButton, 'Clear')),
+    );
+    await tester.pump();
     await tester.tap(_inSettings(find.widgetWithText(OcButton, 'Clear')));
     await _pumpFor(tester, const Duration(milliseconds: 300));
 
-    expect(_inSettings(find.text('0 B')), findsOneWidget);
+    expect(_inSettings(find.text('Media cache: 0 B')), findsOneWidget);
     await app.dispose(tester);
   });
 }

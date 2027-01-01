@@ -125,7 +125,10 @@ void main() {
           }
         }
       }
-      expect(toggleContainers.length, 3); // camera, screen, soundboard
+      expect(
+        toggleContainers.length,
+        4,
+      ); // camera, screen, activities, soundboard
 
       // Verify toggles have equal widths
       final firstToggle = tester.getRect(
@@ -364,14 +367,14 @@ void main() {
       );
       expect(container.padding, const EdgeInsets.fromLTRB(8, 0, 6, 0));
 
-      // Who row: avatar 32, name 13/600, status 11
+      // Who row: avatar 38, name 13/600, status 11
       final avatarFinder = find.descendant(
         of: find.byType(UserPanel),
         matching: find.byType(OcAvatar),
       );
       expect(avatarFinder, findsOneWidget);
-      expect(tester.getSize(avatarFinder).width, 32);
-      expect(tester.getSize(avatarFinder).height, 32);
+      expect(tester.getSize(avatarFinder).width, 38);
+      expect(tester.getSize(avatarFinder).height, 38);
 
       final nameFinder = find.descendant(
         of: find.byType(UserPanel),
@@ -390,20 +393,12 @@ void main() {
       final statusText = tester.widget<Text>(statusFinder);
       expect(statusText.style?.fontSize, 11);
 
-      // Chevrons: 14 x 28, radius 6, expandMore at 12
+      // Chevrons: 14 wide, expandMore at 14
       final chevronContainers = find.descendant(
         of: find.byType(UserPanel),
-        matching: find.byWidgetPredicate((w) {
-          if (w is Container && w.decoration is BoxDecoration) {
-            final box = w.decoration! as BoxDecoration;
-            final c = w.constraints;
-            return box.borderRadius == BorderRadius.circular(6) &&
-                c != null &&
-                c.maxWidth == 14 &&
-                c.maxHeight == 28;
-          }
-          return false;
-        }),
+        matching: find.byWidgetPredicate(
+          (w) => w is AnimatedContainer && w.constraints?.maxWidth == 14,
+        ),
       );
       expect(
         chevronContainers,
@@ -417,7 +412,7 @@ void main() {
       expect(chevronIcons, findsNWidgets(2));
       for (final element in chevronIcons.evaluate()) {
         final icon = element.widget as Icon;
-        expect(icon.size, 12);
+        expect(icon.size, 14);
       }
 
       await app.dispose(tester);

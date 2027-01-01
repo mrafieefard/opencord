@@ -133,7 +133,11 @@ class ChatRowView extends StatelessWidget {
   Widget build(BuildContext context) {
     final row = this.row;
     return switch (row) {
-      StartRow() => StartOfChannel(kind: channel.kind, name: channel.name),
+      StartRow() => StartOfChannel(
+        kind: channel.kind,
+        icon: channel.icon,
+        name: channel.name,
+      ),
       DayRow(:final day) => Padding(
         padding: const EdgeInsets.only(top: OcSpace.s16, bottom: OcSpace.s4),
         child: CenterPill(text: dayLabel(day, now)),

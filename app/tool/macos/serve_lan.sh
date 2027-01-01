@@ -60,7 +60,9 @@ grab() {
 # Claimed by a voicebot "Owner", then started again: a server with an owner
 # logs its invite.
 start server.log
-claim="$(grab server.log claim_token)"
+# The token out of the owner link, without the link's fingerprint.
+claim="$(grab server.log '[?]claim')"
+claim="${claim%%#*}"
 "$bot" --server "127.0.0.1:$port" --claim "$claim" --name Owner --tone 0 --seconds 1 >"$work/claim.log"
 kill "${pids[0]}"
 wait "${pids[0]}" 2>/dev/null || true

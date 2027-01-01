@@ -111,7 +111,8 @@ async fn a_claim_token_reset_while_running_works_without_a_restart() {
     config.server.data_dir = server.dir.path().join("data");
     let token = opencord_server::cli::reset_claim_token(&config)
         .await
-        .unwrap();
+        .unwrap()
+        .claim_token;
 
     let mut recovered = TestClient::connect(&server, key(2)).await;
     let ready = recovered

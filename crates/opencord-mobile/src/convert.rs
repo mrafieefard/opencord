@@ -722,6 +722,7 @@ mod tests {
             plugin_id: Some("tickets".to_owned()),
             type_key: Some("tickets".to_owned()),
             plugin_state: Some(state),
+            icon: String::new(),
         }
     }
 
@@ -1007,6 +1008,10 @@ mod tests {
             command: Some("roll".to_owned()),
             command_user_id: Some(4),
             command_state: core::CommandRunState::NoAnswer,
+            reply_to_id: None,
+            reactions: Vec::new(),
+            pinned: false,
+            is_pin_notice: false,
             attachments: Vec::new(),
         });
 
@@ -1033,6 +1038,10 @@ mod tests {
             command: None,
             command_user_id: None,
             command_state: core::CommandRunState::Answered,
+            reply_to_id: None,
+            reactions: Vec::new(),
+            pinned: false,
+            is_pin_notice: false,
             attachments: vec![core::Attachment {
                 id: 5,
                 filename: "big.bin".to_owned(),

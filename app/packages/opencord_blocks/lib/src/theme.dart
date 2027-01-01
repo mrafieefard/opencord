@@ -1,7 +1,6 @@
 import 'dart:math' as math;
-import 'dart:ui' show Brightness;
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/material.dart';
 
 /// The theme's colour names a plugin may use: the same list as the core's
 /// checks (`opencord_plugins::blocks::COLORS`; a test compares them).
@@ -30,6 +29,7 @@ class BlocksTheme {
     this.radius = 8,
     this.minTouchSize = 0,
     Map<String, List<BoxShadow>>? shadows,
+    this.textMenu = _flutterTextMenu,
   }) : colors = Map.unmodifiable(colors),
        shadows = Map.unmodifiable(shadows ?? defaultShadows) {
     assert(
@@ -73,6 +73,15 @@ class BlocksTheme {
   final double minTouchSize;
 
   final Map<String, List<BoxShadow>> shadows;
+
+  /// The right-click or long-press menu of a block's text: the app's own on
+  /// the desktop, Flutter's where none is given, as on a phone.
+  final EditableTextContextMenuBuilder textMenu;
+
+  static Widget _flutterTextMenu(
+    BuildContext context,
+    EditableTextState field,
+  ) => AdaptiveTextSelectionToolbar.editableText(editableTextState: field);
 
   /// What a block that can't be drawn says, in the theme's `danger`.
   TextStyle get errorText => text.copyWith(color: colors['danger']);

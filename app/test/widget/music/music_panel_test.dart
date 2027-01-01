@@ -641,13 +641,6 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        find.descendant(
-          of: controlBar,
-          matching: find.bySemanticsLabel('Deafen'),
-        ),
-        findsOneWidget,
-      );
 
       await app.dispose(tester);
     },
@@ -682,7 +675,7 @@ void main() {
     await _settle(tester);
     await tester.tap(
       find.descendant(
-        of: find.byType(VoiceControlBar),
+        of: find.byType(ChatHeader),
         matching: find.byTooltip('Show chat'),
       ),
     );

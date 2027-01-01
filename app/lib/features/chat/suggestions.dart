@@ -3,6 +3,7 @@ import 'package:opencord/core/model/commands.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/providers/channel_audience.dart';
+import 'package:opencord/core/providers/mention_rules.dart';
 import 'package:opencord/core/providers/server_state.dart';
 import 'package:opencord/features/chat/mentions.dart';
 import 'package:opencord/ui/emoji/emoji.dart';
@@ -25,6 +26,23 @@ final class MemberSuggestion extends Suggestion {
   String get insert => '@${member.displayName} ';
 }
 
+/// Everyone who can see the channel.
+final class EveryoneSuggestion extends Suggestion {
+  const EveryoneSuggestion();
+
+  @override
+  String get insert => '@everyone ';
+}
+
+final class RoleSuggestion extends Suggestion {
+  const RoleSuggestion(this.role);
+
+  final Role role;
+
+  @override
+  String get insert => '@${role.name} ';
+}
+
 final class ChannelSuggestion extends Suggestion {
   const ChannelSuggestion(this.channel);
 
@@ -35,12 +53,17 @@ final class ChannelSuggestion extends Suggestion {
 }
 
 final class EmojiSuggestion extends Suggestion {
-  const EmojiSuggestion(this.emoji);
+  const EmojiSuggestion(this.emoji, {this.tone = 0});
 
   final Emoji emoji;
 
+  /// The chosen skin tone.
+  final int tone;
+
+  String get char => emoji.toned(tone);
+
   @override
-  String get insert => '${emoji.char} ';
+  String get insert => '$char ';
 }
 
 /// A chat command (Phase 3 §19.6); dimmed with [unavailable] when it
@@ -95,17 +118,38 @@ List<T> _best<T>(
 
 /// Suggestions for [token] in [channel]: members who can see the channel,
 /// channels the reader can see, or emoji.
-List<Suggestion> suggest(ServerData data, Channel channel, ActiveToken token) {
+List<Suggestion> suggest(
+  ServerData data,
+  Channel channel,
+  ActiveToken token, {
+  int skinTone = 0,
+}) {
   final query = token.query.toLowerCase();
   switch (token.trigger) {
     case '@':
+      // @everyone and roles keep a few places even when members fill the list.
+      final others = <Suggestion>[
+        if (data.permissionsIn(channel.id).has(Permissions.mentionEveryone) &&
+            'everyone'.startsWith(query))
+          const EveryoneSuggestion(),
+        for (final role in _best(
+          [
+            for (final id in mentionableRoles(data, channel.id).keys)
+              data.roles[id]!,
+          ],
+          (role) => role.name,
+          query,
+        ))
+          RoleSuggestion(role),
+      ].take(maxSuggestions ~/ 2).toList();
       return [
         for (final member in _best(
           channelViewers(data, channel),
           (member) => member.displayName,
           query,
-        ))
+        ).take(maxSuggestions - others.length))
           MemberSuggestion(member, role: _role(data, member)),
+        ...others,
       ];
     case '#':
       final visible = data.channels.values.where(
@@ -120,7 +164,7 @@ List<Suggestion> suggest(ServerData data, Channel channel, ActiveToken token) {
     case ':':
       return [
         for (final emoji in searchEmoji(token.query, limit: maxSuggestions))
-          EmojiSuggestion(emoji),
+          EmojiSuggestion(emoji, tone: skinTone),
       ];
   }
   return const [];

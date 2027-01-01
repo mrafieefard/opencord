@@ -11,7 +11,6 @@ import 'package:opencord/core/model/message.dart';
 import 'package:opencord/features/chat/attachments/download.dart';
 import 'package:opencord/features/chat/hover_bar.dart';
 import 'package:opencord/features/chat/message_actions.dart';
-import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/web_area_cover.dart';
 
@@ -48,6 +47,9 @@ class MessageItem extends StatefulWidget {
   /// Builds the message line, reporting text selected inside it.
   final Widget Function(SelectionChanged onSelectionChanged) builder;
 
+  /// The room above a group's first message, outside its highlight.
+  static double gapAbove(bool first) => first ? OcSpace.s12 : 0;
+
   @override
   State<MessageItem> createState() => _MessageItemState();
 }
@@ -81,10 +83,17 @@ class _MessageItemState extends State<MessageItem> {
   final _bubbleKey = GlobalKey();
   final _bar = OverlayPortalController();
   final _hovered = ValueNotifier(false);
+
+  /// What a row with the keyboard focus reads instead of [_hovered].
+  final _lit = ValueNotifier(true);
+
+  /// As they were when the bar came up, so none moves under the pointer.
+  List<String> _recent = const [];
   _Placement? _placement;
   bool _overRow = false;
   bool _overBar = false;
-  bool _focusRing = false;
+  var _popupOpen = false;
+  bool _focused = false;
   String? _selection;
 
   DateTime? _lastDown;
@@ -101,59 +110,94 @@ class _MessageItemState extends State<MessageItem> {
   @override
   void dispose() {
     _hovered.dispose();
+    _lit.dispose();
     super.dispose();
   }
 
   void _show() {
     _hovered.value = true;
     if (!_hasBar || _bar.isShowing) return;
+    _recent = widget.actions.recentReactions();
     _placement = _place();
     _bar.show();
   }
 
-  /// React, Edit, Reply and More on the compact line.
+  /// The bar's actions for this message.
   HoverActionBar _barFor(Message message) {
     final actions = widget.actions;
     return HoverActionBar(
+      recent: _recent,
+      onQuickReact: actions.canReact(message)
+          ? (emoji) => actions.quickReact(message, emoji)
+          : null,
+      pinned: message.pinned,
+      onPin: actions.canPin(message) ? () => actions.togglePin(message) : null,
+      onCopyText: message.content.isEmpty
+          ? null
+          : () => actions.copyText(message, selection: _selection),
+      onCopyLink: message.sendState == SendState.sent
+          ? () => actions.copyLink(message)
+          : null,
+      onCopyId: message.sendState == SendState.sent
+          ? () => actions.copyId(message)
+          : null,
+      onDelete: actions.canDelete(message)
+          ? () => _holdFor(actions.delete(message))
+          : null,
       onReact: actions.canReact(message)
-          ? (anchor) => actions.react(message, anchor: anchor)
+          ? (anchor) => _holdFor(actions.react(message, anchor: anchor))
           : null,
       onEdit: actions.canEdit(message) ? () => actions.edit(message) : null,
       onReply: actions.canReply(message) ? () => actions.reply(message) : null,
-      onMore: (anchor) => actions.showMenu(
-        message,
-        position: anchor.bottomLeft,
-        selection: _selection,
+      onMore: (anchor) => _holdFor(
+        actions.showMenu(
+          message,
+          position: anchor.bottomLeft,
+          selection: _selection,
+        ),
       ),
     );
   }
 
-  /// On the line's top edge at the right; against its bottom when the top
-  /// has scrolled away.
+  /// Centred on the highlight's top edge at the right; on its bottom edge
+  /// when the top has scrolled away.
   _Placement _place() {
     final overlay = Overlay.of(context).context.findRenderObject();
     final line = _bubbleKey.currentContext?.findRenderObject();
+    final gap = MessageItem.gapAbove(widget.first);
     var bottom = false;
     if (overlay is RenderBox && line is RenderBox && line.hasSize) {
       final top = line.localToGlobal(Offset.zero, ancestor: overlay).dy;
       bottom =
-          top < HoverActionBar.height - HoverActionBar.overlap + OcSpace.s4;
+          top + gap <
+          HoverActionBar.height - HoverActionBar.overlap + OcSpace.s4;
     }
     return (
       target: Alignment(1, bottom ? 1 : -1),
       follower: Alignment(1, bottom ? -1 : 1),
       offset: Offset(
         -OcSpace.s16,
-        bottom ? -HoverActionBar.overlap : HoverActionBar.overlap,
+        bottom ? -HoverActionBar.overlap : gap + HoverActionBar.overlap,
       ),
     );
+  }
+
+  /// Keeps the row lit and its bar up while [popup], opened from them, is.
+  Future<void> _holdFor(Future<void> popup) async {
+    _popupOpen = true;
+    try {
+      await popup;
+    } finally {
+      _popupOpen = false;
+      if (mounted) _scheduleHide();
+    }
   }
 
   /// Hides the bar once the pointer event that left has been handled:
   /// leaving the row for its bar enters the bar in the same event.
   void _scheduleHide() {
     scheduleMicrotask(() {
-      if (!mounted || _overRow || _overBar) return;
+      if (!mounted || _overRow || _overBar || _popupOpen) return;
       _hovered.value = false;
       if (_bar.isShowing) _bar.hide();
     });
@@ -220,27 +264,39 @@ class _MessageItemState extends State<MessageItem> {
     // A file's menu is the message's, with the file's own items first.
     final attachment = _attachmentAt(event.position);
     if (attachment == null && _onControl(event.position)) return;
-    widget.actions.showMenu(
-      _message,
-      position: event.position,
-      selection: _selection,
-      attachment: attachment,
-    );
+    _show();
+    // Once the text has had the press too: pressed off its selection, it
+    // lets go of it, and the menu offers only what is still selected.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted) return;
+        _holdFor(
+          widget.actions.showMenu(
+            _message,
+            position: event.position,
+            selection: _selection,
+            attachment: attachment,
+          ),
+        );
+      })
+      ..ensureVisualUpdate();
   }
 
   void _menuFromKeyboard() {
     final box = context.findRenderObject()! as RenderBox;
-    widget.actions.showMenu(
-      _message,
-      position: box.localToGlobal(box.size.center(Offset.zero)),
-      selection: _selection,
+    _show();
+    _holdFor(
+      widget.actions.showMenu(
+        _message,
+        position: box.localToGlobal(box.size.center(Offset.zero)),
+        selection: _selection,
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final message = _message;
-    final colors = context.oc;
     final anchored = CompositedTransformTarget(
       link: _link,
       child: KeyedSubtree(
@@ -282,7 +338,8 @@ class _MessageItemState extends State<MessageItem> {
             onInvoke: (_) => _menuFromKeyboard(),
           ),
         },
-        onShowFocusHighlight: (value) => setState(() => _focusRing = value),
+        // The keyboard's place is lit as a hovered row is.
+        onShowFocusHighlight: (value) => setState(() => _focused = value),
         child: MouseRegion(
           onEnter: (_) {
             _overRow = true;
@@ -295,15 +352,9 @@ class _MessageItemState extends State<MessageItem> {
           child: Listener(
             onPointerDown: _onPointerDown,
             onPointerUp: _onPointerUp,
-            child: DecoratedBox(
-              position: DecorationPosition.foreground,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(OcRadius.bubble),
-                border: _focusRing
-                    ? Border.all(color: colors.text, width: 1.5)
-                    : null,
-              ),
-              child: MessageHover(hovered: _hovered, child: anchored),
+            child: MessageHover(
+              hovered: _focused ? _lit : _hovered,
+              child: anchored,
             ),
           ),
         ),

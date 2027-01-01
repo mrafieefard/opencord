@@ -110,6 +110,7 @@ List<ChatRow> buildRows(
   required int? lastReadId,
   required bool reachedStart,
   List<EphemeralNote> ephemerals = const [],
+  bool Function(Message message)? mentions,
 }) {
   final rows = <ChatRow>[if (reachedStart) const StartRow()];
   DateTime? currentDay;
@@ -127,7 +128,8 @@ List<ChatRow> buildRows(
           first: i == 0,
           last: i == group.length - 1,
           own: message.authorId == selfId,
-          mentionsMe: mentionsUser(message.content, selfId),
+          mentionsMe:
+              mentions?.call(message) ?? mentionsUser(message.content, selfId),
         ),
       );
     }

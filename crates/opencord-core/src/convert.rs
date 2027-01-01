@@ -9,8 +9,8 @@ use crate::api::types::{
     OverwriteTargetKind, PermissionOverwrite, Plugin, PluginActivity, PluginChannelState,
     PluginChannelType, PluginConfigField, PluginConfigKind, PluginConfigValue, PluginDevToken,
     PluginLogLevel, PluginLogLine, PluginPermissionGrant, PluginReview, PluginSignature,
-    PluginState, PluginUser, Presence, PresenceStatus, PrivateSettings, ReadySnapshot, Role,
-    S3Config, ScreenShareResolution, ScreenStream, ServerAddresses, ServerInfo, SoundEffect,
+    PluginState, PluginUser, Presence, PresenceStatus, PrivateSettings, Reaction, ReadySnapshot,
+    Role, S3Config, ScreenShareResolution, ScreenStream, ServerAddresses, ServerInfo, SoundEffect,
     SoundboardSound, StorageBackend, StorageInfo, StorageKind, StorageMove, StorageTestResult,
     StorageTestStep, StreamSourceKind, UploadSettings, User, VoiceSettings, VoiceSettingsChanges,
     VoiceState,
@@ -170,6 +170,7 @@ pub fn channel(channel: proto::Channel) -> Channel {
         bitrate: channel.bitrate,
         user_limit: channel.user_limit,
         text_in_voice: channel.text_in_voice,
+        icon: channel.icon,
     }
 }
 
@@ -294,7 +295,20 @@ pub fn message(message: proto::Message) -> Message {
             .map_or(CommandRunState::Answered, |i| run_state(i.state)),
         command: message.interaction.map(|interaction| interaction.command),
         attachments: message.attachments.into_iter().map(attachment).collect(),
+        reply_to_id: message.reply_to_id,
+        reactions: reactions(message.reactions),
+        pinned: message.pinned,
+        is_pin_notice: message.system == proto::SystemKind::Pinned as i32,
     }
+}
+
+fn reactions(list: Vec<proto::Reaction>) -> Vec<Reaction> {
+    list.into_iter()
+        .map(|reaction| Reaction {
+            emoji: reaction.emoji,
+            user_ids: reaction.user_ids,
+        })
+        .collect()
 }
 
 fn run_state(state: i32) -> CommandRunState {
@@ -600,6 +614,16 @@ pub fn event(kind: proto::event::Kind, session_id: &str) -> Option<CoreEventPayl
     Some(match kind {
         Kind::MessageCreate(event) => CoreEventPayload::MessageCreate(message(event.message?)),
         Kind::MessageUpdate(event) => CoreEventPayload::MessageUpdate(message(event.message?)),
+        Kind::MessageReactions(event) => CoreEventPayload::MessageReactions {
+            channel_id: event.channel_id,
+            message_id: event.message_id,
+            reactions: reactions(event.reactions),
+        },
+        Kind::MessagePin(event) => CoreEventPayload::MessagePin {
+            channel_id: event.channel_id,
+            message_id: event.message_id,
+            pinned: event.pinned,
+        },
         Kind::MessageDelete(event) => CoreEventPayload::MessageDelete {
             channel_id: event.channel_id,
             message_id: event.message_id,

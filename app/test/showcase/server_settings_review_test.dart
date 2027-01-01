@@ -36,10 +36,10 @@ void _nothing(MockHosting hosting) {}
 
 final _scenes = <String, _Scene>{
   // Local voice running, every section at its default.
-  'voice': (page: 'Voice & video', setUp: _nothing),
+  'voice': (page: 'Voice & Video', setUp: _nothing),
   // The port is taken and the music bridge can't start either.
   'voice-problem': (
-    page: 'Voice & video',
+    page: 'Voice & Video',
     setUp: (hosting) {
       hosting.voiceProblem = 'UDP port 7711 is already in use on the server.';
       hosting.musicProblem = 'UDP port 7712 is already in use on the server.';
@@ -47,14 +47,14 @@ final _scenes = <String, _Scene>{
   ),
   // Local voice off and no other node: the warning that nobody can join.
   'voice-off': (
-    page: 'Voice & video',
+    page: 'Voice & Video',
     setUp: (hosting) {
       hosting.update({'voice.local': 'false'});
     },
   ),
   // Local voice off, another node carries the calls.
   'voice-off-node': (
-    page: 'Voice & video',
+    page: 'Voice & Video',
     setUp: (hosting) {
       hosting.update({'voice.local': 'false'});
       hosting.otherNodesOnline = 1;
@@ -62,7 +62,7 @@ final _scenes = <String, _Scene>{
   ),
   // Settings the server's environment holds, and one saved for a restart.
   'voice-held': (
-    page: 'Voice & video',
+    page: 'Voice & Video',
     setUp: (hosting) {
       hosting.held['voice.udp_port'] = 'OPENCORD_VOICE_UDP_PORT';
       hosting.held['voice.public_address'] = 'OPENCORD_VOICE_PUBLIC_ADDRESS';
@@ -70,7 +70,7 @@ final _scenes = <String, _Scene>{
     },
   ),
   'voice-restart': (
-    page: 'Voice & video',
+    page: 'Voice & Video',
     setUp: (hosting) {
       hosting.update({'voice.udp_port': '7790'});
     },

@@ -23,6 +23,7 @@ pub mod meta;
 pub mod music;
 pub mod plugins;
 pub mod private;
+pub mod reactions;
 pub mod roles;
 pub mod sounds;
 pub mod storage;

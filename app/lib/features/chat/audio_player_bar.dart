@@ -7,12 +7,16 @@ import 'package:opencord/core/format.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/features/chat/chat_controller.dart';
 import 'package:opencord/features/shell/navigation.dart';
+import 'package:opencord/ui/motion/oc_spring.dart';
+import 'package:opencord/ui/motion/spring_value.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
+import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
+import 'package:opencord/ui/widgets/oc_float.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
 
 /// How an entry is named: a voice message by who sent it, an audio file by
@@ -41,6 +45,9 @@ class AudioPlayerBar extends ConsumerStatefulWidget {
 
   static const double height = 40;
 
+  /// The icons' glyph size, small beside the 28 px buttons.
+  static const double iconSize = 16;
+
   @override
   ConsumerState<AudioPlayerBar> createState() => _AudioPlayerBarState();
 }
@@ -55,6 +62,9 @@ class _AudioPlayerBarState extends ConsumerState<AudioPlayerBar> {
   void _pointerIn() {
     _hover?.cancel();
     if (_queue.isShowing) return;
+    // The card growing under a pointer that stands still is not the pointer
+    // coming to it: only a move, after it has settled, opens the queue.
+    if (DateTime.now().isBefore(_quietUntil)) return;
     _hover = Timer(const Duration(milliseconds: 350), _queue.show);
   }
 
@@ -89,12 +99,54 @@ class _AudioPlayerBarState extends ConsumerState<AudioPlayerBar> {
         .openChannel(entry.serverKey, entry.channelId);
   }
 
+  /// What played last, kept so the card has its content while it leaves.
+  PlaybackState? _last;
+  bool _wasShown = false;
+  DateTime _quietUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
   @override
   Widget build(BuildContext context) {
-    final playback = ref.watch(playbackProvider);
-    final entry = playback.origin;
-    final item = playback.item;
-    if (entry == null || item == null) return const SizedBox.shrink();
+    final live = ref.watch(playbackProvider);
+    final shown = live.origin != null && live.item != null;
+    if (shown) _last = live;
+    if (shown && !_wasShown) {
+      _quietUntil = DateTime.now().add(const Duration(milliseconds: 800));
+    }
+    _wasShown = shown;
+    final playback = _last;
+    return SpringValue(
+      target: shown ? 1 : 0,
+      spring: OcSpring.pane,
+      falling: OcSpring.paneOut,
+      builder: (context, t, _) {
+        if (playback == null || (!shown && t < 0.002)) {
+          return const SizedBox.shrink();
+        }
+        final visible = t.clamp(0.0, 1.0);
+        // It grows out of the top, pushing the page down, and fades in.
+        return IgnorePointer(
+          ignoring: !shown,
+          child: ClipRect(
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              heightFactor: visible,
+              child: Opacity(
+                opacity: visible,
+                child: Transform.translate(
+                  offset: Offset(0, -(1 - visible) * 12),
+                  child: _card(playback),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _card(PlaybackState playback) {
+    final entry = playback.origin!;
+    final item = playback.item!;
     final colors = context.oc;
     final notifier = ref.read(playbackProvider.notifier);
     final previous = notifier.previousEntry;
@@ -125,7 +177,7 @@ class _AudioPlayerBarState extends ConsumerState<AudioPlayerBar> {
             link: _anchor,
             showWhenUnlinked: false,
             targetAnchor: Alignment.bottomLeft,
-            offset: const Offset(OcSpace.s12, 4),
+            offset: const Offset(OcSpace.s12, -(OcFloats.gap - 4)),
             child: MouseRegion(
               onEnter: (_) => _hover?.cancel(),
               onExit: (_) => _pointerOut(),
@@ -135,144 +187,160 @@ class _AudioPlayerBarState extends ConsumerState<AudioPlayerBar> {
         ),
         child: MouseRegion(
           onEnter: (_) => _pointerIn(),
+          onHover: (_) => _pointerIn(),
           onExit: (_) => _pointerOut(),
-          child: Container(
-            height: AudioPlayerBar.height,
-            decoration: BoxDecoration(
-              color: colors.sidebar,
-              border: Border(bottom: BorderSide(color: colors.border)),
-            ),
-            child: Stack(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: OcSpace.s8),
-                  child: Row(
-                    children: [
-                      OcIconButton(
-                        icon: OcIcons.skipPrevious,
-                        size: OcIconButtonSize.compact,
-                        tooltip: 'Previous',
-                        onPressed: previous == null
-                            ? null
-                            : () => unawaited(notifier.playEntry(previous)),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: OcFloats.gap),
+            child: SizedBox(
+              height: AudioPlayerBar.height + 2,
+              child: OcFloat(
+                radius: OcFloats.radius,
+                child: Stack(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: OcSpace.s8,
                       ),
-                      OcIconButton(
-                        icon: playback.playing
-                            ? OcIcons.pause
-                            : OcIcons.playArrow,
-                        size: OcIconButtonSize.compact,
-                        tooltip: playback.playing ? 'Pause' : 'Play',
-                        onPressed: togglePlay,
-                      ),
-                      OcIconButton(
-                        icon: OcIcons.skipNext,
-                        size: OcIconButtonSize.compact,
-                        tooltip: 'Next',
-                        onPressed: next == null
-                            ? null
-                            : () => unawaited(notifier.playEntry(next)),
-                      ),
-                      const SizedBox(width: OcSpace.s8),
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Hoverable(
-                            onTap: () => _openMessage(entry),
-                            semanticLabel: 'Show the message',
-                            focusRadius: BorderRadius.circular(4),
-                            builder: (context, state) => Text(
-                              playback.error ?? audioEntryTitle(ref, entry),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: OcText.bodyStrong.copyWith(
-                                color: colors.text,
-                                decoration: state.hovered
-                                    ? TextDecoration.underline
-                                    : null,
+                      child: Row(
+                        children: [
+                          OcIconButton(
+                            icon: OcIcons.skipPrevious,
+                            size: OcIconButtonSize.compact,
+                            iconSize: AudioPlayerBar.iconSize,
+                            tooltip: 'Previous',
+                            onPressed: previous == null
+                                ? null
+                                : () => unawaited(notifier.playEntry(previous)),
+                          ),
+                          OcIconButton(
+                            icon: playback.playing
+                                ? OcIcons.pause
+                                : OcIcons.playArrow,
+                            size: OcIconButtonSize.compact,
+                            iconSize: AudioPlayerBar.iconSize,
+                            tooltip: playback.playing ? 'Pause' : 'Play',
+                            onPressed: togglePlay,
+                          ),
+                          OcIconButton(
+                            icon: OcIcons.skipNext,
+                            size: OcIconButtonSize.compact,
+                            iconSize: AudioPlayerBar.iconSize,
+                            tooltip: 'Next',
+                            onPressed: next == null
+                                ? null
+                                : () => unawaited(notifier.playEntry(next)),
+                          ),
+                          const SizedBox(width: OcSpace.s8),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Hoverable(
+                                onTap: () => _openMessage(entry),
+                                semanticLabel: 'Show the message',
+                                focusRadius: BorderRadius.circular(4),
+                                builder: (context, state) => Text(
+                                  playback.error ?? audioEntryTitle(ref, entry),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: OcText.bodyStrong.copyWith(
+                                    color: colors.text,
+                                    decoration: state.hovered
+                                        ? TextDecoration.underline
+                                        : null,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: OcSpace.s12),
-                      Text(
-                        '${formatDurationMs(positionMs)} / '
-                        '${formatDurationMs(durationMs)}',
-                        style: OcText.small.copyWith(
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                      if (entry.voice) ...[
-                        const SizedBox(width: OcSpace.s8),
-                        Hoverable(
-                          onTap: () =>
-                              notifier.setSpeed(item, switch (playback.speed) {
-                                1.0 => 1.5,
-                                1.5 => 2.0,
-                                _ => 1.0,
-                              }),
-                          semanticLabel:
-                              'Playback speed ${_speedLabel(playback.speed)}',
-                          focusRadius: BorderRadius.circular(4),
-                          builder: (context, state) => Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 1,
-                            ),
-                            child: Text(
-                              _speedLabel(playback.speed),
-                              style: OcText.meta.copyWith(
-                                color: playback.speed != 1.0 || state.hovered
-                                    ? colors.text
-                                    : colors.textMuted,
-                                fontWeight: FontWeight.w600,
-                              ),
+                          const SizedBox(width: OcSpace.s12),
+                          Text(
+                            '${formatDurationMs(positionMs)} / '
+                            '${formatDurationMs(durationMs)}',
+                            style: OcText.small.copyWith(
+                              color: colors.textSecondary,
                             ),
                           ),
-                        ),
-                      ],
-                      const SizedBox(width: OcSpace.s4),
-                      OcIconButton(
-                        icon: OcIcons.close,
-                        size: OcIconButtonSize.compact,
-                        tooltip: 'Stop',
-                        onPressed: notifier.closePlayer,
-                      ),
-                    ],
-                  ),
-                ),
-                // Where it is; a click seeks there.
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 6,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTapDown: durationMs <= 0
-                          ? null
-                          : (details) => notifier.seek(
-                              item,
-                              (details.localPosition.dx /
-                                      constraints.maxWidth *
-                                      durationMs)
-                                  .round()
-                                  .clamp(0, durationMs),
+                          if (entry.voice) ...[
+                            const SizedBox(width: OcSpace.s8),
+                            Hoverable(
+                              onTap: () => notifier.setSpeed(
+                                item,
+                                switch (playback.speed) {
+                                  1.0 => 1.5,
+                                  1.5 => 2.0,
+                                  _ => 1.0,
+                                },
+                              ),
+                              semanticLabel:
+                                  'Playback speed ${_speedLabel(playback.speed)}',
+                              focusRadius: BorderRadius.circular(4),
+                              builder: (context, state) => Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 1,
+                                ),
+                                child: _SpeedLabel(
+                                  label: _speedLabel(playback.speed),
+                                  style: OcText.meta.copyWith(
+                                    color:
+                                        playback.speed != 1.0 || state.hovered
+                                        ? colors.text
+                                        : colors.textMuted,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
                             ),
-                      child: Align(
-                        alignment: Alignment.bottomLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: durationMs <= 0
-                              ? 0
-                              : positionMs / durationMs,
-                          child: Container(height: 2, color: colors.text),
+                          ],
+                          const SizedBox(width: OcSpace.s4),
+                          OcIconButton(
+                            icon: OcIcons.close,
+                            size: OcIconButtonSize.compact,
+                            iconSize: AudioPlayerBar.iconSize,
+                            tooltip: 'Stop',
+                            onPressed: notifier.closePlayer,
+                          ),
+                        ],
+                      ),
+                    ),
+                    // Where it is; a click seeks there.
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 6,
+                      child: LayoutBuilder(
+                        builder: (context, constraints) => GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTapDown: durationMs <= 0
+                              ? null
+                              : (details) => notifier.seek(
+                                  item,
+                                  (details.localPosition.dx /
+                                          constraints.maxWidth *
+                                          durationMs)
+                                      .round()
+                                      .clamp(0, durationMs),
+                                ),
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            // Eases between the position updates, and
+                            // to where a click or a new track puts it.
+                            child: AnimatedFractionallySizedBox(
+                              duration: const Duration(milliseconds: 300),
+                              curve: Curves.easeOut,
+                              widthFactor: durationMs <= 0
+                                  ? 0
+                                  : positionMs / durationMs,
+                              child: Container(height: 2, color: colors.text),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -290,7 +358,7 @@ class _QueueList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colors = context.oc;
+    final colors = context.oc.raised;
     final queue = ref.watch(audioQueueProvider(current));
     final notifier = ref.read(playbackProvider.notifier);
     return Material(
@@ -350,6 +418,46 @@ class _QueueList extends ConsumerWidget {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The speed's text: a new value rolls up in and the old one out, the width
+/// follows, and the colour fades.
+class _SpeedLabel extends StatelessWidget {
+  const _SpeedLabel({required this.label, required this.style});
+
+  final String label;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = OcMotion.of(context);
+    final current = ValueKey(label);
+    return AnimatedSize(
+      duration: motion.morph,
+      curve: Curves.easeOut,
+      child: AnimatedDefaultTextStyle(
+        style: style,
+        duration: motion.hover,
+        child: AnimatedSwitcher(
+          duration: motion.morph,
+          transitionBuilder: (child, animation) {
+            final entering = child.key == current;
+            return FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset(0, entering ? 0.6 : -0.6),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            );
+          },
+          child: Text(label, key: current),
         ),
       ),
     );

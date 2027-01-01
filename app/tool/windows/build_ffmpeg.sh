@@ -45,11 +45,11 @@ if ! PKG_CONFIG_PATH="$prefix/lib/pkgconfig" ./configure \
   --enable-d3d11va \
   --enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl --enable-mediafoundation \
   --enable-libdav1d \
-  --enable-decoder=h264,mjpeg,hevc,vp8,vp9,libdav1d,mpeg4,aac,mp3float,opus,vorbis,flac,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8 \
+  --enable-decoder=h264,mjpeg,hevc,vp8,vp9,libdav1d,mpeg4,aac,mp3float,opus,vorbis,flac,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,pcm_s8,pcm_s16be,pcm_s24be,pcm_s32be,pcm_alaw,pcm_mulaw,adpcm_ms,adpcm_ima_wav,alac,mp2float,ac3,eac3,dca,wmav1,wmav2,wmapro,amrnb,amrwb \
   --enable-encoder=h264_nvenc,h264_amf,h264_qsv,h264_mf,mjpeg \
   --enable-hwaccel=h264_d3d11va,h264_d3d11va2 \
-  --enable-demuxer=mov,matroska,ogg,mp3,flac,wav,aac \
-  --enable-parser=h264,hevc,vp8,vp9,av1,mpeg4video,aac,mpegaudio,opus,vorbis,flac \
+  --enable-demuxer=mov,matroska,ogg,mp3,flac,wav,aac,avi,asf,flv,mpegts,mpegps,aiff,caf,amr,ac3,eac3 \
+  --enable-parser=h264,hevc,vp8,vp9,av1,mpeg4video,aac,mpegaudio,opus,vorbis,flac,ac3,dca \
   --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,vp9_superframe_split; then
   tail -n 80 ffbuild/config.log
   exit 1

@@ -18,6 +18,7 @@ class OcButton extends StatelessWidget {
     this.variant = OcButtonVariant.secondary,
     this.dense = false,
     this.icon,
+    this.iconOnly = false,
     this.busy = false,
     this.expand = false,
     this.autofocus = false,
@@ -33,6 +34,7 @@ class OcButton extends StatelessWidget {
     this.onPressed,
     this.dense = false,
     this.icon,
+    this.iconOnly = false,
     this.busy = false,
     this.expand = false,
     this.autofocus = false,
@@ -48,6 +50,7 @@ class OcButton extends StatelessWidget {
     this.onPressed,
     this.dense = false,
     this.icon,
+    this.iconOnly = false,
     this.busy = false,
     this.expand = false,
     this.autofocus = false,
@@ -64,6 +67,9 @@ class OcButton extends StatelessWidget {
   /// 28 px tall instead of 36.
   final bool dense;
   final IconData? icon;
+
+  /// Shows [icon] without [label], which still names the button.
+  final bool iconOnly;
 
   /// Shows a spinner in place of the label and ignores presses.
   final bool busy;
@@ -126,18 +132,19 @@ class OcButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (icon != null) ...[
+              if (icon != null)
                 Icon(icon, size: dense ? 16 : 18, color: foreground),
-                const SizedBox(width: 6),
-              ],
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: style.copyWith(color: foreground),
+              if (!iconOnly) ...[
+                if (icon != null) const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: style.copyWith(color: foreground),
+                  ),
                 ),
-              ),
+              ],
             ],
           );
           final button = AnimatedContainer(

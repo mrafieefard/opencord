@@ -47,7 +47,7 @@ const _rows = [
   ),
 ];
 
-/// The first section of Voice & video: whether this server runs voice
+/// The first section of Voice & Video: whether this server runs voice
 /// itself and how it is reached, with what is wrong with it. It reads the
 /// server again every 5 seconds while it is open, for the other nodes and
 /// for the state.

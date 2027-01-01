@@ -82,6 +82,9 @@ message Channel {
   optional string plugin_id = 11;
   optional string type_key = 12;
   PluginChannelState plugin_state = 13;
+  // The Solar icon shown instead of the kind's, or the plugin's; empty for
+  // none. Not set on categories.
+  string icon = 14;
 }
 
 // Whether a plugin channel can be opened (§14.4).
@@ -107,6 +110,25 @@ message Message {
   // A command's public result (Phase 3 plan §17.3): who ran which.
   optional MessageInteraction interaction = 8;
   repeated Attachment attachments = 9;
+  // The message this one answers, in the same channel. It may be deleted
+  // since: the client then has nothing to show of it.
+  optional int64 reply_to_id = 10;
+  // One entry per emoji, in the order each was first used.
+  repeated Reaction reactions = 11;
+  bool pinned = 12;
+  // A notice in the history instead of a message; author_id is who caused it.
+  SystemKind system = 13;
+}
+
+message Reaction {
+  string emoji = 1;
+  repeated int64 user_ids = 2;
+}
+
+enum SystemKind {
+  SYSTEM_KIND_NONE = 0;
+  // author_id pinned a message.
+  SYSTEM_KIND_PINNED = 1;
 }
 
 // Where a command's reply stands.

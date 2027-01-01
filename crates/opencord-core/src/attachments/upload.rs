@@ -172,6 +172,7 @@ enum Stop {
 
 /// Uploads `files` to the server at `key`, then sends the message with
 /// them. On a failure or a cancel, every upload made so far is cancelled.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn send(
     client: &Client,
     key: &str,
@@ -180,6 +181,7 @@ pub(crate) async fn send(
     nonce: String,
     files: Vec<OutgoingFile>,
     kind: proto::AttachmentKind,
+    reply_to_id: Option<i64>,
 ) -> Result<Message, CoreError> {
     if files.is_empty() || files.len() > MAX_ATTACHMENTS {
         return Err(invalid(format!(
@@ -221,7 +223,7 @@ pub(crate) async fn send(
     progress.all(UploadPhase::Sending);
     let ids = attachments.iter().map(|attachment| attachment.id).collect();
     match client
-        .send_message_with_ids(key, channel_id, content, nonce.clone(), ids)
+        .send_message_with_ids(key, channel_id, content, nonce.clone(), ids, reply_to_id)
         .await
     {
         Ok(message) => {

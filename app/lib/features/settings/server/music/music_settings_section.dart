@@ -8,9 +8,9 @@ import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
-import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/popover.dart';
 import 'package:opencord/ui/widgets/settings.dart';
 
@@ -186,7 +186,7 @@ class _MusicSettingsSectionState extends ConsumerState<MusicSettingsSection>
             if (allowed.isNotEmpty)
               SettingsField(
                 title: 'Default source',
-                child: ChoiceChips<String>(
+                child: OcRadioGroup<String>(
                   options: [
                     for (final key in allowed) (key, musicSourceLabel(key)),
                   ],
@@ -219,7 +219,7 @@ class _MusicSettingsSectionState extends ConsumerState<MusicSettingsSection>
           children: [
             SettingsField(
               title: 'Longest track',
-              child: ChoiceChips<Duration>(
+              child: OcRadioGroup<Duration>(
                 options: [
                   for (final choice in MusicSettings.maxTrackChoices)
                     (choice, _minutes(choice)),
@@ -292,7 +292,7 @@ class _MusicSettingsSectionState extends ConsumerState<MusicSettingsSection>
           children: [
             SettingsField(
               title: 'Stop after everyone leaves',
-              child: ChoiceChips<Duration>(
+              child: OcRadioGroup<Duration>(
                 options: [
                   for (final choice in MusicSettings.stopAfterEmptyChoices)
                     (choice, _minutes(choice)),
@@ -304,7 +304,7 @@ class _MusicSettingsSectionState extends ConsumerState<MusicSettingsSection>
             ),
             SettingsField(
               title: 'Disconnect after the queue ends',
-              child: ChoiceChips<Duration>(
+              child: OcRadioGroup<Duration>(
                 options: [
                   for (final choice in MusicSettings.disconnectAfterIdleChoices)
                     (choice, _minutes(choice)),

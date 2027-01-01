@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/format.dart';
 import 'package:opencord/core/model/message.dart';
+import 'package:opencord/core/providers/mention_rules.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
@@ -268,6 +269,7 @@ class _MessageListState extends ConsumerState<MessageList>
         message.content,
         user: (id) => data.authorOf(id).name,
         channel: (id) => data.channels[id]?.name,
+        role: (id) => data.roles[id]?.name,
       );
       SemanticsService.sendAnnouncement(view, '$author: $text', direction);
     }
@@ -326,6 +328,7 @@ class _MessageListState extends ConsumerState<MessageList>
       selfId: data.self.id,
       lastReadId: _lineReadId,
       reachedStart: !state.hasOlder,
+      mentions: (message) => mentionsMe(message, data),
       ephemerals: ref.watch(ephemeralNotesProvider(_channel)),
     );
     _hasLine = rows.any((row) => row is UnreadRow);
@@ -351,14 +354,25 @@ class _MessageListState extends ConsumerState<MessageList>
         child: RowFade(
           fadeIn: fresh.contains(row.key),
           gone: message != null && _vanishing.containsKey(message.id),
-          child: ChatRowView(
-            row: row,
-            lookups: lookups,
-            actions: actions,
-            channel: channel,
-            now: now,
-            reactions: reactions,
-            highlighted: message != null && message.id == _highlight,
+          child: Padding(
+            // A message's highlight spans the list; the rest keep off the
+            // edges.
+            padding: EdgeInsets.symmetric(
+              horizontal: switch (row) {
+                MessageRow() || CommandRow() => 0,
+                EphemeralRow() => OcSpace.s4,
+                _ => OcSpace.s16,
+              },
+            ),
+            child: ChatRowView(
+              row: row,
+              lookups: lookups,
+              actions: actions,
+              channel: channel,
+              now: now,
+              reactions: reactions,
+              highlighted: message != null && message.id == _highlight,
+            ),
           ),
         ),
       );
@@ -375,8 +389,6 @@ class _MessageListState extends ConsumerState<MessageList>
     return Overlay.wrap(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // Compact lines use the whole width, with standard side padding.
-          const side = 16.0;
           final topPadding = widget.topInset > 0
               ? widget.topInset
               : OcSpace.s12;
@@ -390,19 +402,24 @@ class _MessageListState extends ConsumerState<MessageList>
                   anchor: 1,
                   slivers: [
                     SliverPadding(
-                      padding: EdgeInsets.fromLTRB(side, topPadding, side, 0),
+                      padding: EdgeInsets.only(top: topPadding),
                       sliver: SliverList.builder(
                         itemCount: split + (state.hasOlder ? 1 : 0),
                         findChildIndexCallback: (key) =>
                             olderIndex[(key as ValueKey<Object>).value],
                         itemBuilder: (context, index) => index == split
-                            ? const OlderHistorySkeleton()
+                            ? const Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: OcSpace.s16,
+                                ),
+                                child: OlderHistorySkeleton(),
+                              )
                             : rowAt(split - 1 - index),
                       ),
                     ),
                     SliverPadding(
                       key: _newerKey,
-                      padding: EdgeInsets.fromLTRB(side, 0, side, OcSpace.s12),
+                      padding: const EdgeInsets.only(bottom: OcSpace.s12),
                       sliver: SliverList.builder(
                         itemCount: rows.length - split,
                         findChildIndexCallback: (key) =>
@@ -447,6 +464,7 @@ class _MessageListState extends ConsumerState<MessageList>
     return ChatRowActions(
       message: message,
       links: MarkdownContext(
+        roleName: (id) => data.roles[id]?.name,
         userName: (id) => data.authorOf(id).name,
         channelName: (id) => data.channels[id]?.name,
         onLink: (url) => openMessageLink(context, ref, url),

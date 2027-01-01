@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../theme.dart';
+import '../radio_dot.dart';
+import '../tick_box.dart';
 import '../view.dart';
 import 'touch.dart';
 
@@ -21,19 +22,11 @@ Widget _checkbox(BlockBuild b) {
   final theme = b.theme;
   final interactive = !disabled;
 
-  final box = Container(
-    width: 18,
-    height: 18,
-    decoration: BoxDecoration(
-      color: value ? theme.colors['accent']! : theme.colors['surface']!,
-      borderRadius: BorderRadius.circular(4),
-      border: Border.all(
-        color: value ? theme.colors['accent']! : theme.colors['border']!,
-        width: 1.5,
-      ),
-    ),
-    alignment: Alignment.center,
-    child: value ? _checkIcon(b, theme) : null,
+  final box = TickBox(
+    value: value,
+    fill: theme.colors['accent']!,
+    mark: theme.colors['on_accent']!,
+    border: theme.colors['text_muted']!,
   );
 
   return _wrapToggle(
@@ -98,27 +91,10 @@ Widget _radio(BlockBuild b) {
   final theme = b.theme;
   final interactive = !disabled;
 
-  final circle = Container(
-    width: 18,
-    height: 18,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      border: Border.all(
-        color: value ? theme.colors['accent']! : theme.colors['border']!,
-        width: 2,
-      ),
-    ),
-    alignment: Alignment.center,
-    child: value
-        ? Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: theme.colors['accent']!,
-            ),
-          )
-        : null,
+  final circle = RadioDot(
+    value: value,
+    dot: theme.colors['accent']!,
+    border: theme.colors['text_muted']!,
   );
 
   return _wrapToggle(
@@ -175,38 +151,4 @@ Widget _wrapToggle({
       child: touchTarget(b.theme, row),
     ),
   );
-}
-
-Widget _checkIcon(BlockBuild b, BlocksTheme theme) {
-  final icon = b.host.icon('check');
-  if (icon != null) {
-    return Icon(icon, size: 14, color: theme.colors['on_accent']!);
-  }
-  return CustomPaint(
-    size: const Size(14, 14),
-    painter: _CheckPainter(theme.colors['on_accent']!),
-  );
-}
-
-class _CheckPainter extends CustomPainter {
-  _CheckPainter(this.color);
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-    final path = Path()
-      ..moveTo(size.width * 0.22, size.height * 0.52)
-      ..lineTo(size.width * 0.44, size.height * 0.74)
-      ..lineTo(size.width * 0.78, size.height * 0.28);
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(_CheckPainter oldDelegate) => oldDelegate.color != color;
 }

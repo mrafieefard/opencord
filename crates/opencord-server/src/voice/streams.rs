@@ -13,7 +13,7 @@ use opencord_voice::node::NodeCommand;
 use proto::event::Kind;
 
 use super::settings::{Resolution, VoiceSettings};
-use super::states::VoiceState;
+use super::states::{self, VoiceState};
 use crate::error::ApiError;
 use crate::guild::Guild;
 use crate::permissions::require_channel;
@@ -236,7 +236,8 @@ pub fn reconcile(state: &AppState) {
                     stream.channel_id,
                     Permissions::SCREENSHARE,
                 )
-                .is_ok();
+                .is_ok()
+                    && !states::is_afk(&guild, stream.channel_id);
                 let within = stream.resolution <= settings.screen_share_max_resolution
                     && stream.fps <= settings.screen_share_max_fps;
                 let in_voice = voice

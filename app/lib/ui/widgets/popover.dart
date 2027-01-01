@@ -3,9 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'package:opencord/ui/theme/oc_colors.dart';
+import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/popup_route.dart';
 
-export 'package:opencord/ui/widgets/popup_route.dart' show globalRectOf;
+export 'package:opencord/ui/widgets/popup_route.dart'
+    show globalRectOf, layerOrigin;
 
 enum PopoverSide { below, above, right, left }
 
@@ -20,15 +22,24 @@ Future<T?> showPopover<T>({
   bool alignEnd = false,
   double gap = 6,
   EdgeInsets padding = const EdgeInsets.all(12),
+  List<OpenerZone>? openers,
+  bool bare = false,
 }) {
   return pushPopup<T>(
     context,
+    openers: openers,
     layout: _PopoverLayout(anchor, side, alignEnd, gap),
     trigger: anchor.center,
-    builder: (context) => PopoverPanel(
-      padding: padding,
-      child: Builder(builder: builder),
-    ),
+    // [bare] content brings its own surfaces.
+    builder: (context) => bare
+        ? Material(
+            type: MaterialType.transparency,
+            child: Builder(builder: builder),
+          )
+        : PopoverPanel(
+            padding: padding,
+            child: Builder(builder: builder),
+          ),
   );
 }
 
@@ -56,13 +67,17 @@ class PopoverPanel extends StatelessWidget {
   }
 }
 
-class _PopoverLayout extends SingleChildLayoutDelegate {
+class _PopoverLayout extends OcPopupLayout {
   const _PopoverLayout(this.anchor, this.side, this.alignEnd, this.gap);
 
   final Rect anchor;
   final PopoverSide side;
   final bool alignEnd;
   final double gap;
+
+  @override
+  _PopoverLayout shifted(Offset by) =>
+      _PopoverLayout(anchor.shift(by), side, alignEnd, gap);
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>

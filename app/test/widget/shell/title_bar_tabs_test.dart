@@ -101,11 +101,11 @@ void main() {
 
     expect(
       tester.getTopLeft(find.byKey(ShellKeys.newTab)),
-      const Offset(1280 - 138 - 8 - 8 - 28, 6),
+      const Offset(1280 - 96 - 8 - 8 - 28, 6),
     );
     expect(
       tester.getRect(find.byKey(ShellKeys.tabDivider)),
-      const Rect.fromLTWH(1280 - 138 - 8, 12, 1, 16),
+      const Rect.fromLTWH(1280 - 96 - 8, 12, 1, 16),
     );
     await app.dispose(tester);
   });
@@ -139,11 +139,11 @@ void main() {
 
     expect(
       tester.getTopLeft(find.byKey(ShellKeys.tabDivider)).dx,
-      1280 - 5 - 90 - 7,
+      1280 - 96 - 7,
     );
     expect(
       tester.getTopLeft(find.byKey(ShellKeys.newTab)).dx,
-      1280 - 5 - 90 - 7 - 8 - 28,
+      1280 - 96 - 7 - 8 - 28,
     );
     await app.dispose(tester);
   });

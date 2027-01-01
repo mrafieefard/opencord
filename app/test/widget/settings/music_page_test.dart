@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/model/lavalink.dart';
@@ -552,7 +553,7 @@ void main() {
     await _tapVisible(tester, find.byTooltip('More for One'));
     await _pumpFor(tester, const Duration(milliseconds: 200));
     expect(find.text('Move players now'), findsNothing);
-    await tester.tapAt(const Offset(4, 4));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await _pumpFor(tester, const Duration(milliseconds: 200));
 
     app.repository.debugSetLavalinkChannels(_dev, one.id, 3);

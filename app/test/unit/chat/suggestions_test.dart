@@ -20,7 +20,8 @@ void main() {
     expect(labels(found), ['@Alex']);
     expect(
       labels(suggest(data, general, (trigger: '@', query: '', start: 0))),
-      ['@Alex', '@Kai', '@Mira'],
+      // Then everyone, and the roles.
+      ['@Alex', '@Kai', '@Mira', '@everyone', '@Maintainer'],
     );
   });
 

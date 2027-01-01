@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use opencord_common::address::{Fingerprint, InviteLink, ServerAddress};
+use opencord_common::address::{Fingerprint, InviteLink, OwnerLink, ServerAddress};
 
 use crate::bootstrap::{self, BootstrapError};
 use crate::config::Config;
@@ -41,7 +41,7 @@ pub enum Command {
         #[command(subcommand)]
         action: InviteCommand,
     },
-    /// Issue a new owner claim token. Whoever uses it becomes the owner,
+    /// Print a new owner link. Whoever uses it becomes the owner,
     /// replacing the current one.
     ResetClaimToken,
     /// Show or change the server's settings. A change applies when the
@@ -105,9 +105,17 @@ pub async fn create_invite(
     })
 }
 
-pub async fn reset_claim_token(config: &Config) -> anyhow::Result<String> {
+pub async fn reset_claim_token(config: &Config) -> anyhow::Result<OwnerLink> {
     let pool = open_database(config).await?;
-    Ok(bootstrap::reset_claim_token(&pool).await?)
+    let claim_token = bootstrap::reset_claim_token(&pool).await?;
+    Ok(OwnerLink {
+        address: ServerAddress {
+            host: config.server.public_host.to_ascii_lowercase(),
+            port: config.public_port(),
+        },
+        claim_token,
+        fingerprint: Some(fingerprint(config)?),
+    })
 }
 
 /// What `setting set` and `setting reset` print.

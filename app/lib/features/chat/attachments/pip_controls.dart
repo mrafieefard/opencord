@@ -6,6 +6,7 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_media_colors.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
+import 'package:opencord/ui/widgets/oc_slider.dart';
 
 /// What picture-in-picture's own buttons do.
 @immutable
@@ -78,6 +79,7 @@ class PipControls extends StatelessWidget {
                 muted ? 'Unmute' : 'Mute',
                 onToggleMute,
               ),
+              const SizedBox(width: 6),
               SizedBox(
                 width: 64,
                 child: _slider(
@@ -177,23 +179,13 @@ class PipControls extends StatelessWidget {
     ValueChanged<double>? onChangeEnd,
   }) {
     final colors = context.oc;
-    return SliderTheme(
-      data: SliderTheme.of(context).copyWith(
-        trackHeight: 2,
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
-        overlayShape: SliderComponentShape.noOverlay,
-        activeTrackColor: colors.text,
-        inactiveTrackColor: colors.textSecondary.withValues(alpha: 0.4),
-        thumbColor: colors.text,
-      ),
-      child: Slider(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        value: value.clamp(0, max),
-        max: max,
-        onChangeStart: onChangeStart,
-        onChanged: onChanged,
-        onChangeEnd: onChangeEnd,
-      ),
+    return OcSlider.compact(
+      value: value,
+      max: max,
+      track: colors.textSecondary.withValues(alpha: 0.4),
+      onChangeStart: onChangeStart,
+      onChanged: onChanged,
+      onChangeEnd: onChangeEnd,
     );
   }
 }

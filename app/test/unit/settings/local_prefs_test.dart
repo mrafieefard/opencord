@@ -24,13 +24,13 @@ void main() {
     final store = MemoryKeyValueStore();
 
     app(store).read(notificationPrefsProvider.notifier)
-      ..toggleServer('a:1')
-      ..toggleChannel('b:2', 10);
+      ..setServer('a:1', NotifyLevel.none)
+      ..setChannel('b:2', 10, NotifyLevel.mentions);
     final prefs = app(store).read(notificationPrefsProvider);
 
     expect(prefs.serverMuted('a:1'), isTrue);
-    expect(prefs.channelMuted('b:2', 10), isTrue);
-    expect(prefs.channelMuted('b:2', 11), isFalse);
+    expect(prefs.level('b:2', 10), NotifyLevel.mentions);
+    expect(prefs.level('b:2', 11), NotifyLevel.all);
     expect(
       prefs.muted('a:1', 99),
       isTrue,
@@ -45,7 +45,9 @@ void main() {
         .read(notificationPrefsProvider)
         .serverMuted('h:1');
 
-    first.read(notificationPrefsProvider.notifier).toggleServer('h:1');
+    first
+        .read(notificationPrefsProvider.notifier)
+        .setServer('h:1', NotifyLevel.all);
     final later = app(
       store,
       mutedByDefault: {'h:1'},
@@ -53,6 +55,18 @@ void main() {
 
     expect(mutedAtFirst, isTrue);
     expect(later.serverMuted('h:1'), isFalse);
+  });
+
+  test('mutes saved before there were levels become "only mentions"', () {
+    final prefs = NotificationPrefs.fromJson({
+      'servers': ['a:1'],
+      'channels': {
+        'b:2': [10],
+      },
+    })!;
+
+    expect(prefs.serverLevel('a:1'), NotifyLevel.mentions);
+    expect(prefs.level('b:2', 10), NotifyLevel.mentions);
   });
 
   test('collapsed categories are remembered per server', () {

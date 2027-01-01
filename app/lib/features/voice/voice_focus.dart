@@ -26,3 +26,23 @@ final voiceFocusProvider = NotifierProvider.autoDispose
     .family<VoiceFocusNotifier, VoiceTileId?, ChannelRef>(
       VoiceFocusNotifier.new,
     );
+
+/// Whether focus mode shows its large tile alone, down under the dock, the
+/// others hidden.
+class VoiceStripHiddenNotifier extends Notifier<bool> {
+  VoiceStripHiddenNotifier(this.channel);
+
+  final ChannelRef channel;
+
+  @override
+  bool build() => false;
+
+  void toggle() => state = !state;
+
+  void show() => state = false;
+}
+
+final voiceStripHiddenProvider = NotifierProvider.autoDispose
+    .family<VoiceStripHiddenNotifier, bool, ChannelRef>(
+      VoiceStripHiddenNotifier.new,
+    );

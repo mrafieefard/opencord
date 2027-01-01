@@ -8,7 +8,7 @@ use anyhow::Context as _;
 use axum_server::Handle;
 use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 use ed25519_dalek::VerifyingKey;
-use opencord_common::address::{Fingerprint, InviteLink, ServerAddress};
+use opencord_common::address::{Fingerprint, InviteLink, OwnerLink, ServerAddress};
 use opencord_common::limits::SOUND_COOLDOWN_MAX_S;
 use opencord_common::snowflake::SnowflakeGenerator;
 use tokio::task::JoinHandle;
@@ -44,6 +44,8 @@ pub struct ServerHandle {
     pub fingerprint: Fingerprint,
     /// Set while the server has no owner.
     pub claim_token: Option<String>,
+    /// The same token as a link, while the server has no owner.
+    pub owner_link: Option<OwnerLink>,
     /// Permanent invite to share, once the server has an owner.
     pub invite_link: Option<InviteLink>,
     /// Checks voice tokens; voice nodes get it.
@@ -209,7 +211,7 @@ async fn start_with(
     if config.network.local_listener_bind.is_some() {
         tracing::warn!(
             "local_listener_bind is no longer used: tunnels and reverse proxies send plain \
-             HTTP to the main port; plain_http_from names who else may (docs/domains.md)"
+             HTTP to the main port; plain_http_from names who else may"
         );
     }
     let serve = tokio::spawn(
@@ -245,18 +247,25 @@ async fn start_with(
         (_, Some(port)) => port,
         (_, None) => local_addr.port(),
     };
+    let public_address = ServerAddress {
+        host: config.server.public_host.to_ascii_lowercase(),
+        port: public_port,
+    };
     let invite_link = invite_code.map(|code| InviteLink {
-        address: ServerAddress {
-            host: config.server.public_host.to_ascii_lowercase(),
-            port: public_port,
-        },
+        address: public_address.clone(),
         code,
+        fingerprint: Some(tls.fingerprint),
+    });
+    let owner_link = bootstrap.claim_token.as_ref().map(|token| OwnerLink {
+        address: public_address,
+        claim_token: token.clone(),
         fingerprint: Some(tls.fingerprint),
     });
     Ok(ServerHandle {
         local_addr,
         fingerprint: tls.fingerprint,
         claim_token: bootstrap.claim_token,
+        owner_link,
         invite_link,
         voice_key: state.voice_key.verifying_key(),
         state,

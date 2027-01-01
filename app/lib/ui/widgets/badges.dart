@@ -24,6 +24,77 @@ final _badgeText = OcText.meta.copyWith(
   height: 1,
 );
 
+/// How many are in a voice channel and how many it takes: a pill split by a
+/// slanted edge, the count on the left and the limit on the raised right.
+class LimitBadge extends StatelessWidget {
+  const LimitBadge({super.key, required this.count, required this.limit});
+
+  final int count;
+  final int limit;
+
+  static const double height = 18;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.oc;
+    Widget number(int value, Color color) => Center(
+      widthFactor: 1,
+      child: Text('$value', style: _badgeText.copyWith(color: color)),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(height / 2),
+      // Tints of the text colour, so both halves read on any row.
+      child: ColoredBox(
+        color: colors.text.withValues(alpha: 0.06),
+        child: SizedBox(
+          height: height,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(left: 7, right: 2),
+                child: number(count, colors.textSecondary),
+              ),
+              ClipPath(
+                clipper: const _SlashClipper(),
+                child: ColoredBox(
+                  color: colors.text.withValues(alpha: 0.12),
+                  child: Padding(
+                    padding: const EdgeInsets.only(
+                      left: _SlashClipper.slant + 3,
+                      right: 7,
+                    ),
+                    child: number(limit, colors.textMuted),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Cuts the left edge as a `/`.
+class _SlashClipper extends CustomClipper<Path> {
+  const _SlashClipper();
+
+  static const double slant = 6;
+
+  @override
+  Path getClip(Size size) => Path()
+    ..moveTo(slant, 0)
+    ..lineTo(size.width, 0)
+    ..lineTo(size.width, size.height)
+    ..lineTo(0, size.height)
+    ..close();
+
+  @override
+  bool shouldReclip(_SlashClipper oldClipper) => false;
+}
+
 /// Unread count: an inverted pill, or a grey one when muted (§5.3).
 class UnreadBadge extends StatelessWidget {
   const UnreadBadge({
@@ -63,27 +134,6 @@ class UnreadBadge extends StatelessWidget {
   }
 }
 
-/// An inverted "@" pill: someone mentioned you (§5.3).
-class MentionBadge extends StatelessWidget {
-  const MentionBadge({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.oc;
-    return Container(
-      constraints: const BoxConstraints(minWidth: 18),
-      height: 18,
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: colors.accent,
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: Text('@', style: _badgeText.copyWith(color: colors.onAccent)),
-    );
-  }
-}
-
 /// An inverted LIVE pill for screen sharing (§5.3); PAUSED, quiet, while
 /// the stream is paused (voice tabs spec §3.9).
 class LivePill extends StatelessWidget {
@@ -95,8 +145,8 @@ class LivePill extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.oc;
     return Container(
+      // No alignment: it would stretch the pill to the height of its row.
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: paused ? colors.selected : colors.accent,
         borderRadius: BorderRadius.circular(5),

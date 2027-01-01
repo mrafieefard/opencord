@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/plugins/website_agreement.dart';
@@ -13,24 +14,42 @@ import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/ellipsis_text.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
-import 'package:opencord/ui/widgets/popover.dart';
+import 'package:opencord/ui/widgets/oc_button.dart';
+import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/toast.dart';
 
 /// The activity a row of the picker chose, and the call it was chosen in.
 typedef _Pick = ({String server, int channel, PluginActivity activity});
 
-/// Opens the activity picker (design §15.2) above [anchor], a global
-/// rectangle, for this device's call. The row pressed starts its activity
-/// there once the picker has closed; why it couldn't shows as a toast.
-Future<void> showActivityPicker(
-  BuildContext context, {
-  required Rect anchor,
-}) async {
-  final pick = await showPopover<_Pick>(
+/// Whether the Activities button shows (§15.2): the call's server has a
+/// registered activity and the member may start one in its channel.
+bool watchCanStartActivity(WidgetRef ref) {
+  final voice = ref.watch(voiceSessionProvider);
+  final server = voice.serverKey;
+  final channel = voice.channelId;
+  if (!ref.watch(repositoryProvider).capabilities.activities ||
+      server == null ||
+      channel == null) {
+    return false;
+  }
+  return ref.watch(
+    serverProvider(server).select(
+      (state) =>
+          (state.data?.pluginActivities.isNotEmpty ?? false) &&
+          (state.data
+                  ?.permissionsIn(channel)
+                  .has(Permissions.startActivities) ??
+              false),
+    ),
+  );
+}
+
+/// Opens the activity dialog (design §15.2) for this device's call. The
+/// activity chosen starts there once the dialog has closed; why it couldn't
+/// shows as a toast.
+Future<void> showActivityPicker(BuildContext context) async {
+  final pick = await showOcDialog<_Pick>(
     context: context,
-    anchor: anchor,
-    side: PopoverSide.above,
-    padding: EdgeInsets.zero,
     builder: (_) => const ActivityPicker(),
   );
   if (pick == null || !context.mounted) return;
@@ -66,24 +85,35 @@ Future<void> showActivityPicker(
   }
 }
 
-/// The registered activities of this server's running plugins, one row
-/// each; pressing one closes the picker with it.
-class ActivityPicker extends ConsumerWidget {
+/// The dialog of this server's registered activities, a preview tile each,
+/// like the share dialog's sources: choose one, then start it.
+class ActivityPicker extends ConsumerStatefulWidget {
   const ActivityPicker({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ActivityPicker> createState() => _ActivityPickerState();
+}
+
+class _ActivityPickerState extends ConsumerState<ActivityPicker> {
+  /// The tile chosen: its plugin and activity.
+  (String, String)? _chosen;
+
+  @override
+  Widget build(BuildContext context) {
     final colors = context.oc;
     final voice = ref.watch(voiceSessionProvider);
     final server = voice.serverKey;
     final channel = voice.channelId;
+    final cancel = OcButton(
+      label: 'Cancel',
+      onPressed: () => Navigator.pop(context),
+    );
     if (server == null || channel == null) {
-      return const SizedBox(
-        width: 320,
-        child: Padding(
-          padding: EdgeInsets.all(OcSpace.s16),
-          child: Text('Join a voice channel to start an activity.'),
-        ),
+      return OcDialog(
+        title: 'Start an activity',
+        width: 480,
+        actions: [cancel],
+        child: const Text('Join a voice channel to start an activity.'),
       );
     }
     final activities = [
@@ -99,65 +129,69 @@ class ActivityPicker extends ConsumerWidget {
           session.activityKey == activity.activityKey,
     );
     final full = running.length >= activitySessionsPerCall;
+    bool enabled(PluginActivity activity) => !full || isRunning(activity);
+    final chosen = activities
+        .where((a) => (a.pluginId, a.activityKey) == _chosen && enabled(a))
+        .firstOrNull;
 
-    return ConstrainedBox(
-      constraints: const BoxConstraints.tightFor(
-        width: 320,
-      ).copyWith(maxHeight: 360),
+    return OcDialog(
+      title: 'Start an activity',
+      width: 480,
+      actions: [
+        cancel,
+        OcButton.primary(
+          label: chosen != null && isRunning(chosen) ? 'Open' : 'Start',
+          onPressed: chosen == null
+              ? null
+              : () => Navigator.pop<_Pick>(context, (
+                  server: server,
+                  channel: channel,
+                  activity: chosen,
+                )),
+        ),
+      ],
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              OcSpace.s16,
-              OcSpace.s12,
-              OcSpace.s16,
-              OcSpace.s4,
-            ),
-            child: Text(
-              'Activities',
-              style: OcText.header.copyWith(color: colors.text),
-            ),
-          ),
-          Flexible(
-            child: ListView(
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 330),
+            child: GridView.builder(
               shrinkWrap: true,
-              padding: const EdgeInsets.fromLTRB(
-                OcSpace.s8,
-                OcSpace.s4,
-                OcSpace.s8,
-                OcSpace.s8,
+              padding: const EdgeInsets.symmetric(vertical: OcSpace.s4),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: OcSpace.s12,
+                mainAxisSpacing: OcSpace.s12,
+                childAspectRatio: 4 / 3.4,
               ),
-              children: [
-                for (final activity in activities)
-                  _ActivityRow(
-                    server: server,
-                    activity: activity,
-                    running: isRunning(activity),
-                    enabled: !full || isRunning(activity),
-                    onPressed: () => Navigator.of(context).pop<_Pick>((
-                      server: server,
-                      channel: channel,
-                      activity: activity,
-                    )),
-                  ),
-              ],
+              itemCount: activities.length,
+              itemBuilder: (context, index) {
+                final activity = activities[index];
+                return _ActivityTile(
+                  server: server,
+                  activity: activity,
+                  running: isRunning(activity),
+                  chosen: activity == chosen,
+                  onTap: enabled(activity)
+                      ? () => setState(
+                          () => _chosen = (
+                            activity.pluginId,
+                            activity.activityKey,
+                          ),
+                        )
+                      : null,
+                );
+              },
             ),
           ),
-          if (full)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                OcSpace.s16,
-                0,
-                OcSpace.s16,
-                OcSpace.s12,
-              ),
-              child: Text(
-                'This call already has $activitySessionsPerCall activities.',
-                style: OcText.small.copyWith(color: colors.textMuted),
-              ),
+          if (full) ...[
+            const SizedBox(height: OcSpace.s8),
+            Text(
+              'This call already has $activitySessionsPerCall activities.',
+              style: OcText.small.copyWith(color: colors.textMuted),
             ),
+          ],
         ],
       ),
     );
@@ -172,20 +206,23 @@ int _byPluginThenName(PluginActivity a, PluginActivity b) {
   return a.name.toLowerCase().compareTo(b.name.toLowerCase());
 }
 
-class _ActivityRow extends StatelessWidget {
-  const _ActivityRow({
+/// One activity: a preview of it, its name and what it is.
+class _ActivityTile extends StatelessWidget {
+  const _ActivityTile({
     required this.server,
     required this.activity,
     required this.running,
-    required this.enabled,
-    required this.onPressed,
+    required this.chosen,
+    required this.onTap,
   });
 
   final String server;
   final PluginActivity activity;
   final bool running;
-  final bool enabled;
-  final VoidCallback onPressed;
+  final bool chosen;
+
+  /// Null when this one can't be started now.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -194,56 +231,87 @@ class _ActivityRow extends StatelessWidget {
         ? activity.pluginName
         : activity.description;
     return Hoverable(
-      onTap: enabled ? onPressed : null,
-      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onTap: onTap,
+      cursor: onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      selected: chosen,
       semanticLabel: running ? '${activity.name}, running' : activity.name,
-      focusRadius: BorderRadius.circular(OcRadius.row),
-      builder: (context, state) => AnimatedContainer(
-        duration: OcMotion.of(context).hover,
-        curve: OcMotion.curve,
-        padding: const EdgeInsets.symmetric(
-          horizontal: OcSpace.s8,
-          vertical: OcSpace.s6,
-        ),
-        decoration: BoxDecoration(
-          color: enabled && state.active ? colors.selected : Colors.transparent,
-          borderRadius: BorderRadius.circular(OcRadius.row),
-        ),
-        child: Opacity(
-          opacity: enabled ? 1 : 0.4,
-          child: Row(
+      focusRadius: BorderRadius.circular(10),
+      builder: (context, state) => Opacity(
+        opacity: onTap != null ? 1 : 0.4,
+        child: AnimatedContainer(
+          duration: OcMotion.of(context).hover,
+          curve: OcMotion.curve,
+          decoration: BoxDecoration(
+            color: onTap != null && state.active
+                ? colors.hover
+                : colors.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: chosen ? colors.accent : colors.border,
+              width: chosen ? 2 : 1,
+            ),
+          ),
+          padding: const EdgeInsets.all(OcSpace.s6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              PluginActivityIcon(
-                serverKey: server,
-                pluginId: activity.pluginId,
-                icon: activity.icon,
-                size: 32,
-                radius: 8,
-              ),
-              const SizedBox(width: OcSpace.s10),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    EllipsisText(
-                      activity.name,
-                      style: OcText.bodyStrong.copyWith(color: colors.text),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: ColoredBox(
+                    color: colors.elevated,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        PluginActivityIcon(
+                          serverKey: server,
+                          pluginId: activity.pluginId,
+                          icon: activity.icon,
+                          size: 56,
+                          radius: 14,
+                        ),
+                        if (running)
+                          Positioned(
+                            left: OcSpace.s6,
+                            top: OcSpace.s6,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colors.selected,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: OcSpace.s6,
+                                  vertical: 2,
+                                ),
+                                child: Text(
+                                  'Running',
+                                  style: OcText.small.copyWith(
+                                    color: colors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                    EllipsisText(
-                      subtitle,
-                      style: OcText.small.copyWith(color: colors.textSecondary),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-              if (running) ...[
-                const SizedBox(width: OcSpace.s8),
-                Text(
-                  'Running',
-                  style: OcText.small.copyWith(color: colors.textSecondary),
+              const SizedBox(height: OcSpace.s6),
+              EllipsisText(
+                activity.name,
+                style: OcText.small.copyWith(
+                  color: colors.text,
+                  fontWeight: chosen ? FontWeight.w600 : FontWeight.w500,
                 ),
-              ],
+              ),
+              EllipsisText(
+                subtitle,
+                style: OcText.small.copyWith(color: colors.textMuted),
+              ),
             ],
           ),
         ),

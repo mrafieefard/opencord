@@ -6,6 +6,8 @@ import 'package:opencord/core/settings/user_audio_prefs.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
+import 'package:opencord/ui/widgets/oc_slider.dart';
+import 'package:opencord/ui/widgets/rolling_text.dart';
 
 /// The per-user voice controls of the member menu (desktop UI plan §17.3):
 /// how loud someone is on this device, Mute and Mute soundboard. Only this
@@ -47,7 +49,7 @@ class UserAudioControls extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
               child: Row(
                 children: [
                   Expanded(
@@ -56,23 +58,26 @@ class UserAudioControls extends ConsumerWidget {
                       style: OcText.body.copyWith(color: colors.text),
                     ),
                   ),
-                  Text(
+                  RollingText(
                     shown,
                     style: OcText.small.copyWith(color: colors.textSecondary),
                   ),
                 ],
               ),
             ),
-            Slider(
-              value: audio.volume.toDouble(),
-              max: UserAudio.maxVolume.toDouble(),
-              divisions: UserAudio.maxVolume ~/ step,
-              label: shown,
-              semanticFormatterCallback: (_) => shown,
-              onChanged: key == null
-                  ? null
-                  : (raw) =>
-                        change((audio) => audio.copyWith(volume: raw.round())),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+              child: OcSlider(
+                value: audio.volume.toDouble(),
+                max: UserAudio.maxVolume.toDouble(),
+                divisions: UserAudio.maxVolume ~/ step,
+                semanticFormatterCallback: (_) => shown,
+                onChanged: key == null
+                    ? null
+                    : (raw) => change(
+                        (audio) => audio.copyWith(volume: raw.round()),
+                      ),
+              ),
             ),
             OcMenuToggle(
               label: 'Mute',
@@ -132,7 +137,7 @@ class StreamAudioControls extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
               child: Row(
                 children: [
                   Expanded(
@@ -141,24 +146,26 @@ class StreamAudioControls extends ConsumerWidget {
                       style: OcText.body.copyWith(color: colors.text),
                     ),
                   ),
-                  Text(
+                  RollingText(
                     shown,
                     style: OcText.small.copyWith(color: colors.textSecondary),
                   ),
                 ],
               ),
             ),
-            Slider(
-              value: audio.streamVolume.toDouble(),
-              max: UserAudio.maxVolume.toDouble(),
-              divisions: UserAudio.maxVolume ~/ UserAudioControls.step,
-              label: shown,
-              semanticFormatterCallback: (_) => shown,
-              onChanged: key == null
-                  ? null
-                  : (raw) => change(
-                      (audio) => audio.copyWith(streamVolume: raw.round()),
-                    ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+              child: OcSlider(
+                value: audio.streamVolume.toDouble(),
+                max: UserAudio.maxVolume.toDouble(),
+                divisions: UserAudio.maxVolume ~/ UserAudioControls.step,
+                semanticFormatterCallback: (_) => shown,
+                onChanged: key == null
+                    ? null
+                    : (raw) => change(
+                        (audio) => audio.copyWith(streamVolume: raw.round()),
+                      ),
+              ),
             ),
             OcMenuToggle(
               label: 'Mute stream',

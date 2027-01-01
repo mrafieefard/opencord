@@ -138,6 +138,19 @@ final class MdUserMention extends MdInline {
   int get hashCode => userId.hashCode;
 }
 
+final class MdRoleMention extends MdInline {
+  const MdRoleMention(this.roleId);
+
+  final int roleId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is MdRoleMention && other.roleId == roleId;
+
+  @override
+  int get hashCode => roleId.hashCode;
+}
+
 final class MdChannelMention extends MdInline {
   const MdChannelMention(this.channelId);
 
@@ -279,6 +292,15 @@ List<MdInline> parseInline(
       }
     }
     if (char == '<') {
+      final role = roleMentionToken.matchAsPrefix(text, i);
+      if (role != null) {
+        if (mentionId(role[1]!) case final id?) {
+          flush();
+          result.add(MdRoleMention(id));
+          i = role.end;
+          continue;
+        }
+      }
       final user = userMentionToken.matchAsPrefix(text, i);
       final channel = channelMentionToken.matchAsPrefix(text, i);
       final token = user ?? channel;

@@ -21,6 +21,7 @@ import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord/ui/widgets/settings.dart';
 import 'package:opencord/ui/widgets/toast.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// My profile (§8.1): avatar, display name and presence.
 class ProfilePage extends ConsumerStatefulWidget {
@@ -377,6 +378,7 @@ class _BackupDialog extends StatelessWidget {
             child: SelectableText(
               backup,
               style: OcText.mono.copyWith(color: colors.text),
+              contextMenuBuilder: ocTextMenu,
             ),
           ),
         ],

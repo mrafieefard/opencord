@@ -11,6 +11,20 @@ pub fn supported() -> bool {
     false
 }
 
+/// A file's title and artist, where its tags say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tags {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+}
+
+pub fn read_audio(
+    _path: &Path,
+    _take: &mut dyn FnMut(&[f32]) -> Result<(), PlayerError>,
+) -> Result<Tags, PlayerError> {
+    Err(PlayerError::Unsupported)
+}
+
 pub struct MediaPlayer(Infallible);
 
 impl MediaPlayer {

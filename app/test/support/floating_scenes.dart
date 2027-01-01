@@ -444,13 +444,13 @@ Future<void> playSettingsAppearance(SceneDriver scene) async {
   await tester.tap(
     find.descendant(
       of: find.byType(SettingsDialog),
-      matching: find.text('Appearance'),
+      matching: find.text('General'),
     ),
   );
   await scene.settle(300);
 }
 
-/// The User settings dialog open on Voice & audio.
+/// The User settings dialog open on Voice & Video.
 Future<void> playSettingsVoice(SceneDriver scene) async {
   await playText(scene);
   final tester = scene.tester;
@@ -463,7 +463,7 @@ Future<void> playSettingsVoice(SceneDriver scene) async {
   await tester.tap(
     find.descendant(
       of: find.byType(SettingsDialog),
-      matching: find.text('Voice & audio'),
+      matching: find.text('Voice & Video'),
     ),
   );
   await scene.settle(300);

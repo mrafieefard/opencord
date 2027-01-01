@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE channels SET name = $1, topic = $2, parent_id = $3, position = $4,\n                             bitrate = $5, user_limit = $6, text_in_voice = $7, icon = $8\n         WHERE id = $9",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "76aaffddb6f1acb0e03238e14957faa09762a74c2d703c851b973449799db3db"
+}

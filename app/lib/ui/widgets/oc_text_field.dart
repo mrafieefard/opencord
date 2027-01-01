@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// Decoration for every input: `hover` fill, no border at rest, a 1 px
 /// border while focused. [radius] is 10 for inputs, 18 for the search pill
@@ -138,6 +139,7 @@ class OcTextField extends StatelessWidget {
         suffix: suffix,
         radius: radius,
       ).copyWith(counterText: ''),
+      contextMenuBuilder: ocTextMenu,
     );
     if (semanticLabel == null) return field;
     return Semantics(label: semanticLabel, textField: true, child: field);

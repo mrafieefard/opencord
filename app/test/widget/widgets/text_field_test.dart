@@ -69,7 +69,6 @@ void main() {
     final text = tester.widget<Text>(
       find.text('Could not connect: connection refused'),
     );
-    expect(icon.fill, 0);
     expect(icon.color, OcColors.dark.text);
     expect(text.style?.color, OcColors.dark.text);
   });

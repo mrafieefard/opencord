@@ -44,7 +44,7 @@ background+=("$!")
 claim=""
 for _ in $(seq 1 150); do
   claim="$(sed 's/\x1b\[[0-9;]*m//g' "$work/server.log" |
-    grep -oE 'claim_token=[A-Za-z0-9_-]+' | head -1 | cut -d= -f2 || true)"
+    grep -oE '[?]claim=[A-Za-z0-9]+' | head -1 | cut -d= -f2 || true)"
   [[ -n "$claim" ]] && break
   sleep 0.2
 done

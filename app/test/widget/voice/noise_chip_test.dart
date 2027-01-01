@@ -17,9 +17,10 @@ import 'package:opencord/features/voice/mic_test_panel.dart';
 import 'package:opencord/features/voice/noise_chip.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
+import 'package:opencord/ui/widgets/state_icon.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
-import 'package:opencord/ui/widgets/oc_segmented.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 
 import '../../support/app.dart';
@@ -73,16 +74,12 @@ void main() {
       expect(disconnectRect.left - chipRect.right, closeTo(6, 0.5));
       expect(chipRect.height, closeTo(24, 0.5));
 
-      final container = tester.widget<AnimatedContainer>(
-        find.descendant(
-          of: chipFinder,
-          matching: find.byType(AnimatedContainer),
-        ),
+      // No circle behind it.
+      expect(
+        find.descendant(of: chipFinder, matching: find.byType(DecoratedBox)),
+        findsNothing,
       );
-      final deco = container.decoration as BoxDecoration;
-      expect(deco.borderRadius, BorderRadius.circular(12));
       final colors = tester.element(chipFinder).oc;
-      expect(deco.color, colors.hover);
 
       // Tooltip and semantics
       expect(
@@ -104,22 +101,16 @@ void main() {
       final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await gesture.addPointer(location: Offset.zero);
       await gesture.moveTo(tester.getCenter(chipFinder));
-      await tester.pumpAndSettle();
+      // The bars wave for as long as the pointer stays: nothing to settle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
-      final hoveredContainer = tester.widget<AnimatedContainer>(
-        find.descendant(
-          of: chipFinder,
-          matching: find.byType(AnimatedContainer),
-        ),
-      );
-      final hoveredDeco = hoveredContainer.decoration as BoxDecoration;
-      expect(hoveredDeco.color, colors.selected);
-
-      final icon = tester.widget<Icon>(
-        find.descendant(of: chipFinder, matching: find.byType(Icon)),
+      final icon = tester.widget<StateIcon>(
+        find.descendant(of: chipFinder, matching: find.byType(StateIcon)),
       );
       expect(icon.icon, OcIcons.graphicEq);
       expect(icon.color, colors.text);
+      expect(icon.hovered, isTrue);
 
       await gesture.removePointer();
       await app.dispose(tester);
@@ -230,25 +221,24 @@ void main() {
       final popoverRect = tester.getRect(find.byType(NoiseSuppressionPopover));
       expect(popoverRect.left, greaterThanOrEqualTo(chipRect.right));
 
-      // `selected` while its popover is open, `hover` again once it shuts.
+      // Lit while its popover is open, as at rest once it shuts.
       final colors = tester.element(find.byType(NoiseChip)).oc;
-      Color? chipColour() {
-        final container = tester.widget<AnimatedContainer>(
-          find.descendant(
-            of: find.byType(NoiseChip),
-            matching: find.byType(AnimatedContainer),
-          ),
-        );
-        return (container.decoration! as BoxDecoration).color;
-      }
+      Color chipColour() => tester
+          .widget<StateIcon>(
+            find.descendant(
+              of: find.byType(NoiseChip),
+              matching: find.byType(StateIcon),
+            ),
+          )
+          .color;
 
-      expect(chipColour(), colors.selected);
+      expect(chipColour(), colors.text);
 
       // Close by clicking outside
       await tester.tapAt(const Offset(10, 10));
       await _settle(tester);
       expect(find.byType(NoiseSuppressionPopover), findsNothing);
-      expect(chipColour(), colors.hover);
+      expect(chipColour(), colors.textSecondary);
 
       // Second open (twice)
       await tester.tap(find.byType(NoiseChip));
@@ -282,7 +272,7 @@ void main() {
       expect(popoverRect.width, 264.0);
 
       final titleFinder = find.text('Noise suppression');
-      final segmentedFinder = find.byType(OcSegmented<NoiseSuppression>);
+      final segmentedFinder = find.byType(OcRadioGroup<NoiseSuppression>);
       final descFinder = find.text('Removes steady noise; very light');
       final dividerFinder = find.byWidgetPredicate(
         (w) =>
@@ -302,17 +292,7 @@ void main() {
       expect(dividerRect.top - descRect.bottom, closeTo(12, 1.0));
       expect(micPanelRect.top - dividerRect.bottom, closeTo(12, 1.0));
 
-      // Shrink-wrapped at the start, as the People and Music switch is:
-      // 2 around and between the two segments.
-      final segments = find.descendant(
-        of: segmentedFinder,
-        matching: find.byType(OcSegmentedButton),
-      );
-      final segmentsWidth =
-          tester.getSize(segments.at(0)).width +
-          tester.getSize(segments.at(1)).width;
       expect(segmentedRect.left, popoverRect.left);
-      expect(segmentedRect.width, closeTo(segmentsWidth + 6, 0.5));
 
       final colors = tester.element(popoverFinder).oc;
       final titleText = tester.widget<Text>(titleFinder);
@@ -344,11 +324,11 @@ void main() {
       await _settle(tester);
 
       final highSegment = find.descendant(
-        of: find.byType(OcSegmented<NoiseSuppression>),
+        of: find.byType(OcRadioGroup<NoiseSuppression>),
         matching: find.text('High'),
       );
       final standardSegment = find.descendant(
-        of: find.byType(OcSegmented<NoiseSuppression>),
+        of: find.byType(OcRadioGroup<NoiseSuppression>),
         matching: find.text('Standard'),
       );
 
@@ -471,7 +451,7 @@ void main() {
       expect(sw.value, isFalse);
 
       final highSegment = find.descendant(
-        of: find.byType(OcSegmented<NoiseSuppression>),
+        of: find.byType(OcRadioGroup<NoiseSuppression>),
         matching: find.text('High'),
       );
       await tester.tap(highSegment);
@@ -508,7 +488,7 @@ void main() {
 
       // High
       final highSegment = find.descendant(
-        of: find.byType(OcSegmented<NoiseSuppression>),
+        of: find.byType(OcRadioGroup<NoiseSuppression>),
         matching: find.text('High'),
       );
       await tester.tap(highSegment);

@@ -68,7 +68,10 @@ void main() {
             matching: find.byType(VoiceTileView),
           ),
         );
-        await tester.tap(find.byTooltip('Hide non-video participants'));
+        // In the dock's More menu.
+        await tester.tap(find.bySemanticsLabel('More options'));
+        await waitFor(tester, find.text('Hide non-video participants'));
+        await tester.tap(find.text('Hide non-video participants'));
         await waitFor(tester, find.text('No one has video on'));
         await tester.tap(find.widgetWithText(OcButton, 'Show everyone'));
         await tester.pumpAndSettle();

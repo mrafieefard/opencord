@@ -8,10 +8,10 @@ import 'package:opencord/features/settings/server/network/add_domain_dialog.dart
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
 
@@ -147,7 +147,7 @@ class _TunnelDialogState extends ConsumerState<TunnelDialog> {
             'certificate.',
           ),
           const SizedBox(height: OcSpace.s16),
-          ChoiceChips<_Choice>(
+          OcRadioGroup<_Choice>(
             options: const [
               (_Choice.quick, 'Quick tunnel'),
               (_Choice.named, 'My Cloudflare tunnel'),

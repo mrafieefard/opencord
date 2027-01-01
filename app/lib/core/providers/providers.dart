@@ -18,6 +18,7 @@ import 'package:opencord/core/model/video.dart';
 import 'package:opencord/core/model/voice.dart';
 import 'package:opencord/core/providers/activity_sessions.dart';
 import 'package:opencord/core/providers/activity_state.dart';
+import 'package:opencord/core/providers/mention_rules.dart';
 import 'package:opencord/core/providers/channel_audience.dart';
 import 'package:opencord/core/providers/lavalink_state.dart';
 import 'package:opencord/core/providers/messages_state.dart';
@@ -532,7 +533,9 @@ void _route(Ref ref, RepoEvent event) {
       ref.read(speakingProvider(key).notifier).set(speaking);
     case MessageCreated(:final message) || MessageUpdated(:final message):
       _toChannel(ref, key, message.channelId, event);
-    case MessageDeleted(:final channelId):
+    case MessageDeleted(:final channelId) ||
+        MessageReactionsChanged(:final channelId) ||
+        MessagePinChanged(:final channelId):
       _toChannel(ref, key, channelId, event);
     case UploadProgressEvent(:final channelId):
       _toChannel(ref, key, channelId, event);
@@ -673,7 +676,16 @@ class ActivityNotifier extends Notifier<ActivityState> {
   }
 
   void apply(RepoEvent event) {
-    final next = reduceActivity(state, event);
+    final next = reduceActivity(
+      state,
+      event,
+      mentions: (message) {
+        final data = ref.read(serverProvider(serverKey)).data;
+        return data == null
+            ? mentionsUser(message.content, state.selfId)
+            : mentionsMe(message, data);
+      },
+    );
     if (!identical(next, state)) state = next;
   }
 
@@ -961,7 +973,18 @@ class VoiceSessionNotifier extends Notifier<VoiceSession> {
   Future<void> restoreSelf({required bool muted, required bool deafened}) =>
       _calls.restoreSelf(muted: muted, deafened: deafened);
 
-  Future<void> toggleMute() => _calls.toggleMute();
+  /// As [inAfkChannelProvider], which watches this and so can't be read
+  /// from here.
+  bool get _afk {
+    final (server, channel) = (state.serverKey, state.channelId);
+    return server != null &&
+        channel != null &&
+        ref.read(serverProvider(server)).data?.voiceSettings.afkChannelId ==
+            channel;
+  }
+
+  /// Nothing in the AFK channel, where the microphone is off.
+  Future<void> toggleMute() => _afk ? Future.value() : _calls.toggleMute();
 
   Future<void> toggleDeafen() => _calls.toggleDeafen();
 
@@ -970,6 +993,7 @@ class VoiceSessionNotifier extends Notifier<VoiceSession> {
   Future<void> toggleCamera() async {
     if (ref.read(voiceCallsProvider).live == null) return;
     final on = !state.camera;
+    if (on && _afk) return;
     _calls.setLiveVideo(camera: on);
     try {
       await _repository.setVoiceSelf(camera: on);
@@ -984,6 +1008,23 @@ final voiceSessionProvider =
     NotifierProvider<VoiceSessionNotifier, VoiceSession>(
       VoiceSessionNotifier.new,
     );
+
+/// What the voice buttons that send something say in the AFK channel.
+const afkHint = 'You can only listen in the AFK channel';
+
+/// Whether the live call is in its server's AFK channel, where you can only
+/// listen (D107): deafen and music work, nothing that sends.
+final inAfkChannelProvider = Provider<bool>((ref) {
+  final (server, channel) = ref.watch(
+    voiceSessionProvider.select((voice) => (voice.serverKey, voice.channelId)),
+  );
+  if (server == null || channel == null) return false;
+  return ref.watch(
+    serverProvider(
+      server,
+    ).select((state) => state.data?.voiceSettings.afkChannelId == channel),
+  );
+});
 
 /// Video in the live call's channel (Phase 2 V5, V6): others' cameras and
 /// screens by user, and this device's own camera.
@@ -1124,6 +1165,11 @@ class VideoWantsNotifier extends Notifier<List<VideoWant>> {
   /// old one leaving must not take the new one's video with it.
   final _views = <Object, List<VideoWant>>{};
 
+  /// What each window of its own asks for. All of them count, whichever
+  /// view is newest: a member popped out of the call goes on playing while
+  /// the main window shows something else.
+  final _windows = <Object, List<VideoWant>>{};
+
   @override
   List<VideoWant> build() => const [];
 
@@ -1139,8 +1185,35 @@ class VideoWantsNotifier extends Notifier<List<VideoWant>> {
     _apply();
   }
 
+  /// The window [window] shows these tiles now, besides the main window's.
+  void setWindow(Object window, List<VideoWant> wants) {
+    _windows[window] = wants;
+    _apply();
+  }
+
+  /// The window [window] is gone.
+  void removeWindow(Object window) {
+    _windows.remove(window);
+    _apply();
+  }
+
   void _apply() {
-    final wants = _views.values.lastOrNull ?? const <VideoWant>[];
+    // A track shown twice is received once, at the larger size.
+    final merged = <String, VideoWant>{};
+    for (final want in [
+      ...?_views.values.lastOrNull,
+      for (final wants in _windows.values) ...wants,
+    ]) {
+      final other = merged[want.trackId];
+      merged[want.trackId] = other == null
+          ? want
+          : VideoWant(
+              trackId: want.trackId,
+              width: max(want.width, other.width),
+              height: max(want.height, other.height),
+            );
+    }
+    final wants = merged.values.toList();
     if (listEquals(wants, state)) return;
     state = List.unmodifiable(wants);
     ref.read(repositoryProvider).setVideoWants(state);
@@ -1552,6 +1625,7 @@ class ChannelMessagesNotifier extends Notifier<ChannelMessages> {
         pending.content,
         nonce: pending.nonce!,
         files: files,
+        replyToId: pending.replyToId,
       );
       _stagedByNonce.remove(pending.nonce);
       if (ref.mounted) state = resolvePending(state, sent);
@@ -1787,6 +1861,13 @@ class PinsNotifier extends Notifier<List<Message>> {
   }
 
   void apply(RepoEvent event) {
+    if (event case MessagePinChanged(
+      channelId: final pinnedIn,
+      pinned: true,
+    ) when pinnedIn == channel.channel) {
+      unawaited(_load());
+      return;
+    }
     final next = reducePins(state, event, channelId: channel.channel);
     if (!identical(next, state)) state = next;
   }

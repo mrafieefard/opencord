@@ -31,6 +31,9 @@ core.Message _message(
   int channel = _general,
 }) => core.Message(
   commandState: core.CommandRunState.answered,
+  reactions: const [],
+  pinned: false,
+  isPinNotice: false,
   id: id,
   channelId: channel,
   authorId: author,
@@ -40,6 +43,7 @@ core.Message _message(
 );
 
 core.Channel _text(int id, String name, {int position = 0}) => core.Channel(
+  icon: '',
   bitrate: 0,
   userLimit: 0,
   textInVoice: false,
@@ -438,6 +442,103 @@ void main() {
           if (event is Ready || event is MessageCreated) event.runtimeType,
       ];
       expect(order, [Ready, MessageCreated]);
+    });
+  });
+
+  group('reactions, replies and pins', () {
+    test('a reaction event carries the list and who is me', () async {
+      final harness = await _Harness.start();
+      harness.core.emit(_server, core.CoreEventPayload.ready(_ready()));
+      await harness.settle();
+      await harness.settle();
+
+      harness.core.emit(
+        _server,
+        core.CoreEventPayload.messageReactions(
+          channelId: _general,
+          messageId: 104,
+          reactions: [
+            core.Reaction(
+              emoji: '👍',
+              userIds: frb.Int64List.fromList([_kai, _self]),
+            ),
+            core.Reaction(emoji: '🎉', userIds: frb.Int64List.fromList([_kai])),
+          ],
+        ),
+      );
+      await harness.settle();
+
+      final event = harness.events.whereType<MessageReactionsChanged>().single;
+      expect(
+        (event.serverKey, event.channelId, event.messageId),
+        (_server, _general, 104),
+      );
+      expect(event.reactions.map((r) => r.emoji), ['👍', '🎉']);
+      expect(event.reactions.map((r) => r.userIds), [
+        [_kai, _self],
+        [_kai],
+      ]);
+      expect(event.reactions.map((r) => r.me), [true, false]);
+    });
+
+    test('a pin event becomes a pin change', () async {
+      final harness = await _Harness.start();
+
+      harness.core.emit(
+        _server,
+        const core.CoreEventPayload.messagePin(
+          channelId: _general,
+          messageId: 104,
+          pinned: true,
+        ),
+      );
+      await harness.settle();
+
+      final event = harness.events.whereType<MessagePinChanged>().single;
+      expect(
+        (event.channelId, event.messageId, event.pinned),
+        (_general, 104, true),
+      );
+    });
+
+    test('toggling, pinning and reading pins go to the core', () async {
+      final harness = await _Harness.start();
+      harness.core.pins = [_message(104)];
+
+      await harness.repository.toggleReaction(_server, _general, 104, '👍');
+      await harness.repository.setPinned(_server, _general, 104, pinned: true);
+      final pins = await harness.repository.fetchPins(_server, _general);
+
+      expect(
+        harness.core.calls,
+        containsAllInOrder(['react:104:👍', 'pin:104:true', 'pins:$_general']),
+      );
+      expect(pins.map((m) => m.id), [104]);
+    });
+
+    test('a reply sends the message it answers', () async {
+      final harness = await _Harness.start();
+
+      final sent = await harness.repository.sendMessage(
+        _server,
+        _general,
+        'yes',
+        nonce: 'n1',
+        replyToId: 104,
+      );
+
+      expect(sent.replyToId, 104);
+    });
+
+    test('the real repository offers all three', () async {
+      final harness = await _Harness.start();
+
+      final capabilities = harness.repository.capabilities;
+
+      expect(
+        (capabilities.reactions, capabilities.pins, capabilities.replies),
+        (true, true, true),
+      );
     });
   });
 

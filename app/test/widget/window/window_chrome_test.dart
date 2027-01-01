@@ -78,17 +78,11 @@ Future<void> _sendStatus(
   await tester.pump();
 }
 
-/// Each Linux button's 24 px circle, left to right.
-List<Rect> _circles(WidgetTester tester) {
-  final circles = find.descendant(
-    of: find.byType(GnomeWindowButton),
-    matching: find.byType(AnimatedContainer),
-  );
-  return [
-    for (final element in circles.evaluate())
-      tester.getRect(find.byElementPredicate((e) => e == element)),
-  ];
-}
+/// Each Linux button's square, left to right.
+List<Rect> _buttons(WidgetTester tester) => [
+  for (final element in find.byType(GnomeWindowButton).evaluate())
+    tester.getRect(find.byElementPredicate((e) => e == element)),
+];
 
 SizedBox _box(Key key, double width, double height) =>
     SizedBox(key: key, width: width, height: height);
@@ -159,11 +153,14 @@ void main() {
   testWidgets('linux_buttons_follow_the_layout: right-hand', (tester) async {
     await _pumpBar(tester, leading: _box(_leadingKey, 60, 28));
 
-    final circles = _circles(tester);
-    expect(circles, hasLength(3));
-    expect(circles.last, const Rect.fromLTWH(1248, 8, 24, 24));
-    expect(circles[1].right, circles.last.left - 6);
-    expect(circles[0].right, circles[1].left - 6);
+    final buttons = _buttons(tester);
+    expect(buttons, hasLength(3));
+    // Flat squares against the top right corner, side by side.
+    expect(buttons.last.right, 1280);
+    expect(buttons.last.top, 0);
+    expect(buttons.last.width, windowButtonSize);
+    expect(buttons[1].right, buttons.last.left);
+    expect(buttons[0].right, buttons[1].left);
     expect(tester.getTopLeft(find.byKey(_leadingKey)).dx, 8);
   }, variant: _linux);
 
@@ -180,13 +177,14 @@ void main() {
       leading: _box(_leadingKey, 60, 28),
     );
 
-    final circles = _circles(tester);
-    expect(circles, hasLength(2));
-    expect(circles.first, const Rect.fromLTWH(8, 8, 24, 24));
-    expect(circles.last.left, circles.first.right + 6);
+    final buttons = _buttons(tester);
+    expect(buttons, hasLength(2));
+    expect(buttons.first.left, 0);
+    expect(buttons.first.top, 0);
+    expect(buttons.last.left, buttons.first.right);
     expect(
       tester.getTopLeft(find.byKey(_leadingKey)).dx,
-      circles.last.right + 3,
+      buttons.last.right,
       reason: 'the arrows come after the buttons',
     );
   }, variant: _linux);
@@ -230,18 +228,18 @@ void main() {
 
     expect(
       tester.getRect(find.byType(WindowsCaptionButtons)),
-      const Rect.fromLTWH(1280 - 138, 0, 138, 32),
+      const Rect.fromLTWH(1280 - 96, 0, 96, 40),
     );
     expect(
       tester.getRect(find.bySemanticsLabel('Close')),
-      const Rect.fromLTWH(1280 - 46, 0, 46, 32),
+      const Rect.fromLTWH(1280 - 32, 0, 32, 40),
     );
     expect(tester.getTopLeft(find.byKey(_leadingKey)).dx, 8);
     expect(
       tester.getRect(find.byKey(_centerKey)),
       const Rect.fromLTWH(540, 10, 200, 20),
     );
-    expect(find.byType(GnomeWindowButton), findsNothing);
+    expect(find.byType(GnomeWindowButton), findsNWidgets(3));
   }, variant: _windows);
 
   testWidgets('macos_keeps_room_for_the_lights', (tester) async {

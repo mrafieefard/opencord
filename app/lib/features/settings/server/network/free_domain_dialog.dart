@@ -8,10 +8,10 @@ import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/widgets/choice_chips.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
+import 'package:opencord/ui/widgets/oc_radio.dart';
 import 'package:opencord/ui/widgets/oc_switch.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 import 'package:opencord/ui/widgets/section_label.dart';
@@ -132,7 +132,7 @@ class _FreeDomainDialogState extends ConsumerState<FreeDomainDialog> {
             'certificate. The ports still have to be reachable.',
           ),
           const SizedBox(height: OcSpace.s16),
-          ChoiceChips<DnsProviderKind>(
+          OcRadioGroup<DnsProviderKind>(
             options: const [
               (DnsProviderKind.duckdns, 'DuckDNS'),
               (DnsProviderKind.desec, 'deSEC'),

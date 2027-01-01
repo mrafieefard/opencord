@@ -8,16 +8,14 @@ import 'package:opencord/core/model/server.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/events.dart';
 import 'package:opencord/features/channels/channel_row.dart';
-import 'package:opencord/features/channels/server_head.dart';
+import 'package:opencord/features/channels/channel_sidebar.dart';
 import 'package:opencord/features/channels/voice_channel_row.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
-import 'package:opencord/ui/theme/oc_text.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
 import 'package:opencord/ui/widgets/badges.dart';
-import 'package:opencord/ui/widgets/channel_glyph.dart';
 import 'package:opencord/ui/widgets/key_hint.dart';
 import 'package:opencord/ui/widgets/oc_float.dart';
 
@@ -73,7 +71,7 @@ void main() {
 
       final menuRect = tester.getRect(menuFinder);
       expect(menuRect.left, 78);
-      expect(menuRect.top, 98); // 40 + 52 + 6
+      expect(menuRect.top, 96);
       expect(menuRect.width, 288);
 
       // Arrow turns 180° (0.5 turns)
@@ -211,41 +209,19 @@ void main() {
       await app.dispose(tester);
     });
 
-    testWidgets('search_pill_numbers', (tester) async {
+    testWidgets('channel_list_has_no_search_box', (tester) async {
       final app = await MockApp.pump(tester);
       await tester.pumpAndSettle();
 
-      final searchFinder = find.byKey(ShellKeys.search);
-      expect(searchFinder, findsOneWidget);
-
-      final container = tester.widget<AnimatedContainer>(searchFinder);
-      expect(container.constraints?.minHeight, 36);
-      expect(container.padding, const EdgeInsets.symmetric(horizontal: 12));
-      final decoration = container.decoration as BoxDecoration;
-      expect(decoration.borderRadius, BorderRadius.circular(18));
-
-      // KeyHint numbers: JetBrains Mono 11, padding 1 5, 1 px border, radius 5, textMuted
-      final keyHintFinder = find.byType(KeyHint);
-      expect(keyHintFinder, findsOneWidget);
-
-      final keyHintContainer = tester.widget<Container>(
-        find
-            .descendant(of: keyHintFinder, matching: find.byType(Container))
-            .first,
-      );
+      // Ctrl+K still opens the quick switcher (quick_switcher_test).
       expect(
-        keyHintContainer.padding,
-        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        find.descendant(
+          of: find.byType(ChannelSidebar),
+          matching: find.byType(KeyHint),
+        ),
+        findsNothing,
       );
-      final keyHintDeco = keyHintContainer.decoration as BoxDecoration;
-      expect(keyHintDeco.borderRadius, BorderRadius.circular(5));
-      expect(keyHintDeco.border?.top.width, 1);
-
-      final keyHintText = tester.widget<Text>(
-        find.descendant(of: keyHintFinder, matching: find.byType(Text)),
-      );
-      expect(keyHintText.style?.fontSize, 11);
-      expect(keyHintText.style?.fontFamily, OcText.monoFamily);
+      expect(find.bySemanticsLabel(RegExp('^Search, jump')), findsNothing);
 
       await app.dispose(tester);
     });
@@ -310,7 +286,8 @@ void main() {
       final app = await MockApp.pump(tester);
       await tester.pumpAndSettle();
 
-      // Channel row: height 56, margin 0 8 2, padding 0 8, radius 10
+      // Channel row: one line as a voice channel's: height 36, margin
+      // 0 8 2, padding 0 10, radius 10
       final generalRowFinder = find.byWidgetPredicate(
         (w) => w is ChannelRowView && w.name == 'general',
       );
@@ -324,34 +301,45 @@ void main() {
             )
             .first,
       );
-      expect(rowContainer.constraints?.minHeight, 56);
+      expect(rowContainer.constraints?.minHeight, 36);
       expect(rowContainer.margin, const EdgeInsets.fromLTRB(8, 0, 8, 2));
-      expect(rowContainer.padding, const EdgeInsets.symmetric(horizontal: 8));
+      expect(rowContainer.padding, const EdgeInsets.symmetric(horizontal: 10));
+      expect(
+        find.descendant(of: generalRowFinder, matching: find.byType(Text)),
+        findsNWidgets(2),
+        reason: 'the name and its badge, no last message or time',
+      );
+      expect(
+        tester.getSize(
+          find.descendant(
+            of: generalRowFinder,
+            matching: find.byType(ChannelLineIcon),
+          ),
+        ),
+        const Size.square(18),
+      );
       final rowDeco = rowContainer.decoration as BoxDecoration;
       expect(rowDeco.borderRadius, BorderRadius.circular(10));
 
-      // Glyph 40, radius 12, lock chip 16 circle at right/bottom -3
+      // Icon 18 with a 12 px lock cut out of its corner
       final lockedRowFinder = find.byWidgetPredicate(
         (w) => w is ChannelRowView && w.name == 'welcome',
       );
-      final glyphFinder = find.descendant(
+      final iconFinder = find.descendant(
         of: lockedRowFinder,
-        matching: find.byType(ChannelGlyph),
+        matching: find.byType(ChannelLineIcon),
       );
-      expect(glyphFinder, findsOneWidget);
-      final glyph = tester.widget<ChannelGlyph>(glyphFinder);
-      expect(glyph.size, 40);
-
-      // Lock chip
-      final lockContainer = tester.widget<Container>(
-        find.descendant(
-          of: glyphFinder,
-          matching: find.byWidgetPredicate(
-            (w) => w is Container && w.constraints?.minWidth == 16,
-          ),
-        ),
+      expect(iconFinder, findsOneWidget);
+      expect(tester.getSize(iconFinder), const Size.square(18));
+      final lock = find.descendant(
+        of: iconFinder,
+        matching: find.byKey(const ValueKey('channel-lock')),
       );
-      expect(lockContainer.constraints?.minHeight, 16);
+      expect(tester.getSize(lock), const Size.square(12));
+      expect(
+        find.descendant(of: lock, matching: find.byIcon(OcIcons.lockFilled)),
+        findsOneWidget,
+      );
 
       // Badges: height and min width 18, padding 0 5, radius 9, 11/600
       final unreadBadgeFinder = find.byType(UnreadBadge);
@@ -410,7 +398,7 @@ void main() {
       await app.dispose(tester);
     });
 
-    testWidgets('channel_rows_are_58_apart', (tester) async {
+    testWidgets('channel_rows_are_38_apart', (tester) async {
       final app = await MockApp.pump(tester, size: const Size(1280, 800));
       await tester.pumpAndSettle();
 
@@ -420,7 +408,7 @@ void main() {
       final welcome = tester.getRect(
         find.widgetWithText(ChannelRowView, 'welcome'),
       );
-      expect(welcome.top - announcements.top, 58.0);
+      expect(welcome.top - announcements.top, 38.0);
 
       await app.dispose(tester);
     });
@@ -449,6 +437,10 @@ void main() {
 
       final personContainer = tester.widget<Container>(personRowFinder);
       expect(personContainer.margin, const EdgeInsets.fromLTRB(42, 0, 16, 0));
+      expect(
+        personContainer.padding,
+        const EdgeInsets.symmetric(horizontal: 6),
+      );
 
       // LIVE badge: 10.5/700, spacing 0.4, padding 1 6, radius 5
       final livePillFinder = find.byType(LivePill);
@@ -470,6 +462,94 @@ void main() {
       expect(liveText.style?.fontSize, 10.5);
       expect(liveText.style?.fontWeight, FontWeight.w700);
       expect(liveText.style?.letterSpacing, 0.4);
+      expect(
+        tester.getSize(livePillFinder).height,
+        lessThan(20),
+        reason: 'a badge, not as tall as the row',
+      );
+      final personRect = tester.getRect(personRowFinder);
+      expect(
+        tester.getCenter(livePillFinder).dy,
+        moreOrLessEquals(personRect.center.dy, epsilon: 0.5),
+      );
+      // Its rect holds the 16 px margin on the right, then 6 px of padding.
+      expect(tester.getRect(livePillFinder).right, personRect.right - 16 - 6);
+
+      await app.dispose(tester);
+    });
+
+    testWidgets('a_limited_voice_channel_shows_members_of_limit', (
+      tester,
+    ) async {
+      final app = await MockApp.pump(tester, size: const Size(1440, 1300));
+      // No limit, no badge.
+      expect(find.byType(LimitBadge), findsNothing);
+
+      app
+          .read(navigationProvider.notifier)
+          .openServer('rust-berlin.example:7710');
+      await tester.pumpAndSettle();
+
+      final badge = find.descendant(
+        of: find.widgetWithText(ChannelRowView, 'Lounge'),
+        matching: find.byType(LimitBadge),
+      );
+      expect(badge, findsOneWidget);
+      expect(
+        find.descendant(of: badge, matching: find.text('2')),
+        findsNWidgets(2),
+        reason: 'the count and the limit',
+      );
+      final row = tester.getRect(find.widgetWithText(ChannelRowView, 'Lounge'));
+      expect(
+        tester.getRect(badge).right,
+        row.right - 8 - 10,
+        reason: 'at the end of the row, inside its margin and padding',
+      );
+      expect(tester.getSize(badge).height, 18);
+
+      await app.dispose(tester);
+    });
+
+    testWidgets('voice_badges_sit_at_the_end_of_the_row', (tester) async {
+      final app = await MockApp.pump(tester);
+      await tester.pumpAndSettle();
+
+      final micOff = find.descendant(
+        of: find.byType(VoiceChannelRow),
+        matching: find.byIcon(OcIcons.micOff),
+      );
+      expect(micOff, findsWidgets);
+      for (final element in micOff.evaluate()) {
+        final icon = find.byWidget(element.widget).first;
+        final row = find
+            .ancestor(
+              of: icon,
+              matching: find.byWidgetPredicate(
+                (w) => w is Container && w.constraints?.minHeight == 30,
+              ),
+            )
+            .first;
+        // The row's rect holds its 16 px margin on the right, then 6 px of
+        // padding.
+        expect(tester.getRect(icon).right, tester.getRect(row).right - 16 - 6);
+      }
+      final camera = find.descendant(
+        of: find.byType(VoiceChannelRow),
+        matching: find.byIcon(OcIcons.videocam),
+      );
+      final cameraRow = find
+          .ancestor(
+            of: camera.first,
+            matching: find.byWidgetPredicate(
+              (w) => w is Container && w.constraints?.minHeight == 30,
+            ),
+          )
+          .first;
+      expect(
+        tester.getRect(camera.first).right,
+        tester.getRect(cameraRow).right - 16 - 6,
+      );
 
       await app.dispose(tester);
     });

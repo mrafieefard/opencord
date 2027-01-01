@@ -22,6 +22,9 @@ const ChannelRef _other = (server: _server, channel: _random);
 
 core.Message _message(int id, {int channel = _general}) => core.Message(
   commandState: core.CommandRunState.answered,
+  reactions: const [],
+  pinned: false,
+  isPinNotice: false,
   id: id,
   channelId: channel,
   authorId: 2,
@@ -36,6 +39,7 @@ List<core.Message> _ids(Iterable<int> ids, {int channel = _general}) => [
 ];
 
 core.Channel _text(int id, String name) => core.Channel(
+  icon: '',
   bitrate: 0,
   userLimit: 0,
   textInVoice: false,

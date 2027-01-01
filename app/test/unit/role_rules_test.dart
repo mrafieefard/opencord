@@ -3,7 +3,7 @@ import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/model/server.dart';
 import 'package:opencord/core/model/user.dart';
 import 'package:opencord/core/providers/server_state.dart';
-import 'package:opencord/features/settings/server/roles_page.dart';
+import 'package:opencord/features/settings/server/role_rules.dart';
 
 import '../support/fixtures.dart';
 

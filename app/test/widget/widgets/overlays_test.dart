@@ -1,7 +1,9 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
+import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
@@ -19,6 +21,20 @@ Widget launcher(void Function(BuildContext context) action) => Center(
         OcButton(label: 'Open', onPressed: () => action(context)),
   ),
 );
+
+/// Lets a toast rise into place. Not pumpAndSettle: the close button's
+/// ring keeps the toast animating until it goes.
+Future<void> riseIn(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 600));
+}
+
+/// The pill: the decorated box around a toast's text.
+BoxDecoration pillOf(WidgetTester tester, String text) =>
+    tester
+            .widget<AnimatedContainer>(find.byKey(const Key('toast-pill')))
+            .decoration!
+        as BoxDecoration;
 
 void main() {
   group('dialogs', () {
@@ -281,19 +297,410 @@ void main() {
           (context) => showOcToast(
             context,
             'Reaction removed',
-            actionLabel: 'Undo',
-            onAction: () => undone = true,
+            actions: [
+              ToastAction(
+                icon: OcIcons.undo,
+                label: 'Undo',
+                onPressed: () => undone = true,
+              ),
+            ],
           ),
         ),
       );
 
       await tester.tap(find.text('Open'));
+      // A frame to start the rise, then most of it.
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
-      await tester.tap(find.text('Undo'));
+      await tester.tap(find.byKey(toastActionKey('Undo')));
       await tester.pumpAndSettle();
 
       expect(undone, isTrue);
       expect(find.text('Reaction removed'), findsNothing);
+    });
+
+    testWidgets('a_toast_is_dark_in_dark_and_light_in_light', (tester) async {
+      for (final (_, colors) in themes) {
+        await pumpThemed(
+          tester,
+          launcher((context) => showOcToast(context, 'Copied')),
+          colors: colors,
+        );
+        await tester.tap(find.text('Open'));
+        await riseIn(tester);
+
+        final pill = pillOf(tester, 'Copied');
+        expect(pill.color, colors.elevated);
+        expect(
+          pill.borderRadius,
+          const BorderRadius.horizontal(
+            left: Radius.circular(toastInnerRadius),
+            right: Radius.circular(toastHeight / 2),
+          ),
+        );
+        final text = tester.widget<Text>(find.text('Copied'));
+        expect(text.style!.color, colors.text);
+        await tester.pumpAndSettle(const Duration(seconds: 3));
+      }
+    });
+
+    testWidgets('without_the_shell_a_toast_keeps_its_height_from_the_bottom', (
+      tester,
+    ) async {
+      await pumpThemed(
+        tester,
+        launcher((context) => showOcToast(context, 'Copied')),
+        surface: const Size(800, 600),
+      );
+      await tester.tap(find.text('Open'));
+      await riseIn(tester);
+
+      final pill = tester.getRect(
+        find
+            .ancestor(of: find.text('Copied'), matching: find.byType(Semantics))
+            .first,
+      );
+      expect(pill.bottom, 600 - OcFloats.gap - toastLift);
+      final close = tester.getRect(find.byKey(const Key('toast-close')));
+      expect((close.left + pill.right) / 2, 400);
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+    });
+
+    testWidgets('a_toast_sits_at_the_main_columns_bottom', (tester) async {
+      await pumpThemed(
+        tester,
+        Padding(
+          padding: const EdgeInsets.only(left: 200, bottom: 20),
+          child: ToastAnchor(
+            child: SizedBox(
+              key: const Key('main'),
+              child: launcher((context) => showOcToast(context, 'Copied')),
+            ),
+          ),
+        ),
+        surface: const Size(800, 600),
+      );
+      await tester.tap(find.text('Open'));
+      await riseIn(tester);
+
+      final main = tester.getRect(find.byKey(const Key('main')));
+      final pill = tester.getRect(
+        find
+            .ancestor(of: find.text('Copied'), matching: find.byType(Semantics))
+            .first,
+      );
+      expect(pill.bottom, main.bottom - toastLift);
+      final close = tester.getRect(find.byKey(const Key('toast-close')));
+      expect((close.left + pill.right) / 2, main.center.dx);
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+    });
+
+    testWidgets('a_toast_rises_from_below_and_drops_away', (tester) async {
+      await pumpThemed(
+        tester,
+        launcher((context) => showOcToast(context, 'Copied')),
+        surface: const Size(800, 600),
+      );
+      Rect pill() => tester.getRect(
+        find
+            .ancestor(of: find.text('Copied'), matching: find.byType(Semantics))
+            .first,
+      );
+      double opacity() => tester
+          .widget<Opacity>(
+            find
+                .ancestor(
+                  of: find.text('Copied'),
+                  matching: find.byType(Opacity),
+                )
+                .first,
+          )
+          .opacity;
+
+      await tester.tap(find.text('Open'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 32));
+      final early = pill().bottom;
+      final earlyOpacity = opacity();
+      await riseIn(tester);
+      final rest = pill().bottom;
+
+      expect(early, greaterThan(rest));
+      expect(earlyOpacity, lessThan(1));
+      expect(rest, 600 - OcFloats.gap - toastLift);
+
+      await tester.pump(toastDuration);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(pill().bottom, greaterThan(rest));
+      await tester.pumpAndSettle();
+      expect(find.text('Copied'), findsNothing);
+    });
+  });
+
+  group('toast buttons', () {
+    Future<void> openWithUndo(WidgetTester tester, VoidCallback onUndo) async {
+      await pumpThemed(
+        tester,
+        launcher(
+          (context) => showOcToast(
+            context,
+            'Reaction removed',
+            actions: [
+              ToastAction(icon: OcIcons.undo, label: 'Undo', onPressed: onUndo),
+            ],
+          ),
+        ),
+        surface: const Size(800, 600),
+      );
+      await tester.tap(find.text('Open'));
+      await riseIn(tester);
+    }
+
+    testWidgets('close_left_and_actions_right_are_round_and_apart', (
+      tester,
+    ) async {
+      await openWithUndo(tester, () {});
+
+      final pill = tester.getRect(find.byKey(const Key('toast-pill')));
+      final close = tester.getRect(find.byKey(const Key('toast-close')));
+      final undo = tester.getRect(find.byKey(toastActionKey('Undo')));
+      expect(close.size, const Size.square(toastHeight));
+      // The toast takes no more room, or taps, than it draws.
+      expect(
+        tester.getSize(find.byKey(const Key('toast'))).height,
+        toastHeight,
+      );
+      expect(undo.size, const Size.square(toastHeight));
+      expect(close.right + toastButtonGap, pill.left);
+      expect(pill.right + toastButtonGap, undo.left);
+      expect(close.center.dy, pill.center.dy);
+      expect(undo.center.dy, pill.center.dy);
+      // Sides that face each other are less round; the ends stay round.
+      BorderRadius cornersOf(Finder part) =>
+          (tester
+                          .widget<AnimatedContainer>(
+                            find.descendant(
+                              of: part,
+                              matching: find.byType(AnimatedContainer),
+                            ),
+                          )
+                          .decoration!
+                      as BoxDecoration)
+                  .borderRadius!
+              as BorderRadius;
+      const round = Radius.circular(toastHeight / 2);
+      const inner = Radius.circular(toastInnerRadius);
+      expect(
+        cornersOf(find.byKey(const Key('toast-close'))),
+        const BorderRadius.horizontal(left: round, right: inner),
+      );
+      expect(
+        cornersOf(find.byKey(toastActionKey('Undo'))),
+        const BorderRadius.horizontal(left: inner, right: round),
+      );
+      expect(
+        pillOf(tester, 'Reaction removed').borderRadius,
+        const BorderRadius.horizontal(left: inner, right: inner),
+      );
+      // Icons only: the words are tooltips, not text on the toast.
+      expect(find.text('Undo'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(toastActionKey('Undo')),
+          matching: find.byIcon(OcIcons.undo),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('toast-close')),
+          matching: find.byIcon(OcIcons.close),
+        ),
+        findsOneWidget,
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 6));
+    });
+
+    testWidgets('taps_beside_the_toast_reach_what_is_under_it', (tester) async {
+      var tapped = 0;
+      await pumpThemed(
+        tester,
+        Stack(
+          children: [
+            launcher((context) => showOcToast(context, 'Copied')),
+            Positioned(
+              left: 8,
+              bottom: 8,
+              child: OcButton(label: 'Beside', onPressed: () => tapped++),
+            ),
+          ],
+        ),
+        surface: const Size(800, 600),
+      );
+      await tester.tap(find.text('Open'));
+      await riseIn(tester);
+
+      final close = tester.getRect(find.byKey(const Key('toast-close')));
+      final pill = tester.getRect(find.byKey(const Key('toast-pill')));
+      expect(pill.width, lessThan(200));
+      expect(close.left, greaterThan(200));
+      await tester.tap(find.text('Beside'));
+      expect(tapped, 1);
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+    });
+
+    testWidgets('the_close_button_hides_the_toast_at_once', (tester) async {
+      var undone = false;
+      await openWithUndo(tester, () => undone = true);
+
+      await tester.tap(find.byKey(const Key('toast-close')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Reaction removed'), findsNothing);
+      expect(undone, isFalse);
+    });
+
+    testWidgets('the_close_ring_runs_down_with_the_toast', (tester) async {
+      await openWithUndo(tester, () {});
+      final ring = find.byKey(const Key('toast-time'));
+      double left() {
+        final painter = tester.widget<CustomPaint>(ring).painter!;
+        // ignore: avoid_dynamic_calls
+        return 1 - ((painter as dynamic).life as Animation<double>).value;
+      }
+
+      final early = left();
+      await tester.pump(const Duration(milliseconds: 2500));
+      final halfway = left();
+
+      expect(early, greaterThan(0.85));
+      // 0.6 s rising plus 2.5 s of the 5 s gone.
+      expect(halfway, closeTo(1 - 3.1 / 5, 0.02));
+      await tester.pumpAndSettle(const Duration(seconds: 6));
+      expect(find.text('Reaction removed'), findsNothing);
+    });
+  });
+
+  group('toast hover and changes', () {
+    double timeLeft(WidgetTester tester) {
+      final painter = tester
+          .widget<CustomPaint>(find.byKey(const Key('toast-time')))
+          .painter!;
+      // ignore: avoid_dynamic_calls
+      return 1 - ((painter as dynamic).life as Animation<double>).value;
+    }
+
+    double lineOpacity(WidgetTester tester) => tester
+        .widget<AnimatedOpacity>(
+          find.ancestor(
+            of: find.byKey(const Key('toast-time')),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        )
+        .opacity;
+
+    testWidgets('hovering_stops_the_time_and_hides_its_line', (tester) async {
+      await pumpThemed(
+        tester,
+        launcher((context) => showOcToast(context, 'Copied')),
+        surface: const Size(800, 600),
+      );
+      await tester.tap(find.text('Open'));
+      await riseIn(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.byKey(const Key('toast-pill'))));
+      await tester.pump();
+      final atHover = timeLeft(tester);
+      await tester.pump(const Duration(seconds: 10));
+
+      expect(find.text('Copied'), findsOneWidget);
+      expect(timeLeft(tester), atHover);
+      expect(lineOpacity(tester), 0);
+
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      expect(timeLeft(tester), 1);
+      expect(lineOpacity(tester), 1);
+      await tester.pump(const Duration(milliseconds: 1000));
+      expect(find.text('Copied'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 2));
+      expect(find.text('Copied'), findsNothing);
+    });
+
+    testWidgets('a_new_toast_changes_the_one_showing', (tester) async {
+      late OcToaster toast;
+      await pumpThemed(
+        tester,
+        launcher((context) => (toast = ocToaster(context))('Copied')),
+        surface: const Size(800, 600),
+      );
+      await tester.tap(find.text('Open'));
+      await riseIn(tester);
+      await tester.pump(const Duration(milliseconds: 900));
+      final pillElement = tester.element(find.byKey(const Key('toast-pill')));
+      final before = tester.getSize(find.byKey(const Key('toast-pill'))).width;
+
+      toast(
+        'Reaction removed',
+        actions: [
+          ToastAction(icon: OcIcons.undo, label: 'Undo', onPressed: () {}),
+        ],
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+
+      // The same toast, not a new one rising: it grows to the new message
+      // and the button grows in.
+      expect(
+        tester.element(find.byKey(const Key('toast-pill'))),
+        same(pillElement),
+      );
+      final midway = tester.getSize(find.byKey(const Key('toast-pill'))).width;
+      final undoMidway = tester
+          .getSize(
+            find.ancestor(
+              of: find.byKey(toastActionKey('Undo')),
+              matching: find.byType(SizeTransition),
+            ),
+          )
+          .width;
+      expect(timeLeft(tester), greaterThan(0.95));
+
+      await tester.pump(const Duration(milliseconds: 600));
+      final after = tester.getSize(find.byKey(const Key('toast-pill'))).width;
+      final undoAfter = tester
+          .getSize(
+            find.ancestor(
+              of: find.byKey(toastActionKey('Undo')),
+              matching: find.byType(SizeTransition),
+            ),
+          )
+          .width;
+
+      expect(midway, greaterThan(before));
+      expect(midway, lessThan(after));
+      expect(undoMidway, lessThan(undoAfter));
+      expect(undoAfter, toastButtonGap + toastHeight);
+      expect(find.text('Reaction removed'), findsOneWidget);
+      expect(find.text('Copied'), findsNothing);
+
+      // And back: the button shrinks away and the pill to the shorter text.
+      toast('Copied');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byType(SizeTransition), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(SizeTransition), findsNothing);
+      expect(
+        tester.getSize(find.byKey(const Key('toast-pill'))).width,
+        closeTo(before, 0.5),
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+      expect(find.text('Copied'), findsNothing);
     });
   });
 

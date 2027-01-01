@@ -1,33 +1,33 @@
 # Opencord
 
-![Opencord: Discord-style servers you run yourself](docs/images/banner.png)
+![Opencord: Discord-style servers you run yourself](.github/images/banner.png)
 
 Open-source, self-hostable voice, video and text chat. It pairs Discord-style UX (servers, channels, roles) with the TeamSpeak hosting model: anyone can run a server, the client connects to many servers at once, and your identity is a keypair on your device instead of a central account.
 
-> **Status:** early development. Text chat, voice, video, screen sharing, music, end-to-end encrypted private messages and plugins/bots work. Releases are pre-releases on the beta and canary tracks ([docs/releasing.md](docs/releasing.md)).
+> **Status:** early development. Text chat, voice, video, screen sharing, music, end-to-end encrypted private messages and plugins/bots work. Releases are pre-releases on the beta and canary tracks.
 
 ## Screenshots
 
 | | |
 |---|---|
-| ![A text channel with replies, mentions and reactions](docs/images/chat.png) | ![A voice channel with five people and a live screen share](docs/images/voice.png) |
+| ![A text channel with replies, mentions and reactions](.github/images/chat.png) | ![A voice channel with five people and a live screen share](.github/images/voice.png) |
 | Text channels: replies, mentions, reactions, pins | Voice and video, with screen sharing |
-| ![Watching a screen share](docs/images/voice-watch.png) | ![Files, pictures and voice messages in a channel](docs/images/chat-media.png) |
+| ![Watching a screen share](.github/images/voice-watch.png) | ![Files, pictures and voice messages in a channel](.github/images/chat-media.png) |
 | Watching a screen share | Files, pictures and voice messages |
-| ![An end-to-end encrypted private conversation](docs/images/private.png) | ![Appearance settings with the theme cards](docs/images/settings.png) |
+| ![An end-to-end encrypted private conversation](.github/images/private.png) | ![Appearance settings with the theme cards](.github/images/settings.png) |
 | End-to-end encrypted private messages | Dark, light or the system's theme |
 
-![The same channel in the light theme](docs/images/chat-light.png)
+![The same channel in the light theme](.github/images/chat-light.png)
 
 The screenshots are the app on its built-in demo data (`app/test/showcase`).
 
 ## Phones
 
-Opencord for Android and iOS (`mobile/`) is a React Native app on the same Rust core as the desktop app: servers and channels, chat with pictures, files and voice messages, voice that keeps going with the screen off, the soundboard, and the music player with uploads. Releases carry `opencord-android.apk` and an unsigned `opencord-ios-unsigned.ipa`, which installs with a sideloading app such as AltStore. [docs/mobile.md](docs/mobile.md) is the guide, and says how to build and run it.
+Opencord for Android and iOS (`mobile/`) is a React Native app on the same Rust core as the desktop app: servers and channels, chat with pictures, files and voice messages, voice that keeps going with the screen off, the soundboard, and the music player with uploads. Releases carry `opencord-android.apk` and an unsigned `opencord-ios-unsigned.ipa`, which installs with a sideloading app such as AltStore. [Building the phone apps](#building-the-phone-apps) says how to build and run it.
 
 | | |
 |---|---|
-| <img src="docs/images/phone-servers.png" alt="The Servers tab on Android" width="300"> | <img src="docs/images/phone-chat-sidebar.png" alt="A server's channel list as a sidebar over a chat" width="300"> |
+| <img src=".github/images/phone-servers.png" alt="The Servers tab on Android" width="300"> | <img src=".github/images/phone-chat-sidebar.png" alt="A server's channel list as a sidebar over a chat" width="300"> |
 | The Servers tab | The channel list as a sidebar over a chat |
 
 The phone screenshots are the app on its demo world (`EXPO_PUBLIC_FAKE_CORE=1`, `mobile/scripts/screens.sh`).
@@ -46,8 +46,10 @@ The phone screenshots are the app on its demo world (`EXPO_PUBLIC_FAKE_CORE=1`, 
 | `crates/opencord-proto` | Protobuf types generated from `proto/` |
 | `crates/opencord-common` | Code shared by the server and the client core |
 | `proto/` | Protocol definitions |
-| `app/` | Flutter client for Linux, Windows, macOS, Android and iOS |
-| `docs/` | Architecture, protocol, decision log and plans |
+| `app/` | Flutter client for Linux, Windows and macOS |
+| `mobile/` | React Native client for Android and iOS |
+| `examples/plugins/` | Example plugins |
+| `deploy/` | Dockerfile, compose file and systemd unit for the server |
 
 ## Development setup (Arch Linux)
 
@@ -69,7 +71,7 @@ flutter doctor
 - The app build needs **rustup**, not only a Rust compiler: it compiles the Rust core through `rustup run`. If Arch's `rust` package is installed, pacman offers to replace it with `rustup`.
 - The `flutter_rust_bridge_codegen` version must match the `flutter_rust_bridge` version in `Cargo.toml` and `app/pubspec.yaml`.
 - On zsh or fish, add the two `PATH` lines to that shell's config instead of `~/.bashrc`.
-- Android and iOS toolchains are not needed in Phase 1.
+- The desktop app needs no Android or iOS toolchain.
 
 ## Build and run
 
@@ -98,9 +100,25 @@ wherever it runs from: Wayland desktops bind global keybinds only for an
 app they find there. To let the browser open invite links too, run
 `xdg-mime default dev.opencord.opencord.desktop x-scheme-handler/opencord`.
 
+## Building the phone apps
+
+The phone apps need Node 26, Yarn 1.22, Java 17, the Android SDK with NDK 27.1.12297006, `cargo install cargo-ndk --locked`, and the Rust targets `x86_64-linux-android` and `aarch64-linux-android`. iOS needs a Mac, and the targets `aarch64-apple-ios` and `aarch64-apple-ios-sim`. `mobile/scripts/env.sh` finds the Android SDK at `$ANDROID_HOME`, or `~/sdk/android`.
+
+```bash
+source mobile/scripts/env.sh
+cd mobile
+yarn install
+yarn core:android                  # the Rust core, for the emulator
+scripts/build-flutter.sh android   # the plugin screens' renderer
+yarn emulator
+yarn android
+```
+
+`yarn android:fake` runs the app on built-in sample data instead of the Rust core. The emulator reaches a server on the same machine at `10.0.2.2:7710`.
+
 ## Checks
 
-CI runs these on pushes to `main` and `pre` and on pull requests.
+CI runs these on pushes to `beta`, `canary` and `main` and on pull requests.
 
 ```bash
 cargo fmt --all
@@ -114,8 +132,8 @@ flutter test integration_test -d linux
 
 The acceptance checks run the app against a real server. Each starts its
 own server on a free port, with its own data folders and profile, so it
-leaves your server and data alone (on Linux the keychain item is shared;
-see D23 in `docs/decisions.md`). They open the app window, so they need a
+leaves your server and data alone (on Linux the keychain item is shared).
+They open the app window, so they need a
 desktop session:
 
 - `check_m5.sh`: a fresh install joins as owner, restarts, and is still connected.
@@ -138,11 +156,11 @@ app/tool/check_v3.sh
 cargo run -p opencord-server
 ```
 
-On first start the server creates `data/` (database, a self-signed TLS certificate and `voice-signing.key`, which signs voice tokens; keep both keys private), and logs the certificate fingerprint and a one-time **owner claim token**. Add the server in the app with that token to become its owner.
+On first start the server creates `data/` (database, a self-signed TLS certificate and `voice-signing.key`, which signs voice tokens; keep both keys private), and logs the certificate fingerprint and an **owner link** (`opencord://host?claim=TOKEN#fp=…`). Open the link, or paste it into the app's Add server dialog, to become the owner. It works once, and a server that still has no owner prints a new one on every start.
 
 #### Settings and `opencord.toml`
 
-The server's settings (its public host, voice, music and plugin limits, upload size, private-message retention and the log filter) are changed in the app, in the server's settings pages: Domains & network, Voice & video, Music, Upload settings, Private messages and Plugins. They are kept in the server's database. A setting has its value from, in this order: the server's environment (`OPENCORD_*`), then the value saved in the app, then the default. A setting the environment holds shows `Set by the server's environment (NAME).` in the app and can't be changed there.
+The server's settings (its public host, voice, music and plugin limits, upload size, private-message retention and the log filter) are changed in the app, in the server's settings pages: Domains & network, Voice & Video, Music, Upload settings, Private messages and Plugins. They are kept in the server's database. A setting has its value from, in this order: the server's environment (`OPENCORD_*`), then the value saved in the app, then the default. A setting the environment holds shows `Set by the server's environment (NAME).` in the app and can't be changed there.
 
 `opencord.toml` is optional and the server never writes it. Without one the server starts on its defaults. It holds what has to be known before the database is open, and the voice nodes the server lists:
 
@@ -188,13 +206,13 @@ cargo run -p opencord-server -- invite create --max-uses 10 --expires-in 86400
 cargo run -p opencord-server -- reset-claim-token
 ```
 
-`reset-claim-token` is for recovery: whoever uses the new token becomes the owner, even if the server already has one.
+`reset-claim-token` is for recovery: it prints a new owner link, and whoever uses it becomes the owner, even if the server already has one.
 
 ### Voice
 
-Voice runs inside the server, on its local voice server. Media goes over UDP port 7711, so forward that port on your router as well as the server's TCP port. Clients send media to the host they connected to; change the voice address in Voice & video if that is not right for your network. The port and the address are there too.
+Voice runs inside the server, on its local voice server. Media goes over UDP port 7711, so forward that port on your router as well as the server's TCP port. Clients send media to the host they connected to; change the voice address in Voice & Video if that is not right for your network. The port and the address are there too.
 
-The local voice server turns off and on in Voice & video at once, with no restart. If its port is taken, the server still starts, voice stays off, and the page says why. A new port applies when local voice next starts: at a restart, or by turning the switch off and on.
+The local voice server turns off and on in Voice & Video at once, with no restart. If its port is taken, the server still starts, voice stays off, and the page says why. A new port applies when local voice next starts: at a restart, or by turning the switch off and on.
 
 To check a server's voice, run two voicebots in the same channel. Each plays a tone and reports what it heard from the other, by user id:
 
@@ -203,24 +221,24 @@ cargo run -p opencord-voicebot -- --server "opencord://chat.example.com:7710/inv
 cargo run -p opencord-voicebot -- --server "opencord://chat.example.com:7710/invite/CODE" --name Bot2 --tone 660 --seconds 10
 ```
 
-Ports, hosting behind a home router and what to check when a call does not work are in `docs/voice.md`.
+If people join a voice channel but hear nothing, UDP 7711 is not reaching the server: check the router's forwarding and the machine's firewall. There is no relay over TCP, so a network that blocks all UDP cannot join calls. If you cannot connect from home by the public name, add the server by its local address (for example `192.168.1.20:7710`).
 
 ### Files and storage
 
-Members attach files and voice messages; the server keeps each one encrypted with its own key, sealed by `secrets.key` in the data directory, and serves it only to members who can read the channel. Files stay on the server's disk (`[uploads] local_dir`) or go to an S3-compatible bucket the owner connects in the app. **Back up `secrets.key`:** without it no file can be read again. Limits, buckets, moving files and the key are in [docs/attachments.md](docs/attachments.md).
+Members attach files and voice messages; the server keeps each one encrypted with its own key, sealed by `secrets.key` in the data directory, and serves it only to members who can read the channel. Files stay on the server's disk (`[uploads] local_dir`) or go to an S3-compatible bucket the owner connects in the app. **Back up `secrets.key`:** without it no file can be read again.
 
 ### Private messages
 
-Friends and end-to-end encrypted private messages between server members, routed through a chosen shared server with offline delivery. How it works, the settings and how to test it by hand are in [docs/private-messages.md](docs/private-messages.md).
+Friends and end-to-end encrypted private messages between server members, routed through a chosen shared server with offline delivery.
 
 ### Docker
 
-`deploy/` has a Dockerfile, a compose file and a systemd unit. Each release publishes the server's image as `ghcr.io/mrafieefard/opencord-server` (`latest` for stable, `beta` and `canary` for those channels; docs/releasing.md), which the compose file runs. In `deploy/`:
+`deploy/` has a Dockerfile, a compose file and a systemd unit. Each release publishes the server's image as `ghcr.io/mrafieefard/opencord-server` (`latest` for stable, `beta` and `canary` for those channels), which the compose file runs. In `deploy/`:
 
 ```bash
 echo OPENCORD_PUBLIC_HOST=chat.example.com > .env
 docker compose up -d
-docker compose logs | grep claim_token
+docker compose logs | grep owner_link
 ```
 
 The compose file passes `OPENCORD_PUBLIC_HOST`, and the image sets `OPENCORD_VOICE_UDP_PORT` and `OPENCORD_MUSIC_UDP_PORT`, so the app shows the public host, the voice port and the music port as set by the server's environment. Change them there.
@@ -246,7 +264,7 @@ endpoint = "wss://voice1.example.com:7712"
 secret_file = "voice1.secret"
 ```
 
-Restart the main server. It logs `a voice node registered` when the node has connected. The server's own node takes calls too, unless you turn off **Local voice server** in Voice & video to use only external nodes. With it off and external nodes listed, the owner gets a notice with a **Turn on local voice** button if no node has been online for 30 seconds.
+Restart the main server. It logs `a voice node registered` when the node has connected. The server's own node takes calls too, unless you turn off **Local voice server** in Voice & Video to use only external nodes. With it off and external nodes listed, the owner gets a notice with a **Turn on local voice** button if no node has been online for 30 seconds.
 
 ## Changing database queries
 
@@ -272,5 +290,3 @@ flutter_rust_bridge_codegen generate
 
 - The server and anything not listed below: [AGPL-3.0-or-later](LICENSE).
 - The client app, client core, media engine, voicebot, plugin crates, shared crates and protocol definitions (`app/`, `crates/opencord-core`, `crates/opencord-media`, `crates/opencord-voicebot`, `crates/opencord-plugins`, `crates/opencord-plugin-cli`, `crates/opencord-common`, `crates/opencord-proto`, `proto/`): MPL-2.0, see the `LICENSE` file in each of those directories.
-
-The reasoning is in [docs/decisions.md](docs/decisions.md).

@@ -3,31 +3,39 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/format.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/features/links/app_links.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
-import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
-import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
 import 'package:opencord/ui/widgets/oc_button.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
 import 'package:opencord/ui/widgets/oc_spinner.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
+import 'package:opencord/ui/widgets/text_menu.dart';
 
 /// Opens the add server dialog (§4.11).
-/// [link] fills in the address, for invite links opened from outside.
-Future<void> showAddServer(BuildContext context, {String? link}) =>
-    showOcDialog<void>(
-      context: context,
-      builder: (context) => AddServerDialog(link: link),
-    );
+/// [link] fills in the address, for invite links opened from outside. [from]
+/// is the button that opened it, and [fromChild] its look: the dialog grows
+/// out of it.
+Future<void> showAddServer(
+  BuildContext context, {
+  String? link,
+  Rect? from,
+  Widget? fromChild,
+}) => showOcDialog<void>(
+  context: context,
+  from: from,
+  fromChild: fromChild,
+  builder: (context) => AddServerDialog(link: link),
+);
 
 enum _Step { input, verify, connecting }
 
-/// One dialog, three steps (§4.11): the link or address (with the owner's
-/// claim token tucked under "I'm the owner"), verifying the fingerprint
-/// when the link has none, and connecting. It closes on the new server.
+/// One dialog, three steps (§4.11): the link or address (an owner link
+/// makes you the server's owner), verifying the fingerprint when the link
+/// has none, and connecting. It closes on the new server.
 class AddServerDialog extends ConsumerStatefulWidget {
   const AddServerDialog({super.key, this.link});
 
@@ -42,9 +50,7 @@ class AddServerDialog extends ConsumerStatefulWidget {
 
 class _AddServerDialogState extends ConsumerState<AddServerDialog> {
   late final _link = TextEditingController(text: widget.link);
-  final _claim = TextEditingController();
   var _step = _Step.input;
-  var _owner = false;
   var _busy = false;
   String? _error;
   ServerNeedsTrust? _trust;
@@ -52,22 +58,16 @@ class _AddServerDialogState extends ConsumerState<AddServerDialog> {
   @override
   void dispose() {
     _link.dispose();
-    _claim.dispose();
     super.dispose();
   }
 
   OpencordRepository get _repository => ref.read(repositoryProvider);
 
-  String? get _claimToken {
-    final token = _claim.text.trim();
-    return _owner && token.isNotEmpty ? token : null;
-  }
-
   /// The host the input names, for "Connecting to host…".
   String get _host {
     final address = _trust?.address ?? _link.text.trim();
     final match = RegExp(
-      r'^(?:opencords?://)?([^/:#\s]+)',
+      r'^(?:opencords?://)?([^/:#?\s]+)',
       caseSensitive: false,
     ).firstMatch(address);
     return match?.group(1) ?? address;
@@ -104,10 +104,7 @@ class _AddServerDialogState extends ConsumerState<AddServerDialog> {
 
   Future<void> _add(String input, {required _Step onFail}) async {
     try {
-      final result = await _repository.addServer(
-        input,
-        claimToken: _claimToken,
-      );
+      final result = await _repository.addServer(input);
       if (!mounted) return;
       switch (result) {
         case ServerAdded(:final server):
@@ -165,7 +162,7 @@ class _AddServerDialogState extends ConsumerState<AddServerDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(
-            'Paste an invite link, or the address of a server you host.',
+            "Paste an invite link, your server's owner link, or its address.",
           ),
           const SizedBox(height: OcSpace.s12),
           OcTextField(
@@ -179,54 +176,18 @@ class _AddServerDialogState extends ConsumerState<AddServerDialog> {
             const SizedBox(height: OcSpace.s10),
             InlineError(error),
           ],
-          const SizedBox(height: OcSpace.s12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Hoverable(
-              onTap: () => setState(() => _owner = !_owner),
-              semanticLabel: "I'm the owner",
-              selected: _owner,
-              focusRadius: BorderRadius.circular(OcRadius.quote),
-              builder: (context, state) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: OcSpace.s4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      _owner ? OcIcons.expandLess : OcIcons.expandMore,
-                      size: OcSize.iconRow,
-                      color: colors.textSecondary,
+          ValueListenableBuilder(
+            valueListenable: _link,
+            builder: (context, _, _) => parseAppLink(_link.text) is OwnerAppLink
+                ? Padding(
+                    padding: const EdgeInsets.only(top: OcSpace.s10),
+                    child: Text(
+                      "This link makes you the server's owner. It works once.",
+                      style: OcText.small.copyWith(color: colors.textMuted),
                     ),
-                    const SizedBox(width: OcSpace.s4),
-                    Text(
-                      "I'm the owner",
-                      style: OcText.body.copyWith(
-                        color: state.active
-                            ? colors.text
-                            : colors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+                  )
+                : const SizedBox.shrink(),
           ),
-          if (_owner) ...[
-            const SizedBox(height: OcSpace.s8),
-            OcTextField(
-              controller: _claim,
-              mono: true,
-              hint: 'Owner claim token',
-              semanticLabel: 'Owner claim token',
-              onSubmitted: (_) => _join(),
-            ),
-            const SizedBox(height: OcSpace.s6),
-            Text(
-              'The token your server printed the first time it started. '
-              'It makes you the owner; you only need it once.',
-              style: OcText.small.copyWith(color: colors.textMuted),
-            ),
-          ],
         ],
       ),
     );
@@ -270,6 +231,7 @@ class _AddServerDialogState extends ConsumerState<AddServerDialog> {
             child: SelectableText(
               groupedFingerprint(trust.fingerprint),
               style: OcText.mono.copyWith(color: colors.text),
+              contextMenuBuilder: ocTextMenu,
             ),
           ),
           if (_error case final error?) ...[

@@ -51,9 +51,9 @@ class MemberActions {
 
   bool _isSelf(Member member) => member.id == _data?.self.id;
 
-  /// Whether the current user may act on [member] with [permission] (in
-  /// [channelId], when given): they hold it, and they rank above them —
-  /// voice moderation may also be used on yourself, the rest may not.
+  /// Whether the current user may act on [member] with [permission]. Voice
+  /// moderation, asked in a [channelId], takes the permission alone and may
+  /// be used on yourself; the rest also takes ranking above them (D105).
   bool _may(Member member, Permissions permission, {int? channelId}) {
     final data = _data;
     final self = data?.selfMember;
@@ -62,7 +62,8 @@ class MemberActions {
         ? data.serverPermissions
         : data.permissionsIn(channelId);
     if (!held.has(permission)) return false;
-    if (_isSelf(member)) return channelId != null;
+    if (channelId != null) return true;
+    if (_isSelf(member)) return false;
     return data
         .contextFor(self)
         .outranksMember(
@@ -134,7 +135,8 @@ class MemberActions {
 
   Future<void> toggleRole(Member member, Role role) => _guard(() async {
     final repository = ref.read(repositoryProvider);
-    if (member.roleIds.contains(role.id)) {
+    final now = _data?.members[member.id] ?? member;
+    if (now.roleIds.contains(role.id)) {
       await repository.removeMemberRole(serverKey, member.id, role.id);
     } else {
       await repository.addMemberRole(serverKey, member.id, role.id);
@@ -191,6 +193,16 @@ class MemberActions {
     () => ref.read(repositoryProvider).disconnectMember(serverKey, member.id),
   );
 
+  /// [member]'s mute and deafen in voice, followed.
+  VoiceParticipant? _watchVoice(WidgetRef ref, Member member) {
+    for (final participants in ref.watch(voiceProvider(serverKey)).values) {
+      for (final participant in participants) {
+        if (participant.userId == member.id) return participant;
+      }
+    }
+    return null;
+  }
+
   /// The voice part of the menu (desktop UI plan §17.3) for someone in
   /// voice: this device's volume, Mute and Mute soundboard for them, then
   /// what moderators may do.
@@ -217,15 +229,24 @@ class MemberActions {
         OcMenuItem(
           label: 'Server mute',
           icon: OcIcons.micOff,
+          toggle: true,
           checked: participant.serverMuted,
-          onSelected: () => serverMute(member, !participant.serverMuted),
+          watchChecked: (ref) => _watchVoice(ref, member)?.serverMuted ?? false,
+          onSelected: () =>
+              serverMute(member, !(voiceOf(member)?.$2.serverMuted ?? false)),
         ),
       if (deafen)
         OcMenuItem(
           label: 'Server deafen',
           icon: OcIcons.headsetOff,
+          toggle: true,
           checked: participant.serverDeafened,
-          onSelected: () => serverDeafen(member, !participant.serverDeafened),
+          watchChecked: (ref) =>
+              _watchVoice(ref, member)?.serverDeafened ?? false,
+          onSelected: () => serverDeafen(
+            member,
+            !(voiceOf(member)?.$2.serverDeafened ?? false),
+          ),
         ),
       if (targets.isNotEmpty)
         OcMenuItem(
@@ -477,7 +498,17 @@ class MemberActions {
             for (final role in roles)
               OcMenuItem(
                 label: role.name,
+                toggle: true,
                 checked: member.roleIds.contains(role.id),
+                watchChecked: (ref) => ref.watch(
+                  serverProvider(serverKey).select(
+                    (server) =>
+                        server.data?.members[member.id]?.roleIds.contains(
+                          role.id,
+                        ) ??
+                        false,
+                  ),
+                ),
                 // Removing needs only the rank; giving needs the role's
                 // permissions too.
                 onSelected: member.roleIds.contains(role.id) || mayGrant(role)

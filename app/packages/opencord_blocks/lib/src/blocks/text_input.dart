@@ -205,6 +205,7 @@ class _TextInputWidgetState extends State<_TextInputWidget> {
             borderSide: BorderSide(color: theme.colors['accent']!, width: 1.5),
           ),
         ),
+        contextMenuBuilder: theme.textMenu,
       ),
     );
   }

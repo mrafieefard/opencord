@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../common_props.dart';
+import '../pill_slider.dart';
 import '../view.dart';
 
 /// `slider` (design §12.2): numeric range slider; throttles `change` events
@@ -117,24 +118,20 @@ class _SliderWidgetState extends State<_SliderWidget> {
 
     Widget slider = Material(
       type: MaterialType.transparency,
-      child: SliderTheme(
-        data: SliderThemeData(
-          activeTrackColor: theme.colors['accent']!,
-          inactiveTrackColor: theme.colors['border']!,
-          thumbColor: theme.colors['accent']!,
-          overlayColor: theme.colors['accent']!.withAlpha(32),
-          trackHeight: 4,
-          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-        ),
-        child: Slider(
-          value: current,
-          min: safeMin,
-          max: safeMax,
-          divisions: divisions,
-          onChangeStart: !disabled ? _onChangeStart : null,
-          onChanged: !disabled ? _onChanged : null,
-          onChangeEnd: !disabled ? _onChangeEnd : null,
-        ),
+      child: PillSlider(
+        value: current,
+        min: safeMin,
+        max: safeMax,
+        divisions: divisions,
+        trackHeight: 20,
+        boxHeight: 28,
+        fill: theme.colors['accent']!,
+        track: theme.colors['selected']!,
+        handle: theme.colors['on_accent']!,
+        disabledFill: theme.colors['accent']!,
+        onChangeStart: !disabled ? _onChangeStart : null,
+        onChanged: !disabled ? _onChanged : null,
+        onChangeEnd: !disabled ? _onChangeEnd : null,
       ),
     );
 

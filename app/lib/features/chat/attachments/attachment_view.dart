@@ -16,6 +16,7 @@ class AttachmentsView extends StatelessWidget {
     required this.serverKey,
     required this.message,
     this.senderName,
+    this.onSelectionChanged,
   });
 
   final String serverKey;
@@ -23,6 +24,10 @@ class AttachmentsView extends StatelessWidget {
 
   /// Who sent [message], for the media viewer's bottom line.
   final String? senderName;
+
+  /// Told what is selected in a text file's preview, so the message's menu
+  /// can offer to copy it.
+  final ValueChanged<String?>? onSelectionChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -81,7 +86,11 @@ class AttachmentsView extends StatelessWidget {
           else if (item.kind == AttachmentKind.audio)
             AudioCard(serverKey: serverKey, attachment: item, message: message)
           else
-            FileCard(serverKey: serverKey, attachment: item),
+            FileCard(
+              serverKey: serverKey,
+              attachment: item,
+              onSelectionChanged: onSelectionChanged,
+            ),
           const SizedBox(height: OcSpace.s4),
         ],
       ],
