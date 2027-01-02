@@ -494,6 +494,16 @@ impl Paths {
         {
             return;
         }
+        // "Nothing but STUN back": while STUN doesn't come back either,
+        // the path is silent, not carrying no media, and the run waits.
+        if self
+            .udp
+            .as_ref()
+            .is_some_and(|udp| udp.quiet_for(now) >= self.timings.silent_for)
+        {
+            self.rtp_run = None;
+            return;
+        }
         let start = match self.rtp_run {
             Some((start, last)) if now.saturating_duration_since(last) <= RTP_GAP => start,
             _ => now,
@@ -760,7 +770,13 @@ impl Paths {
                 // only at `move_after_silent`, unless UDP answers first.
                 let silent = self.udp_silent(now, self.timings.move_after_silent);
                 if tcp_answered && (!self.high_quality || silent) {
-                    if self.no_media {
+                    // Banned only if UDP still answers STUN: a blackout
+                    // isn't a path that carries no media.
+                    let answering = self
+                        .udp
+                        .as_ref()
+                        .is_some_and(|udp| udp.quiet_for(now) < self.timings.silent_for);
+                    if self.no_media && answering {
                         self.udp_banned = true;
                     }
                     self.use_path(now, MediaPath::Tcp, actions);
@@ -1094,20 +1110,9 @@ mod tests {
     #[test]
     fn a_silent_udp_is_left_only_after_5_s() {
         // UDP's last answer at 10.3 s: TCP opens at 3 s of silence and
-        // answers at 3.5 s, but waits open until 5 s (15.3 s; decided at
-        // the 15.5 s tick).
-        let mut run = on_udp(10_300);
-        run.play(20_000, |t, run| {
-            if t >= 13_800 {
-                answers(run, t, Tcp, 800, 0, u64::MAX);
-            }
-        });
-        assert_eq!(
-            run.after(1000),
-            vec![(13_500, Open(Tcp, 2)), (15_500, Use(2))]
-        );
-
-        // UDP answers at 4 s of silence: TCP is closed, never used.
+        // answers at 3.5 s, but waits open (moving at once would use it at
+        // 13.8 s); UDP answers at 4 s of silence: TCP is closed, never
+        // used. The move at 5 s is `silent_udp_moves_to_tcp_when_tcp_answers`.
         let mut run = on_udp(10_300);
         run.play(20_000, |t, run| {
             if t >= 13_800 {
@@ -1122,6 +1127,66 @@ mod tests {
             vec![(13_500, Open(Tcp, 2)), (14_300, Close(2))]
         );
         assert!(run.uses(Tcp).is_empty());
+    }
+
+    /// Talking on UDP: RTP out every 20 ms from 1 s; media and STUN
+    /// answers come back except while `dark(t)`.
+    fn talking_on_udp(run: &mut Run, t: u64, dark: impl Fn(u64) -> bool) {
+        if let (Some(Udp), Some(id)) = (run.paths.in_use(), run.id(Udp)) {
+            if t >= 1000 && t % 20 == 10 {
+                run.on(RtpSent(id));
+            }
+            if !dark(t) && t.is_multiple_of(20) {
+                run.on(MediaReceived(id));
+            }
+        }
+        if !dark(t) {
+            answers(run, t, Udp, 300, 0, u64::MAX);
+        }
+    }
+
+    #[test]
+    fn a_blackout_while_talking_does_not_ban_udp() {
+        // Everything stops right after the answer at 20.3 s, for 8 s. TCP
+        // answers from 25.5 s, before media comes back over UDP at 28.3 s.
+        let dark = |t: u64| (20_301..28_300).contains(&t);
+        let mut run = on_udp(0);
+        run.play(400_000, |t, run| {
+            talking_on_udp(run, t, dark);
+            if t >= 25_500 {
+                answers(run, t, Tcp, 500, 0, u64::MAX);
+            }
+        });
+        // TCP may be used; UDP is still tried again 5 min later.
+        let used = run.uses(Tcp);
+        assert_eq!(used.len(), 1, "{:?}", run.log);
+        let retried = run.opens(Udp);
+        assert!(
+            retried
+                .iter()
+                .any(|at| *at >= used[0] + 300_000 && *at <= used[0] + 301_000),
+            "UDP opened at {retried:?}, TCP used at {used:?}"
+        );
+    }
+
+    #[test]
+    fn udp_that_goes_silent_both_ways_is_retried() {
+        // A firewall starts blocking UDP right after the answer at 20.3 s.
+        let dark = |t: u64| t > 20_300;
+        let mut run = on_udp(0);
+        run.play(400_000, |t, run| {
+            talking_on_udp(run, t, dark);
+            answers(run, t, Tcp, 900, 0, u64::MAX);
+        });
+        let used = run.uses(Tcp);
+        assert_eq!(used.len(), 1, "{:?}", run.log);
+        let retried = run.opens(Udp);
+        assert!(
+            retried
+                .iter()
+                .any(|at| *at >= used[0] + 300_000 && *at <= used[0] + 301_000),
+            "UDP opened at {retried:?}, TCP used at {used:?}"
+        );
     }
 
     #[test]
@@ -1863,13 +1928,15 @@ mod tests {
             match to {
                 // Back only a minute after the last change.
                 Udp => assert!(left - pair[0].0 >= 60_000, "{changes:?}"),
-                // Away at once: within 5 s of UDP going.
+                // Away without waiting for the minute: within 6 s of UDP
+                // going (MOVE_AFTER_SILENT from the last answer, then
+                // TCP's answer).
                 Tcp => {
                     let went = (30_000..=left)
                         .rev()
                         .find(|t| away(*t) && !away(t - 10))
                         .expect("went");
-                    assert!(left - went <= 5000, "{changes:?}");
+                    assert!(left - went <= 6000, "{changes:?}");
                 }
             }
         }
