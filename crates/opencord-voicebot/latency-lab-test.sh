@@ -68,4 +68,13 @@ done
 out=$(run --seconds 5 --net 3 --timeline)
 check "the default call is still passed on" $([[ $out == *near1:10:2:0* && $out != *--tcp* && $out != *--block-udp* && $out != *--rate* ]]; echo $?)
 
+# The markers carry Unix ms, as the bots' "path ... at" lines do, and come
+# after the tc command, so a failed tc (set -e) leaves no marker.
+grep -q "UDP dropped at \$(date +%s%3N) ms" "$lab"
+check "the block marker has a Unix ms time" $?
+grep -q "UDP back at \$(date +%s%3N) ms" "$lab"
+check "the unblock marker has a Unix ms time" $?
+[[ $(grep -n 'block_udp "\$name"$' "$lab" | head -1 | cut -d: -f1) -lt $(grep -n "UDP dropped at" "$lab" | cut -d: -f1) ]]
+check "the block marker follows the tc command" $?
+
 exit $failed

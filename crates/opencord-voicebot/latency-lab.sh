@@ -341,12 +341,12 @@ for spec in "${blocks[@]}"; do
   [[ -n $at ]] || continue
   (
     sleep "$at"
-    echo "block-udp: $name's UDP dropped"
     block_udp "$name"
+    echo "block-udp: $name's UDP dropped at $(date +%s%3N) ms"
     if [[ -n $for ]]; then
       sleep "$for"
-      echo "block-udp: $name's UDP back"
       unblock_udp "$name"
+      echo "block-udp: $name's UDP back at $(date +%s%3N) ms"
     fi
   ) &
 done
