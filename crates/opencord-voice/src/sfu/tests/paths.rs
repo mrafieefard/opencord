@@ -10,6 +10,7 @@
 
 use std::net::{IpAddr, Ipv6Addr};
 
+use opencord_media::transport::{JOIN_UDP_CAP, local_candidate};
 use str0m::net::Protocol;
 use str0m::{CandidateKind, IceConnectionState};
 
@@ -38,14 +39,6 @@ fn label_at_node(n: u64) -> SocketAddr {
         )),
         9,
     )
-}
-
-/// Decision 11: the priority of a session's `nth` local candidate, one
-/// counter for both address families, so a later candidate is always
-/// lower. The same formula as the app's `local_candidate`
-/// (`opencord-media`, `transport/paths.rs`).
-fn nth_priority(nth: u32) -> u32 {
-    (126 << 24) | ((60_000 - 2 * nth) << 8) | 255
 }
 
 /// A host candidate; `priority` replaces the one str0m would give it.
@@ -312,8 +305,9 @@ impl Paths {
     }
 
     /// Opens a path for client `index` and gives str0m its candidate, the
-    /// latest local one, with Decision 11's priority unless `priority`
-    /// says otherwise; returns the path's index.
+    /// latest local one, made by the app's `local_candidate` (Decision 11:
+    /// one counter for both address families) unless `priority` says
+    /// otherwise; returns the path's index.
     fn add_path(&mut self, index: usize, via: Via, priority: Option<u32>) -> usize {
         let (local, remote, at_node) = match via {
             Via::Udp(local) => {
@@ -333,12 +327,11 @@ impl Paths {
         };
         let client = &mut self.clients[index];
         let nth = u32::try_from(client.paths.len()).unwrap();
-        let priority = match (priority, self.str0m_priorities) {
-            (Some(priority), _) => Some(priority),
-            (None, true) => None,
-            (None, false) => Some(nth_priority(nth)),
+        let candidate = match (priority, self.str0m_priorities) {
+            (Some(priority), _) => host(local, Some(priority)),
+            (None, true) => host(local, None),
+            (None, false) => local_candidate(local, nth),
         };
-        let candidate = host(local, priority);
         assert!(
             client.rtc.add_local_candidate(candidate.clone()).is_some(),
             "str0m took {local}"
@@ -957,9 +950,6 @@ fn paths_of_different_families_live_together() {
     );
 }
 
-/// How long the transport lets UDP that answers STUN connect before it
-/// moves (plan: `JOIN_UDP_CAP`).
-const JOIN_UDP_CAP: Duration = Duration::from_secs(6);
 /// Before when a handshake moved at `JOIN_UDP_CAP` must connect.
 const CONNECTED_BY: Duration = Duration::from_millis(8500);
 

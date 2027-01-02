@@ -26,7 +26,14 @@ mod h264;
 #[cfg(any(test, feature = "testing"))]
 pub mod impairment;
 mod media;
+mod paths;
 pub mod transform;
+
+pub use paths::{
+    JOIN_TCP_AFTER, JOIN_UDP_CAP, LOST_AFTER, MEDIA_SILENT_FOR, MediaPath, PathTimings,
+    RETRY_UDP_EVERY, RETURN_AT_MOST_EVERY, SILENT_FOR, TCP_SILENT_FOR, UDP_PROVEN_FOR,
+    local_candidate,
+};
 
 /// How long a dropped gateway is tried again, as long as the node keeps
 /// the voice session.
