@@ -972,3 +972,50 @@ fn a_viewer_who_leaves_its_media_socket_gets_its_picture_back() {
 
     assert_eq!(net.clients[bob].last_layer(track.ssrc), top);
 }
+
+#[test]
+fn a_viewer_sent_no_video_is_tried_again_now_and_then() {
+    // Bob's estimate sank below the lowest layer, so he is sent nothing
+    // but Alice's voice. The estimate then follows what the voice carries,
+    // and probes from there may never lift it, even on a downlink that is
+    // fine (a slow sender's bursts sink it on a good one): the node gives
+    // him room for the lowest layer again now and then, not all the time.
+    let mut net = Net::new();
+    let (alice, bob, _) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 180)]);
+    talk_for(&mut net, alice, Duration::from_secs(3));
+    assert_eq!(net.clients[bob].last_layer(track.ssrc), Some(0));
+    net.limit_downlink(
+        bob,
+        Some(NetemConfig::new().link(Bitrate::kbps(80), DataSize::bytes(5_000))),
+    );
+    talk_for(&mut net, alice, Duration::from_secs(10));
+    let starved = net.now;
+
+    // Tried again, one second at a time.
+    let mut tried = 0;
+    let mut was_sent = false;
+    for _ in 0..40 {
+        let second = net.now;
+        talk_for(&mut net, alice, Duration::from_secs(1));
+        let sent = !net.clients[bob].video_on(track.ssrc, second).is_empty();
+        tried += usize::from(sent && !was_sent);
+        was_sent = sent;
+    }
+
+    eprintln!("tried {tried} times in 40 s from {:?}", net.now - starved);
+    assert!(tried >= 2, "tried {tried} times in 40 s");
+    assert!(tried <= 4, "tried {tried} times in 40 s");
+}
+
+/// `index` talks, 80 bytes every 20 ms, for `duration`.
+fn talk_for(net: &mut Net, index: usize, duration: Duration) {
+    let end = net.now + duration;
+    while net.now < end {
+        let now = net.now;
+        net.clients[index].send_audio(now, &[0x55; 80]);
+        net.run(Duration::from_millis(20));
+    }
+}

@@ -53,6 +53,11 @@ pub(super) const INITIAL_ESTIMATE: u64 = 1_000_000;
 /// after 15 s of no change: after congestion clears, its estimate stays at
 /// 1.5 times what is being sent.
 const PROBE_EVERY: Duration = Duration::from_secs(5);
+/// A viewer sent no video is given room for the lowest layers again at
+/// most this often...
+const STARVED_TRY_EVERY: Duration = Duration::from_secs(15);
+/// ...for this long.
+const STARVED_TRY_FOR: Duration = Duration::from_secs(2);
 /// A receiver that gets a lower layer of something than it asked for, and
 /// has shown no congestion for this long, is taken to have room for it: its
 /// estimate starts again above what that needs ([`TRUST_MARGIN`]). An
@@ -713,6 +718,17 @@ impl Sfu {
             let budget = within_loss_cap(peer, estimated, &offers);
             let (sent, floor) = video_cost(&peer.sending, &offers);
             let budget = pause::within_pause_cap(peer, now, budget, sent, floor);
+            // A try for a viewer sent no video holds room for the lowest
+            // layers a moment, whatever the estimate says meanwhile: the
+            // estimator measures them then.
+            let trying = peer
+                .starved_tried
+                .is_some_and(|at| now.saturating_duration_since(at) < STARVED_TRY_FOR);
+            let budget = if trying {
+                budget.max((floor as f64 * (1.0 + allocation::UPGRADE_HEADROOM)).ceil() as u64)
+            } else {
+                budget
+            };
             let waiting = peer.sending.iter().any(Sending::waiting);
             let may_ask = peer.pause.may_ask(now, waiting);
             let mut asked = false;
@@ -839,8 +855,27 @@ impl Sfu {
                 // Otherwise a viewer held below what it asked for since its
                 // downlink was congested probes from where it is: a jump
                 // would itself take it up, and down again, every probe.
+                // A viewer sent no video at all while it wants some starts
+                // where the lowest layers fit: with nothing but sound to
+                // measure, probes from a sunken estimate don't bring it
+                // back (a sender's bursts can sink it on a good downlink).
+                // At most every STARVED_TRY_EVERY: on a downlink that
+                // really can't carry them, each try costs a moment of sound.
+                let starved = floor > 0
+                    && peer
+                        .sending
+                        .iter()
+                        .all(|sending| sending.want.is_none() || sending.target.is_none())
+                    && peer
+                        .starved_tried
+                        .is_none_or(|at| now.saturating_duration_since(at) >= STARVED_TRY_EVERY);
+                if starved {
+                    peer.starved_tried = Some(now);
+                }
                 let start = if trusted {
                     (desired_bitrate as f64 * TRUST_MARGIN) as u64
+                } else if starved {
+                    peer.estimate.max(lowest_layers_fit(floor, audio))
                 } else if held_below {
                     peer.estimate
                 } else {
@@ -1099,6 +1134,13 @@ fn video_cost(sending: &[Sending], offers: &[Offer]) -> (u64, u64) {
         .filter_map(|sending| offer_of(sending)?.layers.first().map(|option| option.cost))
         .sum();
     (sent, floor)
+}
+
+/// The estimate that carries `floor` bits per second of video, with the
+/// headroom a switch up asks for, beside `audio`.
+fn lowest_layers_fit(floor: u64, audio: u64) -> u64 {
+    let video = floor as f64 * (1.0 + allocation::UPGRADE_HEADROOM);
+    ((video + audio as f64) / VIDEO_SHARE).ceil() as u64
 }
 
 /// A track as receivers could get it.

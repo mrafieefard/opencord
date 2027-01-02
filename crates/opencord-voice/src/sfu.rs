@@ -192,6 +192,9 @@ struct Peer {
     /// or heavy loss reported), and when a probe was last asked for.
     congested: Option<Instant>,
     probed: Option<Instant>,
+    /// When it was last given room for the lowest layers while it was
+    /// sent no video.
+    starved_tried: Option<Instant>,
     /// The worst video loss it reported since layers were last chosen, and
     /// its reports smoothed (half the last report, half before).
     reported_loss: Option<f32>,
@@ -355,6 +358,7 @@ impl Sfu {
                 estimate: video::INITIAL_ESTIMATE,
                 congested: None,
                 probed: None,
+                starved_tried: None,
                 reported_loss: None,
                 smoothed_loss: 0.0,
                 loss_cap: None,
