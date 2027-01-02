@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use semver::Version;
 use serde::Deserialize;
 
+use crate::system::SystemVersion;
+
 /// This system's app archive in `release.json`'s `platforms`.
 pub const PLATFORM: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Some("client-linux-x64")
@@ -33,6 +35,11 @@ pub struct Asset {
     pub url: String,
     pub size: u64,
     pub sha256: String,
+    /// The oldest system the file's app starts on, such as `15.0`. Only the
+    /// macOS app has one. It stays text here, so that one system's entry
+    /// can't make the whole file unreadable for the others.
+    #[serde(default)]
+    pub min_os: Option<String>,
 }
 
 /// What can be wrong with a `release.json`.
@@ -50,6 +57,12 @@ pub enum ManifestError {
     NoPlatform,
     /// A hash that isn't 64 hex digits, or a file name with a path in it.
     BadAsset,
+    /// The build doesn't start on this system: it is older than the build's
+    /// minimum.
+    SystemTooOld {
+        needs: SystemVersion,
+        has: SystemVersion,
+    },
 }
 
 impl std::fmt::Display for ManifestError {
@@ -62,6 +75,10 @@ impl std::fmt::Display for ManifestError {
             }
             Self::NoPlatform => f.write_str("the release has no build for this system"),
             Self::BadAsset => f.write_str("release.json describes a file wrongly"),
+            Self::SystemTooOld { needs, has } => write!(
+                f,
+                "the newest Opencord needs macOS {needs} or later, and this Mac has {has}"
+            ),
         }
     }
 }
@@ -98,6 +115,24 @@ impl Manifest {
         self.platforms
             .get(platform)
             .ok_or(ManifestError::NoPlatform)
+    }
+
+    /// Whether `platform`'s build starts on `system`
+    /// ([`SystemVersion::current`]). A release that names no minimum does,
+    /// and so does any when the system's version isn't known.
+    pub fn check_system(
+        &self,
+        platform: &str,
+        system: Option<SystemVersion>,
+    ) -> Result<(), ManifestError> {
+        let (Some(needs), Some(has)) = (&self.asset(platform)?.min_os, system) else {
+            return Ok(());
+        };
+        let needs = SystemVersion::parse(needs).ok_or(ManifestError::BadAsset)?;
+        if has < needs {
+            return Err(ManifestError::SystemTooOld { needs, has });
+        }
+        Ok(())
     }
 }
 
@@ -146,6 +181,47 @@ mod tests {
         let read = Manifest::parse(text.as_bytes(), "v0.0.2-beta.3", PLATFORM).unwrap();
         assert_eq!(read.version, Version::parse("0.0.2-beta.3").unwrap());
         assert_eq!(read.asset(PLATFORM).unwrap().size, 10);
+    }
+
+    fn needing(min_os: serde_json::Value) -> Manifest {
+        let hash = "a".repeat(64);
+        let text = manifest("v0.0.2", "0.0.2", &hash, "x.tar.gz");
+        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        value["platforms"][PLATFORM]["min_os"] = min_os;
+        Manifest::parse(value.to_string().as_bytes(), "v0.0.2", PLATFORM).unwrap()
+    }
+
+    #[test]
+    fn a_build_for_a_newer_system_is_refused() {
+        let release = needing("15.0".into());
+        let on = |system| release.check_system(PLATFORM, SystemVersion::parse(system));
+
+        assert_eq!(on("15"), Ok(()));
+        assert_eq!(on("15.8.1"), Ok(()));
+        assert_eq!(on("26.0"), Ok(()));
+        let refused = on("14.7.1").unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "the newest Opencord needs macOS 15.0 or later, and this Mac has 14.7.1"
+        );
+    }
+
+    #[test]
+    fn without_a_minimum_or_a_known_system_a_build_is_taken() {
+        let old = SystemVersion::parse("13.0");
+        assert_eq!(
+            needing(serde_json::Value::Null).check_system(PLATFORM, old),
+            Ok(())
+        );
+        assert_eq!(needing("15.0".into()).check_system(PLATFORM, None), Ok(()));
+    }
+
+    #[test]
+    fn a_minimum_that_cannot_be_read_is_refused() {
+        assert_eq!(
+            needing("fifteen".into()).check_system(PLATFORM, SystemVersion::parse("15.0")),
+            Err(ManifestError::BadAsset)
+        );
     }
 
     #[test]

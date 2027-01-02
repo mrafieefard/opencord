@@ -323,6 +323,16 @@ ASSETS = {
 OPTIONAL = {"android-apk"}
 
 
+def macos_minimum() -> str:
+    """The oldest macOS the app starts on, from the Xcode project that builds
+    it, so that what the updater checks is what was built."""
+    project = ROOT / "app" / "macos" / "Runner.xcodeproj" / "project.pbxproj"
+    found = set(re.findall(r"MACOSX_DEPLOYMENT_TARGET = ([^;]+);", project.read_text()))
+    if len(found) != 1 or not re.fullmatch(r"\d+(\.\d+){0,2}", next(iter(found))):
+        raise SystemExit(f"{project.name}: one MACOSX_DEPLOYMENT_TARGET expected, found {sorted(found)}")
+    return found.pop()
+
+
 def manifest(version_text: str, dist: Path, image: str | None) -> None:
     """Writes `release.json` and `SHA256SUMS` beside the release files."""
     version = Version.parse(version_text)
@@ -349,6 +359,9 @@ def manifest(version_text: str, dist: Path, image: str | None) -> None:
     missing = sorted(set(ASSETS.values()) - set(platforms) - OPTIONAL)
     if missing:
         raise SystemExit(f"missing release files: {', '.join(missing)}")
+    # An updater leaves a build alone that its Mac is too old for
+    # (crates/opencord-update/src/system.rs).
+    platforms["client-macos-universal"]["min_os"] = macos_minimum()
     data = {
         "schema": 1,
         "version": str(version),

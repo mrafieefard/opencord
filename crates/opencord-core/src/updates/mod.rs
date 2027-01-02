@@ -41,6 +41,7 @@ use opencord_update::layout::{self, Layout};
 use opencord_update::pending::DownloadNote;
 use opencord_update::release::ManifestError;
 use opencord_update::signature::{self, KeyError};
+use opencord_update::system::SystemVersion;
 use opencord_update::track::Track;
 
 use github::Github;
@@ -126,6 +127,8 @@ pub struct Updater {
     track: Track,
     installed: Version,
     platform: &'static str,
+    /// The version of the system running now, where builds have a minimum.
+    system: Option<SystemVersion>,
     http: reqwest::Client,
     throttle: Arc<dyn Throttle>,
     key: Result<Option<VerifyingKey>, KeyError>,
@@ -150,6 +153,7 @@ impl Updater {
             track,
             installed,
             platform,
+            system: SystemVersion::current(),
             http,
             throttle,
             key: signature::built_in_key(),
@@ -178,6 +182,7 @@ impl Updater {
             track,
             installed,
             platform,
+            system: SystemVersion::current(),
             http,
             throttle,
             key: signature::built_in_key(),
@@ -226,6 +231,10 @@ impl Updater {
         if !check::takes(&self.installed, &version, self.track) {
             return Ok(CheckOutcome::UpToDate);
         }
+        release
+            .manifest
+            .check_system(self.platform, self.system)
+            .map_err(UpdateError::Manifest)?;
         if self.waiting(&version) && self.layout.confirm_pending(&version, now_ms())? {
             return Ok(CheckOutcome::AlreadyWaiting(version));
         }

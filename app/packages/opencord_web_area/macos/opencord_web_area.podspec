@@ -11,7 +11,7 @@ Pod::Spec.new do |s|
   s.source_files     = 'Classes/**/*.swift'
   s.dependency 'FlutterMacOS'
   s.frameworks       = 'WebKit'
-  s.platform         = :osx, '13.0'
+  s.platform         = :osx, '15.0'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
   s.swift_version    = '5.0'
 end

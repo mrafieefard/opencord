@@ -85,7 +85,7 @@ const config: ExpoConfig = {
         android: { minSdkVersion: 26, useLegacyPackaging: true, buildArchs: ['arm64-v8a', 'x86_64'] },
         // @react-native-menu/menu 2.0.0 imports "RCTBridge.h" as a local
         // header, which the precompiled React core doesn't provide.
-        ios: { buildReactNativeFromSource: true },
+        ios: { deploymentTarget: '18.0', buildReactNativeFromSource: true },
       },
     ],
   ],
