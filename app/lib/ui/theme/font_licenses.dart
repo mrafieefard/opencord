@@ -11,6 +11,8 @@ void registerFontLicenses() {
       ('Solar Icons', 'Solar-CC-BY-4.0.txt'),
       ('emoji-data', 'emoji-data-MIT.txt'),
       ('Twemoji', 'Twemoji-CC-BY-4.0.txt'),
+      // Finds the person for the camera's background.
+      ('MediaPipe Selfie Segmentation', 'MediaPipe-Apache-2.0.txt'),
       (
         'OpenH264 Video Codec provided by Cisco Systems, Inc.',
         'OpenH264-BINARY_LICENSE.txt',

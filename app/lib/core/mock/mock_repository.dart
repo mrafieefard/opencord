@@ -4024,6 +4024,27 @@ class MockRepository implements OpencordRepository {
 
   String? cameraDevice;
 
+  /// The camera's background is only kept, for tests.
+  @override
+  Future<void> setCameraBackground(
+    CameraBackground background, {
+    String? picture,
+  }) async {
+    if (cameraBackgroundError case final error?) throw error;
+    cameraBackground = (background, picture);
+  }
+
+  (CameraBackground, String?) cameraBackground = (CameraBackground.none, null);
+
+  /// Thrown when a background is set or a picture kept, for tests.
+  RepoException? cameraBackgroundError;
+
+  @override
+  Future<String> keepCameraBackground(String path) async {
+    if (cameraBackgroundError case final error?) throw error;
+    return path;
+  }
+
   @override
   Future<List<(String, String)>> cameras() async => const [
     ('mock-camera', 'Mock camera'),

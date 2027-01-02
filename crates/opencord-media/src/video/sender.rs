@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 use crate::transport::{Layer, VideoFrame};
+use crate::video::background::{Replacer, SharedBackground};
 use crate::video::camera::RawFrame;
 use crate::video::codec::convert;
 use crate::video::codec::encoder::{Backend, Encoder, EncoderConfig};
@@ -77,15 +78,19 @@ pub struct VideoSender {
 
 impl VideoSender {
     /// Encodes a camera's frames into `layers`, handing each picture to
-    /// `send` and each camera frame to `preview` first.
+    /// `send` and each camera frame to `preview` first. Both only ever see
+    /// them with `background` behind the person.
     pub fn camera(
         track_id: String,
         layers: Vec<Layer>,
         frames: Receiver<RawFrame>,
+        background: SharedBackground,
         send: impl FnMut(VideoFrame) + Send + 'static,
         preview: impl FnMut(&Picture) + Send + 'static,
     ) -> Self {
-        Self::start(Sending::new(track_id, layers, None, send, preview), frames)
+        let mut sending = Sending::new(track_id, layers, None, send, preview);
+        sending.background = background;
+        Self::start(sending, frames)
     }
 
     /// Encodes a screen's frames into `layers` (see `screen_layers`, from
@@ -211,6 +216,10 @@ struct Sending<S, P> {
     last: Option<(Picture, Instant)>,
     decoder: RawDecoder,
     scaler: Scaler,
+    /// What stands behind the person in a camera's pictures; a screen's
+    /// are never touched.
+    background: SharedBackground,
+    replacer: Replacer,
     send: S,
     preview: P,
     /// See [`VideoSender::encoder`].
@@ -246,6 +255,8 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
             layers: layer_states(layers),
             decoder: RawDecoder::new(),
             scaler: Scaler::new(),
+            background: SharedBackground::default(),
+            replacer: Replacer::new(),
             send,
             preview,
             encoder: Arc::default(),
@@ -397,6 +408,11 @@ impl<S: FnMut(VideoFrame), P: FnMut(&Picture)> Sending<S, P> {
                 self.stats.dropped("unreadable");
                 return;
             }
+        };
+        let picture = if self.screen.is_some() {
+            picture
+        } else {
+            self.replacer.apply(&self.background.get(), picture)
         };
         (self.preview)(&picture);
         self.encode_picture(picture);
@@ -697,6 +713,7 @@ mod tests {
             "cam".to_owned(),
             camera_layers(1280, 720),
             captured,
+            SharedBackground::default(),
             move |frame| {
                 let _ = sent.send(frame);
             },

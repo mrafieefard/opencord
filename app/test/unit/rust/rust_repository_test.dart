@@ -1514,6 +1514,30 @@ void main() {
       expect(harness.core.calls.last, 'cameraStart:pipewire:usb-camera');
     });
 
+    test("the camera's background reaches the core", () async {
+      final harness = await ready();
+      final kept = await harness.repository.keepCameraBackground('/a.png');
+      for (final (background, picture) in [
+        (CameraBackground.none, kept),
+        (CameraBackground.blur, kept),
+        (CameraBackground.picture, kept),
+        // Without its picture the room is still hidden.
+        (CameraBackground.picture, null),
+      ]) {
+        await harness.repository.setCameraBackground(
+          background,
+          picture: picture,
+        );
+      }
+
+      expect(harness.core.cameraBackgrounds, const [
+        core.CameraBackground.none(),
+        core.CameraBackground.blur(),
+        core.CameraBackground.picture(path: '/a.png.kept'),
+        core.CameraBackground.blur(),
+      ]);
+    });
+
     test('a camera picked while it is live starts again on it', () async {
       final harness = await inTwoCalls();
       await harness.repository.setVoiceSelf(camera: true);

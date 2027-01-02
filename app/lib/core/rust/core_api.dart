@@ -78,6 +78,13 @@ abstract interface class CoreApi {
   /// opens it. Nothing starts now.
   void cameraChoose(String? deviceId);
 
+  /// What stands behind the person in this device's camera. A picture that
+  /// can't be opened is an error, and the room is blurred instead.
+  Future<void> cameraBackground(core.CameraBackground background);
+
+  /// Keeps a copy of the picture at [path] for [cameraBackground]; its path.
+  Future<String> cameraBackgroundKeep(String path);
+
   Future<core.ScreenShareStarted> screenShareStart(
     core.ScreenShareRequest request,
     String? sourceId,
@@ -1060,6 +1067,14 @@ class FrbCoreApi implements CoreApi {
 
   @override
   void cameraChoose(String? deviceId) => frb.cameraChoose(deviceId: deviceId);
+
+  @override
+  Future<void> cameraBackground(core.CameraBackground background) =>
+      frb.cameraBackground(background: background);
+
+  @override
+  Future<String> cameraBackgroundKeep(String path) =>
+      frb.cameraBackgroundKeep(path: path);
 
   @override
   Future<core.ScreenShareStarted> screenShareStart(

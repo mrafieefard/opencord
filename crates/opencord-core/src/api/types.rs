@@ -1433,6 +1433,18 @@ pub struct CameraDevice {
     pub name: String,
 }
 
+/// What stands behind the person in this device's camera.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CameraBackground {
+    /// The room as it is.
+    None,
+    Blur,
+    /// A picture `camera_background_keep` keeps.
+    Picture {
+        path: String,
+    },
+}
+
 /// This device's camera, on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraStarted {

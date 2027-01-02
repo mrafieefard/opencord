@@ -830,6 +830,19 @@ abstract interface class OpencordRepository {
   /// [RepoException] says why.
   Future<void> chooseCamera(String? deviceId);
 
+  /// What stands behind the person in this device's camera from now on, in
+  /// every call; [picture] is the path of the one kept for
+  /// [CameraBackground.picture]. If it can't be opened the room is blurred
+  /// and a [RepoException] says so.
+  Future<void> setCameraBackground(
+    CameraBackground background, {
+    String? picture,
+  });
+
+  /// Keeps a copy of the picture at [path] for [setCameraBackground], in
+  /// place of the last one; the copy's path.
+  Future<String> keepCameraBackground(String path);
+
   /// The cameras there are, as (device id, name). On Linux listing them
   /// may ask for camera access first (the Camera portal).
   Future<List<(String, String)>> cameras();

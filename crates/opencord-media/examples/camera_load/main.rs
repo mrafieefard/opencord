@@ -6,6 +6,9 @@
 //! but the virtual camera.
 //!
 //!   cargo run --release -p opencord-media --features testing --example camera_load -- mjpeg
+//!
+//! A second argument puts something behind the person: `blur`, or a
+//! picture's path.
 
 #[cfg(target_os = "linux")]
 mod linux;

@@ -1,5 +1,17 @@
 import 'package:flutter/foundation.dart';
 
+/// What stands behind the person in this device's camera.
+enum CameraBackground {
+  none('None', 'Shows your room'),
+  blur('Blur', 'Blurs your room'),
+  picture('Picture', 'Puts a picture behind you');
+
+  const CameraBackground(this.label, this.description);
+
+  final String label;
+  final String description;
+}
+
 /// Video to draw in a tile (Phase 2 plan §7.11): a camera's texture, which
 /// the core fills at the tile's size while the tile asks for it.
 @immutable

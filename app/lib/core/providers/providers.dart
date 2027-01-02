@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/hotkeys.dart';
 
+import 'package:opencord/core/logs/app_log.dart';
 import 'package:opencord/core/model/attachment.dart';
 import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/model/misc.dart';
@@ -39,6 +40,7 @@ import 'package:opencord/core/providers/user_audio.dart';
 import 'package:opencord/core/providers/voice_calls.dart';
 import 'package:opencord/core/providers/voice_reconnect.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/core/settings/camera_background.dart';
 import 'package:opencord/core/settings/local_prefs.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
 
@@ -84,6 +86,7 @@ final eventPumpProvider = Provider<void>((ref) {
     fireImmediately: true,
   );
   _chooseNoiseSuppression(ref, repository);
+  _followCameraBackground(ref, repository);
   ref.listen(
     soundboardPrefsProvider,
     (_, prefs) => repository.setSoundboardListening(
@@ -308,6 +311,37 @@ void _toggle(Ref ref, HotkeyAction action) {
     case HotkeyAction.pushToTalk || HotkeyAction.prioritySpeaker:
       break;
   }
+}
+
+/// Keeps the camera's background as chosen, from the start: before a
+/// camera can be turned on.
+void _followCameraBackground(Ref ref, OpencordRepository repository) {
+  Future<void> apply(CameraBackgroundPrefs prefs) async {
+    try {
+      await repository.setCameraBackground(
+        prefs.background,
+        picture: prefs.picture,
+      );
+    } on RepoException catch (error) {
+      appLog('The camera background was not set: $error', name: 'voice');
+      // Something else was chosen meanwhile.
+      if (!ref.mounted || ref.read(cameraBackgroundProvider) != prefs) return;
+      if (prefs.background != CameraBackground.picture) return;
+      ref.read(cameraBackgroundProvider.notifier).pictureLost();
+      ref
+          .read(audioNoticeProvider.notifier)
+          .show(
+            "Your camera's background picture couldn't be opened. "
+            'Your room is blurred instead.',
+          );
+    }
+  }
+
+  ref.listen(
+    cameraBackgroundProvider,
+    (_, prefs) => unawaited(apply(prefs)),
+    fireImmediately: true,
+  );
 }
 
 /// On the first run, High noise suppression when this computer runs it

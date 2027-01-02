@@ -109,6 +109,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  CameraBackground dco_decode_box_autoadd_camera_background(dynamic raw);
+
+  @protected
   CertificateStep dco_decode_box_autoadd_certificate_step(dynamic raw);
 
   @protected
@@ -344,6 +347,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WebAppInfo dco_decode_box_autoadd_web_app_info(dynamic raw);
+
+  @protected
+  CameraBackground dco_decode_camera_background(dynamic raw);
 
   @protected
   CameraDevice dco_decode_camera_device(dynamic raw);
@@ -1341,6 +1347,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CameraBackground sse_decode_box_autoadd_camera_background(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CertificateStep sse_decode_box_autoadd_certificate_step(
     SseDeserializer deserializer,
   );
@@ -1648,6 +1659,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WebAppInfo sse_decode_box_autoadd_web_app_info(SseDeserializer deserializer);
+
+  @protected
+  CameraBackground sse_decode_camera_background(SseDeserializer deserializer);
 
   @protected
   CameraDevice sse_decode_camera_device(SseDeserializer deserializer);
@@ -2854,6 +2868,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_camera_background(
+    CameraBackground self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_certificate_step(
     CertificateStep self,
     SseSerializer serializer,
@@ -3258,6 +3278,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_web_app_info(
     WebAppInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_camera_background(
+    CameraBackground self,
     SseSerializer serializer,
   );
 

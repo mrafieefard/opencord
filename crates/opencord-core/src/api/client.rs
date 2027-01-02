@@ -12,19 +12,19 @@ use opencord_media::audio::processing;
 use tokio::runtime::Runtime;
 
 use super::types::{
-    AddServerOutcome, AudioDevices, AudioSettings, Ban, CameraDevice, CameraStarted, Channel,
-    ChannelChanges, ChannelKind, ChannelPosition, CommandChoice, CommandList, CommandOptionValue,
-    CommandOutcome, CommandSettingsChanges, CoreError, CoreEvent, DefaultSound, DomainCheck,
-    DomainKind, DomainUpdate, GeneratedIdentity, HotkeyBinding, HotkeySupport, IdentityInfo,
-    Invite, LavalinkNodeChanges, LavalinkNodeSettings, LavalinkNodes, LocalSong, MediaEvent,
-    Member, Message, MusicAction, MusicBlock, MusicPlacement, MusicRepeat, MusicSearchResults,
-    MusicSession, MusicSettings, MusicSettingsChanges, NetworkInfo, NetworkSettingsChanges,
-    NoiseSuppressionMode, OverwriteTargetKind, PermissionOverwrite, PresenceStatus, Role,
-    RoleChanges, ScreenAudioApp, ScreenAudioSupport, ScreenShareRequest, ScreenShareStarted,
-    ScreenSource, ScreenThumbnail, Server, ServerChanges, ServerInfo, SoundDraft, SoundSelection,
-    SoundboardSound, SoundboardSoundChanges, StreamSourceKind, TextureStats, TrustedFingerprint,
-    TunnelKind, User, VideoSupport, VideoWant, VoiceCue, VoiceFocus, VoiceSettings,
-    VoiceSettingsChanges, VoiceState,
+    AddServerOutcome, AudioDevices, AudioSettings, Ban, CameraBackground, CameraDevice,
+    CameraStarted, Channel, ChannelChanges, ChannelKind, ChannelPosition, CommandChoice,
+    CommandList, CommandOptionValue, CommandOutcome, CommandSettingsChanges, CoreError, CoreEvent,
+    DefaultSound, DomainCheck, DomainKind, DomainUpdate, GeneratedIdentity, HotkeyBinding,
+    HotkeySupport, IdentityInfo, Invite, LavalinkNodeChanges, LavalinkNodeSettings, LavalinkNodes,
+    LocalSong, MediaEvent, Member, Message, MusicAction, MusicBlock, MusicPlacement, MusicRepeat,
+    MusicSearchResults, MusicSession, MusicSettings, MusicSettingsChanges, NetworkInfo,
+    NetworkSettingsChanges, NoiseSuppressionMode, OverwriteTargetKind, PermissionOverwrite,
+    PresenceStatus, Role, RoleChanges, ScreenAudioApp, ScreenAudioSupport, ScreenShareRequest,
+    ScreenShareStarted, ScreenSource, ScreenThumbnail, Server, ServerChanges, ServerInfo,
+    SoundDraft, SoundSelection, SoundboardSound, SoundboardSoundChanges, StreamSourceKind,
+    TextureStats, TrustedFingerprint, TunnelKind, User, VideoSupport, VideoWant, VoiceCue,
+    VoiceFocus, VoiceSettings, VoiceSettingsChanges, VoiceState,
 };
 use crate::client::Client;
 use crate::frb_generated::StreamSink;
@@ -1229,6 +1229,20 @@ pub fn camera_stop() -> Result<(), CoreError> {
 pub fn camera_choose(device_id: Option<String>) -> Result<(), CoreError> {
     client()?.camera_choose(device_id);
     Ok(())
+}
+
+/// What stands behind the person in this device's camera, in every call
+/// from now on. A picture that can't be opened is an error, and the room is
+/// blurred instead: it never shows when it should be hidden.
+pub async fn camera_background(background: CameraBackground) -> Result<(), CoreError> {
+    on_runtime(move |client| async move { client.camera_background(background).await }).await
+}
+
+/// Keeps a copy of the picture at `path` to stand behind the person, in
+/// place of the last one kept; the copy's path, for `camera_background`.
+pub async fn camera_background_keep(path: String) -> Result<String, CoreError> {
+    let client = client()?;
+    on_blocking(move || client.camera_background_keep(&path)).await
 }
 
 /// Goes live in this device's voice channel (Phase 2 plan §9): where the

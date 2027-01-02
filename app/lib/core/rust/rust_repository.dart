@@ -2651,6 +2651,26 @@ class RustRepository implements OpencordRepository {
   }
 
   @override
+  Future<void> setCameraBackground(
+    CameraBackground background, {
+    String? picture,
+  }) => _call(
+    () => _core.cameraBackground(switch ((background, picture)) {
+      (CameraBackground.none, _) => const core.CameraBackground.none(),
+      (CameraBackground.picture, final path?) => core.CameraBackground.picture(
+        path: path,
+      ),
+      // A picture without its path still hides the room.
+      (CameraBackground.blur || CameraBackground.picture, _) =>
+        const core.CameraBackground.blur(),
+    }),
+  );
+
+  @override
+  Future<String> keepCameraBackground(String path) =>
+      _call(() => _core.cameraBackgroundKeep(path));
+
+  @override
   Future<List<(String, String)>> cameras() async => [
     for (final camera in await _call(_core.cameraDevices))
       (camera.id, camera.name),

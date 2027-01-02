@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 use crate::api::types::{CameraProblem, CoreError, MediaEvent, VideoTrackKind, VideoWant};
 use crate::media::MediaNotice;
 
+pub(crate) mod background;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub mod flutter;
 #[cfg(target_os = "linux")]
@@ -175,6 +176,8 @@ pub struct Video {
     engine: Engine,
     hub: Mutex<Hub>,
     cameras: Arc<dyn Cameras>,
+    /// What stands behind the person in this device's camera, in any call.
+    background: background::Choice,
     /// Held while a camera opens: tabs switched faster than that would
     /// open the device twice, and the second open finds it taken.
     opening: tokio::sync::Mutex<()>,
@@ -291,6 +294,7 @@ impl Video {
             engine: Arc::new(Mutex::new(None)),
             hub: Mutex::new(Hub::default()),
             cameras,
+            background: background::Choice::default(),
             opening: tokio::sync::Mutex::new(()),
         }
     }
@@ -1039,6 +1043,7 @@ mod camera {
     use std::time::{Duration, Instant};
 
     use opencord_media::transport::{Layer, TrackError, TrackKind, TrackRequest};
+    use opencord_media::video::background::SharedBackground;
     use opencord_media::video::camera::{CameraError, Capture, RawFrame};
     use opencord_media::video::codec::scale::Scaler;
     use opencord_media::video::layers::camera_layers;
@@ -1062,6 +1067,7 @@ mod camera {
         pub sender: VideoSender,
         pub preview_size: Arc<Mutex<(u32, u32)>>,
         preview: Option<Arc<dyn FrameSink>>,
+        background: SharedBackground,
         /// What keeps the camera capturing; none while paused or starting
         /// again.
         capture: Option<Box<dyn Send>>,
@@ -1174,6 +1180,7 @@ mod camera {
                 self.request.layers.clone(),
                 frames,
                 Arc::clone(&self.outlet),
+                self.background.clone(),
                 self.preview.clone(),
                 Arc::clone(&self.preview_size),
             );
@@ -1241,6 +1248,7 @@ mod camera {
         layers: Vec<Layer>,
         frames: Receiver<RawFrame>,
         outlet: Outlet,
+        background: SharedBackground,
         preview: Option<Arc<dyn FrameSink>>,
         preview_size: Arc<Mutex<(u32, u32)>>,
     ) -> VideoSender {
@@ -1248,6 +1256,7 @@ mod camera {
             track_id,
             layers,
             frames,
+            background,
             move |frame| {
                 if let Some(connection) = lock(&outlet).as_ref() {
                     connection.send_video(frame);
@@ -1287,6 +1296,7 @@ mod camera {
             layers,
             captured,
             Arc::clone(&outlet),
+            video.background.shared(),
             preview.clone(),
             Arc::clone(&preview_size),
         );
@@ -1298,6 +1308,7 @@ mod camera {
             sender,
             preview_size,
             preview,
+            background: video.background.shared(),
             capture: Some(capture),
             paused: false,
             run: 0,
@@ -1403,6 +1414,7 @@ mod camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::types::CameraBackground;
 
     /// A texture that only remembers what it was given.
     struct Drawn(Mutex<Vec<(u32, u32)>>);
@@ -1699,6 +1711,102 @@ mod tests {
         assert_eq!(watched.notices(), [paused("a", false)]);
         assert!(watched.video.camera_on_in("a"));
         assert_eq!(watched.video.paused("a"), (false, false));
+    }
+
+    /// Textures that keep the last picture drawn.
+    #[derive(Clone, Default)]
+    struct Kept(Arc<Mutex<Option<Vec<u8>>>>);
+
+    impl FrameSink for Kept {
+        fn id(&self) -> i64 {
+            1
+        }
+
+        fn present(&self, _width: u32, _height: u32, rgba: Vec<u8>) {
+            *lock(&self.0) = Some(rgba);
+        }
+    }
+
+    impl Textures for Kept {
+        fn create(&self) -> Option<Arc<dyn FrameSink>> {
+            Some(Arc::new(self.clone()))
+        }
+    }
+
+    impl Kept {
+        /// Waits for a new picture; whether nearly all of it is green.
+        async fn next_is_green(&self) -> bool {
+            *lock(&self.0) = None;
+            wait_for("a picture", || lock(&self.0).is_some()).await;
+            let rgba = lock(&self.0).clone().unwrap();
+            let pixels = rgba.as_chunks::<4>().0;
+            let green = pixels
+                .iter()
+                .filter(|[red, green, blue, _]| *green > 120 && *red < 90 && *blue < 90)
+                .count();
+            green * 10 > pixels.len() * 9
+        }
+    }
+
+    /// The camera's room is hidden from the first picture on, after a
+    /// pause too, when the sender is another.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_background_chosen_before_the_camera_stays_through_a_pause() {
+        let watched = Watched::new(usize::MAX);
+        let kept = Kept::default();
+        watched.video.set_textures(Arc::new(kept.clone()));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("green.png");
+        image::RgbImage::from_pixel(64, 36, image::Rgb([0, 200, 0]))
+            .save(&path)
+            .unwrap();
+        let path = path.to_string_lossy().into_owned();
+
+        let set = watched
+            .video
+            .set_background(CameraBackground::Picture { path })
+            .await;
+        watched.camera_on("a").await;
+        let first = kept.next_is_green().await;
+        watched.video.follow_mic(Some("b"));
+        wait_for("the capture to close", || watched.open_now() == 0).await;
+        watched.video.follow_mic(Some("a"));
+        wait_for("the camera again", || watched.open_now() == 1).await;
+        let resumed = kept.next_is_green().await;
+        watched
+            .video
+            .set_background(CameraBackground::None)
+            .await
+            .unwrap();
+        // One picture may have been on its way already.
+        kept.next_is_green().await;
+        let off = kept.next_is_green().await;
+
+        assert!(set.is_ok(), "{set:?}");
+        assert!(first, "from the first picture");
+        assert!(resumed, "after a pause");
+        assert!(!off, "the room again once turned off");
+    }
+
+    #[tokio::test]
+    async fn a_background_picture_that_is_gone_blurs_the_room() {
+        let watched = Watched::new(usize::MAX);
+
+        let set = watched
+            .video
+            .set_background(CameraBackground::Picture {
+                path: "/no/such/picture.jpg".to_owned(),
+            })
+            .await;
+
+        assert!(
+            matches!(set, Err(CoreError::InvalidInput { .. })),
+            "{set:?}"
+        );
+        assert!(matches!(
+            watched.video.background.shared().get(),
+            opencord_media::video::background::Background::Blur
+        ));
     }
 
     /// Review focus 3: a camera unplugged or taken while paused.

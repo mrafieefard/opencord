@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/settings/user_settings.dart';
+import 'package:opencord/features/voice/camera_background.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
@@ -59,6 +60,7 @@ Future<void> showCameraMenu(
     entries: settings
         ? [
             cameraDeviceItem(entries),
+            cameraBackgroundItem(context, ref),
             const OcMenuDivider(),
             voiceSettingsItem(context),
           ]
