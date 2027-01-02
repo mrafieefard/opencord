@@ -149,4 +149,24 @@ impl Sfu {
         // Layers are chosen again now: lower, or asked for at once.
         self.allocate_at = self.allocate_at.min(now);
     }
+
+    /// `peer`'s media no longer goes over the media socket it fell behind
+    /// on: the socket went, or the peer moved to another path. Its pause
+    /// ends, and so does the budget its pauses lowered: that budget
+    /// measured the socket, and a viewer back on UDP must not stay on its
+    /// lowest layers.
+    pub fn leave_pause(&mut self, now: Instant, peer: PeerId) {
+        self.set_video_behind(now, peer, false);
+        let Some(viewer) = self.peers.get_mut(&peer) else {
+            return;
+        };
+        let pause = &mut viewer.pause;
+        if pause.cap.is_none() && pause.fell_at.is_none() {
+            return;
+        }
+        pause.cap = None;
+        pause.fell_at = None;
+        pause.lower = false;
+        self.allocate_at = self.allocate_at.min(now);
+    }
 }

@@ -949,3 +949,26 @@ fn a_viewer_whose_estimate_fell_while_behind_keeps_its_lowest_layer() {
         "the picture stopped for good"
     );
 }
+
+#[test]
+fn a_viewer_who_leaves_its_media_socket_gets_its_picture_back() {
+    // Bob fell behind on his media socket, then moved to UDP (or the
+    // socket went). The budget his pause lowered measured that socket:
+    // he must not sit on a lower layer for the rest of the pause.
+    let mut net = Net::new();
+    let (alice, bob, _) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 720)]);
+    net.run(Duration::from_secs(8));
+    let top = net.clients[bob].last_layer(track.ssrc);
+    assert_eq!(top, Some(2), "Bob got the top layer before");
+    behind(&mut net, bob, true);
+    net.run(Duration::from_millis(500));
+    let (now, peer) = (net.now, net.clients[bob].peer);
+    net.sfu.leave_pause(now, peer);
+
+    net.run(Duration::from_secs(8));
+
+    assert_eq!(net.clients[bob].last_layer(track.ssrc), top);
+}

@@ -111,14 +111,23 @@ impl MediaLinks {
     }
 
     /// Peers whose queue went over [`VIDEO_PAUSE_AGE`] (`true`), or
-    /// emptied of video (`false`), since the last look.
-    fn behind_changes(&mut self, now: Instant) -> Vec<(PeerId, bool)> {
+    /// emptied of video (`false`), since the last look. A link counts
+    /// only while `current(peer, label)` says its peer's media goes there:
+    /// a queue stuck on a socket the peer moved away from must not stop
+    /// its video on the path it uses now.
+    fn behind_changes(
+        &mut self,
+        now: Instant,
+        current: impl Fn(PeerId, SocketAddr) -> bool,
+    ) -> Vec<(PeerId, bool)> {
         let mut changes = Vec::new();
         self.watching = false;
-        for link in self.links.values_mut() {
+        for (label, link) in &mut self.links {
             let age = link.queue.video_age(now);
             self.watching |= !age.is_zero();
-            let behind = if link.behind {
+            let behind = if !current(link.peer, *label) {
+                false
+            } else if link.behind {
                 !age.is_zero()
             } else {
                 age > VIDEO_PAUSE_AGE
@@ -207,18 +216,20 @@ impl Runtime {
     /// Tells the SFU whose media sockets fell behind or caught up since
     /// the last look; whether anyone did.
     pub(super) fn check_behind(&mut self, now: Instant) -> bool {
-        let changes = self.media.behind_changes(now);
+        let sfu = &self.sfu;
+        let changes = self
+            .media
+            .behind_changes(now, |peer, label| sfu.sends_to(peer, label));
         for (peer, behind) in &changes {
             self.sfu.set_video_behind(now, *peer, *behind);
         }
         !changes.is_empty()
     }
 
-    /// A socket that was behind is gone: its peer isn't behind any more.
+    /// A socket is gone: its peer isn't behind any more, and what its
+    /// pauses lowered is lifted.
     fn caught_up(&mut self, link: &Link) {
-        if link.behind {
-            self.sfu.set_video_behind(Instant::now(), link.peer, false);
-        }
+        self.sfu.leave_pause(Instant::now(), link.peer);
     }
 
     /// Closes the session's media socket, if it has one, with `code`.
@@ -481,5 +492,39 @@ mod tests {
         assert!(!is_label(SocketAddr::new(super::super::LABEL_V6, 9)));
         assert!(!is_label("[2001:db8:7464::1]:9".parse().unwrap()));
         assert!(!is_label("192.0.2.1:9".parse().unwrap()));
+    }
+
+    /// One link for peer 7 whose queue holds video 300 ms old.
+    fn links_with_old_video(now: Instant) -> (MediaLinks, SocketAddr) {
+        let queue = SharedQueue::new();
+        let video = vec![0x80, opencord_common::video::H264_PAYLOAD_TYPE, 0, 1];
+        queue.push(now - Duration::from_millis(300), video);
+        let (close, _closed) = oneshot::channel();
+        let mut links = MediaLinks::default();
+        links.links.insert(
+            label(1),
+            Link {
+                session: "s".to_owned(),
+                peer: 7,
+                queue,
+                close,
+                behind: false,
+            },
+        );
+        (links, label(1))
+    }
+
+    #[test]
+    fn a_stuck_socket_the_peer_moved_away_from_pauses_nothing() {
+        let now = Instant::now();
+        let (mut links, label) = links_with_old_video(now);
+
+        assert_eq!(links.behind_changes(now, |_, _| false), vec![]);
+        assert_eq!(
+            links.behind_changes(now, |peer, at| peer == 7 && at == label),
+            vec![(7, true)]
+        );
+        // Moved to UDP while behind: no longer behind, whatever it holds.
+        assert_eq!(links.behind_changes(now, |_, _| false), vec![(7, false)]);
     }
 }

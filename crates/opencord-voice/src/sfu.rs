@@ -422,7 +422,7 @@ impl Sfu {
     /// on the first nominated path while it lives, so the old address is
     /// dropped; to make that possible, each followed address becomes a
     /// host candidate in place of the peer-reflexive one ICE made for it.
-    fn follow(&mut self, id: PeerId, source: SocketAddr) {
+    fn follow(&mut self, now: Instant, id: PeerId, source: SocketAddr) {
         let Some(peer) = self.peers.get_mut(&id) else {
             return;
         };
@@ -430,12 +430,24 @@ impl Sfu {
             return;
         };
         peer.rtc.add_remote_candidate(followed);
-        if let Some(old) = peer.address.replace(source) {
-            if let Ok(candidate) = Candidate::host(old, "udp") {
-                peer.rtc.direct_api().invalidate_candidate(&candidate);
-            }
-            self.by_source.remove(&old);
+        let Some(old) = peer.address.replace(source) else {
+            return;
+        };
+        if let Ok(candidate) = Candidate::host(old, "udp") {
+            peer.rtc.direct_api().invalidate_candidate(&candidate);
         }
+        self.by_source.remove(&old);
+        // Off a media socket: what it paused no longer applies.
+        if old != source && self.labels.contains_key(&old) {
+            self.leave_pause(now, id);
+        }
+    }
+
+    /// Whether media for `peer` goes to `address` now.
+    pub fn sends_to(&self, peer: PeerId, address: SocketAddr) -> bool {
+        self.peers
+            .get(&peer)
+            .is_some_and(|peer| peer.address == Some(address))
     }
 
     /// Packets from `source` come from `peer` alone: the node made the
@@ -582,7 +594,7 @@ impl Sfu {
             tracing::debug!(%error, peer = id, "a packet was refused");
         }
         if moved {
-            self.follow(id, source);
+            self.follow(now, id, source);
         }
         let packets = self.drain(id);
         for packet in packets {
