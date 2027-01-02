@@ -96,6 +96,8 @@ struct UdpPath {
     local: SocketAddr,
     remote: SocketAddr,
     candidate: Candidate,
+    /// Its place among the local candidates (an old node's: 0).
+    nth: u32,
 }
 
 struct TcpPath {
@@ -169,6 +171,9 @@ pub(super) struct Links {
     followed: Option<u64>,
     estimate: u64,
     round_trip: Duration,
+    /// How often the route was asked for.
+    #[cfg(test)]
+    route_probes: std::cell::Cell<u32>,
 }
 
 impl Links {
@@ -218,6 +223,8 @@ impl Links {
             followed: None,
             estimate,
             round_trip: ROUND_TRIP,
+            #[cfg(test)]
+            route_probes: std::cell::Cell::new(0),
         };
         let wants_udp = links
             .actions
@@ -247,6 +254,7 @@ impl Links {
                 local,
                 remote,
                 candidate,
+                nth: 0,
             });
             log_udp("voice media connecting", remote, local);
         }
@@ -331,10 +339,13 @@ impl Links {
         }
     }
 
-    /// The media socket of path `id` closed.
+    /// The media socket of path `id` closed: it is dropped, so it isn't
+    /// waited on again, and the path failed.
     pub fn tcp_closed(&mut self, id: PathId) {
-        if self.tcp.as_ref().is_some_and(|tcp| tcp.id == id) {
-            self.events.push_back(PathEvent::Failed(id));
+        if let Some(tcp) = self.tcp.as_mut().filter(|tcp| tcp.id == id) {
+            if tcp.socket.take().is_some() {
+                self.events.push_back(PathEvent::Failed(id));
+            }
         } else if self.tcp_retired.as_ref().is_some_and(|r| r.id == id) {
             self.tcp_retired = None;
         }
@@ -426,9 +437,10 @@ impl Links {
         }
     }
 
-    /// Reading the UDP socket of `id` failed.
+    /// Reading the UDP socket of `id` failed. An old node ignores it, as
+    /// it always did.
     pub fn udp_read_failed(&mut self, id: PathId, error: &std::io::Error) {
-        if self.udp.as_ref().is_some_and(|udp| udp.id == id) {
+        if self.paths.is_some() && self.udp.as_ref().is_some_and(|udp| udp.id == id) {
             self.udp_failed(id, error);
         }
     }
@@ -512,7 +524,12 @@ impl Links {
     /// rebinds after a failed send, as it always did; a node that takes
     /// TCP only while UDP is all there is, at most every 5 s.
     pub fn check_network(&mut self, rtc: &mut Rtc, now: Instant) {
-        let route = self.udp_remote.and_then(route_to);
+        if !self.probes_route() {
+            // The next UDP path starts from its own socket's address.
+            self.route = None;
+            return;
+        }
+        let route = self.udp_remote.and_then(|remote| self.route_to(remote));
         let moved = matches!((self.route, route), (Some(before), Some(after)) if before != after);
         if route.is_some() {
             self.route = route;
@@ -520,10 +537,10 @@ impl Links {
         if self.paths.is_none() {
             // As it always was: a failed send, or any other route than the
             // socket's.
-            let elsewhere = self
-                .udp
-                .as_ref()
-                .is_some_and(|udp| route_to(udp.remote).is_some_and(|ip| ip != udp.local.ip()));
+            let elsewhere = self.udp.as_ref().is_some_and(|udp| {
+                self.route_to(udp.remote)
+                    .is_some_and(|ip| ip != udp.local.ip())
+            });
             if std::mem::take(&mut self.send_failed) || elsewhere {
                 self.rebind(rtc, now);
             }
@@ -541,6 +558,19 @@ impl Links {
         if self.connected && self.send_failed && alone && due {
             self.rebind(rtc, now);
         }
+    }
+
+    /// Whether [`Self::check_network`] asks the system for its route to the
+    /// node, which binds a socket: only while UDP is open or being opened
+    /// (with the switch off, no UDP socket at all).
+    fn probes_route(&self) -> bool {
+        self.paths.is_none() || self.udp.is_some() || self.looking_up.is_some()
+    }
+
+    fn route_to(&self, remote: SocketAddr) -> Option<IpAddr> {
+        #[cfg(test)]
+        self.route_probes.set(self.route_probes.get() + 1);
+        route_to(remote)
     }
 
     /// As a network change would: an old node rebinds, a node that takes
@@ -578,17 +608,26 @@ impl Links {
                 return;
             }
         };
+        let old_node = self.paths.is_none();
         let Some(udp) = self.udp.as_mut() else {
             return;
         };
-        rtc.direct_api().invalidate_candidate(&udp.candidate);
+        // An old node adds the new address first, as it always did; with
+        // numbered candidates the old one goes first (Decision 11).
+        if !old_node {
+            rtc.direct_api().invalidate_candidate(&udp.candidate);
+        }
         if rtc.add_local_candidate(candidate.clone()).is_none() {
             tracing::warn!("str0m refused the new UDP socket's address");
+        }
+        if old_node {
+            rtc.direct_api().invalidate_candidate(&udp.candidate);
         }
         self.used.insert(local);
         udp.socket = socket;
         udp.local = local;
         udp.candidate = candidate;
+        udp.nth = self.nth.saturating_sub(1);
         log_udp("voice media moved to a new socket", remote, local);
     }
 
@@ -666,6 +705,7 @@ impl Links {
         }
         tcp.candidate = Some(candidate);
         tcp.socket = Some(socket);
+        let tcp_nth = tcp.nth;
         // The one the call left is no longer needed: this one is read.
         self.tcp_retired = None;
         if self.remotes.insert(LABEL_REMOTE) {
@@ -674,6 +714,14 @@ impl Links {
         self.followed = None;
         self.follow_uplink();
         tracing::info!("the media socket is open");
+        // A new media socket for a call on TCP comes after the UDP path
+        // being tried: that one moves to a new socket and candidate, so the
+        // path not in use stays the later one (Decision 11) and str0m
+        // doesn't move to it before `Paths` says so.
+        let on_tcp = self.paths.as_ref().and_then(Paths::in_use) == Some(MediaPath::Tcp);
+        if on_tcp && self.udp.as_ref().is_some_and(|udp| udp.nth < tcp_nth) {
+            self.rebind(rtc, Instant::now());
+        }
     }
 
     /// Hands what happened to [`Paths`] and does what it says, until
@@ -797,6 +845,7 @@ impl Links {
             local,
             remote,
             candidate,
+            nth,
         });
         log_udp("voice media over UDP starting", remote, local);
     }
@@ -986,6 +1035,8 @@ fn is_rtp(data: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use futures_util::StreamExt;
+
     use super::*;
 
     fn stun(kind: [u8; 2]) -> Vec<u8> {
@@ -1006,6 +1057,166 @@ mod tests {
         assert!(is_rtp(&rtp) && !is_stun(&rtp));
         assert!(!is_rtp(&rtcp) && !is_stun(&rtcp));
         assert!(!is_rtp(&dtls) && !is_stun(&dtls));
+    }
+
+    fn target(url: &str) -> TcpTarget {
+        TcpTarget {
+            url: GatewayUrl::parse(url).unwrap(),
+            fingerprint: None,
+            authority: None,
+            session_id: "session".to_owned(),
+            secret: vec![1; 32],
+        }
+    }
+
+    async fn start_links(takes_tcp: bool, high_quality: bool, url: &str) -> (Rtc, Links) {
+        start_links_with(takes_tcp, high_quality, url, PathTimings::default()).await
+    }
+
+    async fn start_links_with(
+        takes_tcp: bool,
+        high_quality: bool,
+        url: &str,
+        timings: PathTimings,
+    ) -> (Rtc, Links) {
+        let mut rtc = opencord_common::voice::rtc_config().build(Instant::now());
+        let options = PathOptions {
+            high_quality,
+            media_address: Some("127.0.0.1:9".parse().unwrap()),
+            timings,
+        };
+        let links = Links::start(&mut rtc, takes_tcp, None, target(url), options, 1_000_000)
+            .await
+            .unwrap();
+        (rtc, links)
+    }
+
+    #[tokio::test]
+    async fn with_the_switch_off_no_udp_socket_is_bound() {
+        let (mut rtc, mut links) = start_links(true, false, "ws://127.0.0.1:9/voice").await;
+        let (events, _) = mpsc::unbounded_channel();
+        links.settle(&mut rtc, Instant::now(), &events);
+
+        for _ in 0..3 {
+            links.check_network(&mut rtc, Instant::now());
+        }
+
+        assert!(links.udp.is_none());
+        assert_eq!(links.route_probes.get(), 0, "routes asked for");
+        // An old node asks, as it always did.
+        let (mut rtc, mut old) = start_links(false, true, "ws://127.0.0.1:9/voice").await;
+        old.check_network(&mut rtc, Instant::now());
+        assert_eq!(old.route_probes.get(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_old_node_ignores_udp_read_errors_as_before() {
+        let (mut rtc, mut old) = start_links(false, true, "ws://127.0.0.1:9/voice").await;
+        let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+
+        old.udp_read_failed(1, &refused);
+        let local = old.udp.as_ref().unwrap().local;
+        old.check_network(&mut rtc, Instant::now());
+
+        assert!(old.events.is_empty());
+        assert_eq!(old.udp.as_ref().unwrap().local, local, "rebound");
+    }
+
+    #[tokio::test]
+    async fn a_closed_media_socket_is_waited_on_no_more() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/voice", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            // The hello, then it closes.
+            let _ = socket.next().await;
+        });
+        let (mut rtc, mut links) = start_links(true, false, &url).await;
+        let (events, _) = mpsc::unbounded_channel();
+        links.settle(&mut rtc, Instant::now(), &events);
+        let opened = links.waits().opened.recv().await.unwrap();
+        links.on_opened(&mut rtc, opened);
+        let id = links.tcp.as_ref().unwrap().id;
+        assert!(links.waits().tcp.is_some(), "open");
+        server.await.unwrap();
+
+        let (_, next) = links.waits().tcp.unwrap();
+        while next.recv().await.is_some() {}
+        links.tcp_closed(id);
+        links.tcp_closed(id);
+
+        assert!(links.waits().tcp.is_none(), "still waited on");
+        let failed = links
+            .events
+            .iter()
+            .filter(|event| matches!(event, PathEvent::Failed(failed) if *failed == id))
+            .count();
+        assert_eq!(failed, 1);
+    }
+
+    /// A gateway that takes media sockets and holds them open.
+    async fn media_sockets() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/voice", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+                        return;
+                    };
+                    while let Some(Ok(_)) = socket.next().await {}
+                });
+            }
+        });
+        url
+    }
+
+    async fn open_media_socket(rtc: &mut Rtc, links: &mut Links) {
+        let opened = links.waits().opened.recv().await.unwrap();
+        links.on_opened(rtc, opened);
+        assert!(links.waits().tcp.is_some(), "the media socket didn't open");
+    }
+
+    #[tokio::test]
+    async fn a_udp_path_being_tried_stays_after_a_new_media_socket() {
+        let url = media_sockets().await;
+        let timings = PathTimings {
+            retry_udp_every: Duration::from_millis(100),
+            ..PathTimings::default()
+        };
+        let (mut rtc, mut links) = start_links_with(true, true, &url, timings).await;
+        let (events, _) = mpsc::unbounded_channel();
+        let now = Instant::now();
+        links.settle(&mut rtc, now, &events);
+        let first_udp = links.udp.as_ref().unwrap().id;
+        // UDP fails at once: the call goes on TCP.
+        links.events.push_back(PathEvent::Failed(first_udp));
+        links.settle(&mut rtc, now, &events);
+        open_media_socket(&mut rtc, &mut links).await;
+        let tcp = links.tcp.as_ref().unwrap().id;
+        links.events.push_back(PathEvent::Answered(tcp));
+        links.connected(&events);
+        links.settle(&mut rtc, now, &events);
+        assert_eq!(links.paths.as_ref().unwrap().in_use(), Some(MediaPath::Tcp));
+        // UDP is tried again...
+        let later = now + Duration::from_secs(1);
+        links.tick(later);
+        links.settle(&mut rtc, later, &events);
+        let tried = links.udp.as_ref().expect("UDP tried again").nth;
+
+        // ...and the media socket is replaced meanwhile.
+        links.tcp_closed(tcp);
+        links.settle(&mut rtc, later, &events);
+        open_media_socket(&mut rtc, &mut links).await;
+
+        let new_tcp = links.tcp.as_ref().unwrap().nth;
+        let udp = links.udp.as_ref().expect("the UDP path stays").nth;
+        assert!(new_tcp > tried, "the new media socket's place: {new_tcp}");
+        assert!(
+            udp > new_tcp,
+            "the path not in use is the later candidate: UDP {udp}, TCP {new_tcp}"
+        );
     }
 
     #[test]

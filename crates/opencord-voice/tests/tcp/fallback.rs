@@ -910,3 +910,47 @@ async fn an_old_node_works_as_before() {
         "media sockets with an old node"
     );
 }
+
+#[tokio::test]
+async fn a_new_media_socket_keeps_the_call_off_a_udp_path_being_tried() {
+    if shared_runner() {
+        return;
+    }
+    let _machine = whole_machine().await;
+    let node = node().await;
+    let net = Net::start(&node).await;
+    let (bob, bob_log, _bob_task) = bob(&node).await;
+    // UDP is tried again soon, and not trusted within the test.
+    net.udp.block(Direction::Both);
+    let options = ConnectOptions {
+        timings: PathTimings {
+            retry_udp_every: Duration::from_secs(2),
+            udp_proven_for: Duration::from_secs(60),
+            ..PathTimings::default()
+        },
+        ..net.options()
+    };
+    let (app, log, _task) = app(&node, &net, options).await;
+    log.connected().await;
+    let _talkers = [talk(Arc::clone(&app)), talk(Arc::clone(&bob))];
+    let tried = net.udp.packets_from_app();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(net.udp.packets_from_app() > tried, "UDP not tried");
+
+    // A new media socket while the UDP path being tried is quiet...
+    let cut = Instant::now();
+    net.tcp.cut_media();
+    sound_back(&log, &bob_log, cut, Duration::from_secs(3)).await;
+    // ...and then that path answers: still not proven, so not used.
+    net.udp.unblock();
+    let answered = Instant::now();
+    sound_back(&log, &bob_log, answered, Duration::from_secs(3)).await;
+
+    eprintln!(
+        "paths {:?}, media sockets {}",
+        log.paths(),
+        net.tcp.media_connections()
+    );
+    assert_eq!(net.tcp.media_connections(), 2);
+    assert_eq!(log.paths(), [MediaPath::Tcp], "moved before Paths said so");
+}
