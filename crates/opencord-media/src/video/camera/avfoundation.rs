@@ -563,6 +563,7 @@ mod cost {
     use std::time::Duration;
 
     use super::*;
+    use crate::video::background::SharedBackground;
     use crate::video::codec::macos::process_cpu;
     use crate::video::codec::macos::scale::Scaler;
     use crate::video::layers::camera_layers;
@@ -588,6 +589,7 @@ mod cost {
             "camera".to_owned(),
             camera_layers(mode.width, mode.height),
             frames,
+            SharedBackground::default(),
             move |frame| {
                 if let Some(count) = counted.lock().unwrap().get_mut(usize::from(frame.layer)) {
                     *count += 1;
