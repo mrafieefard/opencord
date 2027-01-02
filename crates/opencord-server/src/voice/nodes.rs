@@ -2,10 +2,11 @@
 //! channel (Phase 2 plan §3.4). Everyone in a channel is on the same node;
 //! a channel keeps its node until it is empty.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use opencord_common::address::Fingerprint;
+use opencord_voice::bridge::MusicBridge;
 use opencord_voice::node::{NodeCommand, VoiceNode};
 
 /// Which node serves a channel. Ordered so the embedded node comes first.
@@ -72,11 +73,29 @@ struct External {
     participants: u32,
 }
 
+/// The voice node this server runs itself, and the audio bridge beside it.
+#[derive(Debug, Clone)]
+pub struct Embedded {
+    pub node: VoiceNode,
+    pub bridge: Option<MusicBridge>,
+    /// Which installation this is: every node installed gets a new one.
+    pub generation: u64,
+}
+
 #[derive(Debug, Default)]
 struct Inner {
+    /// Under the same lock as the assignments, so no channel is assigned
+    /// to a node being removed.
+    embedded: Option<Embedded>,
     external: HashMap<String, External>,
     assignments: HashMap<i64, NodeId>,
+    /// Channels whose node went away and whose people haven't all been
+    /// told where to go next. Someone joining one meanwhile gives it a
+    /// node, so having a node doesn't mean everyone there knows it:
+    /// only [`VoiceNodes::settle`] takes a channel out.
+    unplaced: HashSet<i64>,
     next_generation: u64,
+    embedded_generations: u64,
 }
 
 impl Inner {
@@ -96,6 +115,22 @@ impl Inner {
             .collect();
         for channel in &lost {
             self.assignments.remove(channel);
+            self.unplaced.insert(*channel);
+        }
+        lost
+    }
+
+    /// Unassigns the embedded node's channels, returning them.
+    fn take_embedded_channels(&mut self) -> Vec<i64> {
+        let lost: Vec<i64> = self
+            .assignments
+            .iter()
+            .filter(|(_, node)| **node == NodeId::Embedded)
+            .map(|(channel, _)| *channel)
+            .collect();
+        for channel in &lost {
+            self.assignments.remove(channel);
+            self.unplaced.insert(*channel);
         }
         lost
     }
@@ -106,7 +141,6 @@ impl Inner {
 }
 
 pub struct VoiceNodes {
-    embedded: Option<VoiceNode>,
     /// This server's own certificate, which the embedded node is behind.
     fingerprint: Fingerprint,
     inner: Mutex<Inner>,
@@ -115,22 +149,74 @@ pub struct VoiceNodes {
 impl std::fmt::Debug for VoiceNodes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VoiceNodes")
-            .field("embedded", &self.embedded.is_some())
+            .field("embedded", &self.lock().embedded.is_some())
             .finish_non_exhaustive()
     }
 }
 
 impl VoiceNodes {
-    pub fn new(embedded: Option<VoiceNode>, fingerprint: Fingerprint) -> Self {
+    /// Without an embedded node: see [`Self::install_embedded`].
+    pub fn new(fingerprint: Fingerprint) -> Self {
         Self {
-            embedded,
             fingerprint,
             inner: Mutex::new(Inner::default()),
         }
     }
 
-    pub fn embedded(&self) -> Option<&VoiceNode> {
-        self.embedded.as_ref()
+    /// The node this server runs itself, if it runs one now.
+    pub fn embedded(&self) -> Option<VoiceNode> {
+        self.lock()
+            .embedded
+            .as_ref()
+            .map(|embedded| embedded.node.clone())
+    }
+
+    /// The audio bridge beside the embedded node, if music is on.
+    pub fn music_bridge(&self) -> Option<MusicBridge> {
+        self.lock()
+            .embedded
+            .as_ref()
+            .and_then(|embedded| embedded.bridge.clone())
+    }
+
+    /// Which installation the embedded node now is, if there is one.
+    pub fn embedded_generation(&self) -> Option<u64> {
+        self.lock()
+            .embedded
+            .as_ref()
+            .map(|embedded| embedded.generation)
+    }
+
+    /// Makes `node` the embedded node, with its bridge; returns its
+    /// generation, new for every node installed. Remove the one before
+    /// first: any still installed is replaced without being stopped.
+    pub fn install_embedded(&self, node: VoiceNode, bridge: Option<MusicBridge>) -> u64 {
+        let mut inner = self.lock();
+        debug_assert!(
+            inner.embedded.is_none(),
+            "the embedded node was not removed"
+        );
+        inner.embedded_generations += 1;
+        let generation = inner.embedded_generations;
+        inner.embedded = Some(Embedded {
+            node,
+            bridge,
+            generation,
+        });
+        generation
+    }
+
+    /// Takes the node and its channels out in one step. The channels have
+    /// no node now; the caller stops the node.
+    pub fn remove_embedded(&self) -> Option<(Embedded, Vec<i64>)> {
+        let mut inner = self.lock();
+        let embedded = inner.embedded.take()?;
+        Some((embedded, inner.take_embedded_channels()))
+    }
+
+    /// How many external nodes are registered now.
+    pub fn external_online(&self) -> usize {
+        self.lock().external.len()
     }
 
     /// The node serving `channel_id`, picking one if the channel has none:
@@ -154,10 +240,10 @@ impl VoiceNodes {
         Some(match inner.assignments.get(&channel_id).cloned() {
             Some(id) => id,
             None => {
-                let embedded = self
+                let embedded = inner
                     .embedded
                     .as_ref()
-                    .map(|node| (node.load().participants, NodeId::Embedded));
+                    .map(|embedded| (embedded.node.load().participants, NodeId::Embedded));
                 let external = inner
                     .external
                     .iter()
@@ -173,11 +259,14 @@ impl VoiceNodes {
         })
     }
 
-    /// Where `channel_id`'s music goes in: the bridge where its node runs.
-    /// Picks the channel's node now if it has none.
+    /// Where `channel_id`'s music goes in: the bridge where its node runs;
+    /// `None` while the channel has no node. Never picks one: only placing
+    /// the channel's people does, so that they are told where it is
+    /// (`voice::place_unassigned`). Music asks for every frame, and may
+    /// ask between a node going away and that placing.
     pub fn music_target(&self, channel_id: i64) -> Option<MusicTarget> {
-        let mut inner = self.lock();
-        Some(match self.assign(&mut inner, channel_id)? {
+        let inner = self.lock();
+        Some(match inner.assignments.get(&channel_id).cloned()? {
             NodeId::Embedded => MusicTarget::Embedded,
             NodeId::External(id) => {
                 let bridge = inner
@@ -213,8 +302,8 @@ impl VoiceNodes {
         let inner = self.lock();
         match inner.assignments.get(&channel_id) {
             Some(NodeId::Embedded) => {
-                if let Some(node) = &self.embedded {
-                    node.send(command);
+                if let Some(embedded) = &inner.embedded {
+                    embedded.node.send(command);
                 }
             }
             Some(NodeId::External(id)) => {
@@ -228,12 +317,39 @@ impl VoiceNodes {
 
     /// The channel is empty: its next participant may get another node.
     pub fn release(&self, channel_id: i64) {
-        self.lock().assignments.remove(&channel_id);
+        let mut inner = self.lock();
+        inner.assignments.remove(&channel_id);
+        inner.unplaced.remove(&channel_id);
     }
 
     /// Channels served now.
     pub fn assigned(&self) -> Vec<i64> {
         self.lock().assignments.keys().copied().collect()
+    }
+
+    /// For placing people: the channels that have a node, and the
+    /// channels whose node went away since their people were last placed,
+    /// even if someone joining gave them a node meanwhile. People in a
+    /// channel of the first set that isn't in the second know their node.
+    pub fn to_place(&self) -> (HashSet<i64>, HashSet<i64>) {
+        let inner = self.lock();
+        let assigned = inner.assignments.keys().copied().collect();
+        (assigned, inner.unplaced.clone())
+    }
+
+    /// The people of `placed` were told where their channel is now. A
+    /// channel that has no node (it got none, or lost it again since)
+    /// stays to place, unless nobody is `waiting` in it any more.
+    pub fn settle(&self, placed: &[i64], waiting: &HashSet<i64>) {
+        let Inner {
+            unplaced,
+            assignments,
+            ..
+        } = &mut *self.lock();
+        unplaced.retain(|channel| {
+            waiting.contains(channel)
+                && !(placed.contains(channel) && assignments.contains_key(channel))
+        });
     }
 
     /// An external node is available. If it was registered already, the old
@@ -327,7 +443,7 @@ mod tests {
 
     #[test]
     fn without_any_node_a_channel_gets_none() {
-        let nodes = VoiceNodes::new(None, [0; 32]);
+        let nodes = VoiceNodes::new([0; 32]);
 
         assert_eq!(nodes.link_for(5), None);
         assert!(nodes.assigned().is_empty());
@@ -335,7 +451,7 @@ mod tests {
 
     #[test]
     fn channels_go_to_the_least_loaded_node_and_stay_until_released() {
-        let nodes = VoiceNodes::new(None, [0; 32]);
+        let nodes = VoiceNodes::new([0; 32]);
         let a = register(&nodes, "a");
         let b = register(&nodes, "b");
         nodes.report_load(&a, 10);
@@ -354,7 +470,7 @@ mod tests {
 
     #[test]
     fn equally_loaded_nodes_take_turns() {
-        let nodes = VoiceNodes::new(None, [0; 32]);
+        let nodes = VoiceNodes::new([0; 32]);
         register(&nodes, "a");
         register(&nodes, "b");
 
@@ -374,7 +490,8 @@ mod tests {
         })
         .await
         .unwrap();
-        let nodes = VoiceNodes::new(Some(embedded), [0; 32]);
+        let nodes = VoiceNodes::new([0; 32]);
+        nodes.install_embedded(embedded, None);
         let a = register(&nodes, "a");
 
         let first = nodes.link_for(1).unwrap();
@@ -389,7 +506,7 @@ mod tests {
 
     #[test]
     fn a_lost_node_gives_back_its_channels() {
-        let nodes = VoiceNodes::new(None, [0; 32]);
+        let nodes = VoiceNodes::new([0; 32]);
         let commands = Arc::new(Mutex::new(Vec::new()));
         let a = nodes.register("a", link("a"), Box::new(Recorder(Arc::clone(&commands))));
         nodes.link_for(5);
@@ -412,7 +529,7 @@ mod tests {
 
     #[test]
     fn a_node_registering_again_starts_without_channels() {
-        let nodes = VoiceNodes::new(None, [0; 32]);
+        let nodes = VoiceNodes::new([0; 32]);
         let old = register(&nodes, "a");
         nodes.link_for(5);
 
@@ -431,7 +548,7 @@ mod tests {
 
     #[test]
     fn a_node_serves_only_its_own_channels() {
-        let nodes = VoiceNodes::new(None, [0; 32]);
+        let nodes = VoiceNodes::new([0; 32]);
         let a = register(&nodes, "a");
         nodes.link_for(5);
         let b = register(&nodes, "b");
@@ -441,5 +558,57 @@ mod tests {
         assert!(!nodes.serves(&a, 6));
         assert!(nodes.serves(&b, 6));
         assert!(!nodes.serves(&b, 7));
+    }
+
+    async fn start_node() -> VoiceNode {
+        let (node, _events) = VoiceNode::start(NodeConfig {
+            udp_port: 0,
+            public_address: None,
+            verifying_key: None,
+            heartbeat_interval: Duration::from_secs(5),
+        })
+        .await
+        .unwrap();
+        node
+    }
+
+    #[tokio::test]
+    async fn removing_the_embedded_node_frees_its_channels() {
+        let nodes = VoiceNodes::new([0; 32]);
+        nodes.install_embedded(start_node().await, None);
+        register(&nodes, "a");
+        // Ties go to the embedded node: 1 and 3 on it, 2 on a.
+        nodes.link_for(1);
+        nodes.link_for(2);
+        nodes.link_for(3);
+
+        let (removed, mut freed) = nodes.remove_embedded().unwrap();
+        removed.node.stop().await;
+        freed.sort_unstable();
+
+        assert_eq!(freed, [1, 3]);
+        assert_eq!(nodes.assigned(), [2]);
+        assert_eq!(nodes.node_of(1), None);
+        assert_eq!(nodes.link_for(1), Some(link("a")));
+        assert!(nodes.embedded().is_none());
+        assert!(nodes.remove_embedded().is_none());
+    }
+
+    #[tokio::test]
+    async fn each_embedded_node_has_its_own_generation() {
+        let nodes = VoiceNodes::new([0; 32]);
+        assert_eq!(nodes.embedded_generation(), None);
+
+        let first = nodes.install_embedded(start_node().await, None);
+        let seen = nodes.embedded_generation();
+        let (removed, _) = nodes.remove_embedded().unwrap();
+        removed.node.stop().await;
+        let second = nodes.install_embedded(start_node().await, None);
+
+        assert_eq!(first, 1);
+        assert_eq!(seen, Some(first));
+        assert_eq!(removed.generation, first);
+        assert_ne!(second, first);
+        assert_eq!(nodes.embedded_generation(), Some(second));
     }
 }

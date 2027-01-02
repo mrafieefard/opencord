@@ -1002,6 +1002,24 @@ async fn media_candidate<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
+    voice_ready(stream, url, update, user_id, session_id)
+        .await
+        .candidates[0]
+        .ip
+        .clone()
+}
+
+/// The node's Ready, for a voice gateway WebSocket at `url` over `stream`.
+async fn voice_ready<S>(
+    stream: S,
+    url: &str,
+    update: &proto::VoiceServerUpdate,
+    user_id: i64,
+    session_id: &str,
+) -> opencord_proto::voice::v1::Ready
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     use futures_util::{SinkExt, StreamExt};
     use opencord_proto::voice::v1 as voice;
     use prost::Message as _;
@@ -1029,7 +1047,7 @@ where
             };
             let envelope = voice::Envelope::decode(bytes).unwrap();
             if let Some(voice::envelope::Payload::Ready(ready)) = envelope.payload {
-                return ready.candidates[0].ip.clone();
+                return ready;
             }
         }
     })
@@ -1084,4 +1102,161 @@ async fn voice_reached_through_a_tunnel_or_proxy_sends_media_to_the_public_addre
     )
     .await;
     assert_eq!(direct, "", "the host the client reached the node with");
+}
+
+/// What a media WebSocket at `url` over `stream` does with a `MediaHello`
+/// for `ready`'s session and `secret`: `None` while it stays open, else
+/// its close code (0 without one). A route that isn't there fails the
+/// upgrade.
+async fn media_hello<S>(
+    stream: S,
+    url: &str,
+    ready: &opencord_proto::voice::v1::Ready,
+    secret: &[u8],
+) -> Option<u16>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use futures_util::{SinkExt, StreamExt};
+    use opencord_proto::voice::v1 as voice;
+    use prost::Message as _;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (mut socket, _) = tokio_tungstenite::client_async(url, stream)
+        .await
+        .expect("no media WebSocket there");
+    let hello = voice::MediaHello {
+        voice_session_id: ready.voice_session_id.clone(),
+        media_secret: secret.to_vec(),
+    };
+    socket
+        .send(Message::Binary(hello.encode_to_vec().into()))
+        .await
+        .unwrap();
+    let end = tokio::time::Instant::now() + Duration::from_millis(500);
+    loop {
+        match tokio::time::timeout_at(end, socket.next()).await {
+            Err(_) => return None,
+            Ok(Some(Ok(Message::Close(frame)))) => {
+                return Some(frame.map_or(0, |frame| u16::from(frame.code)));
+            }
+            Ok(Some(Ok(_))) => {}
+            Ok(Some(Err(_)) | None) => return Some(0),
+        }
+    }
+}
+
+/// A secret that isn't the session's.
+fn wrong(secret: &[u8]) -> Vec<u8> {
+    let mut wrong = secret.to_vec();
+    wrong[0] ^= 1;
+    wrong
+}
+
+/// `/voice/media` is served next to `/voice`: on the main port directly
+/// and through a trusted proxy (plain HTTP from this machine), and on an
+/// external node's port over TLS. The right secret keeps it open, a wrong
+/// one closes it with `SESSION_INVALID`.
+#[tokio::test]
+async fn voice_media_is_served_on_the_main_port() {
+    use opencord_common::address::format_fingerprint;
+    use opencord_common::voice::close::SESSION_INVALID;
+    use opencord_server::config::{ExternalNode, VoiceMode};
+    use opencord_server::voice_node::{self, VoiceNodeConfig};
+
+    let mut room = room().await;
+    let port = room.server.handle.local_addr.port();
+    let session_id = voice_state(room.member.ok(join_voice(room.voice)).await).session_id;
+    let update = server_update(&mut room.member).await;
+    let ready = voice_ready(
+        common::tls_connect(&room.server).await,
+        &format!("wss://localhost:{port}/voice"),
+        &update,
+        room.member_id,
+        &session_id,
+    )
+    .await;
+    let direct = format!("wss://localhost:{port}/voice/media");
+    let proxied = "ws://tunnel.example/voice/media";
+    let plain = || async {
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap()
+    };
+
+    let tls = common::tls_connect(&room.server).await;
+    assert_eq!(
+        media_hello(tls, &direct, &ready, &ready.media_secret).await,
+        None
+    );
+    let tls = common::tls_connect(&room.server).await;
+    let refused = media_hello(tls, &direct, &ready, &wrong(&ready.media_secret)).await;
+    assert_eq!(refused, Some(SESSION_INVALID));
+    let through_proxy = media_hello(plain().await, proxied, &ready, &ready.media_secret).await;
+    assert_eq!(through_proxy, None);
+    let refused = media_hello(plain().await, proxied, &ready, &wrong(&ready.media_secret)).await;
+    assert_eq!(refused, Some(SESSION_INVALID));
+
+    // An external node.
+    let dir = tempfile::tempdir().unwrap();
+    let secret_file = dir.path().join("node.secret");
+    std::fs::write(&secret_file, "a-shared-secret-for-the-media-node").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("wss://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let server = TestServer::start_with(|config| {
+        config.voice.mode = VoiceMode::External;
+        config.voice.external_nodes = vec![ExternalNode {
+            endpoint: endpoint.clone(),
+            secret_file: secret_file.clone(),
+        }];
+    })
+    .await;
+    let mut config = VoiceNodeConfig::default();
+    config.node.main_server = format!("127.0.0.1:{}", server.handle.local_addr.port());
+    config.node.main_fingerprint = Some(format_fingerprint(&server.handle.fingerprint));
+    config.node.secret_file = secret_file;
+    config.node.endpoint = endpoint.clone();
+    config.node.udp_port = 0;
+    config.node.data_dir = dir.path().join("node");
+    let node = voice_node::start_on(config, listener).await.unwrap();
+    node.registered().await;
+    let (mut owner, owner_ready) = common::owner(&server).await;
+    let voice = common::channel_id(&owner_ready, "General");
+    let session_id = voice_state(owner.ok(join_voice(voice)).await).session_id;
+    let update = server_update(&mut owner).await;
+    assert_eq!(update.endpoint, endpoint);
+    let to_node = || async {
+        use rustls::pki_types::ServerName;
+        let config = opencord_server::tls::client_config(Some(node.fingerprint)).unwrap();
+        let tcp = tokio::net::TcpStream::connect(node.local_addr)
+            .await
+            .unwrap();
+        tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
+            .connect(ServerName::try_from("localhost").unwrap(), tcp)
+            .await
+            .unwrap()
+    };
+    let ready = voice_ready(
+        to_node().await,
+        &format!("{endpoint}/voice"),
+        &update,
+        common::self_id(&owner_ready),
+        &session_id,
+    )
+    .await;
+    let at_node = format!("{endpoint}/voice/media");
+
+    let served = media_hello(to_node().await, &at_node, &ready, &ready.media_secret).await;
+    let refused = media_hello(
+        to_node().await,
+        &at_node,
+        &ready,
+        &wrong(&ready.media_secret),
+    )
+    .await;
+
+    assert_eq!(served, None);
+    assert_eq!(refused, Some(SESSION_INVALID));
+    drop(owner);
+    node.shutdown().await;
 }

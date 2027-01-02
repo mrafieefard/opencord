@@ -93,7 +93,7 @@ async fn drive(
             server_id: guild.meta.server_id.to_vec(),
             server_name: guild.meta.name.clone(),
             nonce: nonce.to_vec(),
-            heartbeat_interval_ms: state.config.gateway.heartbeat_interval_ms,
+            heartbeat_interval_ms: state.config().gateway.heartbeat_interval_ms,
             protocol_version: opencord_common::PROTOCOL_VERSION,
         }
     };
@@ -151,7 +151,7 @@ async fn serve(
     session: &Arc<Session>,
 ) {
     let allowed_silence =
-        Duration::from_millis(u64::from(state.config.gateway.heartbeat_interval_ms)) * 2;
+        Duration::from_millis(u64::from(state.config().gateway.heartbeat_interval_ms)) * 2;
     let mut deadline = Instant::now() + allowed_silence;
     loop {
         let next = tokio::select! {

@@ -9,7 +9,7 @@ import 'types.dart';
 
 // These functions are ignored because they are not marked as `pub`: `checked_identity`, `client`, `deliver`, `identity_info`, `invalid_input`, `lock_events`, `on_blocking`, `on_runtime`, `return_large_buffers`, `runtime`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Events`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// Opens local data in `app_data_dir`. Safe to call again (for example
 /// after a hot restart); later calls do nothing.
@@ -475,6 +475,23 @@ Future<NetworkInfo> updateNetworkSettings({
   required String serverKey,
   required NetworkSettingsChanges changes,
 }) => RustLib.instance.api.crateApiClientUpdateNetworkSettings(
+  serverKey: serverKey,
+  changes: changes,
+);
+
+/// The server's settings this member may change, and the local voice
+/// server's state. Needs Manage server or ownership.
+Future<HostingSettings> fetchHostingSettings({required String serverKey}) =>
+    RustLib.instance.api.crateApiClientFetchHostingSettings(
+      serverKey: serverKey,
+    );
+
+/// Changes settings together: one refused change refuses them all. A change
+/// with no value goes back to the default. Returns the new state.
+Future<HostingSettings> updateHostingSettings({
+  required String serverKey,
+  required List<HostingChange> changes,
+}) => RustLib.instance.api.crateApiClientUpdateHostingSettings(
   serverKey: serverKey,
   changes: changes,
 );

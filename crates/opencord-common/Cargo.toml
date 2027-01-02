@@ -15,8 +15,12 @@ getrandom.workspace = true
 hex.workspace = true
 image.workspace = true
 sha2.workspace = true
+# Socket options for media over TCP (low_delay).
+socket2 = { workspace = true, features = ["all"] }
 str0m = { workspace = true, optional = true }
 thiserror.workspace = true
+# The send queue wakes its writer with tokio's Notify (the workspace entry enables every feature).
+tokio = { workspace = true, features = ["sync", "macros", "rt"] }
 
 [features]
 # The frame-marking header extension for str0m, for clients and voice nodes.

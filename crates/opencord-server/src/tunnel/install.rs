@@ -103,8 +103,9 @@ async fn download(state: &AppState) -> Result<String, String> {
     let name = asset_name()?;
     let http = state.network.http();
     let plain = |error: reqwest::Error| format!("the download failed: {error}");
+    let releases_api = state.config().tunnel.releases_api.clone();
     let release: Release = http
-        .get(&state.config.tunnel.releases_api)
+        .get(&releases_api)
         .header("User-Agent", "opencord-server")
         .header("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(30))
@@ -147,7 +148,7 @@ async fn download(state: &AppState) -> Result<String, String> {
     if hex::encode(hasher.finalize()) != listed {
         return Err("the file's checksum is not the one Cloudflare lists: not installed".into());
     }
-    let target = target(&state.config.server.data_dir);
+    let target = target(&state.config().server.data_dir);
     write_executable(&target, &bytes).map_err(|error| format!("could not save it: {error}"))?;
     Ok(release.tag_name)
 }

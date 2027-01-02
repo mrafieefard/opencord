@@ -307,7 +307,7 @@ class ServerPrivateSettings {
   /// Only between two members who are each other's friends.
   final bool friendsOnly;
 
-  /// False when the server's config file turns them off: the owner can't
+  /// False when the server's environment turns them off: the owner can't
   /// turn them on.
   final bool allowedByConfig;
 

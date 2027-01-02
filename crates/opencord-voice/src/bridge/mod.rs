@@ -149,6 +149,8 @@ struct Settings {
     frames: mpsc::Sender<MusicFrame>,
     events: mpsc::UnboundedSender<BridgeEvent>,
     stop: watch::Sender<bool>,
+    /// Turns true once the UDP task has closed its sockets.
+    stopped: watch::Receiver<bool>,
 }
 
 #[derive(Default)]
@@ -209,6 +211,8 @@ impl MusicBridge {
         let sockets = udp::Sockets::bind(config.udp_port).await?;
         let (frames_tx, frames) = mpsc::channel(FRAME_QUEUE);
         let (events_tx, events) = mpsc::unbounded_channel();
+        let (stop, stop_rx) = watch::channel(false);
+        let (stopped_tx, stopped) = watch::channel(false);
         let bridge = Self {
             shared: Arc::default(),
             config: Arc::new(Settings {
@@ -217,10 +221,11 @@ impl MusicBridge {
                 heartbeat: config.heartbeat,
                 frames: frames_tx,
                 events: events_tx,
-                stop: watch::channel(false).0,
+                stop,
+                stopped,
             }),
         };
-        tokio::spawn(udp::run(bridge.clone(), sockets));
+        tokio::spawn(udp::run(bridge.clone(), sockets, stop_rx, stopped_tx));
         Ok((bridge, frames, events))
     }
 
@@ -271,11 +276,20 @@ impl MusicBridge {
 
     /// Stops listening and ends every connection.
     pub fn shutdown(&self) {
-        let _ = self.config.stop.send(true);
+        self.config.stop.send_replace(true);
         let channels: Vec<i64> = self.lock().live.keys().copied().collect();
         for channel_id in channels {
             self.cancel(channel_id);
         }
+    }
+
+    /// [`Self::shutdown`], returning once the UDP sockets are closed: the
+    /// port can be bound again straight away.
+    pub async fn stop(&self) {
+        self.shutdown();
+        let mut stopped = self.config.stopped.clone();
+        // An error means the UDP task is gone, sockets and all.
+        let _ = stopped.wait_for(|stopped| *stopped).await;
     }
 
     /// Closes a channel's WebSocket as a missed heartbeat would, leaving

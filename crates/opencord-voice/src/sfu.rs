@@ -34,6 +34,7 @@ mod allocation;
 mod audio;
 mod meter;
 mod music;
+mod pause;
 mod video;
 
 pub use music::MusicPacket;
@@ -144,6 +145,9 @@ pub struct Sfu {
     next_id: PeerId,
     peers: HashMap<PeerId, Peer>,
     by_source: HashMap<SocketAddr, PeerId>,
+    /// Made-up sources, each one peer's media socket: their packets go to
+    /// that peer only, never through the search of every peer.
+    labels: HashMap<SocketAddr, PeerId>,
     channels: HashMap<i64, Channel>,
     transmits: VecDeque<Transmit>,
     events: VecDeque<SfuEvent>,
@@ -188,6 +192,8 @@ struct Peer {
     /// or heavy loss reported), and when a probe was last asked for.
     congested: Option<Instant>,
     probed: Option<Instant>,
+    /// Its tries of the lowest layers while it is sent no video.
+    starved: video::StarvedTries,
     /// The worst video loss it reported since layers were last chosen, and
     /// its reports smoothed (half the last report, half before).
     reported_loss: Option<f32>,
@@ -199,6 +205,8 @@ struct Peer {
     audio_out: RateMeter,
     /// Media it may send (plan §14).
     inbound: TokenBucket,
+    /// Its video while its media socket can't keep up.
+    pause: pause::Pause,
 }
 
 impl Peer {
@@ -268,6 +276,7 @@ impl Sfu {
             next_id: 1,
             peers: HashMap::new(),
             by_source: HashMap::new(),
+            labels: HashMap::new(),
             channels: HashMap::new(),
             transmits: VecDeque::new(),
             events: VecDeque::new(),
@@ -348,11 +357,13 @@ impl Sfu {
                 estimate: video::INITIAL_ESTIMATE,
                 congested: None,
                 probed: None,
+                starved: video::StarvedTries::default(),
                 reported_loss: None,
                 smoothed_loss: 0.0,
                 loss_cap: None,
                 audio_out: RateMeter::default(),
                 inbound: TokenBucket::new(now, video::inbound_cap(&[])),
+                pause: pause::Pause::default(),
             },
         );
         for other in &others {
@@ -414,7 +425,7 @@ impl Sfu {
     /// on the first nominated path while it lives, so the old address is
     /// dropped; to make that possible, each followed address becomes a
     /// host candidate in place of the peer-reflexive one ICE made for it.
-    fn follow(&mut self, id: PeerId, source: SocketAddr) {
+    fn follow(&mut self, now: Instant, id: PeerId, source: SocketAddr) {
         let Some(peer) = self.peers.get_mut(&id) else {
             return;
         };
@@ -422,12 +433,35 @@ impl Sfu {
             return;
         };
         peer.rtc.add_remote_candidate(followed);
-        if let Some(old) = peer.address.replace(source) {
-            if let Ok(candidate) = Candidate::host(old, "udp") {
-                peer.rtc.direct_api().invalidate_candidate(&candidate);
-            }
-            self.by_source.remove(&old);
+        let Some(old) = peer.address.replace(source) else {
+            return;
+        };
+        if let Ok(candidate) = Candidate::host(old, "udp") {
+            peer.rtc.direct_api().invalidate_candidate(&candidate);
         }
+        self.by_source.remove(&old);
+        // Off a media socket: what it paused no longer applies.
+        if old != source && self.labels.contains_key(&old) {
+            self.leave_pause(now, id);
+        }
+    }
+
+    /// Whether media for `peer` goes to `address` now.
+    pub fn sends_to(&self, peer: PeerId, address: SocketAddr) -> bool {
+        self.peers
+            .get(&peer)
+            .is_some_and(|peer| peer.address == Some(address))
+    }
+
+    /// Packets from `source` come from `peer` alone: the node made the
+    /// address up for one of its media sockets.
+    pub fn bind_source(&mut self, source: SocketAddr, peer: PeerId) {
+        self.labels.insert(source, peer);
+    }
+
+    /// `source` is no longer anyone's.
+    pub fn unbind_source(&mut self, source: SocketAddr) {
+        self.labels.remove(&source);
     }
 
     /// Removes a participant; the others stop receiving its media.
@@ -450,6 +484,7 @@ impl Sfu {
         };
         peer.rtc.disconnect();
         self.by_source.retain(|_, peer_id| *peer_id != id);
+        self.labels.retain(|_, peer_id| *peer_id != id);
         let channel_id = peer.setup.channel_id;
         let others = match self.channels.get_mut(&channel_id) {
             Some(channel) => {
@@ -530,25 +565,26 @@ impl Sfu {
                 contents,
             },
         );
-        let known = self
-            .by_source
-            .get(&source)
-            .copied()
-            .filter(|id| self.peers.get(id).is_some_and(|p| p.rtc.accepts(&input)));
-        let id = match known {
-            Some(id) => id,
-            None => {
-                let Some(id) = self
-                    .peers
-                    .iter()
-                    .find(|(_, peer)| peer.rtc.accepts(&input))
-                    .map(|(id, _)| *id)
-                else {
-                    return;
-                };
-                self.by_source.insert(source, id);
-                id
-            }
+        let accepts = |id: &PeerId| self.peers.get(id).is_some_and(|p| p.rtc.accepts(&input));
+        let id = if let Some(bound) = self.labels.get(&source).copied() {
+            // A media socket speaks for its own peer or for nobody.
+            let Some(id) = Some(bound).filter(accepts) else {
+                return;
+            };
+            id
+        } else if let Some(id) = self.by_source.get(&source).copied().filter(accepts) {
+            id
+        } else {
+            let Some(id) = self
+                .peers
+                .iter()
+                .find(|(_, peer)| peer.rtc.accepts(&input))
+                .map(|(id, _)| *id)
+            else {
+                return;
+            };
+            self.by_source.insert(source, id);
+            id
         };
         let moved = self.peers.get(&id).is_some_and(|peer| {
             peer.address != Some(source) && signed_nomination(data, &peer.ice_password)
@@ -561,7 +597,7 @@ impl Sfu {
             tracing::debug!(%error, peer = id, "a packet was refused");
         }
         if moved {
-            self.follow(id, source);
+            self.follow(now, id, source);
         }
         let packets = self.drain(id);
         for packet in packets {
@@ -628,10 +664,14 @@ impl Sfu {
                     peer.timeout = at;
                     break;
                 }
-                Ok(Output::Transmit(transmit)) => transmits.push_back(Transmit {
-                    destination: transmit.destination,
-                    contents: transmit.contents.to_vec(),
-                }),
+                Ok(Output::Transmit(transmit)) => {
+                    if !peer.pause.drops(&transmit.contents) {
+                        transmits.push_back(Transmit {
+                            destination: transmit.destination,
+                            contents: transmit.contents.to_vec(),
+                        });
+                    }
+                }
                 Ok(Output::Event(Event::Connected)) => events.push_back(SfuEvent::Connected(id)),
                 Ok(Output::Event(Event::IceConnectionStateChange(
                     IceConnectionState::Disconnected,
@@ -664,6 +704,7 @@ impl Sfu {
                             )
                         });
                     if let Some(loss) = loss {
+                        peer.starved.reported(loss);
                         // One report covers a second of packets at most;
                         // alone it is noisy.
                         peer.smoothed_loss = (peer.smoothed_loss + loss) / 2.0;

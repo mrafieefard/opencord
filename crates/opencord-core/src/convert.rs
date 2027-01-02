@@ -559,6 +559,7 @@ pub fn ready(ready: proto::Ready) -> ReadySnapshot {
             .into_iter()
             .map(activity_session)
             .collect(),
+        hosting_settings: ready.hosting_settings,
     }
 }
 

@@ -98,7 +98,7 @@ pub async fn identify(
         let host = identify.host.trim_end_matches('.').to_ascii_lowercase();
         let names = state
             .domains
-            .bindable_names(&state.config.server.public_host, now);
+            .bindable_names(&state.config().server.public_host, now);
         if names.contains(&host) {
             verified = check(&identify.host_signature, auth::host_binding(&host));
         }
@@ -390,7 +390,7 @@ fn ready(
                 )
             })
             .collect(),
-        voice_enabled: state.config.voice.enabled,
+        voice_enabled: state.config().voice.enabled,
         voice_states,
         streams,
         soundboard_sounds: guild
@@ -436,5 +436,6 @@ fn ready(
         } else {
             Vec::new()
         },
+        hosting_settings: true,
     }
 }

@@ -97,28 +97,54 @@ impl Driver {
         self.media.drain(&self.events);
         loop {
             let wake = self.media.timeout.max(Instant::now());
+            let tick = self.media.links.tick_due();
+            let shims = self.media.shims_due();
+            let wants = self.wants_due();
+            let waits = self.media.links.waits();
             tokio::select! {
-                received = self.media.socket.recv(&mut batch[0]) => {
-                    if let Ok(size) = received {
-                        lengths[0] = (size, Instant::now());
-                        let mut count = 1;
-                        while count < READ_BATCH {
-                            let Ok(size) = self.media.socket.try_recv(&mut batch[count]) else {
-                                break;
-                            };
-                            lengths[count] = (size, Instant::now());
-                            count += 1;
+                (path, received) = recv_udp(waits.udp, &mut batch[0]) => {
+                    match received {
+                        Ok(size) => {
+                            lengths[0] = (size, Instant::now());
+                            let mut count = 1;
+                            while count < READ_BATCH {
+                                let Some((socket, _)) = self.media.links.udp_socket() else {
+                                    break;
+                                };
+                                let Ok(size) = socket.try_recv(&mut batch[count]) else {
+                                    break;
+                                };
+                                lengths[count] = (size, Instant::now());
+                                count += 1;
+                            }
+                            for (datagram, (size, at)) in batch.iter().zip(&lengths).take(count) {
+                                self.media.receive(*at, path, &datagram[..*size], &self.events);
+                            }
                         }
-                        for (datagram, (size, at)) in batch.iter().zip(&lengths).take(count) {
-                            self.media.receive(*at, &datagram[..*size], &self.events);
-                        }
+                        Err(error) => self.media.links.udp_read_failed(path, &error),
                     }
                 }
+                (path, received) = recv_tcp(waits.tcp) => match received {
+                    Some((packet, at)) => {
+                        self.media.receive(at, path, &packet, &self.events);
+                        for _ in 1..READ_BATCH {
+                            let Some((packet, at)) = self.media.links.tcp_try_next(path) else {
+                                break;
+                            };
+                            self.media.receive(at, path, &packet, &self.events);
+                        }
+                    }
+                    None => self.media.links.tcp_closed(path),
+                },
+                Some(opened) = waits.opened.recv() => {
+                    self.media.links.on_opened(&mut self.media.rtc, opened);
+                }
+                () = sleep_until_maybe(tick) => self.media.links.tick(Instant::now()),
                 () = tokio::time::sleep_until(wake.into()) => self.media.timeout(),
-                () = sleep_until_maybe(self.media.shims_due()) => {
+                () = sleep_until_maybe(shims) => {
                     self.media.release_shims(&self.events);
                 }
-                () = sleep_until_maybe(self.wants_due()) => {
+                () = sleep_until_maybe(wants) => {
                     if let Some(open) = socket.as_mut() {
                         self.send_wants(open).await;
                     }
@@ -152,10 +178,9 @@ impl Driver {
                     }
                 }
                 _ = network.tick() => {
-                    if self.media.network_changed() {
-                        self.rebind().await;
-                    }
-                    self.media.tick(Instant::now(), &self.events);
+                    let now = Instant::now();
+                    self.media.links.check_network(&mut self.media.rtc, now);
+                    self.media.tick(now, &self.events);
                 }
                 _ = beat.tick() => {
                     if let Some(open) = socket.as_mut() {
@@ -197,7 +222,7 @@ impl Driver {
         match command {
             Some(Command::Audio(frame)) => self.media.send_audio(frame),
             Some(Command::ScreenAudio(frame)) => self.media.send_screen_audio(frame),
-            Some(Command::Video(frame)) => self.media.send_video(frame),
+            Some(Command::Video(frame)) => self.media.send_video(frame, &self.events),
             Some(Command::Keyframe(track_id)) => self.media.request_keyframe(&track_id),
             Some(Command::Speaking(flags)) => {
                 if let Some(open) = socket.as_mut() {
@@ -240,17 +265,22 @@ impl Driver {
                 *socket = None;
                 *reconnect = Some(self.resume_later());
             }
-            Some(Command::Rebind) => self.rebind().await,
+            Some(Command::Rebind) => {
+                let now = Instant::now();
+                self.media.links.network_changed(&mut self.media.rtc, now);
+            }
+            Some(Command::HighQuality(on)) => {
+                if on || self.media.links.takes_tcp() {
+                    self.media.links.high_quality(on);
+                } else {
+                    // An old node takes no TCP: its media ends here.
+                    let _ = self.events.send(VoiceEvent::NoTcp);
+                    self.stop(socket, reconnect).await;
+                    return Flow::Stop;
+                }
+            }
             Some(Command::Close) | None => {
-                self.media.rtc.disconnect();
-                self.media.drain(&self.events);
-                if let Some(mut open) = socket.take() {
-                    let _ = open.close(None).await;
-                }
-                if let Some(pending) = reconnect.take() {
-                    pending.abort();
-                }
-                self.finish(None);
+                self.stop(socket, reconnect).await;
                 return Flow::Stop;
             }
         }
@@ -326,12 +356,6 @@ impl Driver {
                 .collect(),
         };
         let _ = gateway::send(socket, Payload::MediaSinkWants(message)).await;
-    }
-
-    async fn rebind(&mut self) {
-        if let Err(error) = self.media.rebind().await {
-            tracing::debug!(%error, "could not move media to the new network yet");
-        }
     }
 
     fn on_envelope(&mut self, envelope: Box<voice::Envelope>) {
@@ -452,6 +476,18 @@ impl Driver {
         })
     }
 
+    async fn stop(&mut self, socket: &mut Option<Socket>, reconnect: &mut Option<Reconnect>) {
+        self.media.rtc.disconnect();
+        self.media.drain(&self.events);
+        if let Some(mut open) = socket.take() {
+            let _ = open.close(None).await;
+        }
+        if let Some(pending) = reconnect.take() {
+            pending.abort();
+        }
+        self.finish(None);
+    }
+
     fn finish(&mut self, code: Option<u16>) {
         for (_, (_, reply)) in self.publishing.drain() {
             let _ = reply.send(Err(TrackError::NotConnected));
@@ -491,6 +527,27 @@ async fn join_or_pending(
 ) -> Result<Result<Socket, Option<u16>>, tokio::task::JoinError> {
     match handle {
         Some(handle) => handle.await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The media socket's next packet, with its path; `None` once it closed.
+async fn recv_tcp(
+    socket: Option<(super::paths::PathId, &mut super::tcp::Incoming)>,
+) -> (super::paths::PathId, Option<(Vec<u8>, Instant)>) {
+    match socket {
+        Some((path, incoming)) => (path, incoming.recv().await),
+        None => std::future::pending().await,
+    }
+}
+
+/// Reads the UDP socket there is, with its path.
+async fn recv_udp(
+    socket: Option<(&tokio::net::UdpSocket, super::paths::PathId)>,
+    buffer: &mut [u8],
+) -> (super::paths::PathId, std::io::Result<usize>) {
+    match socket {
+        Some((socket, path)) => (path, socket.recv(buffer).await),
         None => std::future::pending().await,
     }
 }

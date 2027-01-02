@@ -15,6 +15,7 @@ pub(crate) mod channels;
 mod commands;
 mod domains;
 mod friends;
+mod hosting;
 pub(crate) mod invites;
 mod lavalink;
 pub(crate) mod members;
@@ -230,6 +231,8 @@ async fn dispatch(ctx: &Ctx<'_>, request: proto::Request) -> Result<Response, Ap
         Kind::StartActivity(request) => activities::start(ctx, request).await,
         Kind::EndActivity(request) => activities::end(ctx, request).await,
         Kind::GetPluginWebApp(request) => plugins::web_app(ctx, request).await,
+        Kind::FetchHostingSettings(_) => hosting::fetch(ctx),
+        Kind::UpdateHostingSettings(request) => hosting::update(ctx, request).await,
     }
 }
 

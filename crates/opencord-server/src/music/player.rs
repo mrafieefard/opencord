@@ -28,6 +28,21 @@ pub struct Player {
     needs_voice: bool,
     /// The voice node whose bridge the voice state points at.
     pub bridge_at: Option<NodeId>,
+    /// For the embedded node: which installation of it. Local voice that
+    /// stopped and started again is the embedded node with a new bridge.
+    bridge_generation: Option<u64>,
+}
+
+/// What [`Player::voice`] found for the bridge.
+enum Voice {
+    /// The voice state to send.
+    Given(Value),
+    /// The channel has no voice node now: the voice state waits until it
+    /// is placed (`voice::place_unassigned` then tells the session).
+    NoNode,
+    /// None can be given: the Lavalink node is gone, or the channel's
+    /// voice node runs no bridge.
+    Unusable,
 }
 
 /// What Lavalink reports a channel's player plays.
@@ -48,6 +63,7 @@ impl Player {
             session,
             needs_voice: true,
             bridge_at: None,
+            bridge_generation: None,
         })
     }
 
@@ -73,7 +89,24 @@ impl Player {
     /// The voice state Lavalink connects to the bridge with, at the voice
     /// node serving the channel (plan §13.1); that bridge expects it from
     /// now on, and no longer the previous one.
-    fn voice(&mut self, state: &AppState, channel_id: i64) -> Option<Value> {
+    fn voice(&mut self, state: &AppState, channel_id: i64) -> Voice {
+        let Some(target) = state.voice_nodes.music_target(channel_id) else {
+            self.bridge_at = None;
+            self.bridge_generation = None;
+            return Voice::NoNode;
+        };
+        match self.voice_at(state, channel_id, target) {
+            Some(voice) => Voice::Given(voice),
+            None => Voice::Unusable,
+        }
+    }
+
+    fn voice_at(
+        &mut self,
+        state: &AppState,
+        channel_id: i64,
+        target: MusicTarget,
+    ) -> Option<Value> {
         let node = state.lavalink.node(self.node_id)?;
         let player = ExpectedPlayer {
             channel_id,
@@ -82,9 +115,13 @@ impl Player {
             session_id: crate::random::code(32),
             allowed: node.allowed_addresses(),
         };
-        let (endpoint, at) = match state.voice_nodes.music_target(channel_id)? {
+        let mut generation = None;
+        let (endpoint, at) = match target {
             MusicTarget::Embedded => {
-                state.music_bridge.as_ref()?.expect(player.clone());
+                // The generation first: a bridge installed in between is
+                // then taken for a move, and given a voice state again.
+                generation = state.voice_nodes.embedded_generation();
+                state.voice_nodes.music_bridge()?.expect(player.clone());
                 (bridge::address(state).endpoint(), NodeId::Embedded)
             }
             MusicTarget::External {
@@ -106,6 +143,7 @@ impl Player {
             }
         };
         self.bridge_at = Some(at);
+        self.bridge_generation = generation;
         Some(json!({
             "token": player.token,
             "endpoint": endpoint,
@@ -115,27 +153,43 @@ impl Player {
     }
 
     /// Whether the channel's voice node changed since the voice state was
-    /// given: everyone left and came back on another node.
+    /// given: everyone left and came back on another node, or local voice
+    /// started again with a new bridge. Also when the voice state waits
+    /// for the channel to have a node, and it has one now.
     pub fn bridge_moved(&self, state: &AppState, channel_id: i64) -> bool {
-        self.bridge_at.is_some() && state.voice_nodes.node_of(channel_id) != self.bridge_at
+        let Some(at) = &self.bridge_at else {
+            return self.needs_voice && state.voice_nodes.node_of(channel_id).is_some();
+        };
+        state.voice_nodes.node_of(channel_id).as_ref() != Some(at)
+            || (*at == NodeId::Embedded
+                && state.voice_nodes.embedded_generation() != self.bridge_generation)
     }
 
     /// Sends `body`, with a voice state when the bridge has none for it.
+    /// While the channel has no voice node the voice state waits, and
+    /// [`Self::bridge_moved`] says so once the channel has one.
     async fn update(
         &mut self,
         state: &AppState,
         channel_id: i64,
         mut body: Value,
     ) -> Result<(), Failure> {
-        if self.needs_voice
-            && let Some(voice) = self.voice(state, channel_id)
-        {
-            body["voice"] = voice;
+        let mut waits = false;
+        if self.needs_voice {
+            match self.voice(state, channel_id) {
+                Voice::Given(voice) => body["voice"] = voice,
+                Voice::NoNode => waits = true,
+                Voice::Unusable => {}
+            }
+        }
+        // Only a voice state, and it waits: nothing to tell Lavalink yet.
+        if waits && body.as_object().is_some_and(serde_json::Map::is_empty) {
+            return Ok(());
         }
         self.rest
             .update_player(&self.session, channel_id, &body)
             .await?;
-        self.needs_voice = false;
+        self.needs_voice = waits;
         Ok(())
     }
 
@@ -249,7 +303,7 @@ impl Player {
 /// Ends the channel's music stream and bridge connection, where the
 /// channel's node is and on this server (plan §18.4).
 pub fn stop_stream(state: &AppState, channel_id: i64) {
-    if let Some(music_bridge) = &state.music_bridge {
+    if let Some(music_bridge) = state.voice_nodes.music_bridge() {
         music_bridge.cancel(channel_id);
     }
     let command = NodeCommand::StopMusic { channel_id };

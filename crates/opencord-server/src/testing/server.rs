@@ -290,11 +290,13 @@ impl TestClient {
         host: &str,
         certificate: Fingerprint,
     ) -> proto::Identify {
+        // One timestamp: both signatures are checked against `Identify`'s.
+        let timestamp_ms = now_ms();
         let challenge = |certificate| auth::Challenge {
             server_id: self.hello.server_id.as_slice().try_into().unwrap(),
             certificate,
             nonce: self.hello.nonce.as_slice().try_into().unwrap(),
-            timestamp_ms: now_ms(),
+            timestamp_ms,
         };
         let signed = challenge(certificate);
         proto::Identify {

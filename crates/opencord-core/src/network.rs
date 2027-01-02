@@ -8,9 +8,9 @@ use proto::response::Result as Response;
 use crate::api::types::{
     AcmeAccount, CertificateState, CertificateStatus, CertificateStep, CheckResult, CoreError,
     DnsProvider, Domain, DomainCheck, DomainKind, DomainStatus, DomainUpdate, MappingState,
-    NetworkInfo, NetworkSettings, NetworkSettingsChanges, NoticeSeverity, PortProtocol,
-    PortPurpose, PortState, PortStatus, PublicAddress, ServerNotice, TunnelKind, TunnelState,
-    TunnelStatus,
+    NetworkInfo, NetworkSettings, NetworkSettingsChanges, NoticeAction, NoticeSeverity,
+    PortProtocol, PortPurpose, PortState, PortStatus, PublicAddress, ServerNotice, TunnelKind,
+    TunnelState, TunnelStatus,
 };
 use crate::client::{Client, unexpected};
 
@@ -461,6 +461,10 @@ pub fn notice(notice: proto::ServerNotice) -> ServerNotice {
         },
         title: notice.title,
         body: notice.body,
+        action: match proto::NoticeAction::try_from(notice.action) {
+            Ok(proto::NoticeAction::TurnOnLocalVoice) => NoticeAction::TurnOnLocalVoice,
+            _ => NoticeAction::None,
+        },
     }
 }
 

@@ -27,9 +27,10 @@ pub mod streams;
 
 /// The configuration's voice limits.
 pub fn config(state: &AppState) -> VoiceConfig {
+    let config = state.config();
     VoiceConfig {
-        enabled: state.config.voice.enabled,
-        max_participants_per_channel: state.config.voice.max_participants_per_channel,
+        enabled: config.voice.enabled,
+        max_participants_per_channel: config.voice.max_participants_per_channel,
     }
 }
 
@@ -153,7 +154,11 @@ pub fn limits_changed(state: &AppState, channel_ids: &[i64]) {
 
 /// What a voice node reports: a voice connection that ended for good ends
 /// its voice state, if the state is still that connection's.
-pub async fn on_node_event(state: &AppState, event: NodeEvent) {
+///
+/// `generation` is the embedded node's, `None` for an external node: an
+/// event from an embedded node stopped since is dropped, as its people may
+/// be on the new one, in the same channel and session.
+pub async fn on_node_event(state: &AppState, generation: Option<u64>, event: NodeEvent) {
     if let NodeEvent::Spoke {
         user_id,
         channel_id,
@@ -171,6 +176,9 @@ pub async fn on_node_event(state: &AppState, event: NodeEvent) {
         return;
     };
     let _writes = state.write_lock().await;
+    if generation.is_some() && state.voice_nodes.embedded_generation() != generation {
+        return;
+    }
     let removed = {
         let mut voice = state.voice();
         let current = voice
@@ -225,26 +233,39 @@ pub fn server_update(
 }
 
 /// Gives every voice state whose channel has no node one, with a fresh
-/// token: after a node went away, or when one registers. While no node is
-/// available, people keep their voice state and wait.
+/// token: after a node went away, or when one registers or starts. While no
+/// node is available, people keep their voice state and wait. A channel
+/// whose node went away is placed here even if someone joining gave it a
+/// node since: the people who were in it already haven't heard.
 pub async fn place_unassigned(state: &AppState) {
     let _writes = state.write_lock().await;
-    let assigned: HashSet<i64> = state.voice_nodes.assigned().into_iter().collect();
-    let updates: Vec<(String, proto::VoiceServerUpdate)> = {
+    let (assigned, unplaced) = state.voice_nodes.to_place();
+    let (updates, waiting): (Vec<(String, proto::VoiceServerUpdate)>, HashSet<i64>) = {
         let guild = state.guild();
         let voice = state.voice();
-        voice
+        let waiting = voice.all().map(|vs| vs.channel_id).collect();
+        let updates = voice
             .all()
-            .filter(|vs| !assigned.contains(&vs.channel_id))
+            .filter(|vs| !assigned.contains(&vs.channel_id) || unplaced.contains(&vs.channel_id))
             .filter_map(|vs| {
                 let update = server_update(state, &guild, &voice, vs)?;
                 Some((vs.session_id.clone(), update))
             })
-            .collect()
+            .collect();
+        (updates, waiting)
     };
+    let mut placed: Vec<i64> = updates
+        .iter()
+        .map(|(_, update)| update.channel_id)
+        .collect();
+    placed.sort_unstable();
+    placed.dedup();
+    state.voice_nodes.settle(&placed, &waiting);
     for (session_id, update) in updates {
         send_server_update(state, &session_id, update);
     }
+    // Their music follows them to the new node's bridge.
+    crate::music::voice_changed(state, &placed);
 }
 
 /// Sends `update` to one session only.
@@ -395,7 +416,7 @@ mod tests {
             [0; 32],
             sample_guild().await,
             SigningKey::from_bytes(&[1; 32]),
-            nodes::VoiceNodes::new(None, [0; 32]),
+            nodes::VoiceNodes::new([0; 32]),
         );
         (state, dir)
     }
@@ -434,6 +455,7 @@ mod tests {
 
         on_node_event(
             &state,
+            None,
             NodeEvent::Spoke {
                 user_id: ALICE,
                 channel_id: CHANNEL + 1,

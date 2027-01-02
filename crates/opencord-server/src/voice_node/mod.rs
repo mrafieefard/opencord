@@ -15,13 +15,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum_server::Handle;
-use axum_server::tls_rustls::RustlsConfig;
+use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 use opencord_common::address::Fingerprint;
 use opencord_voice::bridge::{self, BridgeConfig, MusicBridge};
 use opencord_voice::node::{NodeConfig, VoiceNode};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::network::low_delay_stream::{LowDelay, LowDelayAcceptor};
 use crate::{http, server, tls, voice};
 use uplink::Uplink;
 
@@ -111,6 +112,7 @@ pub async fn start_on(
     let rustls = RustlsConfig::from_config(Arc::new(tls::server_config(&tls)?));
     let app = Router::new()
         .route("/voice", get(voice_gateway))
+        .route(&http::voice_media_path(), get(voice_media))
         .with_state(node.clone())
         .merge(
             Router::new()
@@ -119,8 +121,9 @@ pub async fn start_on(
         );
     let handle = Handle::new();
     let serve = tokio::spawn(
-        axum_server::from_tcp_rustls(listener, rustls)
+        axum_server::from_tcp(listener)
             .context("could not set up the listener")?
+            .acceptor(acceptor(rustls))
             .handle(handle.clone())
             .serve(app.into_make_service_with_connect_info::<SocketAddr>()),
     );
@@ -195,8 +198,23 @@ impl VoiceNodeHandle {
     }
 }
 
+/// The voice gateway's acceptor: TLS over connections that requests can
+/// turn low-delay.
+pub fn acceptor(rustls: RustlsConfig) -> RustlsAcceptor<LowDelayAcceptor> {
+    RustlsAcceptor::new(rustls).acceptor(LowDelayAcceptor)
+}
+
 async fn voice_gateway(State(node): State<VoiceNode>, upgrade: WebSocketUpgrade) -> Response {
     http::voice_gateway_upgrade(node, upgrade)
+}
+
+async fn voice_media(
+    State(node): State<VoiceNode>,
+    low_delay: Option<axum::Extension<LowDelay>>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let low_delay = low_delay.map(|axum::Extension(low_delay)| low_delay);
+    http::voice_media_upgrade(node, low_delay, upgrade)
 }
 
 #[derive(serde::Deserialize)]

@@ -18,7 +18,7 @@ use str0m::rtp::{ExtensionValues, RtpPacket, RtpWrite, Ssrc};
 
 use super::allocation::{self, Candidate, LayerOption};
 use super::meter::RateMeter;
-use super::{PeerId, Sfu, SfuError, SfuEvent, far_future};
+use super::{PeerId, Sfu, SfuError, SfuEvent, far_future, pause};
 
 /// How often layers are chosen again.
 const ALLOCATE_EVERY: Duration = Duration::from_millis(200);
@@ -53,6 +53,15 @@ pub(super) const INITIAL_ESTIMATE: u64 = 1_000_000;
 /// after 15 s of no change: after congestion clears, its estimate stays at
 /// 1.5 times what is being sent.
 const PROBE_EVERY: Duration = Duration::from_secs(5);
+/// A viewer sent no video is given room for the lowest layers again at
+/// most this often...
+const STARVED_TRY_EVERY: Duration = Duration::from_secs(15);
+/// ...for this long, unless it reports heavy loss or its media socket
+/// falls behind first...
+const STARVED_TRY_FOR: Duration = Duration::from_secs(2);
+/// ...and, after tries in a row that kept no layer, twice as seldom after
+/// each but the first, up to this.
+const STARVED_TRY_AT_MOST_EVERY: Duration = Duration::from_secs(120);
 /// A receiver that gets a lower layer of something than it asked for, and
 /// has shown no congestion for this long, is taken to have room for it: its
 /// estimate starts again above what that needs ([`TRUST_MARGIN`]). An
@@ -304,6 +313,16 @@ impl Sending {
             .filter(|count| *count > 0)?;
         let lost = lost.saturating_sub(lost_before).min(expected);
         Some(lost as f32 / expected as f32)
+    }
+
+    /// Stops forwarding until the next keyframe of the target layer.
+    pub(super) fn pause(&mut self) {
+        self.current = None;
+    }
+
+    /// Whether it waits for a keyframe before anything is forwarded.
+    fn waiting(&self) -> bool {
+        self.target.is_some() && self.current.is_none()
     }
 
     /// Starts forwarding `layer` at the packet `seq`, a keyframe's first:
@@ -609,6 +628,9 @@ impl Sfu {
             let Some(peer) = self.peers.get_mut(&receiver) else {
                 continue;
             };
+            if peer.pause.behind() {
+                continue;
+            }
             let Some(sending) = peer
                 .sending
                 .iter_mut()
@@ -698,6 +720,20 @@ impl Sfu {
             let audio = peer.audio_out.bits_per_second(now);
             let estimated = ((peer.estimate as f64 * VIDEO_SHARE) as u64).saturating_sub(audio);
             let budget = within_loss_cap(peer, estimated, &offers);
+            let (sent, floor) = video_cost(&peer.sending, &offers);
+            let budget = pause::within_pause_cap(peer, now, budget, sent, floor);
+            // A try for a viewer sent no video holds room for the lowest
+            // layers a moment, whatever the estimate says meanwhile: the
+            // estimator measures them then. It ends at the first sign they
+            // don't fit.
+            let budget = if peer.starved.holds(now, peer.pause.behind()) {
+                budget.max((floor as f64 * (1.0 + allocation::UPGRADE_HEADROOM)).ceil() as u64)
+            } else {
+                budget
+            };
+            let waiting = peer.sending.iter().any(Sending::waiting);
+            let may_ask = peer.pause.may_ask(now, waiting);
+            let mut asked = false;
             let offered: Vec<Option<&Offer>> = peer
                 .sending
                 .iter()
@@ -780,18 +816,25 @@ impl Sfu {
                 sending.target = target;
                 match target {
                     None => sending.current = None,
-                    Some(target) if sending.current != Some(target) => {
+                    Some(target) if sending.current != Some(target) && may_ask => {
+                        asked = true;
                         keyframes.push((sending.publisher, sending.track_id.clone(), target));
                     }
                     Some(_) => {}
                 }
             }
+            if asked {
+                peer.pause.asked(now);
+            }
+            let sent_some = peer.sending.iter().any(|sending| sending.target.is_some());
+            peer.starved.judge(sent_some);
             // The estimator probes up to what the layers everyone asked for
             // may send (a screen's maximum, not its likely cost, so the
             // estimate grows with a screen that starts moving): headroom and
             // audio included.
             let desired = desired_video as f64 * (1.0 + allocation::UPGRADE_HEADROOM) / VIDEO_SHARE;
             let desired_bitrate = (desired.ceil() as u64 + audio) * u64::from(desired_video > 0);
+            let desired_bitrate = pause::desired_bitrate(peer, desired_bitrate, audio);
             peer.rtc
                 .bwe()
                 .set_desired_bitrate(Bitrate::bps(desired_bitrate));
@@ -816,8 +859,25 @@ impl Sfu {
                 // Otherwise a viewer held below what it asked for since its
                 // downlink was congested probes from where it is: a jump
                 // would itself take it up, and down again, every probe.
+                // A viewer sent no video at all while it wants some starts
+                // where the lowest layers fit: with nothing but sound to
+                // measure, probes from a sunken estimate don't bring it
+                // back (a sender's bursts can sink it on a good downlink).
+                // Further apart after each failed try: on a downlink that
+                // really can't carry them, each try costs a moment of sound.
+                let starved = floor > 0
+                    && peer
+                        .sending
+                        .iter()
+                        .all(|sending| sending.want.is_none() || sending.target.is_none())
+                    && peer.starved.due(now);
+                if starved {
+                    peer.starved.start(now);
+                }
                 let start = if trusted {
                     (desired_bitrate as f64 * TRUST_MARGIN) as u64
+                } else if starved {
+                    peer.estimate.max(lowest_layers_fit(floor, audio))
                 } else if held_below {
                     peer.estimate
                 } else {
@@ -871,15 +931,21 @@ impl Sfu {
     pub(super) fn answer_keyframe_requests(&mut self, now: Instant) {
         let requests = std::mem::take(&mut self.keyframe_requests);
         for (receiver, mid) in requests {
-            let Some(peer) = self.peers.get(&receiver) else {
+            let Some(peer) = self.peers.get_mut(&receiver) else {
                 continue;
             };
+            // A viewer behind, or coming back from it, has its own limit.
+            let waiting = peer.sending.iter().any(Sending::waiting);
+            if !peer.pause.may_ask(now, waiting) {
+                continue;
+            }
             let found = peer.sending.iter().find_map(|sending| {
                 let layer = sending.current.or(sending.target)?;
                 (Mid::from(receive_mid(sending.ssrc).as_str()) == mid)
                     .then(|| (sending.publisher, sending.track_id.clone(), layer))
             });
             if let Some((publisher, track_id, layer)) = found {
+                peer.pause.asked(now);
                 self.request_keyframe(now, publisher, &track_id, layer);
             }
         }
@@ -1045,6 +1111,126 @@ fn within_loss_cap(peer: &mut super::Peer, estimated: u64, offers: &[Offer]) -> 
     peer.loss_cap.map_or(estimated, |cap| cap.min(estimated))
 }
 
+/// What a receiver's video costs at the layers it gets or is switching
+/// to, and at the lowest layers of what it wants.
+fn video_cost(sending: &[Sending], offers: &[Offer]) -> (u64, u64) {
+    let offer_of = |sending: &Sending| {
+        offers.iter().find(|offer| {
+            offer.publisher == sending.publisher && offer.track_id == sending.track_id
+        })
+    };
+    let cost_of = |sending: &Sending, layer: u8| {
+        offer_of(sending)?
+            .layers
+            .iter()
+            .find(|option| option.index == layer)
+            .map(|option| option.cost)
+    };
+    let sent = sending
+        .iter()
+        .filter_map(|sending| cost_of(sending, sending.target.or(sending.current)?))
+        .sum();
+    let floor = sending
+        .iter()
+        .filter(|sending| sending.want.is_some())
+        .filter_map(|sending| offer_of(sending)?.layers.first().map(|option| option.cost))
+        .sum();
+    (sent, floor)
+}
+
+/// A viewer's tries of the lowest layers while it is sent no video.
+#[derive(Debug, Default)]
+pub(super) struct StarvedTries {
+    /// When the last one started.
+    at: Option<Instant>,
+    /// It still holds room, or is yet to be judged.
+    open: bool,
+    /// Whether it still holds room.
+    holding: bool,
+    /// Whether the viewer reported heavy loss since it started.
+    lossy: bool,
+    /// Tries in a row that kept no layer.
+    failed: u32,
+}
+
+impl StarvedTries {
+    fn due(&self, now: Instant) -> bool {
+        !self.open
+            && self
+                .at
+                .is_none_or(|at| now.saturating_duration_since(at) >= self.every())
+    }
+
+    /// How long after the last try the next may start: 15 s, then twice
+    /// as long after each failed one in a row but the first, up to 2 min.
+    fn every(&self) -> Duration {
+        let doubled = STARVED_TRY_EVERY.saturating_mul(1 << self.failed.saturating_sub(1).min(8));
+        doubled.min(STARVED_TRY_AT_MOST_EVERY)
+    }
+
+    fn start(&mut self, now: Instant) {
+        self.at = Some(now);
+        self.open = true;
+        self.holding = true;
+        self.lossy = false;
+    }
+
+    /// The viewer reported `loss` of the video sent in a report's time.
+    pub(super) fn reported(&mut self, loss: f32) {
+        self.lossy |= self.holding && loss >= LOSSY;
+    }
+
+    /// Whether the try holds room for the lowest layers now: for
+    /// [`STARVED_TRY_FOR`], unless the viewer reported heavy loss since it
+    /// started, or its media socket fell `behind`. Such a try failed.
+    ///
+    /// A falling estimate doesn't end it: reset to where the layers fit,
+    /// the estimate often falls by more than a tenth at once, before any of
+    /// their video has reached the downlink (within 200 ms in the tests,
+    /// in tries that then kept a layer too); measuring them is what the try
+    /// is for.
+    fn holds(&mut self, now: Instant, behind: bool) -> bool {
+        let Some(at) = self.at.filter(|_| self.holding) else {
+            return false;
+        };
+        if self.lossy || behind {
+            self.holding = false;
+            self.failed();
+            return false;
+        }
+        self.holding = now.saturating_duration_since(at) < STARVED_TRY_FOR;
+        self.holding
+    }
+
+    /// Once a try stopped holding room: it worked if layers are still
+    /// chosen without it.
+    fn judge(&mut self, sent_some: bool) {
+        if !self.open || self.holding {
+            return;
+        }
+        if sent_some {
+            self.open = false;
+            self.failed = 0;
+        } else {
+            self.failed();
+        }
+    }
+
+    fn failed(&mut self) {
+        if self.open {
+            self.open = false;
+            self.failed = self.failed.saturating_add(1);
+        }
+    }
+}
+
+/// The estimate that carries `floor` bits per second of video, with the
+/// headroom a switch up asks for, beside `audio`.
+fn lowest_layers_fit(floor: u64, audio: u64) -> u64 {
+    let video = floor as f64 * (1.0 + allocation::UPGRADE_HEADROOM);
+    ((video + audio as f64) / VIDEO_SHARE).ceil() as u64
+}
+
 /// A track as receivers could get it.
 struct Offer {
     publisher: PeerId,
@@ -1090,5 +1276,69 @@ mod sequence_tests {
         // Another layer, numbered on from where this one was.
         sending.switch(now, 1, 0x5_0010, 7000);
         assert_eq!(sending.rewrite(now, 0x5_0010, 7000).0, 0xfff2);
+    }
+}
+
+#[cfg(test)]
+mod starved_tests {
+    use super::*;
+
+    /// A try started at `at` that ends without keeping a layer.
+    fn fail(tries: &mut StarvedTries, at: Instant) {
+        assert!(tries.due(at));
+        tries.start(at);
+        assert!(tries.holds(at, false));
+        let over = at + STARVED_TRY_FOR;
+        assert!(!tries.holds(over, false));
+        tries.judge(false);
+    }
+
+    #[test]
+    fn tries_that_keep_nothing_come_twice_as_seldom_up_to_two_minutes() {
+        let mut now = Instant::now();
+        let mut tries = StarvedTries::default();
+        for every in [15, 30, 60, 120, 120] {
+            fail(&mut tries, now);
+            let next = now + Duration::from_secs(every);
+            assert!(
+                !tries.due(next - Duration::from_millis(1)),
+                "every {every} s"
+            );
+            assert!(tries.due(next), "every {every} s");
+            now = next;
+        }
+    }
+
+    #[test]
+    fn a_try_that_keeps_a_layer_brings_tries_back_to_every_15_s() {
+        let mut now = Instant::now();
+        let mut tries = StarvedTries::default();
+        for every in [15, 30, 60, 120] {
+            fail(&mut tries, now);
+            now += Duration::from_secs(every);
+        }
+        tries.start(now);
+        assert!(!tries.holds(now + STARVED_TRY_FOR, false));
+        tries.judge(true);
+        assert!(tries.due(now + STARVED_TRY_EVERY));
+    }
+
+    #[test]
+    fn a_try_ends_at_heavy_loss_or_a_media_socket_behind() {
+        let now = Instant::now();
+        let soon = now + Duration::from_millis(300);
+        let mut tries = StarvedTries::default();
+        tries.start(now);
+        tries.reported(LOSSY / 2.0);
+        assert!(tries.holds(soon, false), "light loss");
+        tries.reported(LOSSY);
+        assert!(!tries.holds(soon, false), "heavy loss");
+        assert!(!tries.due(soon), "a failed try");
+        assert!(tries.due(now + STARVED_TRY_EVERY));
+
+        let mut tries = StarvedTries::default();
+        tries.start(now);
+        assert!(!tries.holds(soon, true), "behind");
+        assert!(tries.due(now + STARVED_TRY_EVERY));
     }
 }

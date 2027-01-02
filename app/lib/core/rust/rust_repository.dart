@@ -15,6 +15,7 @@ import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/model/misc.dart';
 import 'package:opencord/core/model/music.dart';
 import 'package:opencord/core/model/music_session.dart';
+import 'package:opencord/core/model/hosting.dart';
 import 'package:opencord/core/model/network.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/model/server.dart';
@@ -3537,4 +3538,20 @@ class RustRepository implements OpencordRepository {
     );
     return channelFrom(created);
   }
+
+  @override
+  Future<HostingSettings> fetchHostingSettings(String serverKey) async =>
+      hostingSettingsFrom(
+        await _call(() => _core.fetchHostingSettings(serverKey)),
+      );
+
+  @override
+  Future<HostingSettings> updateHostingSettings(
+    String serverKey,
+    Map<String, String?> changes,
+  ) async => hostingSettingsFrom(
+    await _call(
+      () => _core.updateHostingSettings(serverKey, hostingChangesTo(changes)),
+    ),
+  );
 }

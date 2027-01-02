@@ -118,7 +118,7 @@ pub(super) fn decide(pin: Pin, review: &PendingReview) -> Result<Pin, ApiError> 
 }
 
 pub(super) async fn check_room(state: &AppState) -> Result<(), ApiError> {
-    let max = state.config.plugins.max_plugins;
+    let max = state.config().plugins.max_plugins;
     let count = rows::count_plugins(&mut *state.db.acquire().await?).await?;
     if count >= i64::from(max) {
         return Err(ApiError::new(
@@ -499,7 +499,7 @@ pub async fn confirm(
 
     let now = now_ms();
     let folder = format!("v{now}");
-    let plugin_dir = state.config.plugins_dir().join(&id);
+    let plugin_dir = state.config().plugins_dir().join(&id);
     let version_dir = plugin_dir.join(&folder);
     let moved = async {
         tokio::fs::create_dir_all(&plugin_dir).await?;
@@ -652,7 +652,7 @@ async fn update(
     match started.await {
         Ok(()) => {
             let old = state
-                .config
+                .config()
                 .plugins_dir()
                 .join(&row.id)
                 .join(&previous.row.folder);
@@ -752,7 +752,7 @@ pub async fn uninstall(
         }
         return Err(error);
     }
-    let dir = state.config.plugins_dir().join(&id);
+    let dir = state.config().plugins_dir().join(&id);
     if request.delete_data {
         let mut conn = state.db.acquire().await?;
         rows::delete_plugin_files(&mut conn, &id).await?;

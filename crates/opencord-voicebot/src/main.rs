@@ -12,7 +12,9 @@ use opencord_core::api::types::{
     CoreEventPayload, ScreenShareRequest, ScreenShareResolution, StreamSourceKind,
     VoiceSettingsChanges,
 };
-use opencord_voicebot::{Heard, PlayoutReport, VoiceSession, Voicebot};
+use opencord_voicebot::{
+    Heard, PlayoutReport, VoiceSession, Voicebot, path_summary, path_timeline,
+};
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -104,11 +106,22 @@ struct Args {
     /// deafen as they change, in Unix milliseconds.
     #[arg(long)]
     timeline: bool,
+    /// Media over TCP only, as with the app's "High quality voice
+    /// connection" switched off; no UDP packet is sent for voice.
+    #[arg(long)]
+    tcp: bool,
     /// Stop (and report) as soon as this file exists, before --seconds.
     #[arg(long, value_name = "FILE")]
     until: Option<std::path::PathBuf>,
     #[arg(long, default_value_t = 10)]
     seconds: u64,
+}
+
+impl Args {
+    /// The app's "High quality voice connection" switch: on unless --tcp.
+    fn high_quality(&self) -> bool {
+        !self.tcp
+    }
 }
 
 /// With --timeline, a voice silent this long has stopped.
@@ -136,6 +149,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
             .unwrap_or_default();
         (since + at.saturating_duration_since(clock.0)).as_millis()
     };
+    let high_quality = args.high_quality();
     let mut bot = Voicebot::connect(&args.server, args.claim, &args.name).await?;
     if let Some(cap) = args.server_screen_cap {
         bot.client
@@ -167,7 +181,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         other => other.map(str::to_owned),
     };
     let channel = bot.voice_channel(&args.channel)?;
-    let session = bot.join(channel).await?;
+    let session = bot.join_with(channel, high_quality).await?;
     println!("joined {} as user {}", args.channel, bot.user_id());
     if let Some(path) = &args.play_song {
         let path = std::fs::canonicalize(path)
@@ -351,7 +365,12 @@ async fn run(args: Args) -> anyhow::Result<()> {
             tones(&heard)
         );
     }
+    let paths = session.paths();
+    println!("{}", path_summary(&paths, std::time::Instant::now()));
     if args.timeline {
+        for line in path_timeline(&paths, unix_ms) {
+            println!("{line}");
+        }
         for (user, heard) in session.heard() {
             for (first, last, packets) in opencord_voicebot::spans(&heard.arrivals, TIMELINE_GAP) {
                 println!(
@@ -509,4 +528,21 @@ async fn go_live(
 
 async fn publish_camera(session: &VoiceSession, track_id: &str) -> anyhow::Result<()> {
     session.publish_encoded_camera(track_id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(extra: &[&str]) -> Args {
+        let mut line = vec!["opencord-voicebot", "--server", "127.0.0.1:7710"];
+        line.extend_from_slice(extra);
+        Args::try_parse_from(line).expect("the options parse")
+    }
+
+    #[test]
+    fn tcp_switches_high_quality_off() {
+        assert!(parse(&[]).high_quality());
+        assert!(!parse(&["--tcp"]).high_quality());
+    }
 }

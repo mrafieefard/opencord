@@ -57,13 +57,14 @@ impl Impairment {
     }
 }
 
-/// Packets in one direction, held back as the impairment says.
-pub(crate) struct Shim {
-    netem: Netem<Vec<u8>>,
+/// Packets in one direction, held back as the impairment says; each may
+/// carry what it needs besides its bytes (the path it is for).
+pub(crate) struct Shim<T = Vec<u8>> {
+    netem: Netem<T>,
     seed: u64,
 }
 
-impl Shim {
+impl<T: Clone + AsRef<[u8]>> Shim<T> {
     pub fn new(impairment: &Impairment, seed: u64) -> Self {
         Self {
             netem: Netem::new(impairment.config(seed)),
@@ -76,12 +77,12 @@ impl Shim {
         self.netem.set_config(impairment.config(self.seed));
     }
 
-    pub fn push(&mut self, now: Instant, packet: Vec<u8>) {
+    pub fn push(&mut self, now: Instant, packet: T) {
         self.netem.handle_input(Input::Packet(now, packet));
     }
 
     /// A packet due by `now`.
-    pub fn pop(&mut self, now: Instant) -> Option<Vec<u8>> {
+    pub fn pop(&mut self, now: Instant) -> Option<T> {
         self.netem.handle_input(Input::Timeout(now));
         match self.netem.poll_output()? {
             Output::Packet(packet) => Some(packet),

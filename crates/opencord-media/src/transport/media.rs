@@ -3,7 +3,6 @@
 //! frame transform both ways (plan §13).
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use opencord_common::rate::RateMeter;
@@ -18,12 +17,17 @@ use str0m::ice::IceCreds;
 use str0m::media::{KeyframeRequestKind, MediaKind, Mid, Pt};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::{ExtensionValues, RtpPacket, RtpWrite, Ssrc};
-use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
-use tokio::net::UdpSocket;
+use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::mpsc;
 
 use super::assembler::{Assembled, FrameAssembler, VideoPacket};
+use super::gateway::GatewayUrl;
 use super::h264::packetize;
+#[cfg(any(test, feature = "testing"))]
+use super::links::Routed;
+use super::links::{Links, PathOptions, TcpTarget};
+use super::paths::{MediaPath, PathId};
+use super::tcp::VideoGate;
 use super::transform::FrameTransform;
 use super::{
     AudioFrame, ConnectionStats, EncodedScreenAudio, Layer, MUSIC_SOURCE, ReceivedAudio,
@@ -66,13 +70,16 @@ const ESTIMATE_DROP: f64 = 0.9;
 const TALKING: Duration = Duration::from_secs(10);
 /// How often the connection's statistics are reported.
 const STATS_EVERY: Duration = Duration::from_secs(1);
+/// With a node that takes TCP, ICE checks the path in use every second
+/// (Decision 6) and gives up as late as with str0m's defaults (Task 1).
+const STUN_RTO: Duration = Duration::from_secs(1);
+const STUN_RETRANSMITS: usize = 22;
 
-/// The client's str0m connection and its UDP socket.
+/// The client's str0m connection and its paths.
 pub(super) struct Media {
     pub rtc: Rtc,
-    pub socket: UdpSocket,
-    local_address: SocketAddr,
-    remote_address: SocketAddr,
+    /// Its UDP socket and media socket.
+    pub links: Links,
     pub local: IceCreds,
     pub fingerprint: Vec<u8>,
     audio_ssrc: u32,
@@ -93,8 +100,6 @@ pub(super) struct Media {
     /// The channel's music, while it has a stream (Phase 3 plan §18.4).
     music_ssrc: Option<u32>,
     pub timeout: Instant,
-    /// Sending failed in a way that means the network went away.
-    network_lost: bool,
     transform: Box<dyn FrameTransform>,
     /// Tracks this client publishes.
     outgoing: Vec<Outgoing>,
@@ -161,6 +166,8 @@ struct OutLayer {
     wanted: bool,
     /// What it sends, for the planner (encoders send under their targets).
     sent: RateMeter,
+    /// Frames skipped while the media socket holds old video.
+    gate: VideoGate,
 }
 
 /// What the uplink estimator knows and was asked for.
@@ -182,38 +189,11 @@ struct Incoming {
     keyframe_asked: Option<Instant>,
 }
 
+/// Packets held back both ways, each with the path it came or goes on.
 #[cfg(any(test, feature = "testing"))]
 struct Shims {
-    inbound: super::impairment::Shim,
-    outbound: super::impairment::Shim,
-}
-
-/// A UDP socket connected to the node, and the local address the system
-/// picked for it.
-async fn connected_socket(remote: SocketAddr) -> Result<(UdpSocket, SocketAddr), TransportError> {
-    let error = |error: std::io::Error| TransportError::Connect(error.to_string());
-    let any: SocketAddr = if remote.is_ipv4() {
-        (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
-    } else {
-        (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
-    };
-    let socket = UdpSocket::bind(any).await.map_err(error)?;
-    socket.connect(remote).await.map_err(error)?;
-    let local = socket.local_addr().map_err(error)?;
-    Ok((socket, local))
-}
-
-/// The local address the system would send to `remote` from now. Asking
-/// sends nothing.
-fn route_to(remote: SocketAddr) -> Option<std::net::IpAddr> {
-    let any: SocketAddr = if remote.is_ipv4() {
-        (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
-    } else {
-        (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
-    };
-    let probe = std::net::UdpSocket::bind(any).ok()?;
-    probe.connect(remote).ok()?;
-    probe.local_addr().ok().map(|address| address.ip())
+    inbound: super::impairment::Shim<Routed>,
+    outbound: super::impairment::Shim<Routed>,
 }
 
 /// A track as the node describes it, if this client can show it.
@@ -246,54 +226,73 @@ pub(super) fn remote_track(
 }
 
 impl Media {
-    /// Media goes to the node's candidate, or to `gateway_host` when the
-    /// candidate leaves its address empty ("the host you reached the voice
-    /// gateway with").
+    /// Media goes to the node's candidate, or to the gateway's host when
+    /// the candidate leaves its address empty ("the host you reached the
+    /// voice gateway with"). A node that sends a media secret takes media
+    /// over the media socket too, at the gateway's host.
     pub async fn start(
-        gateway_host: &str,
+        gateway: &GatewayUrl,
+        fingerprint: Option<[u8; 32]>,
+        authority: Option<super::Authority>,
         ready: &voice::Ready,
         transform: Box<dyn FrameTransform>,
+        options: PathOptions,
     ) -> Result<Self, TransportError> {
-        let candidate = ready
-            .candidates
-            .first()
-            .ok_or_else(|| TransportError::Protocol("no media address".to_owned()))?;
-        let host = if candidate.ip.is_empty() {
-            gateway_host
-        } else {
-            candidate.ip.as_str()
+        let takes_tcp = !ready.media_secret.is_empty();
+        if !takes_tcp && !options.high_quality {
+            return Err(TransportError::NoTcp);
+        }
+        let udp_host = match ready.candidates.first() {
+            Some(candidate) => {
+                let host = if candidate.ip.is_empty() {
+                    gateway.address.host.clone()
+                } else {
+                    candidate.ip.clone()
+                };
+                let port = u16::try_from(candidate.port)
+                    .map_err(|_| TransportError::Protocol("a media port out of range".to_owned()));
+                match port {
+                    Ok(port) => Some((host, port)),
+                    Err(error) if !takes_tcp => return Err(error),
+                    Err(error) => {
+                        tracing::warn!(%error, "voice media has no UDP address");
+                        None
+                    }
+                }
+            }
+            None if !takes_tcp => {
+                return Err(TransportError::Protocol("no media address".to_owned()));
+            }
+            None => None,
         };
-        let port = u16::try_from(candidate.port)
-            .map_err(|_| TransportError::Protocol("a media port out of range".to_owned()))?;
-        // IPv4 first: more networks carry it, and a name with both may have
-        // a node that hears only IPv4.
-        let mut addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
-            .await
-            .map_err(|error| TransportError::Connect(error.to_string()))?
-            .collect();
-        addresses.sort_by_key(SocketAddr::is_ipv6);
-        let remote_address = addresses
-            .first()
-            .copied()
-            .ok_or_else(|| TransportError::Connect(format!("{host} has no address")))?;
-        let (socket, local_address) = connected_socket(remote_address).await?;
-        // Addresses become aliases in the session log (D82).
-        tracing::info!(
-            remote = %remote_address,
-            local = %local_address,
-            from = if candidate.ip.is_empty() { "the gateway's host" } else { "the node's candidate" },
-            "voice media connecting"
-        );
 
         let now = Instant::now();
         let local = IceCreds::new();
-        let mut rtc = rtc_config()
+        let mut config = rtc_config()
             .set_local_ice_credentials(local.clone())
             .enable_bwe(Some(Bitrate::bps(INITIAL_UPLINK)))
-            .set_stats_interval(Some(STATS_EVERY))
-            .build(now);
-        rtc.add_local_candidate(Candidate::host(local_address, "udp").map_err(candidate_error)?);
-        rtc.add_remote_candidate(Candidate::host(remote_address, "udp").map_err(candidate_error)?);
+            .set_stats_interval(Some(STATS_EVERY));
+        if takes_tcp {
+            config.set_max_stun_rto(STUN_RTO);
+            config.set_max_stun_retransmits(STUN_RETRANSMITS);
+        }
+        let mut rtc = config.build(now);
+        let target = TcpTarget {
+            url: gateway.clone(),
+            fingerprint,
+            authority,
+            session_id: ready.voice_session_id.clone(),
+            secret: ready.media_secret.clone(),
+        };
+        let links = Links::start(
+            &mut rtc,
+            takes_tcp,
+            udp_host,
+            target,
+            options,
+            INITIAL_UPLINK,
+        )
+        .await?;
         let fingerprint = {
             let mut api = rtc.direct_api();
             api.set_remote_ice_credentials(IceCreds {
@@ -330,9 +329,7 @@ impl Media {
         };
         let mut media = Self {
             rtc,
-            socket,
-            local_address,
-            remote_address,
+            links,
             local,
             fingerprint,
             audio_ssrc: ready.audio_ssrc,
@@ -358,7 +355,6 @@ impl Media {
                 .filter(|music| music.active)
                 .map(|music| music.ssrc),
             timeout: now,
-            network_lost: false,
             transform,
             outgoing: Vec::new(),
             incoming: HashMap::new(),
@@ -535,6 +531,7 @@ impl Media {
                     next_seq: u64::from(u16::from_ne_bytes(random::<2>())),
                     wanted: true,
                     sent: RateMeter::default(),
+                    gate: VideoGate::default(),
                 })
                 .collect(),
             specs: layers.iter().map(|layer| spec(&layer.rid)).collect(),
@@ -655,6 +652,20 @@ impl Media {
     /// has been calm: a fresh estimator from the current estimate probes
     /// at 3x and 6x of it.
     fn probe_if_limited(&mut self, now: Instant) {
+        // Over the media socket a probe's padding and the layers a jump in
+        // the estimate turns on wait in line in front of the sound, and
+        // what a probe measures there is the queue: it probes only to get
+        // video back once none goes, from the estimate as it is.
+        let on_tcp = self.links.sending_on() == Some(MediaPath::Tcp);
+        let video_goes = self.outgoing.iter().any(|track| {
+            track
+                .plan
+                .as_ref()
+                .is_some_and(|plan| plan.active.iter().any(|on| *on))
+        });
+        if on_tcp && video_goes {
+            return;
+        }
         let uplink = &self.uplink;
         let limited = uplink.desired > uplink.estimate;
         let calm = uplink
@@ -668,6 +679,7 @@ impl Media {
             .iter()
             .any(|track| track.kind == TrackKind::Screen);
         let trusted = sharing
+            && !on_tcp
             && uplink
                 .congested
                 .is_none_or(|at| now.saturating_duration_since(at) >= TRUST_AFTER);
@@ -681,7 +693,11 @@ impl Media {
                 return;
             }
             // From half the target at least: one probe passes it.
-            let start = self.uplink.estimate.max(self.uplink.desired / 2);
+            let start = if on_tcp {
+                self.uplink.estimate
+            } else {
+                self.uplink.estimate.max(self.uplink.desired / 2)
+            };
             self.rtc.bwe().reset(Bitrate::bps(start));
         }
     }
@@ -699,28 +715,6 @@ impl Media {
             .direct_api()
             .remove_media(track.mid.as_str().into());
         self.update_desired();
-    }
-
-    /// Whether the network this connection was on is gone: sending failed,
-    /// or the system now reaches the node from another address.
-    pub fn network_changed(&mut self) -> bool {
-        std::mem::take(&mut self.network_lost)
-            || route_to(self.remote_address).is_some_and(|ip| ip != self.local_address.ip())
-    }
-
-    /// Moves media to a new socket after a network change: its address
-    /// becomes a new local candidate and the old one is dropped, so ICE
-    /// checks the new path and moves over (the node learns the new address
-    /// from the checks). DTLS and the voice session carry on.
-    pub async fn rebind(&mut self) -> Result<(), TransportError> {
-        let (socket, local_address) = connected_socket(self.remote_address).await?;
-        let new = Candidate::host(local_address, "udp").map_err(candidate_error)?;
-        let old = Candidate::host(self.local_address, "udp").map_err(candidate_error)?;
-        self.rtc.add_local_candidate(new);
-        self.rtc.direct_api().invalidate_candidate(&old);
-        self.socket = socket;
-        self.local_address = local_address;
-        Ok(())
     }
 
     pub fn send_audio(&mut self, frame: AudioFrame) {
@@ -753,7 +747,7 @@ impl Media {
     }
 
     /// Cuts a picture into packets on its layer's stream.
-    pub fn send_video(&mut self, frame: VideoFrame) {
+    pub fn send_video(&mut self, frame: VideoFrame, events: &mpsc::UnboundedSender<VoiceEvent>) {
         // str0m stamps packets with the time it last saw; the bandwidth
         // estimator needs the real send time.
         self.timeout();
@@ -768,6 +762,21 @@ impl Media {
         let Some(layer) = track.layers.get_mut(usize::from(frame.layer)) else {
             return;
         };
+        // On the media socket, video that waits too long skips frames
+        // before they become packets (Decision 9).
+        let now = Instant::now();
+        let admit = layer
+            .gate
+            .admit(now, frame.keyframe, self.links.tcp_video_age(now));
+        if admit.keyframe {
+            let _ = events.send(VoiceEvent::KeyframeRequested {
+                track_id: track.track_id.clone(),
+                layer: frame.layer,
+            });
+        }
+        if !admit.send {
+            return;
+        }
         let elapsed = frame.captured.saturating_duration_since(self.video_start);
         let ticks = u32::try_from(elapsed.as_micros() * 9 / 100).unwrap_or(u32::MAX);
         let timestamp = self.video_base.wrapping_add(ticks);
@@ -829,25 +838,34 @@ impl Media {
         ));
     }
 
-    /// A datagram read at `at`. The bandwidth estimator needs arrival
-    /// times as they were, not when the packet got its turn.
+    /// A packet read at `at` on path `path`. The bandwidth estimator
+    /// needs arrival times as they were, not when the packet got its turn.
     pub fn receive(
         &mut self,
         at: Instant,
+        path: PathId,
         data: &[u8],
         events: &mpsc::UnboundedSender<VoiceEvent>,
     ) {
         #[cfg(any(test, feature = "testing"))]
         if let Some(shims) = self.shims.as_mut() {
-            shims.inbound.push(at, data.to_vec());
+            let routed = Routed {
+                path,
+                data: data.to_vec(),
+            };
+            shims.inbound.push(at, routed);
             return;
         }
-        self.handle_datagram(at, data);
+        self.handle_datagram(at, path, data);
         // In RTP mode str0m holds one received packet until polled.
         self.poll(events);
     }
 
-    fn handle_datagram(&mut self, at: Instant, data: &[u8]) {
+    fn handle_datagram(&mut self, at: Instant, path: PathId, data: &[u8]) {
+        // A path closed meanwhile: what it still brings is dropped.
+        let Some((source, destination)) = self.links.received(path, data) else {
+            return;
+        };
         let Ok(contents) = data.try_into() else {
             return;
         };
@@ -855,8 +873,8 @@ impl Media {
             at,
             Receive {
                 proto: Protocol::Udp,
-                source: self.remote_address,
-                destination: self.local_address,
+                source,
+                destination,
                 contents,
             },
         );
@@ -876,6 +894,10 @@ impl Media {
         loop {
             if !self.poll(events) {
                 return;
+            }
+            // A path opened, closed or changed: str0m has more to send.
+            if self.links.settle(&mut self.rtc, Instant::now(), events) {
+                continue;
             }
             // Frames that came together, and losses that need a keyframe;
             // asking for one gives str0m more to send.
@@ -904,6 +926,9 @@ impl Media {
                 .as_ref()
                 .and_then(|pair| pair.current_round_trip_time)
         });
+        if let Some(rtt) = rtt {
+            self.links.round_trip(rtt);
+        }
         let jitter = self
             .stats
             .jitter
@@ -929,17 +954,20 @@ impl Media {
                     self.timeout = at;
                     return true;
                 }
-                Ok(Output::Transmit(transmit)) => self.transmit(&transmit.contents),
+                Ok(Output::Transmit(transmit)) => {
+                    let Some(path) = self.links.route(transmit.source, transmit.destination) else {
+                        // Not exactly one of the open paths (Decision 11).
+                        continue;
+                    };
+                    self.transmit(path, transmit.contents.to_vec());
+                }
                 Ok(Output::Event(Event::Connected)) => {
                     tracing::info!("voice media connected");
-                    let _ = events.send(VoiceEvent::MediaConnected);
+                    self.links.connected(events);
                 }
                 Ok(Output::Event(Event::IceConnectionStateChange(
                     IceConnectionState::Disconnected,
-                ))) => {
-                    tracing::warn!("voice media disconnected");
-                    let _ = events.send(VoiceEvent::MediaDisconnected);
-                }
+                ))) => self.links.ice_disconnected(events),
                 Ok(Output::Event(Event::RtpPacket(packet))) => self.on_rtp(packet, events),
                 Ok(Output::Event(Event::KeyframeRequest(request))) => {
                     self.on_keyframe_request(&request.mid, request.rid.as_deref(), events);
@@ -952,6 +980,7 @@ impl Media {
                         self.uplink.congested = Some(Instant::now());
                     }
                     self.uplink.estimate = estimate;
+                    self.links.uplink(estimate);
                     let _ = events.send(VoiceEvent::UplinkEstimate(estimate));
                     self.replan(Instant::now(), events);
                 }
@@ -971,23 +1000,13 @@ impl Media {
         }
     }
 
-    fn transmit(&mut self, contents: &[u8]) {
+    fn transmit(&mut self, path: PathId, data: Vec<u8>) {
         #[cfg(any(test, feature = "testing"))]
         if let Some(shims) = self.shims.as_mut() {
-            shims.outbound.push(Instant::now(), contents.to_vec());
+            shims.outbound.push(Instant::now(), Routed { path, data });
             return;
         }
-        self.send_datagram(contents);
-    }
-
-    fn send_datagram(&mut self, contents: &[u8]) {
-        if let Err(error) = self.socket.try_send(contents) {
-            // A full buffer drops the packet, as the network would;
-            // anything else means the network is gone.
-            if error.kind() != std::io::ErrorKind::WouldBlock {
-                self.network_lost = true;
-            }
-        }
+        self.links.send(path, data, Instant::now());
     }
 
     fn on_rtp(&mut self, packet: RtpPacket, events: &mpsc::UnboundedSender<VoiceEvent>) {
@@ -1222,19 +1241,15 @@ impl Media {
                     outbound.push(datagram);
                 }
             }
-            for datagram in inbound {
-                self.handle_datagram(now, &datagram);
+            for routed in inbound {
+                self.handle_datagram(now, routed.path, &routed.data);
                 self.poll(events);
             }
-            for datagram in outbound {
-                self.send_datagram(&datagram);
+            for routed in outbound {
+                self.links.send(routed.path, routed.data, now);
             }
         }
     }
-}
-
-fn candidate_error(error: impl std::fmt::Display) -> TransportError {
-    TransportError::Connect(error.to_string())
 }
 
 fn hear(api: &mut str0m::change::DirectApi<'_>, ssrc: u32) {

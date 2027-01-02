@@ -123,10 +123,11 @@ impl Tunnel {
 /// The cloudflared to run: the configured one, the one downloaded into the
 /// data directory, or the one on the PATH.
 pub fn cloudflared(state: &AppState) -> Option<PathBuf> {
-    if let Some(path) = &state.config.tunnel.cloudflared {
+    let config = state.config();
+    if let Some(path) = &config.tunnel.cloudflared {
         return path.is_file().then(|| path.clone());
     }
-    let downloaded = install::target(&state.config.server.data_dir);
+    let downloaded = install::target(&config.server.data_dir);
     if downloaded.is_file() {
         return Some(downloaded);
     }
@@ -415,7 +416,7 @@ async fn run_once(
     port: u16,
     cancel: &CancellationToken,
 ) -> std::io::Result<String> {
-    let home = state.config.server.data_dir.join("cloudflared");
+    let home = state.config().server.data_dir.join("cloudflared");
     std::fs::create_dir_all(&home)?;
     let mut command = Command::new(path);
     command

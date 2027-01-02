@@ -20,6 +20,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::server::TlsStream;
 use tower_layer::Layer;
 
+use super::low_delay_stream::{LowDelay, LowDelayStream};
 use super::settings::IpRange;
 use crate::handshakes::WatchedAcceptor;
 use crate::state::AppState;
@@ -56,7 +57,7 @@ pub struct MainAcceptor {
 impl MainAcceptor {
     pub fn new(tls: WatchedAcceptor, state: Arc<AppState>) -> Self {
         let plain_from = state
-            .config
+            .config()
             .network
             .plain_http_from
             .iter()
@@ -85,11 +86,13 @@ pub fn takes_plain(ip: IpAddr, trusts: impl Fn(IpAddr) -> bool, ranges: &[IpRang
     ip.is_loopback() || trusts(ip) || ranges.iter().any(|range| range.contains(ip))
 }
 
-type Accepted<S> = io::Result<(MainStream, AddExtension<S, Via>)>;
+/// Each connection's requests carry how it came and its [`LowDelay`].
+type Service<S> = AddExtension<AddExtension<S, Via>, LowDelay>;
+type Accepted<S> = io::Result<(MainStream, Service<S>)>;
 
 impl<S: Send + 'static> Accept<TcpStream, S> for MainAcceptor {
     type Stream = MainStream;
-    type Service = AddExtension<S, Via>;
+    type Service = Service<S>;
     type Future = Pin<Box<dyn Future<Output = Accepted<S>> + Send>>;
 
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
@@ -102,24 +105,28 @@ impl<S: Send + 'static> Accept<TcpStream, S> for MainAcceptor {
             if read == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
-            if first[0] == TLS_HANDSHAKE {
+            let tls = first[0] == TLS_HANDSHAKE;
+            if !tls {
+                let peer = stream.peer_addr()?.ip();
+                if !acceptor.takes_plain(peer) {
+                    refuse(stream).await;
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("plain HTTP from {peer}"),
+                    ));
+                }
+            }
+            let (stream, low_delay) = LowDelayStream::accepted(stream);
+            if tls {
                 let (tls, service) = acceptor.tls.accept(stream, service).await?;
                 return Ok((
                     MainStream::Tls(Box::new(tls)),
-                    Extension(Via::Tls).layer(service),
-                ));
-            }
-            let peer = stream.peer_addr()?.ip();
-            if !acceptor.takes_plain(peer) {
-                refuse(stream).await;
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("plain HTTP from {peer}"),
+                    Extension(low_delay).layer(Extension(Via::Tls).layer(service)),
                 ));
             }
             Ok((
                 MainStream::Plain(stream),
-                Extension(Via::Proxy).layer(service),
+                Extension(low_delay).layer(Extension(Via::Proxy).layer(service)),
             ))
         })
     }
@@ -136,8 +143,8 @@ async fn refuse(mut stream: TcpStream) {
 
 /// A connection to the main port, with or without TLS.
 pub enum MainStream {
-    Tls(Box<TlsStream<TcpStream>>),
-    Plain(TcpStream),
+    Tls(Box<TlsStream<LowDelayStream<TcpStream>>>),
+    Plain(LowDelayStream<TcpStream>),
 }
 
 impl AsyncRead for MainStream {

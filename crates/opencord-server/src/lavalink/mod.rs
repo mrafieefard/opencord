@@ -582,6 +582,7 @@ impl Lavalink {
                 body: "Every Lavalink node is unavailable, so music is paused. Opencord keeps \
                        retrying; see Server settings → Music."
                     .to_owned(),
+                ..Default::default()
             }),
             Audience::Holding(Permissions::MANAGE_SERVER),
         );

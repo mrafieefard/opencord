@@ -1,6 +1,6 @@
 //! Starting and stopping the server.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,21 +15,21 @@ use tokio::task::JoinHandle;
 
 use crate::certs::store::{CertStore, certified_key};
 use crate::certs::{self, Certificates};
+use crate::cli::LogControl;
 use crate::config::{Config, VoiceMode};
 use crate::domains::{self, Domains};
 use crate::gateway::session::CloseCode;
 use crate::guild::Guild;
 use crate::handshakes::WatchedAcceptor;
+use crate::hosting::{self, Hosting, Sources};
+use crate::network::Network;
 use crate::network::main_port::MainAcceptor;
 use crate::network::settings::NetworkSettings;
-use crate::network::{Listening, Network};
 use crate::secrets::Secrets;
 use crate::state::{AppState, now_ms};
 use crate::voice::nodes::VoiceNodes;
 use crate::{bootstrap, db, http, music, tls, voice};
 use opencord_voice::bridge::MusicBridge;
-use opencord_voice::node::{NodeConfig, NodeEvent, VoiceNode};
-use tokio::sync::mpsc::UnboundedReceiver;
 
 const REAP_INTERVAL: Duration = Duration::from_secs(5);
 const PRIVATE_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
@@ -57,22 +57,86 @@ pub struct ServerHandle {
 }
 
 /// Opens the data directory (creating everything on first start) and starts
-/// listening.
+/// listening. Base = config, nothing held, no import: the saved settings
+/// apply over it.
 pub async fn start(config: Config) -> anyhow::Result<ServerHandle> {
-    let data_dir = config.server.data_dir.clone();
+    start_with(Sources::from_config(config), false, None).await
+}
+
+/// What `main` uses: the file and the environment, the file's moved values
+/// imported on the first start after the update. `log` gets the saved
+/// log filter once the database is open.
+pub async fn start_from(sources: Sources, log: Option<LogControl>) -> anyhow::Result<ServerHandle> {
+    start_with(sources, true, log).await
+}
+
+async fn start_with(
+    sources: Sources,
+    import: bool,
+    log: Option<LogControl>,
+) -> anyhow::Result<ServerHandle> {
+    let data_dir = sources.base.server.data_dir.clone();
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("could not create {}", data_dir.display()))?;
     let pool = db::connect(&data_dir.join(db::DATABASE_FILE))
         .await
         .context("could not open the database")?;
     let ids = SnowflakeGenerator::new(0)?;
-    let bootstrap = bootstrap::initialize(&pool, &config.server.name, &ids, now_ms()).await?;
+    let bootstrap = bootstrap::initialize(&pool, &sources.first_name(), &ids, now_ms()).await?;
+    // Before the certificate: the first one is made for the file's
+    // public host.
+    let imported_before = if import {
+        Some(
+            hosting::import::run(&pool, &sources.file)
+                .await
+                .context("could not import the settings from the config file")?,
+        )
+    } else {
+        None
+    };
+    let hosting = Hosting::load(&pool, sources.base.clone(), sources.held.clone()).await?;
+    let config = hosting.resolved();
+    if let Some(log) = &log
+        && let Err(error) = log.set(&config.log.filter)
+    {
+        tracing::warn!(filter = %config.log.filter, %error, "the saved log filter was not used");
+    }
+    if imported_before == Some(true) {
+        let mut differing = hosting::import::differing(&sources.file, &sources.held, &config);
+        let mut conn = pool.acquire().await?;
+        let private_on = crate::private::OwnerSettings::load(&mut conn)
+            .await?
+            .enabled;
+        let music =
+            music::settings::MusicSettings::load(&mut conn, &config.music.bridge_domain).await?;
+        drop(conn);
+        differing.extend(hosting::import::differing_elsewhere(
+            &sources.file,
+            &sources.held,
+            &hosting::import::InUse {
+                name: &bootstrap.meta.name,
+                private_on,
+                music: &music,
+            },
+        ));
+        if !differing.is_empty() {
+            tracing::warn!(
+                keys = ?differing,
+                "the config file's values for these settings differ from the server's; \
+                 the ones set in the app are used"
+            );
+        }
+    }
+    if sources
+        .file
+        .get("voice.max_egress_mbps")
+        .and_then(toml::Value::as_integer)
+        .is_some_and(|mbps| mbps != 0)
+    {
+        tracing::warn!("voice.max_egress_mbps in the config file has no effect");
+    }
     let tls = tls::load_or_generate(&config.tls, &data_dir.join("tls"), &hostnames(&config))?;
     let voice_key = voice::keys::load_or_generate(&data_dir)?;
-    let (embedded, node_events) = embedded_node(&config, &voice_key).await?;
-    let (music_bridge, bridge_events) = music::start_bridge(&config, embedded.as_ref())
-        .await?
-        .unzip();
     let guild = Guild::load(&mut *pool.acquire().await?, bootstrap.meta).await?;
     let invite_code = bootstrap::startup_invite(&pool, now_ms()).await?;
     let secrets =
@@ -87,6 +151,7 @@ pub async fn start(config: Config) -> anyhow::Result<ServerHandle> {
     let network_settings = NetworkSettings::load(&mut *pool.acquire().await?).await?;
     let domains = load_domains(&pool).await?;
     let listener = bind_main_port(&config, network_settings.main_port)?;
+    let voice_nodes = VoiceNodes::new(tls.fingerprint);
     let state = Arc::new(
         AppState::new(
             config.clone(),
@@ -95,9 +160,10 @@ pub async fn start(config: Config) -> anyhow::Result<ServerHandle> {
             tls.fingerprint,
             guild,
             voice_key,
-            VoiceNodes::new(embedded, tls.fingerprint),
+            voice_nodes,
         )
-        .with_music_bridge(music_bridge)
+        .with_hosting(hosting)
+        .with_log_control(log)
         .with_domains(domains)
         .with_certificates(certificates),
     );
@@ -113,20 +179,14 @@ pub async fn start(config: Config) -> anyhow::Result<ServerHandle> {
         .certificates
         .serve(&state.domains.all(), crate::state::now_ms());
     state.network.restore(network_settings);
-    if let Some(bridge) = state.music_bridge.clone() {
-        let mut public = state.network.public_ips();
-        bridge.set_public_ip(public.borrow().v4.map(IpAddr::V4).or(bridge.public_ip()));
-        tokio::spawn(async move {
-            while public.changed().await.is_ok() {
-                let v4 = public.borrow().v4;
-                if let Some(v4) = v4 {
-                    bridge.set_public_ip(Some(IpAddr::V4(v4)));
-                }
-            }
-        });
-    }
-    if let Some(events) = bridge_events {
-        music::watch_bridge(&state, events);
+    // Before music, whose saved sessions come back only where it can play.
+    // A port that can't be had leaves the server without local voice, and
+    // the owner reads why in the app (plan decision 4).
+    if config.voice.enabled
+        && config.voice.mode == VoiceMode::Embedded
+        && let Err(reason) = hosting::local_voice::start(&state).await
+    {
+        tracing::error!("the server started without local voice: {reason}");
     }
     music::start(&state).await?;
     state.commands.load(&mut *state.db.acquire().await?).await?;
@@ -140,14 +200,6 @@ pub async fn start(config: Config) -> anyhow::Result<ServerHandle> {
     // Reviews live in memory, so their files can't outlive a restart.
     crate::plugins::review::remove_folder(&crate::plugins::review::folder(&state)).await;
     crate::plugins::start_all(&state).await;
-    if let Some(mut events) = node_events {
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            while let Some(event) = events.recv().await {
-                voice::on_node_event(&state, event).await;
-            }
-        });
-    }
 
     let handle = Handle::new();
     let app = http::router(Arc::clone(&state)).into_make_service_with_connect_info::<SocketAddr>();
@@ -181,14 +233,11 @@ pub async fn start(config: Config) -> anyhow::Result<ServerHandle> {
     tokio::spawn(crate::plugins::assets::sweep_file_tokens(Arc::clone(
         &state,
     )));
-    state.network.set_listening(
-        local_addr.port(),
-        Listening {
-            voice: state.voice_nodes.embedded().map(VoiceNode::udp_port),
-            music: state.music_bridge.as_ref().map(MusicBridge::udp_port),
-        },
-    );
+    state
+        .network
+        .set_listening(local_addr.port(), hosting::local_voice::listening(&state));
     Network::start(&state);
+    hosting::offline::start(&state);
     domains::start(&state);
     certs::start(&state);
     crate::tunnel::restore(&state).await;
@@ -248,11 +297,11 @@ impl ServerHandle {
         // While the server still works, so `stop` handlers can use it.
         self.state.plugins.stop_all().await;
         if let Some(node) = self.state.voice_nodes.embedded() {
-            node.shutdown();
+            node.stop().await;
         }
         self.state.music.save_all().await;
-        if let Some(bridge) = &self.state.music_bridge {
-            bridge.shutdown();
+        if let Some(bridge) = self.state.voice_nodes.music_bridge() {
+            bridge.stop().await;
         }
         self.state.shutdown.cancel();
         self.handle.graceful_shutdown(Some(SHUTDOWN_GRACE));
@@ -292,8 +341,14 @@ impl ServerHandle {
         &self.state.lavalink
     }
 
-    pub fn music_bridge(&self) -> Option<&opencord_voice::bridge::MusicBridge> {
-        self.state.music_bridge.as_ref()
+    /// The tasks local voice's running start spawned. Intended for tests
+    /// that check they end with it.
+    pub fn local_voice_tasks(&self) -> Vec<tokio::task::AbortHandle> {
+        self.state.hosting.local.tasks()
+    }
+
+    pub fn music_bridge(&self) -> Option<MusicBridge> {
+        self.state.voice_nodes.music_bridge()
     }
 
     /// Renews every certificate now, as if it were due. Intended for tests
@@ -497,35 +552,6 @@ impl ServerHandle {
             .await?
             .len())
     }
-}
-
-/// The voice node inside this server, unless voice is off or on external
-/// nodes only.
-async fn embedded_node(
-    config: &Config,
-    voice_key: &ed25519_dalek::SigningKey,
-) -> anyhow::Result<(Option<VoiceNode>, Option<UnboundedReceiver<NodeEvent>>)> {
-    if !config.voice.enabled || config.voice.mode != VoiceMode::Embedded {
-        return Ok((None, None));
-    }
-    let public_address = match config.voice.public_address.as_str() {
-        "auto" | "" => None,
-        address => Some(address.to_owned()),
-    };
-    let (node, events) = VoiceNode::start(NodeConfig {
-        udp_port: config.voice.udp_port,
-        public_address,
-        verifying_key: Some(voice_key.verifying_key()),
-        heartbeat_interval: VOICE_HEARTBEAT,
-    })
-    .await
-    .with_context(|| {
-        format!(
-            "could not start voice on UDP port {}",
-            config.voice.udp_port
-        )
-    })?;
-    Ok((Some(node), Some(events)))
 }
 
 /// The saved domains, and the token their HTTP checks look for, made on

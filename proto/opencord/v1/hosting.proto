@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MPL-2.0
+syntax = "proto3";
+
+package opencord.v1;
+
+// The server's settings that the app changes (feature 1 of the server
+// settings plan): what they are, what they are now and what the app may do.
+
+// Needs Manage server or ownership. -> hosting_settings
+message FetchHostingSettings {}
+
+message HostingChange {
+  string key = 1;
+  // Missing: back to the default.
+  optional string value = 2;
+}
+
+// Every change is checked first and saved together: one refused change
+// refuses the request. -> hosting_settings (the new state)
+message UpdateHostingSettings {
+  repeated HostingChange changes = 1;
+}
+
+enum HostingKind {
+  HOSTING_KIND_UNSPECIFIED = 0;
+  HOSTING_KIND_BOOL = 1;
+  HOSTING_KIND_INT = 2;
+  HOSTING_KIND_OPTIONAL_INT = 3;
+  HOSTING_KIND_TEXT = 4;
+}
+
+message HostingSetting {
+  string key = 1;
+  // What is saved, or held.
+  string value = 2;
+  string default_value = 3;
+  // The environment variable that holds it; empty when it can be changed.
+  string locked_by = 4;
+  // Saved, but the running server uses another value.
+  bool restart_needed = 5;
+  HostingKind kind = 6;
+  uint64 min = 7;
+  uint64 max = 8;
+}
+
+message LocalVoice {
+  bool running = 1;
+  // Why voice didn't start.
+  string problem = 2;
+  // Why the music bridge didn't start.
+  string music_problem = 3;
+  uint32 other_nodes_online = 4;
+}
+
+message HostingSettings {
+  // Only the settings this member may change, in the registry's order.
+  repeated HostingSetting settings = 1;
+  LocalVoice local_voice = 2;
+}

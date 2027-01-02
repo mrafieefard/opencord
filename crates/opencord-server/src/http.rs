@@ -9,11 +9,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use opencord_common::voice::{MAX_MEDIA_PACKET, MEDIA_PATH};
 use opencord_voice::node::VoiceNode;
 use serde::Serialize;
 
 use crate::domains::http_check::VERIFY_PATH;
 use crate::domains::web;
+use crate::network::low_delay_stream::LowDelay;
 use crate::network::main_port::Via;
 use crate::network::proxy::reached_through_proxy;
 use crate::state::AppState;
@@ -21,6 +23,11 @@ use crate::{gateway, media, music, voice};
 
 /// Voice gateway messages are small.
 const VOICE_FRAME_BYTES: usize = 64 * 1024;
+
+/// The voice node's media WebSocket, next to its gateway.
+pub fn voice_media_path() -> String {
+    format!("/voice{MEDIA_PATH}")
+}
 
 pub fn router(state: Arc<AppState>) -> Router {
     let router = Router::new()
@@ -31,12 +38,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/info", get(info))
         .route("/gateway", get(gateway::upgrade))
         .route("/voice", get(voice_gateway))
+        .route(&voice_media_path(), get(voice_media))
         .merge(media::routes())
         .merge(crate::avatars::routes())
         .merge(crate::attachments::http::routes())
         .merge(crate::plugins::http::routes());
     // Only servers with external voice nodes listen for them.
-    let voice = &state.config.voice;
+    let config = state.config();
+    let voice = &config.voice;
     let router = if voice.enabled && !voice.external_nodes.is_empty() {
         router.route(
             opencord_voice::control::CONTROL_PATH,
@@ -74,7 +83,7 @@ async fn voice_gateway(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let Some(node) = state.voice_nodes.embedded().cloned() else {
+    let Some(node) = state.voice_nodes.embedded() else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let via = via.map(|axum::Extension(via)| via);
@@ -100,6 +109,40 @@ pub fn voice_gateway_upgrade(node: VoiceNode, upgrade: WebSocketUpgrade) -> Resp
         .on_upgrade(move |socket| async move { node.serve(socket).await })
 }
 
+/// The embedded voice node's media WebSocket. Without a node it answers
+/// as `/voice` does.
+async fn voice_media(
+    State(state): State<Arc<AppState>>,
+    low_delay: Option<axum::Extension<LowDelay>>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let Some(node) = state.voice_nodes.embedded() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    voice_media_upgrade(
+        node,
+        low_delay.map(|axum::Extension(low_delay)| low_delay),
+        upgrade,
+    )
+}
+
+/// Hands a media WebSocket to `node`: its connection holds little unsent
+/// data, so the node's queue decides what waits, and a message is one
+/// packet at most.
+pub fn voice_media_upgrade(
+    node: VoiceNode,
+    low_delay: Option<LowDelay>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    if let Some(low_delay) = low_delay {
+        low_delay.turn_on();
+    }
+    upgrade
+        .max_message_size(MAX_MEDIA_PACKET)
+        .max_frame_size(MAX_MEDIA_PACKET)
+        .on_upgrade(move |socket| async move { node.serve_media(socket).await })
+}
+
 async fn health() -> Json<Health> {
     Json(Health { status: "ok" })
 }
@@ -111,7 +154,11 @@ async fn info(State(state): State<Arc<AppState>>) -> Json<Info> {
         version: env!("CARGO_PKG_VERSION"),
         protocol_version: opencord_common::PROTOCOL_VERSION,
         member_count: guild.members.len(),
-        voice_enabled: state.config.voice.enabled,
-        voice_udp_port: state.voice_nodes.embedded().map(VoiceNode::udp_port),
+        voice_enabled: state.config().voice.enabled,
+        voice_udp_port: state
+            .voice_nodes
+            .embedded()
+            .as_ref()
+            .map(VoiceNode::udp_port),
     })
 }

@@ -12,12 +12,13 @@ use opencord_common::permissions::Permissions;
 use opencord_common::video::{
     H264_FMTP, H264_PAYLOAD_TYPE, H264_RTX_PAYLOAD_TYPE, VIDEO_CLOCK_RATE,
 };
-use opencord_common::voice::{OPUS_PAYLOAD_TYPE, close, speaking};
+use opencord_common::voice::{MEDIA_SECRET_LEN, OPUS_PAYLOAD_TYPE, close, speaking};
 use opencord_proto::voice::v1 as voice;
 use tokio::net::UdpSocket;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use voice::envelope::Payload;
 
+use super::media_socket::{self, Attached, MediaLinks, MediaPacket};
 use super::session::{Connection, NewSession, VoiceSession};
 use super::tracks::Refusal;
 use super::{Counters, NodeCommand, NodeEvent};
@@ -64,6 +65,15 @@ impl Ending {
             Self::NodeShutdown => close::NODE_SHUTDOWN,
         }
     }
+
+    /// What the session's media socket is closed with: the session is gone,
+    /// or the node is.
+    fn media_close_code(self) -> u16 {
+        match self {
+            Self::NodeShutdown => close::NODE_SHUTDOWN,
+            Self::Expired | Self::Replaced | Self::Disconnected => close::SESSION_INVALID,
+        }
+    }
 }
 
 pub enum Command {
@@ -105,6 +115,16 @@ pub enum Command {
         session: String,
         connection_id: u64,
     },
+    /// A media socket's `MediaHello`; `None` refuses it.
+    MediaAttach {
+        session: String,
+        secret: Vec<u8>,
+        reply: oneshot::Sender<Option<Attached>>,
+    },
+    /// The media socket with this label ended on its side.
+    MediaDetached {
+        label: SocketAddr,
+    },
     Node(NodeCommand),
     /// A frame of a channel's music, from the audio bridge.
     MusicFrame {
@@ -112,6 +132,9 @@ pub enum Command {
         packet: MusicPacket,
     },
     VerifyingKey(VerifyingKey),
+    /// Where new connections send media; `None` for the host they reached
+    /// the voice gateway with.
+    PublicAddress(Option<String>),
     Suspend,
     Shutdown,
 }
@@ -147,10 +170,30 @@ pub struct Runtime {
     pub pending: HashMap<(i64, i64), (PeerState, u64, Instant)>,
     pub limits: HashMap<i64, voice::Limits>,
     pub counters: Arc<Counters>,
+    /// Sessions' media sockets.
+    pub media: MediaLinks,
 }
 
 impl Runtime {
-    pub async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
+    /// Serves until told to stop; `stopped` turns true only after both UDP
+    /// sockets are closed.
+    pub async fn run(
+        self,
+        commands: mpsc::UnboundedReceiver<Command>,
+        media_packets: mpsc::Receiver<MediaPacket>,
+        stopped: watch::Sender<bool>,
+    ) {
+        self.serve(commands, media_packets).await;
+        stopped.send_replace(true);
+    }
+
+    /// Returns when told to stop, consuming the runtime: its sockets are
+    /// closed by the time this returns.
+    async fn serve(
+        mut self,
+        mut commands: mpsc::UnboundedReceiver<Command>,
+        mut media_packets: mpsc::Receiver<MediaPacket>,
+    ) {
         let mut v4_batch = Batch::new();
         let mut v6_batch = Batch::new();
         loop {
@@ -159,6 +202,7 @@ impl Runtime {
                 .sfu
                 .next_timeout()
                 .map_or(now + TICK, |at| at.min(now + TICK));
+            let wake = self.media.next_check(now).map_or(wake, |at| at.min(wake));
             tokio::select! {
                 received = self.v4.recv_from(&mut v4_batch.buffers[0]) => {
                     if let Ok(first) = received {
@@ -172,6 +216,7 @@ impl Runtime {
                         self.handle_batch(&v6_batch, count);
                     }
                 }
+                Some(packet) = media_packets.recv() => self.media_packet(&packet),
                 command = commands.recv() => match command {
                     Some(Command::Shutdown) | None => {
                         self.shut_down();
@@ -192,6 +237,10 @@ impl Runtime {
     fn handle_batch(&mut self, batch: &Batch, count: usize) {
         for (datagram, (size, source, at)) in batch.buffers.iter().zip(&batch.read).take(count) {
             self.counters.received(*size);
+            // Only a media socket speaks from a label.
+            if media_socket::is_label(*source) {
+                continue;
+            }
             self.sfu.handle_receive(*at, *source, &datagram[..*size]);
         }
     }
@@ -252,11 +301,18 @@ impl Runtime {
                     session.detach(connection_id, now);
                 }
             }
+            Command::MediaAttach {
+                session,
+                secret,
+                reply,
+            } => self.attach_media(&session, &secret, reply),
+            Command::MediaDetached { label } => self.detach_media(label),
             Command::Node(command) => self.node_command(now, command),
             Command::MusicFrame { channel_id, packet } => {
                 self.music_frame(now, channel_id, &packet);
             }
             Command::VerifyingKey(key) => self.verifying_key = Some(key),
+            Command::PublicAddress(address) => self.public_ip = address.unwrap_or_default(),
             Command::Suspend => {
                 self.end_all(now);
                 self.verifying_key = None;
@@ -343,9 +399,11 @@ impl Runtime {
         let limits = Some(self.channel_limits(claims.channel_id));
         let session_id = hex::encode(random_bytes::<16>());
         let resume_token = random_bytes::<32>().to_vec();
+        let media_secret = random_bytes::<MEDIA_SECRET_LEN>().to_vec();
         let mut session = VoiceSession::new(NewSession {
             id: session_id.clone(),
             resume_token: resume_token.clone(),
+            media_secret: media_secret.clone(),
             user_id: claims.user_id,
             channel_id: claims.channel_id,
             main_session_id: claims.session_id,
@@ -359,6 +417,7 @@ impl Runtime {
             Payload::Ready(voice::Ready {
                 voice_session_id: session_id.clone(),
                 resume_token,
+                media_secret,
                 audio_ssrc,
                 screen_audio_ssrc,
                 ice_ufrag: transport.ice_ufrag,
@@ -534,6 +593,7 @@ impl Runtime {
             return;
         };
         session.close(ending.close_code());
+        self.close_media(id, ending.media_close_code());
         self.sfu.remove_peer(session.peer);
         self.count_sessions();
         let gone = voice::ClientDisconnect {
@@ -571,7 +631,24 @@ impl Runtime {
 
     /// Sends what the SFU produced and handles its events.
     fn flush(&mut self) {
+        self.send_transmits();
+        // A media socket falling behind or catching up changes what the
+        // SFU sends.
+        if self.check_behind(Instant::now()) {
+            self.send_transmits();
+        }
+        self.handle_events();
+    }
+
+    fn send_transmits(&mut self) {
         while let Some(transmit) = self.sfu.poll_transmit() {
+            if media_socket::is_label(transmit.destination) {
+                let size = transmit.contents.len();
+                if self.media.send(transmit, Instant::now()) {
+                    self.counters.sent(size);
+                }
+                continue;
+            }
             let socket = if transmit.destination.is_ipv4() {
                 Some(&self.v4)
             } else {
@@ -587,6 +664,9 @@ impl Runtime {
                 }
             }
         }
+    }
+
+    fn handle_events(&mut self) {
         while let Some(event) = self.sfu.poll_event() {
             match event {
                 SfuEvent::Connected(peer) => {

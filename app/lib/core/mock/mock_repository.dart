@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
+import 'package:opencord/core/mock/mock_hosting.dart';
 import 'package:opencord/core/mock/mock_music.dart';
 import 'package:opencord/core/mock/mock_private.dart';
 import 'package:opencord/core/mock/mock_world.dart';
@@ -13,6 +14,7 @@ import 'package:opencord/core/model/attachment.dart';
 import 'package:opencord/core/model/stream.dart';
 import 'package:opencord/core/model/channel.dart';
 import 'package:opencord/core/model/commands.dart';
+import 'package:opencord/core/model/hosting.dart';
 import 'package:opencord/core/model/lavalink.dart';
 import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/model/misc.dart';
@@ -371,7 +373,7 @@ class MockRepository implements OpencordRepository {
   NetworkInfo debugNetwork(String serverKey) => _server(serverKey).network;
 
   /// A notice from the server, as the owner would get one.
-  /// As if the owner (or the config file) changed private messages on
+  /// As if the owner (or the server's environment) changed private messages on
   /// [serverKey] elsewhere.
   void debugSetPrivateSettings(
     String serverKey,
@@ -6584,6 +6586,35 @@ class MockRepository implements OpencordRepository {
     server.channels[id] = channel;
     _emit(ChannelUpserted(serverKey, channel));
     return channel;
+  }
+
+  /// A server's settings, as its owner sees them; tests change what the
+  /// environment holds, why local voice didn't start and the other nodes.
+  MockHosting hostingOf(String serverKey) {
+    final server = _server(serverKey);
+    return _hosting.putIfAbsent(
+      serverKey,
+      () => MockHosting(isOwner: server.info.ownerId == server.selfId),
+    );
+  }
+
+  final Map<String, MockHosting> _hosting = {};
+
+  @override
+  Future<HostingSettings> fetchHostingSettings(String serverKey) async {
+    final hosting = hostingOf(serverKey);
+    await _latency(60);
+    return hosting.read();
+  }
+
+  @override
+  Future<HostingSettings> updateHostingSettings(
+    String serverKey,
+    Map<String, String?> changes,
+  ) async {
+    final hosting = hostingOf(serverKey);
+    await _latency();
+    return hosting.update(changes);
   }
 }
 

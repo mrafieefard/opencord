@@ -221,7 +221,7 @@ pub async fn delete(
     };
     // The same file may also be another server's sound played here.
     if !still_used && sounds::external(&mut conn, &hash).await?.is_none() {
-        remove_file(&ctx.state.config.server.data_dir, &hash).await;
+        remove_file(&ctx.state.config().server.data_dir, &hash).await;
     }
     ctx.state.broadcast(
         Kind::SoundboardSoundDelete(proto::SoundboardSoundDelete {

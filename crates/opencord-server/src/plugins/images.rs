@@ -469,7 +469,7 @@ impl Images {
         user_id: i64,
         url: Url,
     ) -> Response {
-        let plugin = self.plugin(&state.config.plugins_dir(), &handle.id);
+        let plugin = self.plugin(&state.config().plugins_dir(), &handle.id);
         let key = hex::encode(Sha256::digest(url.as_str()));
         // A cached file can be pushed out between finding and opening it;
         // then it's fetched again, once.
@@ -833,7 +833,7 @@ pub(super) async fn get_image(
         Ok(user_id) => user_id,
         Err(error) => return reply_error(&error),
     };
-    if !state.config.plugins.enabled {
+    if !state.config().plugins.enabled {
         return super::http::plugins_off();
     }
     let Some(handle) = state.plugins.get(&id) else {

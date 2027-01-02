@@ -585,3 +585,97 @@ async fn the_connection_stats_match_what_arrives() {
         "round trip {rtt:?}"
     );
 }
+
+/// Off, then on with the same port: `stop` returns only once the old node
+/// (or bridge) has let go of its UDP port, so starting again needs no wait
+/// and no retry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_node_can_start_again_on_the_same_port() {
+    use opencord_voice::bridge::{BridgeConfig, HEARTBEAT, MusicBridge};
+    use opencord_voice::node::{NodeConfig, VoiceNode};
+
+    let config = |udp_port| NodeConfig {
+        udp_port,
+        public_address: None,
+        verifying_key: None,
+        heartbeat_interval: Duration::from_secs(5),
+    };
+    let (mut node, _events) = VoiceNode::start(config(0)).await.unwrap();
+    let port = node.udp_port();
+    for round in 0..20 {
+        node.stop().await;
+        node = match VoiceNode::start(config(port)).await {
+            Ok((node, _events)) => node,
+            Err(error) => panic!("round {round}: the node could not start again: {error}"),
+        };
+        assert_eq!(node.udp_port(), port);
+    }
+    node.stop().await;
+
+    let config = |udp_port| BridgeConfig {
+        udp_port,
+        public_ip: None,
+        heartbeat: HEARTBEAT,
+    };
+    let (mut bridge, _frames, _events) = MusicBridge::start(config(0)).await.unwrap();
+    let port = bridge.udp_port();
+    for round in 0..20 {
+        bridge.stop().await;
+        bridge = match MusicBridge::start(config(port)).await {
+            Ok((bridge, _frames, _events)) => bridge,
+            Err(error) => panic!("round {round}: the bridge could not start again: {error}"),
+        };
+        assert_eq!(bridge.udp_port(), port);
+    }
+    bridge.stop().await;
+}
+
+#[tokio::test]
+async fn ready_carries_a_new_secret_for_each_session() {
+    use opencord_proto::voice::v1 as voice;
+    use opencord_proto::voice::v1::envelope::Payload;
+
+    let node = node().await;
+
+    let (first, first_socket) = ready_of(&node, 1).await;
+    let (second, _second_socket) = ready_of(&node, 2).await;
+
+    assert_eq!(
+        first.media_secret.len(),
+        opencord_common::voice::MEDIA_SECRET_LEN
+    );
+    assert_eq!(
+        second.media_secret.len(),
+        opencord_common::voice::MEDIA_SECRET_LEN
+    );
+    assert_ne!(first.media_secret, second.media_secret);
+    assert_ne!(first.media_secret, first.resume_token);
+
+    // A resume keeps the session, so it gets no new Ready (and no new
+    // secret); that the old secret still opens the media socket is
+    // `tcp.rs`'s `the_media_socket_survives_a_gateway_resume`.
+    drop(first_socket);
+    let (mut socket, _) = tokio_tungstenite::connect_async(node.gateway.as_str())
+        .await
+        .unwrap();
+    assert!(matches!(next_payload(&mut socket).await, Payload::Hello(_)));
+    send_payload(
+        &mut socket,
+        Payload::Resume(voice::Resume {
+            voice_session_id: first.voice_session_id.clone(),
+            resume_token: first.resume_token.clone(),
+            last_seq: 0,
+        }),
+    )
+    .await;
+    loop {
+        match next_payload(&mut socket).await {
+            Payload::Resumed(_) => break,
+            // Sequenced messages the resume repeats come first or after.
+            other => assert!(
+                !matches!(other, Payload::Ready(_)),
+                "a resume got a new Ready"
+            ),
+        }
+    }
+}

@@ -22,6 +22,18 @@
 #                    Wi-Fi or a long, congested route does
 #   --outage NAME:AT:FOR  this member's network goes away AT seconds after
 #                    the last member joined, for FOR seconds (repeatable)
+#   --tcp NAME       this member's voicebot uses TCP only, as the app does
+#                    with "High quality voice connection" off (repeatable)
+#   --block-udp NAME[:AT[:FOR]]  this member's UDP is dropped, silently, as
+#                    at a firewall: from the start, or AT seconds after the
+#                    last member joined, and, with FOR, for FOR seconds
+#                    (repeatable). TCP is not touched. Such a member's link
+#                    is a tc prio qdisc: its delay, jitter and loss are on
+#                    band 1:1, blocked UDP goes to band 1:4 (loss 100%)
+#   --rate NAME:KBIT  this member's link carries at most KBIT kbit/s each
+#                    way, with a short queue (50 packets) (repeatable)
+#   --bot NAME:ARGS  more options for this member's voicebot, as words, like
+#                    "near1:--screen 720p30" (repeatable)
 #   --bin DIR        where opencord-server and opencord-voicebot are
 #                    (default target/release)
 #   --keep           keep the lab's folder (logs, data) afterwards
@@ -49,6 +61,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 seconds=40 song="" stagger=0 rejoin="" bin="$root/target/release" keep=0
 members=() outages=() spike="" dir="" port=7710 net=0 tone_base=300
 extra_tones=() ready="" timeline=0 until="" claim_out=""
+tcps=() blocks=() rates=() bots_args=()
 while (($#)); do
   case $1 in
     --seconds) seconds=$2; shift 2 ;;
@@ -57,6 +70,10 @@ while (($#)); do
     --rejoin) rejoin=$2; shift 2 ;;
     --outage) outages+=("$2"); shift 2 ;;
     --spike) spike=$2; shift 2 ;;
+    --tcp) tcps+=("$2"); shift 2 ;;
+    --block-udp) blocks+=("$2"); shift 2 ;;
+    --rate) rates+=("$2"); shift 2 ;;
+    --bot) bots_args+=("$2"); shift 2 ;;
     --bin) bin=$(realpath "$2"); shift 2 ;;
     --keep) keep=1; shift ;;
     --dir) dir=$(realpath -m "$2"); keep=1; shift 2 ;;
@@ -68,11 +85,40 @@ while (($#)); do
     --timeline) timeline=1; shift ;;
     --until) until=$(realpath -m "$2"); shift 2 ;;
     --claim-out) claim_out=$(realpath -m "$2"); shift 2 ;;
-    -h|--help) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     *) members+=("$1"); shift ;;
   esac
 done
 ((${#members[@]})) || members=(near1:10:2:0 near2:12:3:0 far1:75:10:1 far2:60:15:0.5)
+
+# The new options are checked before anything is made.
+fail() { echo "latency-lab: $*" >&2; exit 2; }
+is_member() { # name
+  local member
+  for member in "${members[@]}"; do [[ ${member%%:*} == "$1" ]] && return 0; done
+  return 1
+}
+is_number() { [[ $1 =~ ^[0-9]+([.][0-9]+)?$ ]]; }
+for name in "${tcps[@]}"; do
+  is_member "$name" || fail "--tcp $name: no member of that name"
+done
+for spec in "${blocks[@]}"; do
+  IFS=: read -r name at for extra <<<"$spec"
+  is_member "$name" || fail "--block-udp $spec: no member named '$name'"
+  [[ -z $extra ]] || fail "--block-udp $spec: expected NAME[:AT[:FOR]]"
+  [[ -z $at ]] || is_number "$at" || fail "--block-udp $spec: AT is seconds, like 20 or 7.5"
+  [[ -z $for ]] || is_number "$for" || fail "--block-udp $spec: FOR is seconds, like 10"
+  [[ -z $for || -n $at ]] || fail "--block-udp $spec: FOR needs AT (NAME:AT:FOR)"
+done
+for spec in "${bots_args[@]}"; do
+  [[ $spec == *:?* ]] || fail "--bot $spec: expected NAME:ARGS"
+  is_member "${spec%%:*}" || fail "--bot $spec: no member named '${spec%%:*}'"
+done
+for spec in "${rates[@]}"; do
+  IFS=: read -r name kbit extra <<<"$spec"
+  is_member "$name" || fail "--rate $spec: no member named '$name'"
+  [[ -z $extra && $kbit =~ ^[1-9][0-9]*$ ]] || fail "--rate $spec: expected NAME:KBIT, KBIT a whole number above 0"
+done
 
 # Once more inside a user and network namespace of its own.
 if [[ -z ${LAB_INSIDE:-} ]]; then
@@ -82,6 +128,10 @@ if [[ -z ${LAB_INSIDE:-} ]]; then
   [[ -n $rejoin ]] && args+=(--rejoin "$rejoin")
   for outage in "${outages[@]}"; do args+=(--outage "$outage"); done
   [[ -n $spike ]] && args+=(--spike "$spike")
+  for name in "${tcps[@]}"; do args+=(--tcp "$name"); done
+  for spec in "${blocks[@]}"; do args+=(--block-udp "$spec"); done
+  for spec in "${rates[@]}"; do args+=(--rate "$spec"); done
+  for spec in "${bots_args[@]}"; do args+=(--bot "$spec"); done
   ((keep)) && args+=(--keep)
   [[ -n $dir ]] && args+=(--dir "$dir")
   args+=(--port "$port" --net "$net" --tone-base "$tone_base")
@@ -128,11 +178,43 @@ attach() { # name address
 srv="srv$port" address="10.77.$net.1"
 attach "$srv" "$address"
 
-netem() { # delay jitter loss
-  local spec=(delay "${1}ms")
-  [[ $2 != 0 ]] && spec+=("${2}ms" distribution normal)
-  [[ $3 != 0 ]] && spec+=(loss "${3}%")
+declare -A blocked=() rated=() forced_tcp=()
+for name in "${tcps[@]}"; do forced_tcp[$name]=1; done
+for spec in "${blocks[@]}"; do blocked[${spec%%:*}]=1; done
+for spec in "${rates[@]}"; do IFS=: read -r name kbit <<<"$spec"; rated[$name]=$kbit; done
+declare -A bot_words=()
+for spec in "${bots_args[@]}"; do bot_words[${spec%%:*}]+=" ${spec#*:}"; done
+
+netem() { # name delay jitter loss: the words after "netem"
+  local spec=(delay "${2}ms")
+  [[ $3 != 0 ]] && spec+=("${3}ms" distribution normal)
+  [[ $4 != 0 ]] && spec+=(loss "${4}%")
+  if [[ -n ${rated[$1]:-} ]]; then
+    spec+=(rate "${rated[$1]}kbit" limit 50)
+  else
+    spec+=(limit 10000)
+  fi
   echo "${spec[@]}"
+}
+
+# A member's netem, on both ends of its link. Most members have it at the
+# root; one with --block-udp has a prio qdisc there and it is band 1:1's,
+# so blocking UDP can send it to band 1:4 instead.
+link_netem() { # add|change name netem-words...
+  local verb=$1 name=$2 where=(root)
+  shift 2
+  [[ -n ${blocked[$name]:-} ]] && where=(parent 1:1 handle 10:)
+  ip netns exec "$name" tc qdisc "$verb" dev eth0 "${where[@]}" netem "$@"
+  tc qdisc "$verb" dev "h$name" "${where[@]}" netem "$@"
+}
+# Packets of a blocked member's UDP vanish, with no answer, as at a firewall.
+block_udp() { # name
+  ip netns exec "$1" tc filter add dev eth0 parent 1: protocol ip prio 1 u32 match ip protocol 17 0xff flowid 1:4
+  tc filter add dev "h$1" parent 1: protocol ip prio 1 u32 match ip protocol 17 0xff flowid 1:4
+}
+unblock_udp() { # name
+  ip netns exec "$1" tc filter del dev eth0 parent 1: protocol ip prio 1
+  tc filter del dev "h$1" parent 1: protocol ip prio 1
 }
 
 i=0
@@ -140,11 +222,22 @@ for member in "${members[@]}"; do
   IFS=: read -r name delay jitter loss <<<"$member"
   i=$((i + 1))
   attach "$name" "10.77.$net.$((i + 1))"
+  if [[ -n ${blocked[$name]:-} ]]; then
+    for end in "ip netns exec $name tc qdisc add dev eth0" "tc qdisc add dev h$name"; do
+      # shellcheck disable=SC2086
+      $end root handle 1: prio bands 4 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+      # shellcheck disable=SC2086
+      $end parent 1:4 handle 40: netem loss 100%
+    done
+  fi
   # Both ways: leaving the member, and coming to it.
   # shellcheck disable=SC2046
-  ip netns exec "$name" tc qdisc add dev eth0 root netem $(netem "$delay" "$jitter" "$loss") limit 10000
-  # shellcheck disable=SC2046
-  tc qdisc add dev "h$name" root netem $(netem "$delay" "$jitter" "$loss") limit 10000
+  link_netem add "$name" $(netem "$name" "$delay" "$jitter" "$loss")
+done
+# Blocked from the start: those with no AT.
+for spec in "${blocks[@]}"; do
+  IFS=: read -r name at _ <<<"$spec"
+  [[ -n $at ]] || block_udp "$name"
 done
 
 mkdir -p "$lab/srv"
@@ -207,6 +300,11 @@ bots=()
 for member in "${members[@]}"; do
   IFS=: read -r name _ <<<"$member"
   extra=()
+  [[ -n ${forced_tcp[$name]:-} ]] && extra+=(--tcp)
+  if [[ -n ${bot_words[$name]:-} ]]; then
+    read -ra words <<<"${bot_words[$name]}"
+    extra+=("${words[@]}")
+  fi
   if ((n == 0)) && [[ -z $claim_out ]]; then
     server="$address:$port" extra+=(--claim "$claim")
     [[ -n $song ]] && extra+=(--play-song "$song")
@@ -238,6 +336,20 @@ for outage in "${outages[@]}"; do
     ip link set "h$name" up
   ) &
 done
+for spec in "${blocks[@]}"; do
+  IFS=: read -r name at for <<<"$spec"
+  [[ -n $at ]] || continue
+  (
+    sleep "$at"
+    block_udp "$name"
+    echo "block-udp: $name's UDP dropped at $(date +%s%3N) ms"
+    if [[ -n $for ]]; then
+      sleep "$for"
+      unblock_udp "$name"
+      echo "block-udp: $name's UDP back at $(date +%s%3N) ms"
+    fi
+  ) &
+done
 if [[ -n $spike ]]; then
   IFS=: read -r extra every for <<<"$spike"
   for member in "${members[@]}"; do
@@ -246,14 +358,10 @@ if [[ -n $spike ]]; then
     (
       while sleep "$every"; do
         # shellcheck disable=SC2046
-        ip netns exec "$name" tc qdisc change dev eth0 root netem $(netem $((delay + extra)) "$jitter" "$loss") limit 10000
-        # shellcheck disable=SC2046
-        tc qdisc change dev "h$name" root netem $(netem $((delay + extra)) "$jitter" "$loss") limit 10000
+        link_netem change "$name" $(netem "$name" $((delay + extra)) "$jitter" "$loss")
         sleep "$(awk "BEGIN { print $for / 1000 }")"
         # shellcheck disable=SC2046
-        ip netns exec "$name" tc qdisc change dev eth0 root netem $(netem "$delay" "$jitter" "$loss") limit 10000
-        # shellcheck disable=SC2046
-        tc qdisc change dev "h$name" root netem $(netem "$delay" "$jitter" "$loss") limit 10000
+        link_netem change "$name" $(netem "$name" "$delay" "$jitter" "$loss")
       done
     ) &
   done
@@ -263,7 +371,7 @@ wait "${bots[@]}" || true
 for log in "$lab"/*.log; do
   [[ $log == */server.log ]] && continue
   echo "== $(basename "$log" .log)"
-  grep -E '^(joined|playing|user|stream|playout|round)' "$log" || cat "$log"
+  grep -E '^(joined|playing|user|stream|playout|round|path)' "$log" || cat "$log"
 done
 echo "== server warnings"
 grep -E 'WARN|ERROR' "$lab/server.log" | tail -20 || true

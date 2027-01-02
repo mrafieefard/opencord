@@ -4556,8 +4556,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "socket2",
  "str0m",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -4629,6 +4631,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "sha2 0.11.0",
+ "socket2",
  "str0m",
  "str0m-netem",
  "symphonia",
@@ -4770,6 +4773,7 @@ dependencies = [
  "tokio-util",
  "toml 1.1.6+spec-1.1.0",
  "tower-layer",
+ "tower-service",
  "tracing",
  "tracing-subscriber",
  "webpki-roots",

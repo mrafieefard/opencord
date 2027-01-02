@@ -769,3 +769,377 @@ fn a_downlink_too_small_for_a_screens_main_layer_is_not_tried_again_and_again() 
     let lately = net.now - Duration::from_secs(5);
     assert!(!net.clients[bob].video_on(share.ssrc, lately).is_empty());
 }
+
+/// `index`'s media socket holds old video, or holds none any more.
+fn behind(net: &mut Net, index: usize, behind: bool) {
+    let (now, peer) = (net.now, net.clients[index].peer);
+    net.sfu.set_video_behind(now, peer, behind);
+}
+
+/// Packets `index` got on `ssrc`, retransmissions and padding too.
+fn raw_count(net: &Net, index: usize, ssrc: u32) -> usize {
+    net.clients[index].raw.get(&ssrc).copied().unwrap_or(0)
+}
+
+#[test]
+fn a_viewer_who_is_behind_gets_sound_but_no_video() {
+    let mut net = Net::new();
+    let (alice, bob, _) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 360)]);
+    // Lost packets, and Bob's NACKs for them reaching the node late: some
+    // arrive while he is behind, and what str0m would resend must not go
+    // either.
+    net.limit_uplink(bob, NetemConfig::new().latency(Duration::from_millis(50)));
+    net.limit_downlink(
+        bob,
+        Some(
+            NetemConfig::new()
+                .loss(RandomLoss::new(Probability::new(0.05)))
+                .seed(9),
+        ),
+    );
+    net.run(Duration::from_secs(3));
+    assert!(!net.clients[bob].video.is_empty());
+
+    behind(&mut net, bob, true);
+    net.run(Duration::from_millis(5));
+    let (packets, resends) = (
+        raw_count(&net, bob, track.ssrc),
+        raw_count(&net, bob, track.rtx_ssrc),
+    );
+    net.run(Duration::from_millis(300));
+    net.limit_downlink(bob, None);
+    let said = net.talk(alice, 10);
+    net.run(Duration::from_secs(1));
+
+    assert_eq!(raw_count(&net, bob, track.ssrc), packets, "video went on");
+    assert_eq!(
+        raw_count(&net, bob, track.rtx_ssrc),
+        resends,
+        "retransmissions went on"
+    );
+    assert_eq!(net.clients[bob].payloads_from(1001), said);
+}
+
+#[test]
+fn video_comes_back_at_a_keyframe() {
+    let mut net = Net::new();
+    let (alice, bob, _) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 360)]);
+    net.run(Duration::from_secs(3));
+
+    behind(&mut net, bob, true);
+    let paused = net.now;
+    net.run(Duration::from_secs(1));
+    behind(&mut net, bob, false);
+    let resumed = net.now;
+    net.run(Duration::from_secs(2));
+
+    let packets = net.clients[bob].video_on(track.ssrc, net.clients[bob].start);
+    assert!(
+        packets
+            .iter()
+            .all(|packet| packet.at <= paused || packet.at >= resumed),
+        "video while behind"
+    );
+    let first = packets
+        .iter()
+        .find(|packet| packet.at >= resumed)
+        .expect("video came back");
+    let marking = first.marking.unwrap();
+    assert!(marking.keyframe && marking.start, "{marking:?}");
+    let seqs: Vec<u64> = packets.iter().map(|packet| packet.seq).collect();
+    assert!(
+        seqs.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "gaps or repeats: {seqs:?}"
+    );
+}
+
+#[test]
+fn a_slow_viewer_costs_the_publisher_one_keyframe_in_five_seconds() {
+    let mut net = Net::new();
+    let (alice, bob, carol) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 360)]);
+    net.want(carol, &[("cam-a", 360)]);
+    net.run(Duration::from_secs(5));
+    assert_eq!(net.clients[carol].last_layer(track.ssrc), Some(1));
+    net.clients[alice].keyframe_requests.clear();
+    let since = net.now;
+    let sent_before = net.clients[alice].publishing[0].next_seq[1];
+
+    // Bob's TCP queue goes over its age and drains, again and again.
+    let mut paused = Vec::new();
+    for round in 0..100 {
+        let slow = round % 2 == 0;
+        behind(&mut net, bob, slow);
+        if slow {
+            paused.push(net.now);
+        }
+        net.run(Duration::from_millis(300));
+    }
+
+    let asked = net.clients[alice].keyframe_requests.len();
+    assert!(asked <= 7, "{asked} keyframe requests in 30 s");
+    let bob_video = net.clients[bob].video_on(track.ssrc, since);
+    assert!(
+        bob_video.iter().all(|packet| !paused
+            .iter()
+            .any(|at| packet.at > *at && packet.at < *at + Duration::from_millis(300))),
+        "video while behind"
+    );
+    assert!(
+        bob_video
+            .iter()
+            .any(|packet| packet.marking.is_some_and(|m| m.keyframe && m.start)),
+        "Bob never came back"
+    );
+    // Carol, on UDP, got every packet, on the layer she had.
+    let carol_video = net.clients[carol].video_on(track.ssrc, since);
+    let sent = net.clients[alice].publishing[0].next_seq[1] - sent_before;
+    assert!(
+        carol_video.len() as u64 + 5 >= sent,
+        "{} of {sent}",
+        carol_video.len()
+    );
+    assert!(
+        carol_video
+            .iter()
+            .all(|packet| packet.marking.is_some_and(|m| m.layer == 1))
+    );
+    let seqs: Vec<u64> = carol_video.iter().map(|packet| packet.seq).collect();
+    assert!(
+        seqs.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "gaps or repeats for Carol"
+    );
+}
+
+#[test]
+fn a_viewer_whose_estimate_fell_while_behind_keeps_its_lowest_layer() {
+    // Bob's link carries less than the lowest layer; he falls behind once
+    // and his estimate sinks below it. When the pause's 20 s are over he
+    // must still get the lowest layer: with no video, his queue would
+    // never age again, and nothing would bring the picture back.
+    let mut net = Net::new();
+    let (alice, bob, _) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 180)]);
+    net.run(Duration::from_secs(3));
+    assert_eq!(net.clients[bob].last_layer(track.ssrc), Some(0));
+    net.limit_downlink(
+        bob,
+        Some(NetemConfig::new().link(Bitrate::kbps(100), DataSize::bytes(5_000))),
+    );
+    net.run(Duration::from_secs(3));
+    behind(&mut net, bob, true);
+    net.run(Duration::from_millis(500));
+    behind(&mut net, bob, false);
+
+    net.run(Duration::from_secs(25));
+
+    let lately = net.now - Duration::from_secs(3);
+    assert!(
+        !net.clients[bob].video_on(track.ssrc, lately).is_empty(),
+        "the picture stopped for good"
+    );
+}
+
+#[test]
+fn a_viewer_who_leaves_its_media_socket_gets_its_picture_back() {
+    // Bob fell behind on his media socket, then moved to UDP (or the
+    // socket went). The budget his pause lowered measured that socket:
+    // he must not sit on a lower layer for the rest of the pause.
+    let mut net = Net::new();
+    let (alice, bob, _) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 720)]);
+    net.run(Duration::from_secs(8));
+    let top = net.clients[bob].last_layer(track.ssrc);
+    assert_eq!(top, Some(2), "Bob got the top layer before");
+    behind(&mut net, bob, true);
+    net.run(Duration::from_millis(500));
+    let (now, peer) = (net.now, net.clients[bob].peer);
+    net.sfu.leave_pause(now, peer);
+
+    net.run(Duration::from_secs(8));
+
+    assert_eq!(net.clients[bob].last_layer(track.ssrc), top);
+}
+
+#[test]
+fn a_viewer_nothing_fits_is_tried_less_often_and_keeps_its_sound() {
+    // Bob's estimate sank below the lowest layer, so he is sent nothing
+    // but Alice's voice. The estimate then follows what the voice carries,
+    // and probes from there may never lift it, even on a downlink that is
+    // fine (a slow sender's bursts sink it on a good one): the node gives
+    // him room for the lowest layer again now and then. On a downlink that
+    // really can't carry it, each try ends at the first congestion, and
+    // they come further apart, so his sound stays fresh.
+    let mut net = Net::new();
+    let (alice, bob, _) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 180)]);
+    talk_for(&mut net, alice, Duration::from_secs(3));
+    assert_eq!(net.clients[bob].last_layer(track.ssrc), Some(0));
+    net.limit_downlink(
+        bob,
+        Some(NetemConfig::new().link(Bitrate::kbps(80), DataSize::bytes(5_000))),
+    );
+    talk_for(&mut net, alice, Duration::from_secs(10));
+
+    // Tries, one second at a time, and the sound meanwhile.
+    let mut sound = Sound::new(&net, bob, alice);
+    let mut tries = Vec::new();
+    let mut seconds_sent = 0;
+    let mut was_sent = false;
+    for second in 0..240 {
+        let from = net.now;
+        sound.talk(&mut net, Duration::from_secs(1));
+        let sent = !net.clients[bob].video_on(track.ssrc, from).is_empty();
+        if sent && !was_sent {
+            tries.push(second);
+        }
+        seconds_sent += usize::from(sent);
+        was_sent = sent;
+    }
+
+    let gaps: Vec<i32> = tries.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    eprintln!(
+        "tries at {tries:?} (gaps {gaps:?}), {seconds_sent} s with video; sound: {}",
+        sound.summary()
+    );
+    assert!(tries.len() >= 3, "tried {} times in 240 s", tries.len());
+    assert!(tries.len() <= 6, "tried {} times in 240 s", tries.len());
+    assert!(
+        gaps.windows(2).all(|pair| pair[1] + 2 >= pair[0]),
+        "gaps {gaps:?}"
+    );
+    assert!(gaps.last().is_some_and(|&gap| gap >= 55), "gaps {gaps:?}");
+    // Each failed try costs a moment of late sound (the downlink's queue
+    // holds 500 ms). Tried every 15 s for 2 s each, one packet in six came
+    // over 200 ms late and more than 1% was lost.
+    assert!(sound.heard * 100 >= sound.sent * 99, "{}", sound.summary());
+    assert!(sound.late * 12 <= sound.sent, "{}", sound.summary());
+}
+
+#[test]
+fn a_viewer_whose_downlink_clears_gets_video_back_soon() {
+    // Bob was sent nothing but sound on a slow downlink long enough for
+    // his tries to come seldom; then it clears, and video comes back soon
+    // all the same, and stays.
+    let mut net = Net::new();
+    let (alice, bob, _) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 180)]);
+    talk_for(&mut net, alice, Duration::from_secs(3));
+    net.limit_downlink(
+        bob,
+        Some(NetemConfig::new().link(Bitrate::kbps(80), DataSize::bytes(5_000))),
+    );
+    talk_for(&mut net, alice, Duration::from_secs(100));
+    net.limit_downlink(bob, None);
+    let cleared = net.now;
+
+    let mut back = None;
+    while back.is_none() && net.now - cleared < Duration::from_secs(30) {
+        let from = net.now;
+        talk_for(&mut net, alice, Duration::from_secs(1));
+        if net.clients[bob].video_on(track.ssrc, from).len() > 20 {
+            back = Some(net.now - cleared);
+        }
+    }
+    eprintln!("video back after {back:?}");
+    assert!(
+        back.is_some_and(|after| after <= Duration::from_secs(16)),
+        "video back after {back:?}"
+    );
+    let from = net.now;
+    talk_for(&mut net, alice, Duration::from_secs(10));
+    assert!(
+        net.clients[bob]
+            .video_on(track.ssrc, from + Duration::from_secs(8))
+            .len()
+            > 20,
+        "video didn't stay"
+    );
+}
+
+/// One person's voice as another hears it: how much arrives, and how late.
+struct Sound {
+    listener: usize,
+    talker: usize,
+    base: Instant,
+    heard_before: usize,
+    sent: usize,
+    heard: usize,
+    oldest: Duration,
+    /// Packets that came over 200 ms late.
+    late: usize,
+}
+
+impl Sound {
+    fn new(net: &Net, listener: usize, talker: usize) -> Self {
+        let heard_before = net.clients[listener]
+            .payloads_from(net.clients[talker].ssrc)
+            .len();
+        Self {
+            listener,
+            talker,
+            base: net.now,
+            heard_before,
+            sent: 0,
+            heard: 0,
+            oldest: Duration::ZERO,
+            late: 0,
+        }
+    }
+
+    /// The talker talks, 80 bytes every 20 ms, for `duration`; each packet
+    /// carries when it was sent.
+    fn talk(&mut self, net: &mut Net, duration: Duration) {
+        let end = net.now + duration;
+        while net.now < end {
+            let now = net.now;
+            let mut payload = [0x55; 80];
+            let sent_at = u64::try_from((now - self.base).as_millis()).unwrap();
+            payload[..8].copy_from_slice(&sent_at.to_be_bytes());
+            net.clients[self.talker].send_audio(now, &payload);
+            self.sent += 1;
+            net.run(Duration::from_millis(20));
+            let heard = net.clients[self.listener].payloads_from(net.clients[self.talker].ssrc);
+            for payload in &heard[self.heard_before + self.heard..] {
+                let sent_at = u64::from_be_bytes(payload[..8].try_into().unwrap());
+                let age = (net.now - self.base).saturating_sub(Duration::from_millis(sent_at));
+                self.oldest = self.oldest.max(age);
+                self.late += usize::from(age > Duration::from_millis(200));
+            }
+            self.heard = heard.len() - self.heard_before;
+        }
+    }
+
+    fn summary(&self) -> String {
+        format!(
+            "heard {} of {}, {} over 200 ms late, oldest {:?}",
+            self.heard, self.sent, self.late, self.oldest
+        )
+    }
+}
+
+/// `index` talks, 80 bytes every 20 ms, for `duration`.
+fn talk_for(net: &mut Net, index: usize, duration: Duration) {
+    let end = net.now + duration;
+    while net.now < end {
+        let now = net.now;
+        net.clients[index].send_audio(now, &[0x55; 80]);
+        net.run(Duration::from_millis(20));
+    }
+}
