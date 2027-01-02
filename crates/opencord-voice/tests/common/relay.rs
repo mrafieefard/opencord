@@ -164,8 +164,14 @@ async fn relay_tcp(
         // the ends, not in the relay's kernel buffers.
         socket.set_recv_buffer_size(SHAPED_BUFFER).unwrap();
         socket.set_send_buffer_size(SHAPED_BUFFER).unwrap();
-        socket2::SockRef::from(&app)
+        // Set on the accepted socket itself, both ways: not every system
+        // carries the listener's sizes over, or stops growing them.
+        let app_socket = socket2::SockRef::from(&app);
+        app_socket
             .set_send_buffer_size(SHAPED_BUFFER as usize)
+            .unwrap();
+        app_socket
+            .set_recv_buffer_size(SHAPED_BUFFER as usize)
             .unwrap();
     }
     let Ok(mut node) = socket.connect(to).await else {

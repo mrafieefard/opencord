@@ -765,13 +765,32 @@ async fn an_app_that_stops_reading_backs_up_to_the_node() {
     app.write_all(MEDIA_REQUEST).await.unwrap();
     // The app reads nothing from here on.
 
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let before = written.load(std::sync::atomic::Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let grown = written.load(std::sync::atomic::Ordering::Relaxed) - before;
+    // Kernels differ in how far they honour small socket buffers (macOS
+    // grows loopback buffers past what is asked), so how much the chain
+    // holds differs too. What doesn't differ: it holds a bounded amount,
+    // so once it is full a whole second goes by with nothing written. An
+    // unbounded relay takes 1 MB every second at 8 Mbit/s, for ever.
+    let written_now = || written.load(std::sync::atomic::Ordering::Relaxed);
+    let mut seconds = Vec::new();
+    let mut last = written_now();
+    let stalled = loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let now = written_now();
+        seconds.push(now - last);
+        last = now;
+        if *seconds.last().unwrap() <= 3_000 {
+            break true;
+        }
+        if seconds.len() >= 15 {
+            break false;
+        }
+    };
 
-    // At 8 Mbit/s an unbounded relay would take 1 MB more in that second.
-    assert!(grown < 50_000, "the node wrote {grown} more bytes");
+    assert!(
+        stalled,
+        "the node kept writing; bytes taken each second: {seconds:?}"
+    );
+    assert!(last < 16_000_000, "the chain took {last} bytes");
     drop(app);
 }
 
