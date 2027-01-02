@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use opencord_update::archive;
 use opencord_update::layout::{self, Installed, Layout};
 use opencord_update::release::{Asset, Manifest, ManifestError};
+use opencord_update::system::SystemVersion;
 use opencord_update::track::Track;
 
 /// Where releases come from.
@@ -89,11 +90,15 @@ pub enum Status {
 /// to `track`'s newest, even an older one, whether the user has just picked
 /// `track` (the app restarts for it) or an older launcher installed it: a
 /// canary user who picks stable gets stable.
+///
+/// A build that doesn't start on `system`, the version running now, is an
+/// error, and the installed one stays.
 pub fn update(
     layout: &Layout,
     source: &dyn Source,
     track: Track,
     platform: &str,
+    system: Option<SystemVersion>,
     report: &dyn Fn(Status),
 ) -> Result<Option<Version>, Error> {
     report(Status::Checking);
@@ -111,6 +116,9 @@ pub fn update(
         })?;
         return Ok(None);
     }
+    manifest
+        .check_system(platform, system)
+        .map_err(Error::Manifest)?;
     // Switching back to a track whose build is still kept needs no
     // download.
     if !layout.is_whole(&wanted) {
@@ -345,6 +353,7 @@ mod tests {
             url: "https://example.com/a".into(),
             size: file.len() as u64,
             sha256,
+            min_os: None,
         };
         Fake {
             manifest: Ok(Manifest {
@@ -368,7 +377,7 @@ mod tests {
         track: Track,
     ) -> (Result<Option<Version>, Error>, Vec<Status>) {
         let statuses = RefCell::new(Vec::new());
-        let result = update(layout, source, track, PLATFORM, &|status| {
+        let result = update(layout, source, track, PLATFORM, None, &|status| {
             statuses.borrow_mut().push(status)
         });
         (result, statuses.into_inner())
@@ -398,6 +407,40 @@ mod tests {
                 .join("opencord-linux-x64.tar.gz")
                 .exists()
         );
+    }
+
+    // Fails if `update` doesn't ask `check_system`, or asks it only after
+    // the download.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn a_build_for_a_newer_system_leaves_the_installed_one() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = Layout::new(root.path());
+        run(&layout, &fake("0.0.2-beta.1", app_archive(b"old"), None))
+            .0
+            .unwrap();
+        let mut source = fake("0.0.2-beta.2", app_archive(b"new"), None);
+        let asset = source
+            .manifest
+            .as_mut()
+            .unwrap()
+            .platforms
+            .get_mut(PLATFORM);
+        asset.unwrap().min_os = Some("15.0".into());
+        let on = |system| {
+            let system = SystemVersion::parse(system);
+            update(&layout, &source, Track::Beta, PLATFORM, system, &|_| {})
+        };
+
+        assert!(matches!(
+            on("14.7.1"),
+            Err(Error::Manifest(ManifestError::SystemTooOld { .. }))
+        ));
+        assert_eq!(*source.downloads.borrow(), 0);
+        assert_eq!(layout.current().unwrap().to_string(), "0.0.2-beta.1");
+
+        assert!(on("15.0").unwrap().is_some());
+        assert_eq!(layout.current().unwrap().to_string(), "0.0.2-beta.2");
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]

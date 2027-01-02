@@ -41,6 +41,7 @@ use opencord_update::markers::Mark;
 use opencord_update::pending;
 use opencord_update::release;
 use opencord_update::signature::{self, KeyError};
+use opencord_update::system::SystemVersion;
 use opencord_update::track::Track;
 use update::{Source, Status};
 
@@ -169,6 +170,7 @@ fn main() {
             note,
             signature::built_in_key(),
             release::PLATFORM,
+            SystemVersion::current(),
             prepare::LOCK_WAIT,
         ));
     }
@@ -425,7 +427,14 @@ fn update_once(
     report: &dyn Fn(Status),
 ) -> Result<Option<semver::Version>, update::Error> {
     let _lock = update::lock_install(layout)?;
-    let updated = update::update(layout, source, track, platform, report)?;
+    let updated = update::update(
+        layout,
+        source,
+        track,
+        platform,
+        SystemVersion::current(),
+        report,
+    )?;
     match &updated {
         Some(version) => {
             log::line(format!("installed {version}"));
