@@ -156,7 +156,47 @@ app/tool/check_v3.sh
 cargo run -p opencord-server
 ```
 
-On first start the server writes `opencord.toml` with commented defaults, creates `data/` (database, a self-signed TLS certificate and `voice-signing.key`, which signs voice tokens; keep both keys private), and logs the certificate fingerprint and an **owner link** (`opencord://host?claim=TOKEN#fp=…`). Open the link, or paste it into the app's Add server dialog, to become the owner. It works once, and a server that still has no owner prints a new one on every start. Every setting can also be set with an `OPENCORD_*` environment variable (see the comments in `opencord.toml`).
+On first start the server creates `data/` (database, a self-signed TLS certificate and `voice-signing.key`, which signs voice tokens; keep both keys private), and logs the certificate fingerprint and an **owner link** (`opencord://host?claim=TOKEN#fp=…`). Open the link, or paste it into the app's Add server dialog, to become the owner. It works once, and a server that still has no owner prints a new one on every start.
+
+#### Settings and `opencord.toml`
+
+The server's settings (its public host, voice, music and plugin limits, upload size, private-message retention and the log filter) are changed in the app, in the server's settings pages: Domains & network, Voice & Video, Music, Upload settings, Private messages and Plugins. They are kept in the server's database. A setting has its value from, in this order: the server's environment (`OPENCORD_*`), then the value saved in the app, then the default. A setting the environment holds shows `Set by the server's environment (NAME).` in the app and can't be changed there.
+
+`opencord.toml` is optional and the server never writes it. Without one the server starts on its defaults. It holds what has to be known before the database is open, and the voice nodes the server lists:
+
+```toml
+[server]
+bind = "0.0.0.0:7710"
+data_dir = "data"
+
+[[voice.external_nodes]]
+endpoint = "wss://voice1.example.com:7712"
+secret_file = "voice1.secret"
+```
+
+The other startup keys are `server.secrets_file`, `[tls]`, `[network]`, `[acme]`, `[tunnel]`, `uploads.local_dir` and `music.allow_unsafe_sources`.
+
+A server updated from before keeps its old file:
+
+- The first start after the update imports the file's values for the settings that moved into the database, once. After that the file isn't read for those keys any more; a later start only logs the file's keys that differ from the app's values.
+- A server installed fresh without a file also counts as imported on its first start, so a file added after that is never imported.
+- Setting a key in the file after the import changes nothing. Change it in the app, or with `opencord-server setting`.
+
+Every `OPENCORD_*` variable stays valid and overrides the app's value.
+
+#### `opencord-server setting`
+
+The same settings from the command line, for a server you can't reach with the app:
+
+```bash
+cargo run -p opencord-server -- setting list
+cargo run -p opencord-server -- setting set voice.udp_port 7790
+cargo run -p opencord-server -- setting reset voice.udp_port
+```
+
+`list` prints one line per setting: its key, its value and where the value comes from (`environment (NAME)`, `app` or `default`). `set` and `reset` print `Saved. It applies when the server starts again.`, check the value as the app does, and refuse a key that the environment of the shell you typed the command in holds. Before the server's first start they fail with `the server has not been started yet; run it once first`. `list` works before the first start.
+
+The command can't see the running server's environment. For a key that has an `OPENCORD_*` variable, `set` and `reset` add the line `If the server's environment sets OPENCORD_PUBLIC_HOST, that still wins.` (with the key's own variable), and a variable set in the server's environment does win over what `setting` saves. With Docker, run the command in the container so it sees that environment: `docker compose exec opencord opencord-server setting list`. With systemd, change the settings in the app: the service runs as a dynamic user that owns its data, so a command typed in your own shell, or as root, is not run as the service does. The variables the unit sets (`OPENCORD_DATA_DIR` and `OPENCORD_PUBLIC_HOST`) are changed with `systemctl edit opencord-server`.
 
 Other commands:
 
@@ -170,7 +210,9 @@ cargo run -p opencord-server -- reset-claim-token
 
 ### Voice
 
-Voice runs inside the server. Media goes over UDP port 7711, so forward that port on your router as well as the server's TCP port. Clients send media to the host they connected to; set `public_address` under `[voice]` in `opencord.toml` if that is not right for your network.
+Voice runs inside the server, on its local voice server. Media goes over UDP port 7711, so forward that port on your router as well as the server's TCP port. Clients send media to the host they connected to; change the voice address in Voice & Video if that is not right for your network. The port and the address are there too.
+
+The local voice server turns off and on in Voice & Video at once, with no restart. If its port is taken, the server still starts, voice stays off, and the page says why. A new port applies when local voice next starts: at a restart, or by turning the switch off and on.
 
 To check a server's voice, run two voicebots in the same channel. Each plays a tone and reports what it heard from the other, by user id:
 
@@ -199,6 +241,8 @@ docker compose up -d
 docker compose logs | grep owner_link
 ```
 
+The compose file passes `OPENCORD_PUBLIC_HOST`, and the image sets `OPENCORD_VOICE_UDP_PORT` and `OPENCORD_MUSIC_UDP_PORT`, so the app shows the public host, the voice port and the music port as set by the server's environment. Change them there.
+
 ### Voice on other machines
 
 A voice node carries voice for the main server from another machine. The main server sends each voice channel to the node with the fewest people. When a node stops, its calls move to another node, and clients reconnect on their own.
@@ -212,18 +256,15 @@ cargo run -p opencord-server --bin opencord-voice-node
 
 In `opencord-voice-node.toml`, set `main_server` to the main server's `host:port`, and `main_fingerprint` to what `opencord-server fingerprint` prints there (leave it unset if the main server has a certificate from a public certificate authority). Set `endpoint` to the address clients reach the node at, for example `wss://voice1.example.com:7712`. Forward TCP port 7712 and UDP port 7711 to the node.
 
-On the main server, copy `voice.secret` next to `opencord.toml` as `voice1.secret` (a name for each node) and list the node, with the same endpoint:
+On the main server, copy `voice.secret` next to `opencord.toml` as `voice1.secret` (a name for each node) and list the node in the file, with the same endpoint:
 
 ```toml
-[voice]
-mode = "external"
-
 [[voice.external_nodes]]
 endpoint = "wss://voice1.example.com:7712"
 secret_file = "voice1.secret"
 ```
 
-`mode = "external"` uses only external nodes; with the default `embedded`, the server's own node takes calls too. Restart both. The main server logs `a voice node registered` when the node has connected.
+Restart the main server. It logs `a voice node registered` when the node has connected. The server's own node takes calls too, unless you turn off **Local voice server** in Voice & Video to use only external nodes. With it off and external nodes listed, the owner gets a notice with a button to turn local voice on if no node has been online for 30 seconds.
 
 ## Changing database queries
 

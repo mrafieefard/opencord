@@ -8,6 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use tokio::net::UdpSocket;
+use tokio::sync::watch;
 
 use super::rtp::{self, MAX_DATAGRAM};
 use super::{BridgeEvent, MusicBridge, MusicFrame, MusicPacket};
@@ -31,8 +32,21 @@ impl Sockets {
     }
 }
 
-pub(super) async fn run(bridge: MusicBridge, sockets: Sockets) {
-    let mut stop = bridge.config.stop.subscribe();
+/// Serves until `stop` turns true; `stopped` turns true only after the
+/// sockets are closed.
+pub(super) async fn run(
+    bridge: MusicBridge,
+    sockets: Sockets,
+    stop: watch::Receiver<bool>,
+    stopped: watch::Sender<bool>,
+) {
+    serve(&bridge, sockets, stop).await;
+    stopped.send_replace(true);
+}
+
+/// Returns when told to stop, consuming the sockets: they are closed by
+/// the time this returns.
+async fn serve(bridge: &MusicBridge, sockets: Sockets, mut stop: watch::Receiver<bool>) {
     let mut v4_buffer = [0u8; MAX_DATAGRAM + 1];
     let mut v6_buffer = [0u8; MAX_DATAGRAM + 1];
     let mut tick = tokio::time::interval(TICK);

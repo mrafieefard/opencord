@@ -69,7 +69,7 @@ pub(crate) async fn normalize(bytes: Vec<u8>) -> Result<Vec<u8>, ApiError> {
 pub(crate) async fn store(state: &AppState, bytes: Vec<u8>) -> Result<String, ApiError> {
     let png = normalize(bytes).await?;
     let hash = avatar::hash(&png);
-    let path = picture_path(&state.config.server.data_dir, &hash);
+    let path = picture_path(&state.config().server.data_dir, &hash);
     if tokio::fs::try_exists(&path).await.unwrap_or(false) {
         return Ok(hash);
     }
@@ -204,7 +204,8 @@ async fn get_picture(
     if !avatar::valid_hash(&hash) {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    match tokio::fs::read(picture_path(&state.config.server.data_dir, &hash)).await {
+    let path = picture_path(&state.config().server.data_dir, &hash);
+    match tokio::fs::read(path).await {
         Ok(bytes) => (
             [
                 (CONTENT_TYPE, "image/png"),

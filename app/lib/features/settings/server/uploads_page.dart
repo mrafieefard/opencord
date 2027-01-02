@@ -6,6 +6,7 @@ import 'package:opencord/core/model/attachment.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/upload_rules.dart';
+import 'package:opencord/features/settings/server/hosting/hosting_sections.dart';
 import 'package:opencord/features/settings/server/storage_page.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
@@ -204,6 +205,7 @@ class _ServerUploadsPageState extends ConsumerState<ServerUploadsPage>
             ),
           ],
         ),
+        LargestFileSection(serverKey: widget.serverKey),
         if (ref.watch(
               serverProvider(widget.serverKey).select((s) => s.data?.isOwner),
             ) ??

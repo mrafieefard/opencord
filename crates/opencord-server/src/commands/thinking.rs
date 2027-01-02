@@ -104,7 +104,7 @@ pub async fn start(state: &Arc<AppState>, command: StartThinking) -> Result<Thin
 }
 
 fn reserve(state: &Arc<AppState>, command: &StartThinking) -> Result<ThinkingId, ApiError> {
-    let limit = Duration::from_secs(u64::from(state.config.plugins.thinking_secs));
+    let limit = Duration::from_secs(u64::from(state.config().plugins.thinking_secs));
     let thinking = &state.commands.thinking;
     let mut entries = thinking.locked();
     let waiting = entries

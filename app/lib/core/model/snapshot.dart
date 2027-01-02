@@ -46,6 +46,7 @@ class ReadySnapshot {
     this.pluginChannelTypes = const [],
     this.pluginActivities = const [],
     this.activitySessions = const {},
+    this.hostingSettings = false,
   });
 
   final User self;
@@ -95,4 +96,8 @@ class ReadySnapshot {
 
   /// The activity sessions in the voice channels this user can view, by id.
   final Map<int, ActivitySession> activitySessions;
+
+  /// Whether the server has settings the app can change. Older servers
+  /// don't, and the app then shows no server settings.
+  final bool hostingSettings;
 }

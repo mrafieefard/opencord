@@ -4,6 +4,7 @@ syntax = "proto3";
 package opencord.v1;
 
 import "opencord/v1/commands.proto";
+import "opencord/v1/hosting.proto";
 import "opencord/v1/models.proto";
 import "opencord/v1/music.proto";
 import "opencord/v1/network.proto";
@@ -176,6 +177,10 @@ message Request {
     StartActivity start_activity = 228;
     EndActivity end_activity = 229;
     GetPluginWebApp get_plugin_web_app = 230;
+
+    // Server settings in the app.
+    FetchHostingSettings fetch_hosting_settings = 232;
+    UpdateHostingSettings update_hosting_settings = 233;
   }
   reserved 231;
 }
@@ -242,6 +247,9 @@ message Response {
     ViewOpened view_opened = 50;
     ActivitySession activity_session = 51;
     PluginWebApp plugin_web_app = 52;
+
+    // Server settings in the app.
+    HostingSettings hosting_settings = 53;
   }
 }
 

@@ -6,6 +6,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show IconData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/hotkeys.dart';
@@ -31,6 +32,7 @@ import 'package:opencord/core/providers/playback_state.dart';
 import 'package:opencord/core/providers/plugins_state.dart';
 import 'package:opencord/core/providers/presence_state.dart';
 import 'package:opencord/core/providers/private_state.dart';
+import 'package:opencord/core/providers/server_notices.dart';
 import 'package:opencord/core/providers/server_state.dart';
 import 'package:opencord/core/providers/sound_state.dart';
 import 'package:opencord/core/providers/stream_state.dart';
@@ -444,10 +446,8 @@ void _route(Ref ref, RepoEvent event) {
       final tests = lavalinkTestsProvider(serverKey);
       if (ref.exists(tests)) ref.read(tests.notifier).progressed(progress);
       return;
-    case ServerNoticeReceived(:final notice):
-      ref
-          .read(audioNoticeProvider.notifier)
-          .show('${notice.title}. ${notice.body}');
+    case ServerNoticeReceived(:final serverKey, :final notice):
+      showServerNotice(ref, serverKey, notice);
       return;
     case StreamEnded(:final key):
       ref.read(watchingProvider.notifier).ended(key);
@@ -1297,10 +1297,19 @@ final audioDeviceListProvider =
 /// notice replaces the last, even with the same words.
 @immutable
 class AudioNotice {
-  const AudioNotice(this.message, {this.actionLabel, this.onAction});
+  const AudioNotice(
+    this.message, {
+    this.actionLabel,
+    this.actionIcon,
+    this.onAction,
+  });
 
   final String message;
   final String? actionLabel;
+
+  /// What the action's round button shows, since its label is only a
+  /// tooltip; the microphone, for Unmute, when null.
+  final IconData? actionIcon;
   final VoidCallback? onAction;
 }
 
@@ -1337,12 +1346,17 @@ class AudioNoticeNotifier extends Notifier<AudioNotice?> {
     );
   }
 
-  void show(String message, {String? actionLabel, VoidCallback? onAction}) =>
-      state = AudioNotice(
-        message,
-        actionLabel: actionLabel,
-        onAction: onAction,
-      );
+  void show(
+    String message, {
+    String? actionLabel,
+    IconData? actionIcon,
+    VoidCallback? onAction,
+  }) => state = AudioNotice(
+    message,
+    actionLabel: actionLabel,
+    actionIcon: actionIcon,
+    onAction: onAction,
+  );
 }
 
 /// Whether hotkeys work while Opencord is in the background; null until

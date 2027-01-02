@@ -9,6 +9,7 @@ import 'package:opencord/core/model/message.dart';
 import 'package:opencord/core/model/misc.dart';
 import 'package:opencord/core/model/music.dart';
 import 'package:opencord/core/model/music_session.dart';
+import 'package:opencord/core/model/hosting.dart';
 import 'package:opencord/core/model/network.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/model/plugins.dart';
@@ -1401,6 +1402,18 @@ abstract interface class OpencordRepository {
     String? topic,
     int? parentId,
   });
+
+  /// The server's settings this member may change, and the local voice
+  /// server's state. Needs Manage server or ownership.
+  Future<HostingSettings> fetchHostingSettings(String serverKey);
+
+  /// Saves the changes together: one refused change refuses them all
+  /// ([RepoErrorKind.conflict] when the environment holds a setting). A
+  /// null value goes back to the default. Returns the new state.
+  Future<HostingSettings> updateHostingSettings(
+    String serverKey,
+    Map<String, String?> changes,
+  );
 }
 
 /// Overridden at startup with the mock or the Rust-core repository.

@@ -601,6 +601,9 @@ pub struct ReadySnapshot {
     pub plugin_channel_types: Vec<PluginChannelType>,
     pub plugin_activities: Vec<PluginActivity>,
     pub activity_sessions: Vec<ActivitySession>,
+    /// Whether the server has settings the app can change. Older servers
+    /// leave it false.
+    pub hosting_settings: bool,
 }
 
 /// What the owner chose for private messages on a server.
@@ -1224,6 +1227,14 @@ pub enum NoticeSeverity {
     Warning,
 }
 
+/// A button the app shows with a notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeAction {
+    None,
+    /// Turns the server's local voice on (`voice.local`).
+    TurnOnLocalVoice,
+}
+
 /// Something the owner or admins should know: the public address changed,
 /// a domain's DNS broke, a certificate is about to expire.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1233,6 +1244,7 @@ pub struct ServerNotice {
     pub severity: NoticeSeverity,
     pub title: String,
     pub body: String,
+    pub action: NoticeAction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2744,4 +2756,56 @@ pub struct CreatedPluginDevToken {
     pub token: PluginDevToken,
     pub secret: String,
     pub server_fingerprint: String,
+}
+
+/// What values a server setting takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostingKind {
+    Toggle,
+    Number,
+    /// A number, or empty for "not set".
+    OptionalNumber,
+    Text,
+}
+
+/// One of the server's settings, as this member may see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostingSetting {
+    pub key: String,
+    /// What is saved, or held. Values travel as text.
+    pub value: String,
+    pub default_value: String,
+    /// The environment variable that holds it; empty when it can be changed.
+    pub locked_by: String,
+    /// Saved, but the running server uses another value.
+    pub restart_needed: bool,
+    pub kind: HostingKind,
+    pub min: u64,
+    pub max: u64,
+}
+
+/// The local voice server and the music bridge, as they are now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalVoice {
+    pub running: bool,
+    /// Why voice didn't start; empty when it did.
+    pub problem: String,
+    /// Why the music bridge didn't start; empty when it did.
+    pub music_problem: String,
+    pub other_nodes_online: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostingSettings {
+    /// Only the settings this member may change.
+    pub settings: Vec<HostingSetting>,
+    pub local_voice: LocalVoice,
+}
+
+/// One change to a server setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostingChange {
+    pub key: String,
+    /// `None` goes back to the default.
+    pub value: Option<String>,
 }

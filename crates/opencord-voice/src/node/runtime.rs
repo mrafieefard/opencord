@@ -15,7 +15,7 @@ use opencord_common::video::{
 use opencord_common::voice::{OPUS_PAYLOAD_TYPE, close, speaking};
 use opencord_proto::voice::v1 as voice;
 use tokio::net::UdpSocket;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use voice::envelope::Payload;
 
 use super::session::{Connection, NewSession, VoiceSession};
@@ -112,6 +112,9 @@ pub enum Command {
         packet: MusicPacket,
     },
     VerifyingKey(VerifyingKey),
+    /// Where new connections send media; `None` for the host they reached
+    /// the voice gateway with.
+    PublicAddress(Option<String>),
     Suspend,
     Shutdown,
 }
@@ -150,7 +153,20 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    pub async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
+    /// Serves until told to stop; `stopped` turns true only after both UDP
+    /// sockets are closed.
+    pub async fn run(
+        self,
+        commands: mpsc::UnboundedReceiver<Command>,
+        stopped: watch::Sender<bool>,
+    ) {
+        self.serve(commands).await;
+        stopped.send_replace(true);
+    }
+
+    /// Returns when told to stop, consuming the runtime: its sockets are
+    /// closed by the time this returns.
+    async fn serve(mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
         let mut v4_batch = Batch::new();
         let mut v6_batch = Batch::new();
         loop {
@@ -257,6 +273,7 @@ impl Runtime {
                 self.music_frame(now, channel_id, &packet);
             }
             Command::VerifyingKey(key) => self.verifying_key = Some(key),
+            Command::PublicAddress(address) => self.public_ip = address.unwrap_or_default(),
             Command::Suspend => {
                 self.end_all(now);
                 self.verifying_key = None;

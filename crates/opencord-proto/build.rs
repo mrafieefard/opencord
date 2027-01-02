@@ -1,7 +1,8 @@
 const PROTO_ROOT: &str = "../../proto";
-const PROTO_FILES: [&str; 11] = [
+const PROTO_FILES: [&str; 12] = [
     "opencord/v1/commands.proto",
     "opencord/v1/gateway.proto",
+    "opencord/v1/hosting.proto",
     "opencord/v1/models.proto",
     "opencord/v1/music.proto",
     "opencord/v1/network.proto",

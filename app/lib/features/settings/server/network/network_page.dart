@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/model/network.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/features/settings/server/hosting/hosting_sections.dart';
 import 'package:opencord/features/settings/server/network/advanced_section.dart';
 import 'package:opencord/features/settings/server/network/dns_providers_section.dart';
 import 'package:opencord/features/settings/server/network/domains_section.dart';
@@ -64,6 +65,7 @@ class _Loaded extends StatelessWidget {
     children: [
       PublicAddressSection(serverKey: serverKey, address: info.publicAddress),
       const SizedBox(height: OcSpace.s24),
+      InviteAddressSection(serverKey: serverKey),
       DomainsSection(
         serverKey: serverKey,
         domains: info.domains,
@@ -79,6 +81,7 @@ class _Loaded extends StatelessWidget {
       DnsProvidersSection(serverKey: serverKey, providers: info.dnsProviders),
       const SizedBox(height: OcSpace.s24),
       AdvancedNetworkSection(serverKey: serverKey, settings: info.settings),
+      ConnectionsSection(serverKey: serverKey),
     ],
   );
 }

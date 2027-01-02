@@ -527,6 +527,9 @@ class CertificateStatus {
 
 enum NoticeSeverity { info, warning }
 
+/// A button shown with a notice.
+enum NoticeAction { none, turnOnLocalVoice }
+
 /// Something the owner or admins should know: the public address changed,
 /// a domain's DNS broke, a certificate is about to expire.
 @immutable
@@ -536,6 +539,7 @@ class ServerNotice {
     required this.title,
     required this.body,
     this.severity = NoticeSeverity.info,
+    this.action = NoticeAction.none,
   });
 
   /// One per subject: a newer notice replaces an older one.
@@ -543,6 +547,7 @@ class ServerNotice {
   final NoticeSeverity severity;
   final String title;
   final String body;
+  final NoticeAction action;
 }
 
 /// Where people reach a server (Phase 3 plan §7.5).

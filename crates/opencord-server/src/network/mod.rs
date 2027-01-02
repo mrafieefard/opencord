@@ -365,6 +365,7 @@ impl Network {
                         describe(next),
                         describe(previous)
                     ),
+                    ..Default::default()
                 }),
                 Audience::User(owner),
             );

@@ -160,7 +160,7 @@ async fn bridge_step(
     rest: &Rest,
     connected: client::Connected,
 ) -> Result<String, String> {
-    let Some(music_bridge) = state.music_bridge.clone() else {
+    let Some(music_bridge) = state.voice_nodes.music_bridge() else {
         return Err(
             "Music is off on this server: it needs [music] enabled in opencord.toml \
                     and voice running on this server"

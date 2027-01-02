@@ -150,17 +150,19 @@ async fn register(
 }
 
 /// The configured node `register` names, if it proved the shared secret.
-async fn authenticate<'a>(
-    state: &'a AppState,
+async fn authenticate(
+    state: &AppState,
     nonce: &[u8],
     register: &internal::Register,
-) -> Option<&'a ExternalNode> {
+) -> Option<ExternalNode> {
+    // A copy of the node, so the snapshot isn't kept while the secret is read.
     let node = state
-        .config
+        .config()
         .voice
         .external_nodes
         .iter()
-        .find(|node| node.endpoint == register.endpoint)?;
+        .find(|node| node.endpoint == register.endpoint)?
+        .clone();
     let secret = match read_secret(&node.secret_file).await {
         Ok(secret) => secret,
         Err(problem) => {
@@ -255,7 +257,7 @@ async fn handle(
             if state.voice_nodes.serves(registration, gone.channel_id)
                 && let Some(event) = control::event_from(&envelope)
             {
-                super::on_node_event(state, event).await;
+                super::on_node_event(state, None, event).await;
             }
         }
         Some(Payload::SpeakingActivity(activity)) => {
@@ -264,7 +266,7 @@ async fn handle(
                 .first()
                 .is_some_and(|entry| state.voice_nodes.serves(registration, entry.channel_id));
             if served && let Some(event) = control::event_from(&envelope) {
-                super::on_node_event(state, event).await;
+                super::on_node_event(state, None, event).await;
             }
         }
         Some(Payload::ParticipantConnected(_)) => {}

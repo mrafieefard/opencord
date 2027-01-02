@@ -8,6 +8,7 @@ import 'package:opencord/core/logs/app_log.dart';
 import 'package:opencord/core/providers/plugins_state.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/features/settings/server/hosting/hosting_sections.dart';
 import 'package:opencord/features/settings/server/plugins/plugin_page.dart';
 import 'package:opencord/features/settings/server/plugins/review_dialog.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
@@ -268,6 +269,7 @@ class _ServerPluginsPageState extends ConsumerState<ServerPluginsPage> {
                   ),
               ],
             ),
+          PluginLimitsSection(serverKey: widget.serverKey),
         ],
       ),
     );

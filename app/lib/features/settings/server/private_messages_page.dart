@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
+import 'package:opencord/features/settings/server/hosting/hosting_sections.dart';
 import 'package:opencord/features/settings/settings_dialog.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/inline_error.dart';
@@ -81,8 +82,8 @@ class _ServerPrivateMessagesPageState
           const Padding(
             padding: EdgeInsets.only(bottom: OcSpace.s16),
             child: InlineError(
-              "Private messages are turned off in this server's config file "
-              '([private_messages] enabled = false).',
+              "Private messages are turned off by the server's environment "
+              '(OPENCORD_PRIVATE_ENABLED).',
             ),
           ),
         SettingsSection(
@@ -123,6 +124,7 @@ class _ServerPrivateMessagesPageState
             ),
           ],
         ),
+        WaitingMessagesSection(serverKey: widget.serverKey),
       ],
     );
   }

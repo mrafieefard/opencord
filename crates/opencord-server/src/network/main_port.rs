@@ -56,7 +56,7 @@ pub struct MainAcceptor {
 impl MainAcceptor {
     pub fn new(tls: WatchedAcceptor, state: Arc<AppState>) -> Self {
         let plain_from = state
-            .config
+            .config()
             .network
             .plain_http_from
             .iter()

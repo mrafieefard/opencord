@@ -585,3 +585,47 @@ async fn the_connection_stats_match_what_arrives() {
         "round trip {rtt:?}"
     );
 }
+
+/// Off, then on with the same port: `stop` returns only once the old node
+/// (or bridge) has let go of its UDP port, so starting again needs no wait
+/// and no retry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_node_can_start_again_on_the_same_port() {
+    use opencord_voice::bridge::{BridgeConfig, HEARTBEAT, MusicBridge};
+    use opencord_voice::node::{NodeConfig, VoiceNode};
+
+    let config = |udp_port| NodeConfig {
+        udp_port,
+        public_address: None,
+        verifying_key: None,
+        heartbeat_interval: Duration::from_secs(5),
+    };
+    let (mut node, _events) = VoiceNode::start(config(0)).await.unwrap();
+    let port = node.udp_port();
+    for round in 0..20 {
+        node.stop().await;
+        node = match VoiceNode::start(config(port)).await {
+            Ok((node, _events)) => node,
+            Err(error) => panic!("round {round}: the node could not start again: {error}"),
+        };
+        assert_eq!(node.udp_port(), port);
+    }
+    node.stop().await;
+
+    let config = |udp_port| BridgeConfig {
+        udp_port,
+        public_ip: None,
+        heartbeat: HEARTBEAT,
+    };
+    let (mut bridge, _frames, _events) = MusicBridge::start(config(0)).await.unwrap();
+    let port = bridge.udp_port();
+    for round in 0..20 {
+        bridge.stop().await;
+        bridge = match MusicBridge::start(config(port)).await {
+            Ok((bridge, _frames, _events)) => bridge,
+            Err(error) => panic!("round {round}: the bridge could not start again: {error}"),
+        };
+        assert_eq!(bridge.udp_port(), port);
+    }
+    bridge.stop().await;
+}

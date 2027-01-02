@@ -132,8 +132,8 @@ class BridgeChecklist extends StatelessWidget {
               icon: OcIcons.warning,
               title: 'Music is off on this server',
               subtitle:
-                  'Turn it on with [music] enabled in opencord.toml, and in '
-                  'the [music] section of each voice node.',
+                  "Music isn't running on this server: it needs voice on this "
+                  'server, or a voice node with music.',
             )
           else
             for (final node in bridge.nodeBridges)

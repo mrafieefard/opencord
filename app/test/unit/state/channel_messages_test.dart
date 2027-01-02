@@ -95,6 +95,7 @@ final _readyPayload = core.CoreEventPayload.ready(
     pluginChannelTypes: const [],
     pluginActivities: const [],
     activitySessions: const [],
+    hostingSettings: false,
   ),
 );
 

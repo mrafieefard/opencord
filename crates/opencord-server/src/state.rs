@@ -1,7 +1,7 @@
 //! State shared by every connection, and event fan-out.
 
 use std::collections::HashSet;
-use std::sync::{Mutex as StdMutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::SigningKey;
@@ -37,7 +37,12 @@ pub enum Audience {
 
 #[derive(Debug)]
 pub struct AppState {
-    pub config: Config,
+    /// Read it with `config()`; `set_config` swaps it.
+    config: RwLock<Arc<Config>>,
+    /// The settings the app can change: where `config` comes from.
+    pub hosting: crate::hosting::Hosting,
+    /// Changes the log filter when the setting changes; none in tests.
+    pub log: Option<crate::cli::LogControl>,
     pub db: SqlitePool,
     pub ids: SnowflakeGenerator,
     pub fingerprint: Fingerprint,
@@ -57,8 +62,6 @@ pub struct AppState {
     pub certificates: crate::certs::Certificates,
     /// The Cloudflare Tunnel, when one runs (Phase 3 plan §9.2).
     pub tunnel: crate::tunnel::Tunnel,
-    /// Where Lavalink plays into, when music is on (Phase 3 plan §13).
-    pub music_bridge: Option<opencord_voice::bridge::MusicBridge>,
     /// The Lavalink nodes music plays on (Phase 3 plan §12).
     pub lavalink: crate::lavalink::Lavalink,
     /// Music in voice channels (Phase 3 plan §14).
@@ -102,8 +105,12 @@ impl AppState {
             crate::tls::http_client().expect("the HTTPS client builds with the ring provider"),
         );
         let private = crate::private::PrivateMessages::new(config.private_messages.enabled);
+        let hosting =
+            crate::hosting::Hosting::new(config.clone(), Default::default(), Default::default());
         Self {
-            config,
+            config: RwLock::new(Arc::new(config)),
+            hosting,
+            log: None,
             db,
             ids,
             fingerprint,
@@ -117,7 +124,6 @@ impl AppState {
             domains: crate::domains::Domains::default(),
             certificates: crate::certs::Certificates::throwaway(),
             tunnel: crate::tunnel::Tunnel::default(),
-            music_bridge: None,
             lavalink: crate::lavalink::Lavalink::default(),
             music: crate::music::Music::default(),
             commands: crate::commands::Commands::default(),
@@ -137,6 +143,20 @@ impl AppState {
         self
     }
 
+    /// With the settings the config was resolved from.
+    #[must_use]
+    pub fn with_hosting(mut self, hosting: crate::hosting::Hosting) -> Self {
+        self.hosting = hosting;
+        self
+    }
+
+    /// With what changes the log filter.
+    #[must_use]
+    pub fn with_log_control(mut self, log: Option<crate::cli::LogControl>) -> Self {
+        self.log = log;
+        self
+    }
+
     /// With the domains saved.
     #[must_use]
     pub fn with_domains(mut self, domains: crate::domains::Domains) -> Self {
@@ -144,14 +164,16 @@ impl AppState {
         self
     }
 
-    /// With the audio bridge music plays into.
+    /// The configuration as it is now. Don't keep it across an `.await`
+    /// that can take long: read it again.
     #[must_use]
-    pub fn with_music_bridge(
-        mut self,
-        bridge: Option<opencord_voice::bridge::MusicBridge>,
-    ) -> Self {
-        self.music_bridge = bridge;
-        self
+    pub fn config(&self) -> Arc<Config> {
+        Arc::clone(&self.config.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Replaces the configuration; readers that ask afterwards see it.
+    pub fn set_config(&self, config: Config) {
+        *self.config.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
     }
 
     pub fn guild(&self) -> RwLockReadGuard<'_, Guild> {
@@ -252,4 +274,35 @@ pub fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     i64::try_from(since_epoch.as_millis()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_pool;
+    use crate::guild::tests::sample_guild;
+
+    #[tokio::test]
+    async fn a_changed_config_is_seen_by_the_next_reader() {
+        let (pool, _dir) = test_pool().await;
+        let state = AppState::new(
+            Config::default(),
+            pool,
+            SnowflakeGenerator::new(0).unwrap(),
+            [0; 32],
+            sample_guild().await,
+            SigningKey::from_bytes(&[1; 32]),
+            crate::voice::nodes::VoiceNodes::new([0; 32]),
+        );
+        let before = state.config();
+        assert_ne!(before.voice.max_participants_per_channel, 3);
+
+        let mut changed = Config::default();
+        changed.voice.max_participants_per_channel = 3;
+        state.set_config(changed);
+
+        assert_eq!(crate::voice::config(&state).max_participants_per_channel, 3);
+        // A snapshot taken earlier keeps its own values.
+        assert_ne!(before.voice.max_participants_per_channel, 3);
+    }
 }

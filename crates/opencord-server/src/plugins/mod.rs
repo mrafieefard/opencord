@@ -440,13 +440,14 @@ impl Plugins {
         state: &Arc<AppState>,
         installed: InstalledPlugin,
     ) -> Result<(), StartError> {
-        if !state.config.plugins.enabled {
+        let config = state.config();
+        if !config.plugins.enabled {
             return Err(StartError(
                 "plugins are turned off on this server".to_owned(),
             ));
         }
-        let data_dir = state.config.plugins_dir().join(&installed.id);
-        let spec = Arc::new(Spec::new(&installed, &state.config.plugins, data_dir)?);
+        let data_dir = config.plugins_dir().join(&installed.id);
+        let spec = Arc::new(Spec::new(&installed, &config.plugins, data_dir)?);
         let (installed, client) = self.client_files_of(installed).await?;
         let id = installed.id.clone();
         let started = self.replace(state, installed, spec, client).await;
@@ -511,7 +512,7 @@ impl Plugins {
             None => (
                 PluginLog::new(
                     &installed.id,
-                    Some(state.config.plugins_dir().join(&installed.id)),
+                    Some(state.config().plugins_dir().join(&installed.id)),
                 ),
                 true,
             ),
@@ -767,7 +768,7 @@ impl Plugins {
 /// Starts every plugin an admin left running and that wasn't turned off
 /// after failing, each in the background.
 pub async fn start_all(state: &Arc<AppState>) {
-    if !state.config.plugins.enabled {
+    if !state.config().plugins.enabled {
         return;
     }
     let rows = match state.db.acquire().await {
@@ -814,7 +815,7 @@ async fn installed(
     .iter()
     .filter_map(|name| PluginPermission::from_name(name))
     .collect();
-    let folder = state.config.plugins_dir().join(&row.id).join(&row.folder);
+    let folder = state.config().plugins_dir().join(&row.id).join(&row.folder);
     let reading = folder.clone();
     let package = tokio::task::spawn_blocking(move || Package::from_dir(&reading))
         .await
@@ -910,7 +911,7 @@ pub async fn describe(
         tracing::error!(plugin = %id, %error, "a plugin's saved manifest is unreadable");
         ApiError::internal()
     })?;
-    let database = state.config.plugins_dir().join(id).join("data.sqlite");
+    let database = state.config().plugins_dir().join(id).join("data.sqlite");
     let database_bytes = tokio::fs::metadata(database)
         .await
         .map_or(0, |metadata| metadata.len());

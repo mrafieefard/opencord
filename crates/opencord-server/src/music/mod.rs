@@ -4,11 +4,10 @@
 //! music UDP port, and the frames go to the node as the channel's music.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
-use anyhow::Context as _;
 use axum::Extension;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
@@ -16,14 +15,12 @@ use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use opencord_proto::v1 as proto;
-use opencord_voice::bridge::{self, BridgeConfig, BridgeEvent, MusicBridge};
-use opencord_voice::node::VoiceNode;
+use opencord_voice::bridge::BridgeEvent;
 use proto::event::Kind as Event;
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::config::Config;
 use crate::db;
 use crate::error::ApiError;
 use crate::lavalink::health::Health;
@@ -51,47 +48,6 @@ const FAILOVER_BATCH: usize = 5;
 
 /// Lavalink's voice messages are small.
 pub(crate) const BRIDGE_FRAME_BYTES: usize = 16 * 1024;
-
-/// Starts the audio bridge when music is on and this server carries voice
-/// itself. (External voice nodes run their own bridge: plan §13.1.) Its
-/// events go to [`watch_bridge`] once the server's state exists.
-pub async fn start_bridge(
-    config: &Config,
-    node: Option<&VoiceNode>,
-) -> anyhow::Result<Option<(MusicBridge, mpsc::UnboundedReceiver<BridgeEvent>)>> {
-    let Some(node) = node.filter(|_| config.music.enabled) else {
-        return Ok(None);
-    };
-    let (bridge, mut frames, events) = MusicBridge::start(BridgeConfig {
-        udp_port: config.music.audio_udp_port,
-        public_ip: config.voice.public_address.parse::<IpAddr>().ok(),
-        heartbeat: bridge::HEARTBEAT,
-    })
-    .await
-    .with_context(|| {
-        format!(
-            "could not start music on UDP port {}",
-            config.music.audio_udp_port
-        )
-    })?;
-    let node = node.clone();
-    tokio::spawn(async move {
-        while let Some(frame) = frames.recv().await {
-            node.music_frame(frame.channel_id, frame.packet);
-        }
-    });
-    Ok(Some((bridge, events)))
-}
-
-/// Logs what the bridge reports and hands it to whoever waits on it.
-pub fn watch_bridge(state: &Arc<AppState>, mut events: mpsc::UnboundedReceiver<BridgeEvent>) {
-    let state = Arc::clone(state);
-    tokio::spawn(async move {
-        while let Some(event) = events.recv().await {
-            bridge_event(&state, event);
-        }
-    });
-}
 
 /// What a bridge reported, this server's or an external node's: logged,
 /// and given to the connection test or the channel's music.
@@ -142,7 +98,8 @@ pub async fn upgrade(
     Query(query): Query<BridgeQuery>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-    let (Some(bridge), Some(4 | 8), Ok(upgrade)) = (state.music_bridge.clone(), query.v, upgrade)
+    let (Some(bridge), Some(4 | 8), Ok(upgrade)) =
+        (state.voice_nodes.music_bridge(), query.v, upgrade)
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -368,13 +325,13 @@ pub fn display_name(state: &AppState, user_id: i64) -> String {
         .unwrap_or_else(|| "Someone".to_owned())
 }
 
-/// Whether this server runs music: on in `opencord.toml`, with a bridge
-/// of its own or voice on external nodes (whose bridges take the music,
-/// plan §13.1).
+/// Whether this server runs music: allowed by its environment, with a
+/// bridge of its own or external voice nodes (whose bridges take the
+/// music, plan §13.1).
 pub fn supported(state: &AppState) -> bool {
-    state.config.music.enabled
-        && (state.music_bridge.is_some()
-            || state.config.voice.mode == crate::config::VoiceMode::External)
+    let config = state.config();
+    config.music.enabled
+        && (state.voice_nodes.music_bridge().is_some() || !config.voice.external_nodes.is_empty())
 }
 
 /// Whether music can play here: supported and on in the settings.
@@ -424,7 +381,8 @@ pub fn announce_settings(state: &AppState) -> proto::MusicSettings {
 /// connect, so channels find their old nodes again.
 pub async fn start(state: &Arc<AppState>) -> anyhow::Result<()> {
     let mut conn = state.db.acquire().await?;
-    let settings = MusicSettings::load(&mut conn, &state.config.music.bridge_domain).await?;
+    let bridge_domain = state.config().music.bridge_domain.clone();
+    let settings = MusicSettings::load(&mut conn, &bridge_domain).await?;
     state.music.set_settings(settings);
     for row in db::music::blocks(&mut conn).await? {
         state.music.set_block(row.user_id, Some(row));

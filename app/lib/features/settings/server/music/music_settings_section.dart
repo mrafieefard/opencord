@@ -149,8 +149,8 @@ class _MusicSettingsSectionState extends ConsumerState<MusicSettingsSection>
       children: [
         if (!draft.supported) ...[
           const InlineError(
-            "Music isn't running on this server: it needs [music] enabled "
-            'in opencord.toml, and voice on this server.',
+            "Music isn't running on this server: it needs voice on this "
+            'server, or a voice node with music.',
           ),
           const SizedBox(height: OcSpace.s16),
         ],

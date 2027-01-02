@@ -46,6 +46,7 @@ pub fn address(state: &AppState) -> BridgeAddress {
             .into_iter()
             .find(|domain| domain.active && domain.hostname == wanted)
     };
+    let config = state.config();
     match domain {
         Some(domain) => BridgeAddress {
             trusted: domain.trusted_certificate(state),
@@ -54,12 +55,11 @@ pub fn address(state: &AppState) -> BridgeAddress {
         },
         None => BridgeAddress {
             host: if wanted.is_empty() || wanted == "primary" {
-                state.config.server.public_host.to_ascii_lowercase()
+                config.server.public_host.to_ascii_lowercase()
             } else {
                 wanted
             },
-            port: state
-                .config
+            port: config
                 .server
                 .public_port
                 .unwrap_or_else(|| state.network.main_port()),
@@ -70,13 +70,13 @@ pub fn address(state: &AppState) -> BridgeAddress {
 
 /// Where Lavalink sends audio: the public address and the music port.
 pub fn audio_address(state: &AppState) -> Option<(String, u16)> {
-    let port = state.music_bridge.as_ref()?.udp_port();
+    let port = state.voice_nodes.music_bridge()?.udp_port();
     let ip = state.network.current_public_ips().v4?;
     Some((ip.to_string(), port))
 }
 
 pub fn checklist(state: &AppState) -> proto::LavalinkBridge {
-    let Some(bridge) = &state.music_bridge else {
+    let Some(bridge) = state.voice_nodes.music_bridge() else {
         return proto::LavalinkBridge {
             node_bridges: state.voice_nodes.music_bridges(),
             ..proto::LavalinkBridge::default()
