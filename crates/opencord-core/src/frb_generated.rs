@@ -15387,6 +15387,7 @@ impl SseDecode for crate::api::types::PluginActivity {
         let mut var_description = <String>::sse_decode(deserializer);
         let mut var_icon = <String>::sse_decode(deserializer);
         let mut var_pluginName = <String>::sse_decode(deserializer);
+        let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         return crate::api::types::PluginActivity {
             plugin_id: var_pluginId,
             activity_key: var_activityKey,
@@ -15394,6 +15395,7 @@ impl SseDecode for crate::api::types::PluginActivity {
             description: var_description,
             icon: var_icon,
             plugin_name: var_pluginName,
+            tags: var_tags,
         };
     }
 }
@@ -21131,6 +21133,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::PluginActivity {
             self.description.into_into_dart().into_dart(),
             self.icon.into_into_dart().into_dart(),
             self.plugin_name.into_into_dart().into_dart(),
+            self.tags.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -26697,6 +26700,7 @@ impl SseEncode for crate::api::types::PluginActivity {
         <String>::sse_encode(self.description, serializer);
         <String>::sse_encode(self.icon, serializer);
         <String>::sse_encode(self.plugin_name, serializer);
+        <Vec<String>>::sse_encode(self.tags, serializer);
     }
 }
 

@@ -424,6 +424,7 @@ PluginActivity pluginActivityFrom(core.PluginActivity activity) =>
       description: activity.description,
       icon: activity.icon,
       pluginName: activity.pluginName,
+      tags: List.unmodifiable(activity.tags),
     );
 
 ActivitySession activitySessionFrom(core.ActivitySession session) =>

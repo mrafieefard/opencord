@@ -152,6 +152,7 @@ async fn a_registered_activity_reaches_apps_that_ask() {
         description: "A shared whiteboard".to_owned(),
         icon: "assets/paint.png".to_owned(),
         plugin_name: "Test plugin".to_owned(),
+        tags: Vec::new(),
     }];
 
     assert_eq!(activities_update(&mut admin).await, expected);
@@ -205,6 +206,11 @@ async fn a_bad_activity_is_refused() {
         try("empty name", "paint", { name = "" })
         try("outside icon", "paint", { name = "Paint", icon = "client/paint.png" })
         try("missing icon", "paint", { name = "Paint", icon = "assets/gone.png" })
+        try("tags not a list", "paint", { name = "Paint", tags = "game" })
+        try("tag not text", "paint", { name = "Paint", tags = { 1 } })
+        try("empty tag", "paint", { name = "Paint", tags = { "  " } })
+        try("long tag", "paint", { name = "Paint", tags = { string.rep("a", 25) } })
+        try("six tags", "paint", { name = "Paint", tags = { "a", "b", "c", "d", "e", "f" } })
         try("good", "paint", { name = "Paint", icon = "assets/paint.png" })
         log.info("done")
     "#;
@@ -218,6 +224,11 @@ async fn a_bad_activity_is_refused() {
         "empty name: INVALID_ARGUMENT: name must be 1 to 60 characters, without control characters",
         "outside icon: INVALID_ARGUMENT: icon must be a .png, .jpg, .jpeg or .webp file under assets/",
         "missing icon: INVALID_ARGUMENT: icon assets/gone.png isn't in the plugin's package",
+        "tags not a list: INVALID_ARGUMENT: tags must be a list such as { \"game\", \"cards\" }",
+        "tag not text: INVALID_ARGUMENT: a tag must be a string",
+        "empty tag: INVALID_ARGUMENT: a tag must be 1 to 24 characters, without control characters",
+        "long tag: INVALID_ARGUMENT: a tag must be 1 to 24 characters, without control characters",
+        "six tags: INVALID_ARGUMENT: at most 5 tags",
         "good: ok",
         "registered activity paint",
     ] {
@@ -234,6 +245,31 @@ async fn a_bad_activity_is_refused() {
         1,
         "only the good one registered"
     );
+}
+
+#[tokio::test]
+async fn an_activitys_tags_reach_apps_trimmed_and_once() {
+    // Fails if a tag is lost on the way, kept with its spaces, or kept twice
+    // under another case.
+    let server = TestServer::start_with(|config| config.gateway.identify_per_minute = 20).await;
+    let (_owner_client, owner_ready) = owner(&server).await;
+    let (mut admin, _) = session(&server, 1, None, &FEATURES).await;
+    plugin_at(
+        &server,
+        &mut admin,
+        &owner_ready,
+        "paint",
+        "1.0.0",
+        r#"ui.register_activity("paint", {
+            name = "Paint together", tags = { " Game ", "cards", "GAME" },
+        })"#,
+    )
+    .await;
+
+    let shown = activities_update(&mut admin).await;
+
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].tags, ["Game", "cards"]);
 }
 
 #[tokio::test]

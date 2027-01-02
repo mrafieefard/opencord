@@ -301,6 +301,7 @@ class PluginActivity {
     required this.description,
     this.icon = '',
     required this.pluginName,
+    this.tags = const [],
   });
 
   final String pluginId;
@@ -312,6 +313,10 @@ class PluginActivity {
   final String icon;
   final String pluginName;
 
+  /// What the plugin calls this activity (`Game`, `Cards`): at most five,
+  /// each once, in the order the plugin gave them.
+  final List<String> tags;
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -321,11 +326,19 @@ class PluginActivity {
           other.name == name &&
           other.description == description &&
           other.icon == icon &&
-          other.pluginName == pluginName;
+          other.pluginName == pluginName &&
+          listEquals(other.tags, tags);
 
   @override
-  int get hashCode =>
-      Object.hash(pluginId, activityKey, name, description, icon, pluginName);
+  int get hashCode => Object.hash(
+    pluginId,
+    activityKey,
+    name,
+    description,
+    icon,
+    pluginName,
+    Object.hashAll(tags),
+  );
 }
 
 /// At most this many activity sessions run in one call, as the server's

@@ -14365,8 +14365,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PluginActivity dco_decode_plugin_activity(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return PluginActivity(
       pluginId: dco_decode_String(arr[0]),
       activityKey: dco_decode_String(arr[1]),
@@ -14374,6 +14374,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       description: dco_decode_String(arr[3]),
       icon: dco_decode_String(arr[4]),
       pluginName: dco_decode_String(arr[5]),
+      tags: dco_decode_list_String(arr[6]),
     );
   }
 
@@ -19788,6 +19789,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_description = sse_decode_String(deserializer);
     var var_icon = sse_decode_String(deserializer);
     var var_pluginName = sse_decode_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
     return PluginActivity(
       pluginId: var_pluginId,
       activityKey: var_activityKey,
@@ -19795,6 +19797,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       description: var_description,
       icon: var_icon,
       pluginName: var_pluginName,
+      tags: var_tags,
     );
   }
 
@@ -24995,6 +24998,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.description, serializer);
     sse_encode_String(self.icon, serializer);
     sse_encode_String(self.pluginName, serializer);
+    sse_encode_list_String(self.tags, serializer);
   }
 
   @protected

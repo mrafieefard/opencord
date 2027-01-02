@@ -105,6 +105,7 @@ pub fn plugin_activity(a: proto::PluginActivity) -> PluginActivity {
         description: a.description,
         icon: a.icon,
         plugin_name: a.plugin_name,
+        tags: a.tags,
     }
 }
 
@@ -1214,6 +1215,7 @@ mod tests {
             description: "Draw on canvas".to_owned(),
             icon: "assets/paint.png".to_owned(),
             plugin_name: "Painter".to_owned(),
+            tags: vec!["game".to_owned(), "draw".to_owned()],
         };
         let expected_activity = crate::api::types::PluginActivity {
             plugin_id: "plug_1".to_owned(),
@@ -1222,6 +1224,7 @@ mod tests {
             description: "Draw on canvas".to_owned(),
             icon: "assets/paint.png".to_owned(),
             plugin_name: "Painter".to_owned(),
+            tags: vec!["game".to_owned(), "draw".to_owned()],
         };
 
         let proto_session = proto::ActivitySession {

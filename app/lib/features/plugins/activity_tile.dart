@@ -6,6 +6,7 @@ import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/features/plugins/activity_picker.dart';
 import 'package:opencord/features/plugins/plugin_area.dart';
+import 'package:opencord/features/voice/voice_dock.dart';
 import 'package:opencord/ui/motion/flip_box.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
@@ -23,7 +24,8 @@ import 'package:opencord/ui/widgets/toast.dart';
 /// Opened, it is the plugin's own screen and nothing else: large, the screen
 /// takes its own presses, and the channel's header goes back to the grid or
 /// closes it; in the grid it is a live preview, and a press anywhere makes it
-/// large. In focus mode's strip, only its icon and name.
+/// large. In focus mode's strip, an opened one is the same preview, a 16:9
+/// screen, and one not opened only its icon and name.
 class ActivityTile extends ConsumerWidget {
   const ActivityTile({
     super.key,
@@ -100,7 +102,9 @@ class ActivityTile extends ConsumerWidget {
       ],
     );
 
-    if (small) {
+    // In the strip an opened activity shows its page, a 16:9 screen, as in the
+    // grid: a press makes it large, where it takes the input.
+    if (small && !opened) {
       return Hoverable(
         onTap: onFocus,
         onSecondaryTap: menu,
@@ -139,15 +143,20 @@ class ActivityTile extends ConsumerWidget {
       builder: (context, state) => _Frame(
         highlighted: !focused && state.focused,
         child: ClipRect(
-          child: PluginArea(
-            place: ActivityPlace(serverKey, session),
-            // Focused, the tile is the activity's large view: a page that
-            // fills the screen moves there.
-            large: focused,
-            onEnterLarge: focused ? null : onFocus,
-            // Inside the frame's border.
-            topRadius: OcRadius.tile - 1,
-            bottomRadius: OcRadius.tile - 1,
+          // The pointer on the activity is the activity's: no controls of
+          // Opencord's show over it.
+          child: DockQuietZone(
+            active: focused,
+            child: PluginArea(
+              place: ActivityPlace(serverKey, session),
+              // Focused, the tile is the activity's large view: a page that
+              // fills the screen moves there.
+              large: focused,
+              onEnterLarge: focused ? null : onFocus,
+              // Inside the frame's border.
+              topRadius: OcRadius.tile - 1,
+              bottomRadius: OcRadius.tile - 1,
+            ),
           ),
         ),
       ),

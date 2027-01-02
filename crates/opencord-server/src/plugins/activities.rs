@@ -88,6 +88,9 @@ pub struct Registered {
     pub icon: String,
     /// The manifest's name of the version that registered it.
     pub plugin_name: String,
+    /// Short labels: at most five, each once, as `ui.register_activity`
+    /// checked them.
+    pub tags: Vec<String>,
 }
 
 /// The plugin already has [`ACTIVITIES_PER_PLUGIN`] activities.
@@ -195,6 +198,7 @@ impl Activities {
                         description: activity.description.clone(),
                         icon: activity.icon.clone(),
                         plugin_name: activity.plugin_name.clone(),
+                        tags: activity.tags.clone(),
                     })
             })
             .collect()
@@ -532,6 +536,7 @@ mod tests {
             description: String::new(),
             icon: String::new(),
             plugin_name: "Paint".to_owned(),
+            tags: Vec::new(),
         }
     }
 
