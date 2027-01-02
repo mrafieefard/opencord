@@ -63,7 +63,7 @@ impl GatewayUrl {
         })
     }
 
-    fn url(&self) -> String {
+    pub(super) fn url(&self) -> String {
         let scheme = if self.tls { "wss" } else { "ws" };
         format!("{scheme}://{}{}", self.address, self.path)
     }
@@ -76,12 +76,29 @@ pub async fn open(
     fingerprint: Option<[u8; 32]>,
     authority: Option<super::Authority>,
 ) -> Result<Socket, TransportError> {
+    open_with(url, fingerprint, authority, MAX_FRAME, |tcp| {
+        if let Err(error) = tcp.set_nodelay(true) {
+            tracing::debug!(%error, "the voice gateway's socket keeps Nagle's delay");
+        }
+    })
+    .await
+}
+
+/// [`open`], for messages of at most `max_message` bytes; `tune` sets the
+/// TCP socket's options before anything is sent on it.
+pub(super) async fn open_with(
+    url: &GatewayUrl,
+    fingerprint: Option<[u8; 32]>,
+    authority: Option<super::Authority>,
+    max_message: usize,
+    tune: impl FnOnce(&TcpStream),
+) -> Result<Socket, TransportError> {
     let address = (url.address.host.as_str(), url.address.port);
     let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
         .await
         .map_err(|_| TransportError::Timeout)?
         .map_err(|error| TransportError::Connect(error.to_string()))?;
-    let _ = tcp.set_nodelay(true);
+    tune(&tcp);
     let stream: Box<dyn Io> = if url.tls {
         let verifier: Arc<dyn ServerCertVerifier> = match (fingerprint, authority) {
             (Some(fingerprint), _) => {
@@ -99,8 +116,8 @@ pub async fn open(
         Box::new(tcp)
     };
     let config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_FRAME))
-        .max_frame_size(Some(MAX_FRAME));
+        .max_message_size(Some(max_message))
+        .max_frame_size(Some(max_message));
     let (socket, _) = tokio::time::timeout(
         CONNECT_TIMEOUT,
         tokio_tungstenite::client_async_with_config(url.url(), stream, Some(config)),

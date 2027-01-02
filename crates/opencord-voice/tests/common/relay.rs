@@ -44,6 +44,8 @@ struct Control {
 struct TcpState {
     refuse: bool,
     media: Vec<Control>,
+    /// Media connections seen, refused ones too.
+    seen: usize,
 }
 
 /// A TCP relay in front of the voice gateway's host. It tells the media
@@ -122,6 +124,11 @@ impl TcpRelay {
     pub fn refuse_media(&self, refuse: bool) {
         lock(&self.state).refuse = refuse;
     }
+
+    /// Media connections the app opened through the relay so far.
+    pub fn media_connections(&self) -> usize {
+        lock(&self.state).seen
+    }
 }
 
 async fn accept_tcp(
@@ -155,8 +162,12 @@ async fn relay_tcp(
     first.truncate(size);
     let request = format!("GET /voice{MEDIA_PATH}");
     let media = first.starts_with(request.as_bytes());
-    if media && lock(&state).refuse {
-        return;
+    if media {
+        let mut state = lock(&state);
+        state.seen += 1;
+        if state.refuse {
+            return;
+        }
     }
     let socket = TcpSocket::new_v4().unwrap();
     if media {
@@ -208,21 +219,24 @@ async fn relay_tcp(
     ));
     let mut down = tokio::spawn(pump(node_read, app_write, shaping, frozen_seen));
     // Either way ending, or a cut, ends both.
-    let was_cut = tokio::select! {
-        _ = cut_seen.wait_for(|cut| *cut) => true,
-        _ = &mut up => false,
-        _ = &mut down => false,
+    let (was_cut, up_done, down_done) = tokio::select! {
+        _ = cut_seen.wait_for(|cut| *cut) => (true, false, false),
+        _ = &mut up => (false, true, false),
+        _ = &mut down => (false, false, true),
     };
     if was_cut {
         for socket in [&app_socket, &node_socket] {
             socket.set_linger(Some(Duration::ZERO)).unwrap();
         }
     }
-    up.abort();
-    down.abort();
-    // Cancelled or done, either way the halves are dropped after this.
-    let _ = up.await;
-    let _ = down.await;
+    // Cancelled or done, either way the halves are dropped after this. A
+    // pump that ended is not waited for again: tokio panics on that.
+    for (pump, done) in [(up, up_done), (down, down_done)] {
+        if !done {
+            pump.abort();
+            let _ = pump.await;
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -396,8 +410,9 @@ impl Drop for UdpRelay {
 }
 
 impl UdpRelay {
+    /// On the loopback address of `to`'s family.
     pub async fn start(to: SocketAddr) -> Self {
-        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let socket = Arc::new(UdpSocket::bind(loopback(to)).await.unwrap());
         let address = socket.local_addr().unwrap();
         let state = Arc::new(Mutex::new(UdpState::default()));
         let from_app = Arc::new(AtomicU64::new(0));
@@ -442,6 +457,15 @@ impl UdpRelay {
     }
 }
 
+/// Port 0 on the loopback address of `to`'s family.
+fn loopback(to: SocketAddr) -> SocketAddr {
+    if to.is_ipv4() {
+        "127.0.0.1:0".parse().unwrap()
+    } else {
+        "[::1]:0".parse().unwrap()
+    }
+}
+
 async fn relay_udp(
     socket: Arc<UdpSocket>,
     to: SocketAddr,
@@ -464,7 +488,7 @@ async fn relay_udp(
             match guard.towards_node.get(&app) {
                 Some((towards, _)) => Arc::clone(towards),
                 None => {
-                    let plain = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+                    let plain = std::net::UdpSocket::bind(loopback(to)).unwrap();
                     plain.set_nonblocking(true).unwrap();
                     plain.connect(to).unwrap();
                     let towards = Arc::new(UdpSocket::from_std(plain).unwrap());

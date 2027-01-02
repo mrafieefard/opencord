@@ -103,7 +103,6 @@ pub enum MediaPath {
 pub(super) type PathId = u32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code, reason = "the transport sends these from Task 8")]
 pub(super) enum PathEvent {
     /// Couldn't open, or closed.
     Failed(PathId),
@@ -116,6 +115,10 @@ pub(super) enum PathEvent {
     MediaConnected,
     /// The local address or route is another one.
     NetworkChanged,
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(dead_code, reason = "the switch reaches the transport in Task 9")
+    )]
     HighQuality(bool),
 }
 
@@ -224,7 +227,6 @@ enum Phase {
     On { kind: MediaPath, id: PathId },
 }
 
-#[allow(dead_code, reason = "the transport uses it from Task 8")]
 pub(super) struct Paths {
     timings: PathTimings,
     /// The node takes no TCP: one UDP path, nothing else.
@@ -258,7 +260,6 @@ pub(super) struct Paths {
     lost_at: Option<Instant>,
 }
 
-#[allow(dead_code, reason = "the transport uses it from Task 8")]
 impl Paths {
     pub fn new(
         now: Instant,

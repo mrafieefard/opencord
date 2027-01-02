@@ -18,6 +18,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_tungstenite::tungstenite::Message;
 
 mod common;
+#[path = "tcp/fallback.rs"]
+mod fallback;
 use common::publisher::camera_publisher;
 use common::relay::{Direction, TcpRelay, UdpRelay};
 use common::*;

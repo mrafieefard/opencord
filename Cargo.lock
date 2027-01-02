@@ -4631,6 +4631,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "sha2 0.11.0",
+ "socket2",
  "str0m",
  "str0m-netem",
  "symphonia",

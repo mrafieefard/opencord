@@ -340,6 +340,7 @@ async fn an_xor_transform_end_to_end_does_not_stop_the_node() {
     let node = node().await;
     let xor = || ConnectOptions {
         transform: Some(Box::new(XorTransform { key: 0xa5 })),
+        ..ConnectOptions::default()
     };
     let (bob, mut bob_events) = join_with(&node, 2, token_for(&node, 2), xor()).await;
     let (carol, mut carol_events) = join(&node, 3).await;

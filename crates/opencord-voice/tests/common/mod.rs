@@ -78,10 +78,15 @@ pub async fn start_node(knows_key: bool) -> Node {
 
 /// A node with its media on `udp_port` (0 for any).
 pub async fn start_node_on(knows_key: bool, udp_port: u16) -> Node {
+    start_node_announcing(knows_key, udp_port, "127.0.0.1").await
+}
+
+/// A node that tells clients to send UDP media to `public_address`.
+pub async fn start_node_announcing(knows_key: bool, udp_port: u16, public_address: &str) -> Node {
     let key = SigningKey::from_bytes(&[9; 32]);
     let (node, events) = VoiceNode::start(NodeConfig {
         udp_port,
-        public_address: Some("127.0.0.1".to_owned()),
+        public_address: Some(public_address.to_owned()),
         verifying_key: knows_key.then(|| key.verifying_key()),
         heartbeat_interval: Duration::from_secs(1),
     })
@@ -844,5 +849,85 @@ async fn sleep_until_maybe(at: Option<tokio::time::Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
+    }
+}
+
+/// A voice gateway in front of `node` that leaves the media secret out of
+/// `Ready`, as a node from before voice over TCP: its URL, and how many
+/// media sockets the app asked it for (each is refused).
+pub async fn old_gateway(node: &Node) -> (String, Arc<AtomicU32>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let upstream = node.gateway.clone();
+    let media = Arc::new(AtomicU32::new(0));
+    let counted = Arc::clone(&media);
+    tokio::spawn(async move {
+        loop {
+            let Ok((app, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(forget_the_secret(
+                app,
+                upstream.clone(),
+                Arc::clone(&counted),
+            ));
+        }
+    });
+    (format!("ws://{address}/voice"), media)
+}
+
+async fn forget_the_secret(app: tokio::net::TcpStream, upstream: String, media: Arc<AtomicU32>) {
+    let mut asked_for_media = false;
+    #[expect(
+        clippy::result_large_err,
+        reason = "tungstenite's handshake callback returns its error response"
+    )]
+    let see_path = |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                    response| {
+        asked_for_media = request.uri().path().ends_with(MEDIA_PATH);
+        Ok(response)
+    };
+    let Ok(app) = tokio_tungstenite::accept_hdr_async(app, see_path).await else {
+        return;
+    };
+    if asked_for_media {
+        media.fetch_add(1, Ordering::SeqCst);
+        return;
+    }
+    let (node, _) = tokio_tungstenite::connect_async(upstream.as_str())
+        .await
+        .unwrap();
+    let (mut to_app, mut from_app) = app.split();
+    let (mut to_node, mut from_node) = node.split();
+    let up = async {
+        while let Some(Ok(message)) = from_app.next().await {
+            if to_node.send(message).await.is_err() {
+                return;
+            }
+        }
+    };
+    let down = async {
+        while let Some(Ok(message)) = from_node.next().await {
+            let message = match message {
+                Message::Binary(bytes) => match voice::Envelope::decode(bytes.clone()) {
+                    Ok(mut envelope) => {
+                        if let Some(Payload::Ready(ready)) = envelope.payload.as_mut() {
+                            ready.media_secret.clear();
+                        }
+                        Message::Binary(envelope.encode_to_vec().into())
+                    }
+                    Err(_) => Message::Binary(bytes),
+                },
+                other => other,
+            };
+            if to_app.send(message).await.is_err() {
+                return;
+            }
+        }
+    };
+    // Either side ending ends it.
+    tokio::select! {
+        () = up => {}
+        () = down => {}
     }
 }

@@ -1,11 +1,13 @@
 //! The voice transport (Phase 2 plan §7.1, §7.14): the voice gateway
-//! WebSocket for signalling, and one str0m connection over UDP for media,
-//! in RTP mode. It moves Opus packets and H.264 frames; encoding, decoding
-//! and mixing are the engines'.
+//! WebSocket for signalling, and one str0m connection for media, in RTP
+//! mode, over UDP and, with a node that takes it, over a media WebSocket
+//! when UDP doesn't work (voice over TCP). It moves Opus packets and H.264
+//! frames; encoding, decoding and mixing are the engines'.
 //!
 //! A dropped gateway is resumed while media keeps flowing; only a refused
 //! resume or a close the node means ends the connection.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,8 +27,10 @@ pub mod gateway;
 mod h264;
 #[cfg(any(test, feature = "testing"))]
 pub mod impairment;
+mod links;
 mod media;
 mod paths;
+mod tcp;
 pub mod transform;
 
 pub use paths::{
@@ -63,12 +67,35 @@ pub struct VoiceTarget {
 /// Certificate authorities to check a gateway's certificate with.
 pub type Authority = Arc<dyn rustls::client::danger::ServerCertVerifier>;
 
-/// How a connection treats frames; the defaults suit the app.
-#[derive(Default)]
+/// How a connection treats frames and picks its path; the defaults suit
+/// the app.
 pub struct ConnectOptions {
     /// Every encoded frame passes through it both ways (plan §13); the
     /// identity when `None`.
     pub transform: Option<Box<dyn FrameTransform>>,
+    /// "High quality voice connection": UDP when it works. Off, media
+    /// goes over TCP only.
+    pub high_quality: bool,
+    /// Where UDP media goes instead of the node's candidate (a test's
+    /// relay).
+    #[cfg(any(test, feature = "testing"))]
+    pub media_address: Option<SocketAddr>,
+    /// When paths are opened, used and left; tests shorten them.
+    #[cfg(any(test, feature = "testing"))]
+    pub timings: PathTimings,
+}
+
+impl Default for ConnectOptions {
+    fn default() -> Self {
+        Self {
+            transform: None,
+            high_quality: true,
+            #[cfg(any(test, feature = "testing"))]
+            media_address: None,
+            #[cfg(any(test, feature = "testing"))]
+            timings: PathTimings::default(),
+        }
+    }
 }
 
 /// One Opus frame to send.
@@ -203,6 +230,9 @@ pub struct SinkWant {
 
 #[derive(Debug, Clone)]
 pub enum VoiceEvent {
+    /// The path media goes over now; first just before the first
+    /// [`VoiceEvent::MediaConnected`], then whenever it changes.
+    PathChanged(MediaPath),
     /// ICE and DTLS are up: audio can flow.
     MediaConnected,
     /// The media path broke; the gateway may still be up.
@@ -310,6 +340,8 @@ enum Command {
         inbound: impairment::Impairment,
         outbound: impairment::Impairment,
     },
+    #[cfg(any(test, feature = "testing"))]
+    HighQuality(bool),
     DropGateway,
     Rebind,
     Close,
@@ -371,7 +403,26 @@ impl VoiceConnection {
             ));
         }
         let transform = options.transform.unwrap_or_else(|| Box::new(Identity));
-        let media = Media::start(&url.address.host, &ready, transform).await?;
+        let paths = links::PathOptions {
+            high_quality: options.high_quality,
+            #[cfg(any(test, feature = "testing"))]
+            media_address: options.media_address,
+            #[cfg(not(any(test, feature = "testing")))]
+            media_address: None::<SocketAddr>,
+            #[cfg(any(test, feature = "testing"))]
+            timings: options.timings,
+            #[cfg(not(any(test, feature = "testing")))]
+            timings: PathTimings::default(),
+        };
+        let media = Media::start(
+            &url,
+            target.certificate_fingerprint,
+            target.authority.clone(),
+            &ready,
+            transform,
+            paths,
+        )
+        .await?;
         gateway::send(
             &mut socket,
             Payload::TransportInfo(voice::TransportInfo {
@@ -497,6 +548,13 @@ impl VoiceConnection {
         outbound: impairment::Impairment,
     ) {
         let _ = self.commands.send(Command::Impair { inbound, outbound });
+    }
+
+    /// Turns "High quality voice connection" on or off during the call,
+    /// for tests until the switch reaches the app (plan Task 9).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_high_quality(&self, on: bool) {
+        let _ = self.commands.send(Command::HighQuality(on));
     }
 
     /// Drops the gateway as a network failure would, to exercise resuming.
