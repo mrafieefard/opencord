@@ -1442,6 +1442,9 @@ async fn leaving_the_call_closes_ones_view() {
     let paint = started(&mut a, voice, "paint").await;
     let a_view = open_view(&mut a, paint.id).await;
     let b_view = open_view(&mut b, paint.id).await;
+    // The plugin handles A's open before A leaves, or its close can be
+    // missing from the log.
+    wait_for_log(&mut world.owner, "paint", &format!("open {a_view} ")).await;
 
     a.ok(leave()).await;
     assert_eq!(
