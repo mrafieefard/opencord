@@ -2548,6 +2548,20 @@ impl Client {
         }
     }
 
+    /// What stands behind the person in this device's camera from now on.
+    pub async fn camera_background(
+        &self,
+        background: crate::api::types::CameraBackground,
+    ) -> Result<(), CoreError> {
+        let media = self.inner.media.get().ok_or(CoreError::NotInitialized)?;
+        media.video().set_background(background).await
+    }
+
+    /// Keeps a copy of a picture to stand behind the person; its path.
+    pub fn camera_background_keep(&self, source: &str) -> Result<String, CoreError> {
+        crate::video::background::keep(&self.inner.data_dir, Path::new(source))
+    }
+
     /// Goes live: picks the source (the system's picker, or `source_id`
     /// from Opencord's own), creates the stream on the server, then
     /// publishes and sends the screen. Live already, it changes the source

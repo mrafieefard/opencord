@@ -69,6 +69,8 @@ class MockApp {
     bool withIdentity = true,
     RepoCapabilities capabilities = RepoCapabilities.everything,
     RepoException? identityUnavailable,
+    // Why the camera's background can't be set, from the start.
+    RepoException? cameraBackgroundError,
     // Another window of the app's, as the media viewer's, beside its main
     // one.
     (FlutterView, Widget)? otherView,
@@ -88,7 +90,7 @@ class MockApp {
       withIdentity: withIdentity,
       capabilities: capabilities,
       identityUnavailable: identityUnavailable,
-    );
+    )..cameraBackgroundError = cameraBackgroundError;
     final keyValues = store ?? MemoryKeyValueStore();
     final webAreas = FakeWebAreaPlatform();
     final uploadsDir = Directory.systemTemp.createTempSync('plugin-uploads-');

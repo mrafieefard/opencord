@@ -1021,6 +1021,17 @@ void cameraStop() => RustLib.instance.api.crateApiClientCameraStop();
 void cameraChoose({String? deviceId}) =>
     RustLib.instance.api.crateApiClientCameraChoose(deviceId: deviceId);
 
+/// What stands behind the person in this device's camera, in every call
+/// from now on. A picture that can't be opened is an error, and the room is
+/// blurred instead: it never shows when it should be hidden.
+Future<void> cameraBackground({required CameraBackground background}) =>
+    RustLib.instance.api.crateApiClientCameraBackground(background: background);
+
+/// Keeps a copy of the picture at `path` to stand behind the person, in
+/// place of the last one kept; the copy's path, for `camera_background`.
+Future<String> cameraBackgroundKeep({required String path}) =>
+    RustLib.instance.api.crateApiClientCameraBackgroundKeep(path: path);
+
 /// Goes live in this device's voice channel (Phase 2 plan §9): where the
 /// system has a picker (`VideoSupport::own_screen_picker` false) it chooses
 /// a screen or a window first; otherwise `source_id` is one of

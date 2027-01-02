@@ -1,7 +1,9 @@
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::path::Path;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+use opencord_media::video::background::{Backdrop, Background, SharedBackground};
 use opencord_media::video::camera::pipewire::{Capture, Remote};
 use opencord_media::video::camera::virtual_camera::{VirtualCamera, VirtualFormat};
 use opencord_media::video::layers::camera_layers;
@@ -44,6 +46,15 @@ pub fn main() {
         Some("mjpeg") => VirtualFormat::Mjpeg,
         _ => VirtualFormat::Yuyv,
     };
+    let background = SharedBackground::default();
+    let behind = std::env::args().nth(2);
+    background.set(match behind.as_deref() {
+        None => Background::None,
+        Some("blur") => Background::Blur,
+        Some(path) => Background::Picture(Arc::new(
+            Backdrop::open(Path::new(path)).expect("a picture to stand behind"),
+        )),
+    });
     let camera = VirtualCamera::start_with(format).expect("a PipeWire server");
     let (frames, captured) = mpsc::sync_channel(4);
     let capture = Capture::start(Remote::Session, Some(&camera.id()), frames).expect("the camera");
@@ -53,6 +64,7 @@ pub fn main() {
         "load".to_owned(),
         layers,
         captured,
+        background,
         move |frame| {
             let _ = sent.send(frame.layer);
         },

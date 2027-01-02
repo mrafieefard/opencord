@@ -17,6 +17,7 @@ import 'package:opencord/features/desktop/installation.dart';
 import 'package:opencord/features/settings/user/keybind_recorder.dart';
 import 'package:opencord/features/updates/update_restart.dart';
 import 'package:opencord/features/updates/update_service.dart';
+import 'package:opencord/features/voice/camera_background.dart';
 import 'package:opencord/features/voice/camera_menu.dart';
 import 'package:opencord/features/voice/input_level_meter.dart';
 import 'package:opencord/features/voice/mic_test.dart';
@@ -403,6 +404,7 @@ class _VoicePageState extends ConsumerState<VoicePage> {
                 ),
               ),
             ),
+            const CameraBackgroundField(),
             if (ciscoSupported) const _CiscoOpenH264(),
           ],
         ),

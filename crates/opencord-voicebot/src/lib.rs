@@ -1203,6 +1203,7 @@ mod camera {
     use std::time::{Duration, Instant};
 
     use opencord_media::transport::{TrackKind, TrackRequest};
+    use opencord_media::video::background::SharedBackground;
     use opencord_media::video::camera::{RawFormat, RawFrame};
     use opencord_media::video::layers::{ScreenShape, camera_layers, screen_layers};
     use opencord_media::video::pattern::scene;
@@ -1231,6 +1232,7 @@ mod camera {
                 track_id.to_owned(),
                 layers.clone(),
                 captured,
+                SharedBackground::default(),
                 sending(shared),
                 |_| {},
             );

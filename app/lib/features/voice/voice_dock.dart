@@ -13,6 +13,7 @@ import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
 import 'package:opencord/features/soundboard/soundboard_menu.dart';
 import 'package:opencord/features/soundboard/soundboard_picker.dart';
+import 'package:opencord/features/voice/camera_background.dart';
 import 'package:opencord/features/voice/camera_menu.dart';
 import 'package:opencord/features/voice/voice_controls.dart';
 import 'package:opencord/features/voice/voice_options_menu.dart';
@@ -883,6 +884,7 @@ class _VoiceDockState extends ConsumerState<VoiceDock>
         if (!mounted || !button.mounted) return;
         await _showDockMenu(button, openers: _DockSplitButton.openers(button), [
           cameraDeviceItem(cameras),
+          cameraBackgroundItem(context, ref),
           const OcMenuDivider(),
           voiceSettingsItem(context),
         ]);

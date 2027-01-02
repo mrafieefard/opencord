@@ -227,6 +227,16 @@ class FakeCoreApi extends Fake implements CoreApi {
   @override
   void cameraChoose(String? deviceId) => calls.add('cameraChoose:$deviceId');
 
+  /// The backgrounds set, in order.
+  final cameraBackgrounds = <core.CameraBackground>[];
+
+  @override
+  Future<void> cameraBackground(core.CameraBackground background) async =>
+      cameraBackgrounds.add(background);
+
+  @override
+  Future<String> cameraBackgroundKeep(String path) async => '$path.kept';
+
   /// What screenShareStart answers, or throws.
   core.ScreenShareStarted screen = const core.ScreenShareStarted(
     streamKey: 'stream:5:1',
