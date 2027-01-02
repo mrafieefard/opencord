@@ -36,6 +36,11 @@ pub const RETRY_UDP_EVERY: Duration = Duration::from_secs(5 * 60);
 pub const UDP_PROVEN_FOR: Duration = Duration::from_secs(10);
 /// At most one return to UDP this often (Decision 1).
 pub const RETURN_AT_MOST_EVERY: Duration = Duration::from_secs(60);
+/// Silent UDP in use opens TCP after [`SILENT_FOR`], but the call only
+/// moves once UDP has had no STUN answer this long: after a lost check
+/// str0m checks again within about a second, so ordinary loss answers
+/// before then. The latency lab decides it (Task 10).
+pub const MOVE_AFTER_SILENT: Duration = Duration::from_secs(5);
 
 /// A UDP path tried from TCP that hasn't answered for [`UDP_PROVEN_FOR`]
 /// this long after opening is closed.
@@ -138,6 +143,7 @@ pub struct PathTimings {
     pub retry_udp_every: Duration,
     pub udp_proven_for: Duration,
     pub return_at_most_every: Duration,
+    pub move_after_silent: Duration,
 }
 
 impl Default for PathTimings {
@@ -152,6 +158,7 @@ impl Default for PathTimings {
             retry_udp_every: RETRY_UDP_EVERY,
             udp_proven_for: UDP_PROVEN_FOR,
             return_at_most_every: RETURN_AT_MOST_EVERY,
+            move_after_silent: MOVE_AFTER_SILENT,
         }
     }
 }
@@ -623,13 +630,14 @@ impl Paths {
         }
     }
 
-    /// UDP in use is silent (Decision 7): no STUN answer, or no media.
-    fn udp_silent(&self, now: Instant) -> bool {
+    /// UDP in use is silent (Decision 7): no STUN answer for `for_`, or
+    /// no media.
+    fn udp_silent(&self, now: Instant, for_: Duration) -> bool {
         self.no_media
             || self
                 .udp
                 .as_ref()
-                .is_none_or(|udp| udp.quiet_for(now) >= self.timings.silent_for)
+                .is_none_or(|udp| udp.quiet_for(now) >= for_)
     }
 
     fn wants_tcp(&self, now: Instant) -> bool {
@@ -648,7 +656,7 @@ impl Paths {
             Phase::On {
                 kind: MediaPath::Udp,
                 id,
-            } => !self.is(MediaPath::Udp, id) || self.udp_silent(now),
+            } => !self.is(MediaPath::Udp, id) || self.udp_silent(now, self.timings.silent_for),
         }
     }
 
@@ -748,7 +756,10 @@ impl Paths {
                 kind: MediaPath::Udp,
                 id,
             } if self.is(MediaPath::Udp, id) => {
-                if tcp_answered && (!self.high_quality || self.udp_silent(now)) {
+                // TCP opens at `silent_for` and waits open; the call moves
+                // only at `move_after_silent`, unless UDP answers first.
+                let silent = self.udp_silent(now, self.timings.move_after_silent);
+                if tcp_answered && (!self.high_quality || silent) {
                     if self.no_media {
                         self.udp_banned = true;
                     }
@@ -1073,11 +1084,44 @@ mod tests {
             }
         });
         // The last answer was at 10.3 s: silent from 13.3 s, seen at the
-        // next tick.
+        // next tick; moved at 5 s of silence, at the 15.5 s tick.
         assert_eq!(
             run.after(1000),
-            vec![(13_500, Open(Tcp, 2)), (13_800, Use(2))]
+            vec![(13_500, Open(Tcp, 2)), (15_500, Use(2))]
         );
+    }
+
+    #[test]
+    fn a_silent_udp_is_left_only_after_5_s() {
+        // UDP's last answer at 10.3 s: TCP opens at 3 s of silence and
+        // answers at 3.5 s, but waits open until 5 s (15.3 s; decided at
+        // the 15.5 s tick).
+        let mut run = on_udp(10_300);
+        run.play(20_000, |t, run| {
+            if t >= 13_800 {
+                answers(run, t, Tcp, 800, 0, u64::MAX);
+            }
+        });
+        assert_eq!(
+            run.after(1000),
+            vec![(13_500, Open(Tcp, 2)), (15_500, Use(2))]
+        );
+
+        // UDP answers at 4 s of silence: TCP is closed, never used.
+        let mut run = on_udp(10_300);
+        run.play(20_000, |t, run| {
+            if t >= 13_800 {
+                answers(run, t, Tcp, 800, 0, u64::MAX);
+            }
+            if t >= 14_300 {
+                answers(run, t, Udp, 300, 0, u64::MAX);
+            }
+        });
+        assert_eq!(
+            run.after(1000),
+            vec![(13_500, Open(Tcp, 2)), (14_300, Close(2))]
+        );
+        assert!(run.uses(Tcp).is_empty());
     }
 
     #[test]
@@ -1185,12 +1229,11 @@ mod tests {
             }
             answers(run, t, Udp, 300, 30_000, u64::MAX);
         });
-        // Left at once: silent from 23.3 s, TCP opened at the next tick
-        // and used when it answered.
-        assert_eq!(run.uses(Tcp), vec![23_700]);
-        // Proven at 40.3 s, back a minute after the change (TCP's answer
-        // then decides as a tick would).
-        assert_eq!(run.uses(Udp), vec![83_700]);
+        // Left without waiting for the minute: TCP opened at 3 s of
+        // silence, used at 5 s (25.3 s, the 25.5 s tick).
+        assert_eq!(run.uses(Tcp), vec![25_500]);
+        // Proven at 40.3 s, back a minute after the change, to the tick.
+        assert_eq!(run.uses(Udp), vec![85_500]);
     }
 
     #[test]
