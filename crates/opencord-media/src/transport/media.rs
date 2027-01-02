@@ -240,9 +240,7 @@ impl Media {
     ) -> Result<Self, TransportError> {
         let takes_tcp = !ready.media_secret.is_empty();
         if !takes_tcp && !options.high_quality {
-            return Err(TransportError::Protocol(
-                "the node takes no media over TCP".to_owned(),
-            ));
+            return Err(TransportError::NoTcp);
         }
         let udp_host = match ready.candidates.first() {
             Some(candidate) => {

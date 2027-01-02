@@ -269,18 +269,18 @@ impl Driver {
                 let now = Instant::now();
                 self.media.links.network_changed(&mut self.media.rtc, now);
             }
-            #[cfg(any(test, feature = "testing"))]
-            Some(Command::HighQuality(on)) => self.media.links.high_quality(on),
+            Some(Command::HighQuality(on)) => {
+                if on || self.media.links.takes_tcp() {
+                    self.media.links.high_quality(on);
+                } else {
+                    // An old node takes no TCP: its media ends here.
+                    let _ = self.events.send(VoiceEvent::NoTcp);
+                    self.stop(socket, reconnect).await;
+                    return Flow::Stop;
+                }
+            }
             Some(Command::Close) | None => {
-                self.media.rtc.disconnect();
-                self.media.drain(&self.events);
-                if let Some(mut open) = socket.take() {
-                    let _ = open.close(None).await;
-                }
-                if let Some(pending) = reconnect.take() {
-                    pending.abort();
-                }
-                self.finish(None);
+                self.stop(socket, reconnect).await;
                 return Flow::Stop;
             }
         }
@@ -474,6 +474,18 @@ impl Driver {
                 }
             }
         })
+    }
+
+    async fn stop(&mut self, socket: &mut Option<Socket>, reconnect: &mut Option<Reconnect>) {
+        self.media.rtc.disconnect();
+        self.media.drain(&self.events);
+        if let Some(mut open) = socket.take() {
+            let _ = open.close(None).await;
+        }
+        if let Some(pending) = reconnect.take() {
+            pending.abort();
+        }
+        self.finish(None);
     }
 
     fn finish(&mut self, code: Option<u16>) {

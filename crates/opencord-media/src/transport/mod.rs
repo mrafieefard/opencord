@@ -237,6 +237,9 @@ pub enum VoiceEvent {
     MediaConnected,
     /// The media path broke; the gateway may still be up.
     MediaDisconnected,
+    /// The switch went off in a call on a node that takes no TCP: the
+    /// call's media ends (`Closed` follows).
+    NoTcp,
     /// Joined, or already there when this connection began.
     ClientConnected {
         user_id: i64,
@@ -320,6 +323,8 @@ pub enum TransportError {
     Refused(Option<u16>),
     #[error("the voice node's answer was not usable: {0}")]
     Protocol(String),
+    #[error("This server doesn't support TCP voice yet.")]
+    NoTcp,
 }
 
 enum Command {
@@ -340,7 +345,6 @@ enum Command {
         inbound: impairment::Impairment,
         outbound: impairment::Impairment,
     },
-    #[cfg(any(test, feature = "testing"))]
     HighQuality(bool),
     DropGateway,
     Rebind,
@@ -550,9 +554,10 @@ impl VoiceConnection {
         let _ = self.commands.send(Command::Impair { inbound, outbound });
     }
 
-    /// Turns "High quality voice connection" on or off during the call,
-    /// for tests until the switch reaches the app (plan Task 9).
-    #[cfg(any(test, feature = "testing"))]
+    /// Turns "High quality voice connection" on or off during the call.
+    /// Off, UDP carries on until TCP answers (3 s at most) and then stops;
+    /// on, UDP is tried at once. On a node that takes no TCP, turning it
+    /// off ends the call's media with [`VoiceEvent::NoTcp`].
     pub fn set_high_quality(&self, on: bool) {
         let _ = self.commands.send(Command::HighQuality(on));
     }

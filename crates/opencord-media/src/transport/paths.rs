@@ -115,10 +115,6 @@ pub(super) enum PathEvent {
     MediaConnected,
     /// The local address or route is another one.
     NetworkChanged,
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(dead_code, reason = "the switch reaches the transport in Task 9")
-    )]
     HighQuality(bool),
 }
 
@@ -295,7 +291,7 @@ impl Paths {
         match (node_takes_tcp, high_quality) {
             (_, true) => paths.open(now, MediaPath::Udp, &mut actions),
             (true, false) => paths.open(now, MediaPath::Tcp, &mut actions),
-            // Refused before it gets here (Task 9).
+            // Refused before it gets here: `TransportError::NoTcp`.
             (false, false) => {}
         }
         (paths, actions)

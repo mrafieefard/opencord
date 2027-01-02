@@ -21,10 +21,10 @@ use super::common::*;
 use super::{FRAME, frame};
 
 /// The app's user, and the one it talks with.
-const APP: i64 = 1;
-const BOB: i64 = 2;
+pub(super) const APP: i64 = 1;
+pub(super) const BOB: i64 = 2;
 
-fn shared_runner() -> bool {
+pub(super) fn shared_runner() -> bool {
     let shared = std::env::var_os("OPENCORD_SHARED_RUNNER").is_some();
     if shared {
         eprintln!("skipped: needs a machine of its own, not a shared runner");
@@ -33,13 +33,13 @@ fn shared_runner() -> bool {
 }
 
 /// The networks between the app and the node.
-struct Net {
-    tcp: TcpRelay,
-    udp: UdpRelay,
+pub(super) struct Net {
+    pub(super) tcp: TcpRelay,
+    pub(super) udp: UdpRelay,
 }
 
 impl Net {
-    async fn start(node: &Node) -> Self {
+    pub(super) async fn start(node: &Node) -> Self {
         let udp = SocketAddr::from(([127, 0, 0, 1], node.node.udp_port()));
         Self {
             tcp: TcpRelay::start(media_address(node)).await,
@@ -47,14 +47,14 @@ impl Net {
         }
     }
 
-    fn options(&self) -> ConnectOptions {
+    pub(super) fn options(&self) -> ConnectOptions {
         ConnectOptions {
             media_address: Some(self.udp.address()),
             ..ConnectOptions::default()
         }
     }
 
-    fn target(&self, node: &Node, user_id: i64, permissions: u64) -> VoiceTarget {
+    pub(super) fn target(&self, node: &Node, user_id: i64, permissions: u64) -> VoiceTarget {
         VoiceTarget {
             gateway_url: format!("ws://{}/voice", self.tcp.address()),
             ..target(node, user_id, token_with(node, user_id, permissions, None))
@@ -64,13 +64,13 @@ impl Net {
 
 /// Every event a connection gets, with when it came.
 #[derive(Clone)]
-struct Log {
-    entries: Arc<Mutex<Vec<(Instant, VoiceEvent)>>>,
+pub(super) struct Log {
+    pub(super) entries: Arc<Mutex<Vec<(Instant, VoiceEvent)>>>,
     began: Instant,
 }
 
 impl Log {
-    fn start(mut events: UnboundedReceiver<VoiceEvent>) -> (Self, JoinHandle<()>) {
+    pub(super) fn start(mut events: UnboundedReceiver<VoiceEvent>) -> (Self, JoinHandle<()>) {
         let log = Self {
             entries: Arc::new(Mutex::new(Vec::new())),
             began: Instant::now(),
@@ -84,7 +84,7 @@ impl Log {
         (log, task)
     }
 
-    fn all(&self, pick: impl Fn(&VoiceEvent) -> bool) -> Vec<Instant> {
+    pub(super) fn all(&self, pick: impl Fn(&VoiceEvent) -> bool) -> Vec<Instant> {
         self.entries
             .lock()
             .unwrap()
@@ -95,7 +95,7 @@ impl Log {
     }
 
     /// When `user_id`'s sound arrived, from `since` on.
-    fn heard(&self, user_id: i64, since: Instant) -> Vec<Instant> {
+    pub(super) fn heard(&self, user_id: i64, since: Instant) -> Vec<Instant> {
         self.entries
             .lock()
             .unwrap()
@@ -109,7 +109,7 @@ impl Log {
             .collect()
     }
 
-    fn paths(&self) -> Vec<MediaPath> {
+    pub(super) fn paths(&self) -> Vec<MediaPath> {
         self.entries
             .lock()
             .unwrap()
@@ -122,7 +122,7 @@ impl Log {
     }
 
     /// Waits for media to connect, the first time.
-    async fn connected(&self) -> Instant {
+    pub(super) async fn connected(&self) -> Instant {
         self.until_after(self.began, WAIT, connected)
             .await
             .expect("connected")
@@ -130,7 +130,7 @@ impl Log {
 
     /// Waits up to `within` for an event `pick` likes that came after
     /// `since`: when it came.
-    async fn until_after(
+    pub(super) async fn until_after(
         &self,
         since: Instant,
         within: Duration,
@@ -166,7 +166,7 @@ impl Log {
 }
 
 /// Sends a frame every 20 ms until dropped.
-struct Talker(JoinHandle<()>);
+pub(super) struct Talker(JoinHandle<()>);
 
 impl Drop for Talker {
     fn drop(&mut self) {
@@ -174,7 +174,7 @@ impl Drop for Talker {
     }
 }
 
-fn talk(connection: Arc<VoiceConnection>) -> Talker {
+pub(super) fn talk(connection: Arc<VoiceConnection>) -> Talker {
     Talker(tokio::spawn(async move {
         let mut every = tokio::time::interval(FRAME);
         let mut index = 0u16;
@@ -187,7 +187,7 @@ fn talk(connection: Arc<VoiceConnection>) -> Talker {
 }
 
 /// The longest wait between `start` and `end` for the next of `times`.
-fn widest_gap(times: &[Instant], start: Instant, end: Instant) -> Duration {
+pub(super) fn widest_gap(times: &[Instant], start: Instant, end: Instant) -> Duration {
     let mut last = start;
     let mut widest = Duration::ZERO;
     for at in times.iter().copied().filter(|at| *at > start && *at <= end) {
@@ -198,7 +198,7 @@ fn widest_gap(times: &[Instant], start: Instant, end: Instant) -> Duration {
 }
 
 /// The app, connecting through `net`; doesn't wait for media.
-async fn app(
+pub(super) async fn app(
     node: &Node,
     net: &Net,
     options: ConnectOptions,
@@ -212,22 +212,22 @@ async fn app(
 }
 
 /// Bob, straight over UDP, connected.
-async fn bob(node: &Node) -> (Arc<VoiceConnection>, Log, JoinHandle<()>) {
+pub(super) async fn bob(node: &Node) -> (Arc<VoiceConnection>, Log, JoinHandle<()>) {
     let (connection, events) = join(node, BOB).await;
     let (log, task) = Log::start(events);
     (Arc::new(connection), log, task)
 }
 
-fn connected(event: &VoiceEvent) -> bool {
+pub(super) fn connected(event: &VoiceEvent) -> bool {
     matches!(event, VoiceEvent::MediaConnected)
 }
 
-fn disconnected(event: &VoiceEvent) -> bool {
+pub(super) fn disconnected(event: &VoiceEvent) -> bool {
     matches!(event, VoiceEvent::MediaDisconnected)
 }
 
 /// The app and Bob hear each other within `within` of `from`.
-async fn hear_each_other(app: &Log, bob: &Log, from: Instant, within: Duration) {
+pub(super) async fn hear_each_other(app: &Log, bob: &Log, from: Instant, within: Duration) {
     let end = Instant::now() + within;
     loop {
         let (app_heard, bob_heard) = (app.heard(BOB, from).len(), bob.heard(APP, from).len());

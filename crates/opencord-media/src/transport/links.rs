@@ -491,8 +491,12 @@ impl Links {
         }
     }
 
+    /// Whether the node takes media over TCP.
+    pub fn takes_tcp(&self) -> bool {
+        self.paths.is_some()
+    }
+
     /// The switch was turned on or off.
-    #[cfg(any(test, feature = "testing"))]
     pub fn high_quality(&mut self, on: bool) {
         if self.paths.is_some() {
             self.events.push_back(PathEvent::HighQuality(on));
