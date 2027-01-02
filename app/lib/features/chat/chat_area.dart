@@ -16,6 +16,7 @@ import 'package:opencord/features/plugins/plugin_area.dart';
 import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/shell/no_servers.dart';
 import 'package:opencord/features/shell/side_slot.dart';
+import 'package:opencord/features/voice/voice_fullscreen.dart';
 import 'package:opencord/features/voice/voice_view.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
@@ -111,6 +112,7 @@ class _ChatAreaState extends ConsumerState<ChatArea> {
   Widget build(BuildContext context) {
     final colors = context.oc;
     final voiceChat = ref.watch(voiceChatShownProvider);
+    final fullscreen = ref.watch(voiceFullscreenProvider);
     final pins = ref.read(repositoryProvider).capabilities.pins;
     final server = ref.watch(currentServerProvider);
     final channelId = ref.watch(currentChannelProvider);
@@ -172,10 +174,17 @@ class _ChatAreaState extends ConsumerState<ChatArea> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ChatHeader(
-                channel: open,
-                onOpenSidebar: widget.onOpenSidebar,
-                onJumpTo: _controller.jumpToMessage,
+              // The voice view in fullscreen has no header over it.
+              Offstage(
+                offstage:
+                    fullscreen &&
+                    channel != null &&
+                    channel.kind == ChannelKind.voice,
+                child: ChatHeader(
+                  channel: open,
+                  onOpenSidebar: widget.onOpenSidebar,
+                  onJumpTo: _controller.jumpToMessage,
+                ),
               ),
               if (server != null && !noServers)
                 ConnectionBanner(serverKey: server),

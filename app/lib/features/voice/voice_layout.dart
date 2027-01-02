@@ -69,17 +69,12 @@ Size aboveDock(Size area, double padding) => Size(
 );
 
 const double _tileAspect = 16 / 10;
-const double _groupWidth = 1040, _fewGroupWidth = 520;
-const int _fewTiles = 3;
 
 /// The prototype's grid gives no tile less than this, and takes a column away
 /// first.
 const double _tileMinWidth = 190;
 
-const double _stripHeight = 76;
-
-double _groupLimit(double width, int count) =>
-    math.min(width, count < _fewTiles ? _fewGroupWidth : _groupWidth);
+const double _stripHeight = 108;
 
 /// [gridColumns], as many as fit in [width] at the narrowest a tile may be.
 int tileColumns(int count, double width, {double gap = tileGap}) {
@@ -88,10 +83,10 @@ int tileColumns(int count, double width, {double gap = tileGap}) {
 }
 
 /// The largest 16:10 tile that lets [count] tiles fit in [area], [gap]
-/// apart, without scrolling, in a group at most 1040 wide, or 520 for a few.
+/// apart, without scrolling. With no one picked the people fill the stage.
 Size fitTiles(Size area, int count, {double gap = tileGap}) {
   if (count <= 0) return Size.zero;
-  final limit = _groupLimit(area.width, count);
+  final limit = area.width;
   final columns = tileColumns(count, limit, gap: gap);
   final rows = (count / columns).ceil();
   final byWidth = (limit - gap * (columns - 1)) / columns;
@@ -105,7 +100,7 @@ Size fitTiles(Size area, int count, {double gap = tileGap}) {
 /// tile in it. A short last row starts at the left, as the prototype's does.
 ({Rect group, List<Rect> tiles}) gridLayout(Size area, int count) {
   final tile = fitTiles(area, count);
-  final columns = tileColumns(count, _groupLimit(area.width, count));
+  final columns = tileColumns(count, area.width);
   final rows = count == 0 ? 0 : (count / columns).ceil();
   final group = Size(
     columns * tile.width + (columns - 1) * tileGap,
@@ -143,6 +138,11 @@ Rect centredTile(Rect area, [double aspect = wideAspect]) {
     height: width / aspect,
   );
 }
+
+/// Focus mode's strip tile for an activity: the shape of a screen at the
+/// strip's height, so its page shows as it does large.
+Size stripActivityTile(Size stripTile) =>
+    Size(stripTile.height * wideAspect, stripTile.height);
 
 /// Focus mode in [area]: one thing above a strip of [others] tiles, which
 /// keep the grid's shape and scroll when they don't all fit. Without others

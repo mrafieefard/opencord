@@ -6,16 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opencord/core/model/permissions.dart';
 import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
-import 'package:opencord/features/plugins/activity_picker_cards.dart';
 import 'package:opencord/features/plugins/activity_picker_parts.dart';
-import 'package:opencord/features/plugins/activity_picker_rows.dart';
 import 'package:opencord/features/plugins/activity_picker_spotlight.dart';
 import 'package:opencord/features/plugins/website_agreement.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
-import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/oc_dialog.dart';
-import 'package:opencord/ui/widgets/oc_segmented.dart';
 import 'package:opencord/ui/widgets/toast.dart';
 
 /// The activity a row of the picker chose, and the call it was chosen in.
@@ -85,10 +81,6 @@ Future<void> showActivityPicker(BuildContext context) async {
   }
 }
 
-/// Which design of the picker shows. The three are being compared in the
-/// running app; once one is chosen the others and this go.
-final activityPickerDesign = ValueNotifier<int>(0);
-
 /// The dialog of this server's registered activities: choose one and it
 /// starts, in the call, for everyone.
 class ActivityPicker extends ConsumerWidget {
@@ -121,33 +113,10 @@ class ActivityPicker extends ConsumerWidget {
       channel: channel,
       activity: activity,
     ));
-    return ValueListenableBuilder<int>(
-      valueListenable: activityPickerDesign,
-      builder: (context, design, _) => OcDialog(
-        title: 'Start an activity',
-        width: const [460.0, 600.0, 720.0][design],
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Temporary: to compare the designs.
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OcSegmented<int>(
-                options: const [(0, 'Rows'), (1, 'Cinema'), (2, 'Spotlight')],
-                value: design,
-                onChanged: (value) => activityPickerDesign.value = value,
-              ),
-            ),
-            const SizedBox(height: OcSpace.s16),
-            switch (design) {
-              1 => ActivityCards(choices: choices, onPick: pick),
-              2 => ActivitySpotlight(choices: choices, onPick: pick),
-              _ => ActivityRows(choices: choices, onPick: pick),
-            },
-          ],
-        ),
-      ),
+    return OcDialog(
+      title: 'Start an activity',
+      width: 720,
+      child: ActivitySpotlight(choices: choices, onPick: pick),
     );
   }
 }

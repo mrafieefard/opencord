@@ -27,6 +27,7 @@ import 'package:opencord/ui/widgets/key_hint.dart';
 import 'package:opencord/ui/widgets/oc_icon_button.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
 import 'package:opencord/ui/widgets/popover.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 import 'package:opencord/ui/widgets/state_icon.dart';
 
 /// Scope and activity notifier for the voice dock (§5.14).
@@ -52,19 +53,84 @@ class VoiceDockActivityNotifier extends ChangeNotifier {
   bool _dockFocused = false;
   int _popupCount = 0;
   int _quietZones = 0;
+  bool _edgeOnly = false;
+  bool _atEdge = false;
+  bool _inReach = false;
   bool _disposed = false;
 
   bool get visible => _visible;
   bool get pointerOnDock => _pointerOnDock;
   bool get dockFocused => _dockFocused;
   int get popupCount => _popupCount;
-  bool get isHeld => _pointerOnDock || _dockFocused || _popupCount > 0;
+  bool get isHeld =>
+      _pointerOnDock || _dockFocused || _popupCount > 0 || _atEdge;
+
+  /// The voice view has the whole window (fullscreen): the controls show only
+  /// with the pointer on the window's bottom edge (or held), never for a
+  /// pointer moving over the view.
+  bool get edgeOnly => _edgeOnly;
+
+  set edgeOnly(bool value) {
+    if (_disposed || _edgeOnly == value) return;
+    _edgeOnly = value;
+    _atEdge = false;
+    _inReach = false;
+    if (value) {
+      _cancelHideTimer();
+      if (_visible && !isHeld) {
+        _visible = false;
+        notifyListeners();
+      }
+    } else {
+      _visible = true;
+      _resetHideTimer();
+      notifyListeners();
+    }
+  }
+
+  /// The pointer is on ([atEdge]) or off the window's bottom edge, where
+  /// [edgeOnly] has the controls come from.
+  void setAtEdge(bool atEdge) {
+    if (_disposed || !_edgeOnly || _atEdge == atEdge) return;
+    _atEdge = atEdge;
+    if (atEdge) {
+      _cancelHideTimer();
+      if (!_visible) {
+        _visible = true;
+        notifyListeners();
+      }
+    } else {
+      // Time to reach them (or gone far, and they go at once).
+      _resetHideTimer();
+      _hideIfFar();
+    }
+  }
+
+  /// The pointer is in ([inReach]) or out of the band above the bottom edge
+  /// that holds the controls (the edge, the dock and the room to reach it).
+  /// Out of it, they go at once, not after the time to reach them.
+  void setInReach(bool inReach) {
+    if (_disposed || !_edgeOnly || _inReach == inReach) return;
+    _inReach = inReach;
+    if (!inReach) _hideIfFar();
+  }
+
+  /// After the events of this move are all in: the pointer is off the
+  /// controls and out of reach, so they go.
+  void _hideIfFar() {
+    scheduleMicrotask(() {
+      if (_disposed || !_edgeOnly || _inReach || isHeld || !_visible) return;
+      _cancelHideTimer();
+      _visible = false;
+      notifyListeners();
+    });
+  }
 
   /// The pointer is over an opened activity.
   bool get pointerQuiet => _quietZones > 0;
 
   void ping() {
-    if (_disposed || pointerQuiet) return;
+    if (_disposed || pointerQuiet || _edgeOnly) return;
     final wasHidden = !_visible;
     _visible = true;
     _resetHideTimer();
@@ -76,6 +142,9 @@ class VoiceDockActivityNotifier extends ChangeNotifier {
   void setPointerInQuietZone(bool inside) {
     if (_disposed) return;
     _quietZones = math.max(0, _quietZones + (inside ? 1 : -1));
+    // Fullscreen: the activity is under all of it; the band at the bottom
+    // decides (see [setInReach]).
+    if (_edgeOnly) return;
     if (!inside || isHeld || !_visible) {
       if (!inside) _resetHideTimer();
       return;
@@ -96,12 +165,17 @@ class VoiceDockActivityNotifier extends ChangeNotifier {
   void setPointerOnDock(bool onDock) {
     // A part leaving with the whole view says so after this is gone.
     if (_disposed || _pointerOnDock == onDock) return;
+    // Fullscreen: the bottom edge is the only way to them. Reaching where a
+    // hidden control lies (the fullscreen button, the people row) brings
+    // nothing back.
+    if (onDock && _edgeOnly && !_visible) return;
     _pointerOnDock = onDock;
     if (onDock) {
       _cancelHideTimer();
       _visible = true;
     } else {
       _resetHideTimer();
+      if (_edgeOnly) _hideIfFar();
     }
     notifyListeners();
   }
@@ -130,14 +204,19 @@ class VoiceDockActivityNotifier extends ChangeNotifier {
       _popupCount--;
       if (!isHeld) {
         _resetHideTimer();
+        if (_edgeOnly) _hideIfFar();
       }
       notifyListeners();
     }
   }
 
+  /// How long the controls wait, in fullscreen, for the pointer to reach them
+  /// after it leaves the bottom edge or them.
+  static const edgeLeaveDelay = Duration(seconds: 2);
+
   void _resetHideTimer() {
     _cancelHideTimer();
-    _hideTimer = Timer(hideDelay, () {
+    _hideTimer = Timer(_edgeOnly ? edgeLeaveDelay : hideDelay, () {
       if (!isHeld) {
         _visible = false;
         notifyListeners();
@@ -178,10 +257,14 @@ class VoiceDockActivityScope extends StatefulWidget {
     super.key,
     required this.child,
     this.hideDelay = const Duration(milliseconds: 2500),
+    this.edgeOnly = false,
   });
 
   final Widget child;
   final Duration hideDelay;
+
+  /// See [VoiceDockActivityNotifier.edgeOnly].
+  final bool edgeOnly;
 
   @override
   State<VoiceDockActivityScope> createState() => _VoiceDockActivityScopeState();
@@ -190,7 +273,13 @@ class VoiceDockActivityScope extends StatefulWidget {
 class _VoiceDockActivityScopeState extends State<VoiceDockActivityScope> {
   late final VoiceDockActivityNotifier _activity = VoiceDockActivityNotifier(
     hideDelay: widget.hideDelay,
-  );
+  )..edgeOnly = widget.edgeOnly;
+
+  @override
+  void didUpdateWidget(VoiceDockActivityScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _activity.edgeOnly = widget.edgeOnly;
+  }
 
   @override
   void dispose() {
@@ -230,9 +319,14 @@ class _VoiceDockActivityScopeState extends State<VoiceDockActivityScope> {
 /// comes back when the pointer is anywhere else, the strip under the
 /// activity included.
 class DockQuietZone extends StatefulWidget {
-  const DockQuietZone({super.key, required this.child});
+  const DockQuietZone({super.key, required this.child, this.active = true});
 
   final Widget child;
+
+  /// Off, the pointer on [child] counts as anywhere else (a small preview of
+  /// the activity). The widget stays in the tree either way, so the page
+  /// under it keeps its state.
+  final bool active;
 
   @override
   State<DockQuietZone> createState() => _DockQuietZoneState();
@@ -243,6 +337,7 @@ class _DockQuietZoneState extends State<DockQuietZone> {
   bool _inside = false;
 
   void _set(bool inside) {
+    if (!widget.active && inside) return;
     if (_inside == inside) return;
     _inside = inside;
     _activity?.setPointerInQuietZone(inside);
@@ -260,6 +355,16 @@ class _DockQuietZoneState extends State<DockQuietZone> {
   }
 
   @override
+  void didUpdateWidget(DockQuietZone oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Made small with the pointer on it: the dock is free again.
+    if (oldWidget.active && !widget.active && _inside) {
+      _inside = false;
+      _activity?.setPointerInQuietZone(false);
+    }
+  }
+
+  @override
   void dispose() {
     // The tile going away with the pointer on it gives the dock back.
     if (_inside) _activity?.setPointerInQuietZone(false);
@@ -272,6 +377,137 @@ class _DockQuietZoneState extends State<DockQuietZone> {
     onExit: (_) => _set(false),
     child: widget.child,
   );
+}
+
+/// The band along the window's very bottom, in the frame outside the page,
+/// where the pointer asks for the voice view's controls in fullscreen: its
+/// last [edge] pixels bring them, and they stay while the pointer is in the
+/// rest of the band, [reach] tall, on its way to them. Out of the band (up
+/// on the page) they go at once.
+class DockEdgeTrigger extends StatefulWidget {
+  const DockEdgeTrigger({super.key});
+
+  /// How tall the trigger is: the frame's gap and a little.
+  static const double edge = 10;
+
+  /// How tall the band is: the dock's place and a little over it.
+  static const double reach = 96;
+
+  @override
+  State<DockEdgeTrigger> createState() => _DockEdgeTriggerState();
+}
+
+class _DockEdgeTriggerState extends State<DockEdgeTrigger> {
+  VoiceDockActivityNotifier? _activity;
+  bool _onEdge = false;
+  bool _inReach = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _activity = VoiceDockActivity.maybeOf(context);
+  }
+
+  @override
+  void dispose() {
+    final activity = _activity;
+    if (activity != null && (_onEdge || _inReach)) {
+      final (edge, reach) = (_onEdge, _inReach);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (edge) activity.setAtEdge(false);
+        if (reach) activity.setInReach(false);
+      });
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    opaque: false,
+    onEnter: (_) {
+      _inReach = true;
+      _activity?.setInReach(true);
+    },
+    onExit: (_) {
+      _inReach = false;
+      _activity?.setInReach(false);
+    },
+    child: Align(
+      alignment: Alignment.bottomCenter,
+      child: MouseRegion(
+        opaque: false,
+        onEnter: (_) {
+          _onEdge = true;
+          _activity?.setAtEdge(true);
+        },
+        onExit: (_) {
+          _onEdge = false;
+          _activity?.setAtEdge(false);
+        },
+        child: const SizedBox(
+          height: DockEdgeTrigger.edge,
+          width: double.infinity,
+        ),
+      ),
+    ),
+  );
+}
+
+/// Something that lies over the voice view in fullscreen and comes and goes
+/// with the dock (the people along the bottom): out of sight it takes no press,
+/// in sight it holds the dock, and over a native page it covers it.
+class DockOverlay extends StatefulWidget {
+  const DockOverlay({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<DockOverlay> createState() => _DockOverlayState();
+}
+
+class _DockOverlayState extends State<DockOverlay> {
+  VoiceDockActivityNotifier? _activity;
+  bool _hovered = false;
+
+  @override
+  void dispose() {
+    // Gone from under the pointer, it hears no exit.
+    final activity = _activity;
+    if (activity != null && _hovered) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => activity.setPointerOnDock(false),
+      );
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _activity = VoiceDockActivity.of(context);
+    final visible = _activity?.visible ?? true;
+    return WebAreaCover(
+      enabled: visible,
+      child: MouseRegion(
+        onEnter: (_) {
+          _hovered = true;
+          _activity?.setPointerOnDock(true);
+        },
+        onExit: (_) {
+          _hovered = false;
+          _activity?.setPointerOnDock(false);
+        },
+        child: IgnorePointer(
+          ignoring: !visible,
+          child: AnimatedOpacity(
+            opacity: visible ? 1 : 0,
+            duration: OcMotion.of(context).fadeQuick,
+            curve: OcMotion.curve,
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// The voice dock (§5.14): separate floating containers inside the voice view,
@@ -405,165 +641,170 @@ class _VoiceDockState extends ConsumerState<VoiceDock>
             child: Opacity(opacity: opacity, child: child),
           );
         },
-        child: MouseRegion(
-          onEnter: (_) => _activity?.setPointerOnDock(true),
-          onExit: (_) => _activity?.setPointerOnDock(false),
-          child: Focus(
-            onFocusChange: (f) => _activity?.setDockFocused(f),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final voiceWidth = _DockGroup.widthOf([
-                    _DockSplitButton.width,
-                    if (capabilities.camera) _DockSplitButton.width,
-                  ]);
-                  final toolsWidth = _DockGroup.widthOf([
-                    if (capabilities.screenShare) _DockButton.extent,
-                    if (activities) _DockButton.extent,
-                    if (capabilities.soundboard) _DockButton.extent,
-                    _DockButton.extent,
-                  ]);
-                  // The tools go as one container where there is no room for
-                  // it: the dock never scrolls.
-                  final tools =
-                      voiceWidth +
-                          toolsWidth +
-                          _DisconnectButton.width +
-                          2 * _dockGap <=
-                      constraints.maxWidth;
-                  // Shrinks only where even the rest is too wide.
-                  return FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Row(
-                      key: ShellKeys.dock,
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: _dockGap,
-                      children: [
-                        _DockGroup(
-                          children: [
-                            _DockSplitButton(
-                              icon: afk ? OcIcons.micOff : OcIcons.mic,
-                              activeIcon: voice.deafened
-                                  ? OcIcons.headsetOff
-                                  : OcIcons.micOff,
-                              hint: afk ? afkHint : null,
-                              tooltip: voice.deafened
-                                  ? 'Undeafen'
-                                  : voice.muted
-                                  ? 'Unmute'
-                                  : 'Mute',
-                              shortcut: appShortcut(
-                                LogicalKeyboardKey.keyM,
-                                platform,
-                                shift: true,
-                              ),
-                              active: !afk && voice.muted,
-                              onPressed: afk ? null : session.toggleMute,
-                              optionsLabel: 'Voice options',
-                              open: _openMenu == _DockMenu.voice,
-                              onOptions: _showVoiceOptions,
-                            ),
-                            if (capabilities.camera)
-                              _DockSplitButton(
-                                icon: OcIcons.videocamOff,
-                                activeIcon: OcIcons.videocam,
-                                tooltip: voice.camera
-                                    ? 'Turn off camera'
-                                    : 'Turn on camera',
-                                hint: afk && !voice.camera ? afkHint : null,
-                                active: voice.camera,
-                                onPressed: afk && !voice.camera
-                                    ? null
-                                    : () => toggleCamera(context, ref),
-                                optionsLabel: 'Camera options',
-                                open: _openMenu == _DockMenu.camera,
-                                onOptions: _showCameraOptions,
-                              ),
-                          ],
-                        ),
-                        if (tools)
+        // Over an activity's page (fullscreen), the page hides behind a
+        // picture of itself while the dock shows.
+        child: WebAreaCover(
+          enabled: visible,
+          child: MouseRegion(
+            onEnter: (_) => _activity?.setPointerOnDock(true),
+            onExit: (_) => _activity?.setPointerOnDock(false),
+            child: Focus(
+              onFocusChange: (f) => _activity?.setDockFocused(f),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final voiceWidth = _DockGroup.widthOf([
+                      _DockSplitButton.width,
+                      if (capabilities.camera) _DockSplitButton.width,
+                    ]);
+                    final toolsWidth = _DockGroup.widthOf([
+                      if (capabilities.screenShare) _DockButton.extent,
+                      if (activities) _DockButton.extent,
+                      if (capabilities.soundboard) _DockButton.extent,
+                      _DockButton.extent,
+                    ]);
+                    // The tools go as one container where there is no room for
+                    // it: the dock never scrolls.
+                    final tools =
+                        voiceWidth +
+                            toolsWidth +
+                            _DisconnectButton.width +
+                            2 * _dockGap <=
+                        constraints.maxWidth;
+                    // Shrinks only where even the rest is too wide.
+                    return FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        key: ShellKeys.dock,
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: _dockGap,
+                        children: [
                           _DockGroup(
                             children: [
-                              if (capabilities.screenShare)
-                                Builder(
-                                  builder: (button) => _DockButton(
-                                    icon: OcIcons.screenShare,
-                                    tooltip: voice.screensharing
-                                        ? 'Screen share options'
-                                        : 'Share your screen',
-                                    active: voice.screensharing,
+                              _DockSplitButton(
+                                icon: afk ? OcIcons.micOff : OcIcons.mic,
+                                activeIcon: voice.deafened
+                                    ? OcIcons.headsetOff
+                                    : OcIcons.micOff,
+                                hint: afk ? afkHint : null,
+                                tooltip: voice.deafened
+                                    ? 'Undeafen'
+                                    : voice.muted
+                                    ? 'Unmute'
+                                    : 'Mute',
+                                shortcut: appShortcut(
+                                  LogicalKeyboardKey.keyM,
+                                  platform,
+                                  shift: true,
+                                ),
+                                active: !afk && voice.muted,
+                                onPressed: afk ? null : session.toggleMute,
+                                optionsLabel: 'Voice options',
+                                open: _openMenu == _DockMenu.voice,
+                                onOptions: _showVoiceOptions,
+                              ),
+                              if (capabilities.camera)
+                                _DockSplitButton(
+                                  icon: OcIcons.videocamOff,
+                                  activeIcon: OcIcons.videocam,
+                                  tooltip: voice.camera
+                                      ? 'Turn off camera'
+                                      : 'Turn on camera',
+                                  hint: afk && !voice.camera ? afkHint : null,
+                                  active: voice.camera,
+                                  onPressed: afk && !voice.camera
+                                      ? null
+                                      : () => toggleCamera(context, ref),
+                                  optionsLabel: 'Camera options',
+                                  open: _openMenu == _DockMenu.camera,
+                                  onOptions: _showCameraOptions,
+                                ),
+                            ],
+                          ),
+                          if (tools)
+                            _DockGroup(
+                              children: [
+                                if (capabilities.screenShare)
+                                  Builder(
+                                    builder: (button) => _DockButton(
+                                      icon: OcIcons.screenShare,
+                                      tooltip: voice.screensharing
+                                          ? 'Screen share options'
+                                          : 'Share your screen',
+                                      active: voice.screensharing,
+                                      hint: afk ? afkHint : null,
+                                      onPressed: afk
+                                          ? null
+                                          : () => _held(
+                                              () => screenshareControl(
+                                                context,
+                                                ref,
+                                                anchor: _popupAnchor(button),
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                                if (activities)
+                                  _DockButton(
+                                    icon: OcIcons.activity,
+                                    tooltip: 'Activities',
                                     hint: afk ? afkHint : null,
                                     onPressed: afk
                                         ? null
                                         : () => _held(
-                                            () => screenshareControl(
-                                              context,
-                                              ref,
-                                              anchor: _popupAnchor(button),
-                                            ),
+                                            () => showActivityPicker(context),
                                           ),
                                   ),
-                                ),
-                              if (activities)
-                                _DockButton(
-                                  icon: OcIcons.activity,
-                                  tooltip: 'Activities',
-                                  hint: afk ? afkHint : null,
-                                  onPressed: afk
-                                      ? null
-                                      : () => _held(
-                                          () => showActivityPicker(context),
+                                if (capabilities.soundboard)
+                                  Builder(
+                                    builder: (button) => _DockButton(
+                                      icon: OcIcons.speaker,
+                                      tooltip: 'Soundboard',
+                                      shortcut: appShortcut(
+                                        LogicalKeyboardKey.keyB,
+                                        platform,
+                                        shift: true,
+                                      ),
+                                      hint: afk
+                                          ? afkHint
+                                          : voice.deafened
+                                          ? 'Undeafen to use the soundboard'
+                                          : null,
+                                      onSecondary: () => _held(
+                                        () => _showDockMenu(
+                                          button,
+                                          soundboardMenuEntries(),
+                                          width: 240,
                                         ),
-                                ),
-                              if (capabilities.soundboard)
+                                      ),
+                                      onPressed: afk || voice.deafened
+                                          ? null
+                                          : () => _held(
+                                              () => showSoundboardPicker(
+                                                context,
+                                                anchor: _popupAnchor(button),
+                                              ),
+                                            ),
+                                    ),
+                                  ),
                                 Builder(
                                   builder: (button) => _DockButton(
-                                    icon: OcIcons.speaker,
-                                    tooltip: 'Soundboard',
-                                    shortcut: appShortcut(
-                                      LogicalKeyboardKey.keyB,
-                                      platform,
-                                      shift: true,
-                                    ),
-                                    hint: afk
-                                        ? afkHint
-                                        : voice.deafened
-                                        ? 'Undeafen to use the soundboard'
-                                        : null,
-                                    onSecondary: () => _held(
-                                      () => _showDockMenu(
-                                        button,
-                                        soundboardMenuEntries(),
-                                        width: 240,
-                                      ),
-                                    ),
-                                    onPressed: afk || voice.deafened
-                                        ? null
-                                        : () => _held(
-                                            () => showSoundboardPicker(
-                                              context,
-                                              anchor: _popupAnchor(button),
-                                            ),
-                                          ),
+                                    icon: OcIcons.moreHoriz,
+                                    tooltip: 'More options',
+                                    onPressed: () => _showMore(button),
                                   ),
                                 ),
-                              Builder(
-                                builder: (button) => _DockButton(
-                                  icon: OcIcons.moreHoriz,
-                                  tooltip: 'More options',
-                                  onPressed: () => _showMore(button),
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
+                          _DisconnectButton(
+                            onPressed: () => leaveVoice(context, ref),
                           ),
-                        _DisconnectButton(
-                          onPressed: () => leaveVoice(context, ref),
-                        ),
-                      ],
-                    ),
-                  );
-                },
+                        ],
+                      ),
+                    );
+                  },
+                ),
               ),
             ),
           ),

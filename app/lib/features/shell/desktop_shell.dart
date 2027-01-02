@@ -55,6 +55,7 @@ import 'package:opencord/features/window/window_providers.dart';
 import 'package:opencord/features/voice/voice_chat_slot.dart';
 import 'package:opencord/features/voice/voice_dock.dart';
 import 'package:opencord/features/voice/voice_focus.dart';
+import 'package:opencord/features/voice/voice_fullscreen.dart';
 import 'package:opencord/features/voice/voice_reconnect_bar.dart';
 import 'package:opencord/features/links/app_links.dart';
 import 'package:opencord/features/shell/mac_menu_bar.dart';
@@ -138,6 +139,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
         );
       }
     });
+    // The window left fullscreen by F11 or the system: the voice view goes
+    // back to its place.
+    ref.listenManual(
+      windowStatusProvider.select((status) => status.fullscreen),
+      (previous, fullscreen) {
+        if (previous == true &&
+            !fullscreen &&
+            ref.read(voiceFullscreenProvider)) {
+          ref.read(voiceFullscreenProvider.notifier).windowLeft();
+        }
+      },
+    );
     ref.listenManual(appLinkInboxProvider, (_, links) {
       if (links.isNotEmpty) _openLinks();
     }, fireImmediately: true);
@@ -302,6 +315,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
   /// Escape with nothing else to close: leaves voice focus mode, or marks
   /// the open channel read (§7).
   void _escape() {
+    // Fullscreen first: Escape gives the window back.
+    if (ref.read(voiceFullscreenProvider)) {
+      ref.read(voiceFullscreenProvider.notifier).exit();
+      return;
+    }
     final server = ref.read(currentServerProvider);
     final channel = ref.read(currentChannelProvider);
     if (server == null || channel == null) return;
@@ -531,6 +549,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
         !ref.watch(homeShownProvider) &&
         channel != null &&
         channel.kind == ChannelKind.voice;
+    // The voice view has the whole window: all else is out of sight, and
+    // still in the tree, so nothing in it is rebuilt.
+    final wantsFullscreen = ref.watch(voiceFullscreenProvider);
+    final fullscreen = wantsFullscreen && isVoice;
+    if (wantsFullscreen && !isVoice) {
+      // Left the voice page some other way: the window comes back.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.read(voiceFullscreenProvider.notifier).exit();
+      });
+    }
 
     // The voice channel open, or else the one this device is in: the
     // now-playing card opens its music from a text channel too (§19.3).
@@ -571,14 +599,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      AppTitleBar(
-                        leading: const HistoryArrows(),
-                        strip: (bounds) => VoiceTabStrip(
-                          bounds: bounds,
-                          onMenu: (context, ref, tabId, at) =>
-                              showTabMenu(context, ref, tabId, at: at),
+                      Offstage(
+                        offstage: fullscreen,
+                        child: AppTitleBar(
+                          leading: const HistoryArrows(),
+                          strip: (bounds) => VoiceTabStrip(
+                            bounds: bounds,
+                            onMenu: (context, ref, tabId, at) =>
+                                showTabMenu(context, ref, tabId, at: at),
+                          ),
+                          plus: const NewTabButton(),
                         ),
-                        plus: const NewTabButton(),
                       ),
                       const VoiceReconnectBar(),
                       Expanded(
@@ -595,7 +626,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                             // Only a page just expanded has panels to lower.
                             final justAsked = asked && !_pageExpandedBefore;
                             _pageExpandedBefore = asked;
-                            final listTaken = layout.sidebarInline && !expanded;
+                            final listTaken =
+                                layout.sidebarInline &&
+                                !expanded &&
+                                !fullscreen;
                             final window = constraints.maxWidth;
                             final defaultWidth = layout.sidebarWidth;
                             final savedWidth = ref.watch(sidebarWidthProvider);
@@ -616,9 +650,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                 OcFloats.voiceStageMin;
                             final voiceChat = ref.watch(voiceChatShownProvider);
                             final voiceChatInSlot =
-                                isVoice && voiceChat && hasRoomForBoth;
+                                isVoice &&
+                                voiceChat &&
+                                hasRoomForBoth &&
+                                !fullscreen;
                             final voiceChatAlone =
-                                isVoice && voiceChat && !hasRoomForBoth;
+                                isVoice &&
+                                voiceChat &&
+                                !hasRoomForBoth &&
+                                !fullscreen;
 
                             final side = voiceChatInSlot
                                 ? SideContent.voiceChat
@@ -626,13 +666,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                       ? SideContent.music
                                       : SideContent.people);
 
-                            final paneOpen = layout.membersInline
-                                ? (paneWanted || voiceChatInSlot)
-                                : _membersDrawer && !_membersDrawerClosing;
+                            final paneOpen =
+                                !fullscreen &&
+                                (layout.membersInline
+                                    ? (paneWanted || voiceChatInSlot)
+                                    : _membersDrawer && !_membersDrawerClosing);
                             final slotOpen =
                                 layout.membersInline &&
                                 (paneWanted || voiceChatInSlot) &&
-                                serverView;
+                                serverView &&
+                                !fullscreen;
 
                             // The pane gives way first, down to its minimum,
                             // then the left column (follow-ups §2).
@@ -708,7 +751,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                     : _sidebarWidthController.value;
 
                                 return SpringValue.listenable(
-                                  target: paneOpen ? 0 : OcFloats.notch,
+                                  // No pane button in fullscreen, so no notch for it.
+                                  target: paneOpen || fullscreen
+                                      ? 0
+                                      : OcFloats.notch,
                                   spring: OcSpring.pane,
                                   falling: OcSpring.paneOut,
                                   fallingDelay: OcMotion.notchDelay,
@@ -717,21 +763,26 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                       window: constraints.maxWidth,
                                       left: listTaken ? currentSidebarWidth : 0,
                                       side: slotOpen ? paneWidth : 0,
+                                      rail: !fullscreen,
                                     ),
                                     // Only a server's page has a notch, and it
                                     // goes and comes with the page.
-                                    notch: serverView
+                                    notch: serverView && !fullscreen
                                         ? notch
                                         : const AlwaysStoppedAnimation(0.0),
                                     layout: layout,
                                     child: Stack(
                                       children: [
                                         Padding(
-                                          padding: const EdgeInsets.fromLTRB(
+                                          padding: EdgeInsets.fromLTRB(
                                             OcFloats.gap,
-                                            0,
+                                            fullscreen ? OcFloats.gap : 0,
                                             OcFloats.gap,
-                                            OcFloats.gap,
+                                            // Fullscreen, the frame under the
+                                            // page is the page's own: the
+                                            // pointer there asks for the
+                                            // controls.
+                                            fullscreen ? 0 : OcFloats.gap,
                                           ),
                                           child: Row(
                                             crossAxisAlignment:
@@ -740,34 +791,40 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                               // The rail gives the update
                                               // square its room while an
                                               // update waits.
-                                              const SizedBox(
-                                                width: OcSize.railWidth,
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment
-                                                          .stretch,
-                                                  children: [
-                                                    Expanded(
-                                                      // Three floats of
-                                                      // its own.
-                                                      child: KeyedSubtree(
-                                                        key: ShellKeys.rail,
-                                                        child: ServerRail(),
+                                              Offstage(
+                                                offstage: fullscreen,
+                                                child: const SizedBox(
+                                                  width: OcSize.railWidth,
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .stretch,
+                                                    children: [
+                                                      Expanded(
+                                                        // Three floats of
+                                                        // its own.
+                                                        child: KeyedSubtree(
+                                                          key: ShellKeys.rail,
+                                                          child: ServerRail(),
+                                                        ),
                                                       ),
-                                                    ),
-                                                  ],
+                                                    ],
+                                                  ),
                                                 ),
                                               ),
                                               if (layout.sidebarInline)
                                                 _ListSlot(
-                                                  open: !expanded,
+                                                  open:
+                                                      !expanded && !fullscreen,
                                                   width: currentSidebarWidth,
                                                   child: _LeftColumn(
                                                     panels: !expanded,
                                                   ),
                                                 ),
-                                              const SizedBox(
-                                                width: OcFloats.gap,
+                                              SizedBox(
+                                                width: fullscreen
+                                                    ? 0
+                                                    : OcFloats.gap,
                                               ),
                                               Expanded(
                                                 // Toasts sit at the bottom
@@ -780,6 +837,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                                     onOpenPane: _openRightPanel,
                                                     voiceChatAlone:
                                                         voiceChatAlone,
+                                                    fullscreen: fullscreen,
                                                     onOpenSidebar:
                                                         layout.sidebarInline
                                                         ? null
@@ -836,7 +894,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                             min: sideMin,
                                             max: sideMax,
                                           ),
-                                        if (expanded)
+                                        if (expanded && !fullscreen)
                                           Positioned.fill(
                                             // Keyed: a splitter coming or
                                             // going before it must not
@@ -1119,6 +1177,7 @@ class _MainColumn extends ConsumerWidget {
     required this.onOpenPane,
     required this.onOpenSidebar,
     this.voiceChatAlone = false,
+    this.fullscreen = false,
   });
 
   final ShellLayout layout;
@@ -1126,6 +1185,9 @@ class _MainColumn extends ConsumerWidget {
   final VoidCallback onOpenPane;
   final VoidCallback? onOpenSidebar;
   final bool voiceChatAlone;
+
+  /// The voice view has the whole window.
+  final bool fullscreen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1213,11 +1275,31 @@ class _MainColumn extends ConsumerWidget {
                 Positioned.fill(
                   child: (isVoice && !voiceChatAlone)
                       ? VoiceDockActivityScope(
-                          child: NotchedFloat(
-                            key: ShellKeys.main,
-                            notch: notch,
-                            color: colors.chat,
-                            child: mainContent,
+                          edgeOnly: fullscreen,
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                left: 0,
+                                top: 0,
+                                right: 0,
+                                bottom: fullscreen ? DockEdgeTrigger.edge : 0,
+                                child: NotchedFloat(
+                                  key: ShellKeys.main,
+                                  notch: notch,
+                                  color: colors.chat,
+                                  child: mainContent,
+                                ),
+                              ),
+                              // The window's bottom edge, outside the page.
+                              if (fullscreen)
+                                const Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  height: DockEdgeTrigger.reach,
+                                  child: DockEdgeTrigger(),
+                                ),
+                            ],
                           ),
                         )
                       : NotchedFloat(
@@ -1227,7 +1309,7 @@ class _MainColumn extends ConsumerWidget {
                           child: mainContent,
                         ),
                 ),
-                if (!homeShown && !noServers)
+                if (!homeShown && !noServers && !fullscreen)
                   Positioned(
                     top: 0,
                     right: 0,

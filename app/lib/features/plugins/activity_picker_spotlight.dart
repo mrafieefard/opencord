@@ -31,6 +31,9 @@ class ActivitySpotlight extends StatefulWidget {
 class _ActivitySpotlightState extends State<ActivitySpotlight> {
   final _query = TextEditingController();
 
+  /// The tag the list is cut to, or null for all.
+  String? _tag;
+
   /// The one chosen: its plugin and key.
   (String, String)? _chosen;
 
@@ -74,11 +77,11 @@ class _ActivitySpotlightState extends State<ActivitySpotlight> {
   Widget build(BuildContext context) {
     final colors = context.oc;
     final choices = widget.choices;
-    final shown = choices.matching(_query.text);
+    final shown = choices.matching(_query.text, tag: _tag);
     final current = _current(shown);
     // Read when pressed, not when drawn: what was typed since counts.
     void start() {
-      final now = _current(choices.matching(_query.text));
+      final now = _current(choices.matching(_query.text, tag: _tag));
       if (now != null && choices.enabled(now)) widget.onPick(now);
     }
 
@@ -101,9 +104,17 @@ class _ActivitySpotlightState extends State<ActivitySpotlight> {
                     onSubmitted: (_) => start(),
                   ),
                   const SizedBox(height: OcSpace.s8),
+                  if (choices.filterable) ...[
+                    ActivityTagBar(
+                      tags: choices.tags,
+                      selected: _tag,
+                      onSelected: (tag) => setState(() => _tag = tag),
+                    ),
+                    const SizedBox(height: OcSpace.s8),
+                  ],
                   Expanded(
                     child: shown.isEmpty
-                        ? ActivityNoMatch(query: _query.text)
+                        ? ActivityNoMatch(query: _query.text, tag: _tag)
                         : ListView(
                             children: [
                               for (final (index, (plugin, activities))
@@ -283,6 +294,10 @@ class _Detail extends StatelessWidget {
           activity.pluginName,
           style: OcText.small.copyWith(color: colors.textMuted),
         ),
+        if (activity.tags.isNotEmpty) ...[
+          const SizedBox(height: OcSpace.s8),
+          ActivityTagChips(tags: activity.tags, max: 5),
+        ],
         const SizedBox(height: OcSpace.s8),
         Expanded(
           child: SingleChildScrollView(
@@ -294,6 +309,8 @@ class _Detail extends StatelessWidget {
             ),
           ),
         ),
+        // Full, only what runs can be opened.
+        if (!choices.enabled(activity)) const ActivityFullNote(),
         const SizedBox(height: OcSpace.s8),
         Row(
           children: [

@@ -6,6 +6,7 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/theme/oc_text.dart';
+import 'package:opencord/ui/widgets/hoverable.dart';
 import 'package:opencord/ui/widgets/oc_text_field.dart';
 
 /// What the activity picker offers for one call: the server's registered
@@ -45,18 +46,45 @@ class ActivityChoices {
   String actionOf(PluginActivity activity) =>
       isRunning(activity) ? 'Open' : 'Start';
 
-  /// The activities whose name, plugin or description has [query] in it.
-  List<PluginActivity> matching(String query) {
+  /// Every tag the activities carry, once each (the first spelling), the
+  /// most used first, then by name.
+  List<String> get tags {
+    final counts = <String, (String, int)>{};
+    for (final activity in activities) {
+      for (final tag in activity.tags) {
+        final key = tag.toLowerCase();
+        counts[key] = (counts[key]?.$1 ?? tag, (counts[key]?.$2 ?? 0) + 1);
+      }
+    }
+    final all = counts.values.toList()
+      ..sort((a, b) {
+        final byCount = b.$2.compareTo(a.$2);
+        return byCount != 0
+            ? byCount
+            : a.$1.toLowerCase().compareTo(b.$1.toLowerCase());
+      });
+    return [for (final (tag, _) in all) tag];
+  }
+
+  /// Tags are worth filtering by once there are a few activities to filter.
+  bool get filterable => activities.length >= 3 && tags.isNotEmpty;
+
+  /// The activities that carry [tag] (when given) and whose name, plugin,
+  /// description or tags have every word of [query] in them.
+  List<PluginActivity> matching(String query, {String? tag}) {
     final words = query.toLowerCase().split(' ').where((w) => w.isNotEmpty);
-    if (words.isEmpty) return activities;
+    final wanted = tag?.toLowerCase();
     return [
       for (final activity in activities)
-        if (words.every(
-          (word) =>
-              activity.name.toLowerCase().contains(word) ||
-              activity.pluginName.toLowerCase().contains(word) ||
-              activity.description.toLowerCase().contains(word),
-        ))
+        if ((wanted == null ||
+                activity.tags.any((t) => t.toLowerCase() == wanted)) &&
+            words.every(
+              (word) =>
+                  activity.name.toLowerCase().contains(word) ||
+                  activity.pluginName.toLowerCase().contains(word) ||
+                  activity.description.toLowerCase().contains(word) ||
+                  activity.tags.any((t) => t.toLowerCase().contains(word)),
+            ))
           activity,
     ];
   }
@@ -106,18 +134,20 @@ class ActivitySearchField extends StatelessWidget {
 
 /// What a search found nothing for.
 class ActivityNoMatch extends StatelessWidget {
-  const ActivityNoMatch({super.key, required this.query});
+  const ActivityNoMatch({super.key, required this.query, this.tag});
 
   final String query;
+  final String? tag;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: OcSpace.s24),
     child: Center(
-      child: Text(
-        'No activity matches "$query".',
-        style: OcText.small.copyWith(color: context.oc.textMuted),
-      ),
+      child: Text(switch ((query.trim().isEmpty, tag)) {
+        (true, final tag?) => 'No activity is tagged "$tag".',
+        (false, final tag?) => 'No "$tag" activity matches "$query".',
+        _ => 'No activity matches "$query".',
+      }, style: OcText.small.copyWith(color: context.oc.textMuted)),
     ),
   );
 }
@@ -162,46 +192,6 @@ class ActivityRunningMark extends StatelessWidget {
   }
 }
 
-/// A pill that says what pressing does ("Start" or "Open"): filled while
-/// [active], the row or card under the pointer or the keyboard.
-class ActivityActionPill extends StatelessWidget {
-  const ActivityActionPill({
-    super.key,
-    required this.label,
-    required this.active,
-    this.enabled = true,
-  });
-
-  final String label;
-  final bool active;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.oc;
-    final filled = active && enabled;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      padding: const EdgeInsets.symmetric(
-        horizontal: OcSpace.s12,
-        vertical: OcSpace.s6,
-      ),
-      decoration: BoxDecoration(
-        color: filled ? colors.text : Colors.transparent,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: filled ? colors.text : colors.border),
-      ),
-      child: Text(
-        label,
-        style: OcText.small.copyWith(
-          fontWeight: FontWeight.w600,
-          color: filled ? colors.chat : colors.textSecondary,
-        ),
-      ),
-    );
-  }
-}
-
 /// An activity's picture in a square of [size]: its icon on the surface.
 class ActivityArt extends StatelessWidget {
   const ActivityArt({
@@ -222,5 +212,113 @@ class ActivityArt extends StatelessWidget {
     icon: activity.icon,
     size: size,
     radius: size * 0.24,
+  );
+}
+
+/// An activity's tags as small outlined chips, in the order the plugin gave
+/// them. Draws nothing without tags.
+class ActivityTagChips extends StatelessWidget {
+  const ActivityTagChips({super.key, required this.tags, this.max = 3});
+
+  final List<String> tags;
+
+  /// More than this many are cut (the filter still reaches them).
+  final int max;
+
+  @override
+  Widget build(BuildContext context) {
+    if (tags.isEmpty) return const SizedBox.shrink();
+    return Wrap(
+      spacing: OcSpace.s4,
+      runSpacing: OcSpace.s4,
+      children: [for (final tag in tags.take(max)) _TagChip(label: tag)],
+    );
+  }
+}
+
+class _TagChip extends StatelessWidget {
+  const _TagChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.oc;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: colors.border),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: OcSpace.s6,
+          vertical: 1,
+        ),
+        child: Text(
+          label,
+          style: OcText.small.copyWith(color: colors.textMuted),
+        ),
+      ),
+    );
+  }
+}
+
+/// The tags to filter by, in one row that scrolls sideways: pressing one
+/// shows only what carries it, pressing it again shows all.
+class ActivityTagBar extends StatelessWidget {
+  const ActivityTagBar({
+    super.key,
+    required this.tags,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final List<String> tags;
+  final String? selected;
+
+  /// Null clears the filter.
+  final ValueChanged<String?> onSelected;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 30,
+    child: ListView.separated(
+      scrollDirection: Axis.horizontal,
+      itemCount: tags.length,
+      separatorBuilder: (_, _) => const SizedBox(width: OcSpace.s6),
+      itemBuilder: (context, index) {
+        final tag = tags[index];
+        final on = selected?.toLowerCase() == tag.toLowerCase();
+        final colors = context.oc;
+        return Center(
+          child: Hoverable(
+            onTap: () => onSelected(on ? null : tag),
+            semanticLabel: on ? 'Tag $tag, on' : 'Tag $tag',
+            focusRadius: BorderRadius.circular(999),
+            builder: (context, state) => AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              padding: const EdgeInsets.symmetric(
+                horizontal: OcSpace.s10,
+                vertical: OcSpace.s4,
+              ),
+              decoration: BoxDecoration(
+                color: on ? colors.text : Colors.transparent,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: on || state.active ? colors.text : colors.border,
+                ),
+              ),
+              child: Text(
+                tag,
+                style: OcText.small.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: on ? colors.chat : colors.textSecondary,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    ),
   );
 }

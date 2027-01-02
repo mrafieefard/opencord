@@ -24,6 +24,9 @@ use crate::plugins::views::{self, ViewInfo};
 const NAME_MAX_CHARS: usize = 60;
 /// The longest description, in characters.
 const DESCRIPTION_MAX_CHARS: usize = 200;
+/// The most tags an activity has, and the most characters of each.
+const ACTIVITY_TAGS_MAX: usize = 5;
+const ACTIVITY_TAG_MAX_CHARS: usize = 24;
 /// What an icon may be.
 const ICON_EXTENSIONS: [&str; 4] = [".png", ".jpg", ".jpeg", ".webp"];
 
@@ -79,6 +82,7 @@ pub fn install(lua: &Lua, env: &Arc<PluginEnv>) -> mlua::Result<()> {
             async move {
                 env.require(PluginPermission::RegisterActivities)?;
                 let key = key_arg(key)?;
+                let tags = tags_arg(&spec)?;
                 let Listing {
                     name,
                     description,
@@ -93,6 +97,7 @@ pub fn install(lua: &Lua, env: &Arc<PluginEnv>) -> mlua::Result<()> {
                     description,
                     icon,
                     plugin_name: env.plugin_name.clone(),
+                    tags,
                 };
                 let state = env.state()?;
                 let (plugin_id, registered) = (env.plugin_id.clone(), key.clone());
@@ -415,6 +420,46 @@ fn listing(env: &PluginEnv, spec: Value, not_a_table: &str) -> mlua::Result<List
         description,
         icon,
     })
+}
+
+/// `tags = { "game", "cards" }` of an activity's table: a list of short
+/// labels, trimmed, each once (whatever its case), at most
+/// [`ACTIVITY_TAGS_MAX`]. Missing, there are none.
+fn tags_arg(spec: &Value) -> mlua::Result<Vec<String>> {
+    let Value::Table(spec) = spec else {
+        // `listing` says what a non-table is.
+        return Ok(Vec::new());
+    };
+    let table = match field(spec, "tags")? {
+        Value::Nil => return Ok(Vec::new()),
+        Value::Table(table) => table,
+        _ => {
+            return Err(raise(
+                "INVALID_ARGUMENT: tags must be a list such as { \"game\", \"cards\" }",
+            ));
+        }
+    };
+    let mut tags: Vec<String> = Vec::new();
+    for item in table.sequence_values::<Value>() {
+        let tag = string_arg(item?, "a tag")?.trim().to_owned();
+        if tag.is_empty() || !text_fits(&tag, ACTIVITY_TAG_MAX_CHARS) {
+            return Err(raise(format!(
+                "INVALID_ARGUMENT: a tag must be 1 to {ACTIVITY_TAG_MAX_CHARS} characters, without control characters"
+            )));
+        }
+        if !tags
+            .iter()
+            .any(|seen| seen.to_lowercase() == tag.to_lowercase())
+        {
+            tags.push(tag);
+        }
+    }
+    if tags.len() > ACTIVITY_TAGS_MAX {
+        return Err(raise(format!(
+            "INVALID_ARGUMENT: at most {ACTIVITY_TAGS_MAX} tags"
+        )));
+    }
+    Ok(tags)
 }
 
 fn field(spec: &Table, name: &str) -> mlua::Result<Value> {

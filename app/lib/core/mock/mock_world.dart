@@ -807,6 +807,7 @@ MockServer _opencordDev(DateTime now, MockIds ids) {
       name: 'Paint together',
       description: 'A shared whiteboard',
       pluginName: 'Paint',
+      tags: ['Creative'],
     ),
   );
   b.pluginChannel(

@@ -108,13 +108,13 @@ void main() {
       expect(fitTiles(const Size(4, 4), 9, gap: 8), Size.zero);
     });
 
-    test('a group is at most 1040 wide, or 520 under 3 tiles', () {
+    test('with no one picked the tiles fill the stage, however wide', () {
       const area = Size(2000, 2000);
 
-      expect(fitTiles(area, 1).width, 520);
-      expect(fitTiles(area, 2).width, 256);
-      expect(fitTiles(area, 3).width, 516);
-      expect(fitTiles(area, 6).width, closeTo(1024 / 3, 0.001));
+      expect(fitTiles(area, 1).width, 2000);
+      expect(fitTiles(area, 2).width, 996);
+      expect(fitTiles(area, 3).width, 996);
+      expect(fitTiles(area, 6).width, closeTo(1984 / 3, 0.001));
     });
   });
 
@@ -148,10 +148,11 @@ void main() {
     });
 
     test('a group narrower than its stage is centred', () {
-      final layout = gridLayout(const Size(1400, 800), 2);
+      // Short and wide: the height limits the tiles, not the width.
+      final layout = gridLayout(const Size(1400, 300), 2);
 
-      expect(layout.group.width, 520);
-      expect(layout.group.left, 440);
+      expect(layout.group.width, 968);
+      expect(layout.group.left, 216);
     });
 
     test('no tiles have no group', () {
@@ -160,6 +161,13 @@ void main() {
       expect(layout.tiles, isEmpty);
       expect(layout.group.size, Size.zero);
     });
+  });
+
+  test('an activity in the strip is a 16:9 screen as tall as the strip', () {
+    expect(
+      stripActivityTile(const Size(121.6, 76)),
+      const Size(76 * 16 / 9, 76),
+    );
   });
 
   group('centredTile', () {
@@ -199,13 +207,13 @@ void main() {
   group('focusLayout', () {
     const area = Size(608, 682);
 
-    test('the large one fills above a 76 strip, 8 between', () {
+    test('the large one fills above a 108 strip, 8 between', () {
       final layout = focusLayout(area, 5);
 
-      expect(layout.large, const Rect.fromLTWH(0, 0, 608, 598));
-      expect(layout.strip, const Rect.fromLTWH(0, 606, 608, 76));
-      expect(layout.stripTile.width, closeTo(121.6, 0.001));
-      expect(layout.stripTile.height, 76);
+      expect(layout.large, const Rect.fromLTWH(0, 0, 608, 566));
+      expect(layout.strip, const Rect.fromLTWH(0, 574, 608, 108));
+      expect(layout.stripTile.width, closeTo(172.8, 0.001));
+      expect(layout.stripTile.height, 108);
     });
 
     test('strip tiles are 16:10 however many there are', () {

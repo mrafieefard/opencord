@@ -5,6 +5,7 @@ import 'package:opencord/ui/theme/oc_colors.dart';
 import 'package:opencord/ui/theme/oc_icons.dart';
 import 'package:opencord/ui/theme/oc_motion.dart';
 import 'package:opencord/ui/theme/oc_theme.dart';
+import 'package:opencord/ui/web_area_cover.dart';
 import 'package:opencord/ui/widgets/hoverable.dart';
 
 /// Hides the others under the tile shown large, and brings them back. It
@@ -59,69 +60,82 @@ class _StripToggleState extends State<StripToggle> {
     final visible = _activity?.visible ?? true;
     final motion = OcMotion.of(context);
     final label = widget.hidden ? 'Show members' : 'Hide members';
-    return IgnorePointer(
-      ignoring: !visible,
-      child: AnimatedOpacity(
-        opacity: visible ? 1 : 0,
-        duration: motion.fadeQuick,
-        curve: OcMotion.curve,
-        child: Center(
-          child: MouseRegion(
-            onEnter: (_) => _hover(true),
-            onExit: (_) => _hover(false),
-            child: Focus(
-              canRequestFocus: false,
-              skipTraversal: true,
-              onFocusChange: _focus,
-              child: OcRaised(
-                child: Builder(
-                  builder: (context) {
-                    final colors = context.oc;
-                    return Tooltip(
-                      message: label,
-                      excludeFromSemantics: true,
-                      child: Hoverable(
-                        onTap: widget.onPressed,
-                        semanticLabel: label,
-                        focusRadius: BorderRadius.circular(
-                          StripToggle.height / 2,
-                        ),
-                        builder: (context, state) => AnimatedContainer(
-                          duration: motion.hover,
-                          height: StripToggle.height,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: state.active
-                                ? colors.selected
-                                : colors.elevated,
-                            borderRadius: BorderRadius.circular(
-                              StripToggle.height / 2,
-                            ),
-                            border: Border.all(color: colors.border),
-                            boxShadow: OcShadows.menu(colors),
+    // The pointer's place on the toggle counts even while it is hidden: it is
+    // never over what lies under it, an opened activity, whose quiet zone
+    // would keep the dock and this away. Reaching it brings them back.
+    // Over an activity's page (and the others' previews of pages), the page
+    // hides behind a picture of itself while the button shows.
+    return Center(
+      child: WebAreaCover(
+        enabled: visible,
+        child: MouseRegion(
+          hitTestBehavior: HitTestBehavior.opaque,
+          onEnter: (_) => _hover(true),
+          onExit: (_) => _hover(false),
+          child: IgnorePointer(
+            ignoring: !visible,
+            child: AnimatedOpacity(
+              opacity: visible ? 1 : 0,
+              duration: motion.fadeQuick,
+              curve: OcMotion.curve,
+              child: Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                onFocusChange: _focus,
+                child: OcRaised(
+                  child: Builder(
+                    builder: (context) {
+                      final colors = context.oc;
+                      return Tooltip(
+                        message: label,
+                        excludeFromSemantics: true,
+                        child: Hoverable(
+                          onTap: widget.onPressed,
+                          semanticLabel: label,
+                          focusRadius: BorderRadius.circular(
+                            StripToggle.height / 2,
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: 4,
-                            children: [
-                              Icon(OcIcons.group, size: 16, color: colors.text),
-                              AnimatedRotation(
-                                // Down to hide them, up to bring them back.
-                                turns: widget.hidden ? 0.5 : 0,
-                                duration: motion.hover,
-                                curve: OcMotion.curve,
-                                child: Icon(
-                                  OcIcons.expandMore,
+                          builder: (context, state) => AnimatedContainer(
+                            duration: motion.hover,
+                            height: StripToggle.height,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: state.active
+                                  ? colors.selected
+                                  : colors.elevated,
+                              borderRadius: BorderRadius.circular(
+                                StripToggle.height / 2,
+                              ),
+                              border: Border.all(color: colors.border),
+                              boxShadow: OcShadows.menu(colors),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              spacing: 4,
+                              children: [
+                                Icon(
+                                  OcIcons.group,
                                   size: 16,
                                   color: colors.text,
                                 ),
-                              ),
-                            ],
+                                AnimatedRotation(
+                                  // Down to hide them, up to bring them back.
+                                  turns: widget.hidden ? 0.5 : 0,
+                                  duration: motion.hover,
+                                  curve: OcMotion.curve,
+                                  child: Icon(
+                                    OcIcons.expandMore,
+                                    size: 16,
+                                    color: colors.text,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

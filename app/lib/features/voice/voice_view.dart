@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,6 +17,7 @@ import 'package:opencord/features/shell/side_slot.dart';
 import 'package:opencord/features/popout/popout_session.dart';
 import 'package:opencord/features/voice/voice_focus.dart';
 import 'package:opencord/features/voice/strip_toggle.dart';
+import 'package:opencord/features/voice/voice_fullscreen.dart';
 import 'package:opencord/features/voice/voice_layout.dart';
 import 'package:opencord/features/voice/voice_tile.dart';
 import 'package:opencord/features/voice/voice_tile_menu.dart';
@@ -58,9 +61,12 @@ class VoiceView extends ConsumerWidget {
     final stage = _Stage(channel: channel, participants: participants);
     // Focus mode with the others hidden: the large tile goes on down to the
     // dock's middle, which then lies over it.
+    final focus = ref.watch(voiceFocusProvider(channel));
     final underDock =
-        ref.watch(voiceStripHiddenProvider(channel)) &&
-        ref.watch(voiceFocusProvider(channel)) != null;
+        ref.watch(voiceStripHiddenProvider(channel)) && focus != null;
+    // Fullscreen, the stage goes down to the page's bottom, and the dock
+    // lies over it.
+    final wholeStage = ref.watch(voiceFullscreenProvider);
     Widget content = Stack(
       children: [
         // The stage has the page down to the dock's strip (§5.14), which stays
@@ -70,7 +76,9 @@ class VoiceView extends ConsumerWidget {
           left: 0,
           top: 0,
           right: 0,
-          bottom: underDock
+          bottom: wholeStage
+              ? 0
+              : underDock
               ? VoiceDock.bottomGap + VoiceDock.height / 2 - focusPadding
               : VoiceDock.bottomGap + VoiceDock.height,
           child: KeyedSubtree(
@@ -86,6 +94,14 @@ class VoiceView extends ConsumerWidget {
             alignment: Alignment.bottomCenter,
             child: VoiceControlBar(channel: channel),
           ),
+        ),
+        // At the bottom right, level with the dock.
+        const Positioned(
+          right: gridPadding,
+          bottom:
+              VoiceDock.bottomGap +
+              (VoiceDock.height - VoiceFullscreenButton.size) / 2,
+          child: VoiceFullscreenButton(),
         ),
       ],
     );
@@ -193,6 +209,7 @@ class _StageState extends ConsumerState<_Stage> {
     final wants = <VideoWant>[];
     _tileKeys.removeWhere((id, _) => !tiles.contains(id));
     final stripHidden = ref.watch(voiceStripHiddenProvider(channel));
+    final fullscreen = ref.watch(voiceFullscreenProvider);
     // Leaving focus mode brings the others back for next time.
     if (stripHidden && focused == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -202,7 +219,6 @@ class _StageState extends ConsumerState<_Stage> {
       });
     }
     final popouts = ref.watch(popoutProvider);
-    final opened = ref.watch(openActivitiesProvider);
     // What moves the tiles, not a resize or a pane on its way.
     final generation = '${tiles.join(',')}|$focused|$stripHidden';
     // The picture a tile shows: a camera, or a screen being watched.
@@ -371,7 +387,7 @@ class _StageState extends ConsumerState<_Stage> {
           tile,
           stripHidden: stripHidden,
           focusedAspect: focusedAspect,
-          openedActivity: opened.contains(focused?.session),
+          fullscreen: fullscreen,
         );
         _report(List.of(wants));
         return layout;
@@ -434,30 +450,73 @@ class _StageState extends ConsumerState<_Stage> {
     Widget Function(VoiceTileId id, Size size, {bool small}) tile, {
     bool stripHidden = false,
     double focusedAspect = wideAspect,
-    bool openedActivity = false,
+    bool fullscreen = false,
   }) {
     if (focused != null) {
       final others = [
         for (final id in tiles)
           if (id != focused) id,
       ];
-      var area = const EdgeInsets.all(focusPadding).deflateSize(stage);
-      // With the others hidden the stage runs down to the dock's middle; an
-      // opened activity's page, a native view, would hide the controls.
-      if (stripHidden && openedActivity) {
-        area = aboveDock(area, focusPadding);
-      }
-      final layout = focusLayout(area, stripHidden ? 0 : others.length);
-      // Above the others, or above the dock while it lies over the tile.
-      final toggleBottom = stripHidden
-          ? layout.large.bottom - VoiceDock.height / 2 - tileGap
-          : layout.large.bottom - tileGap;
-      // A person or a screen keeps its shape, and an activity's window has a
-      // screen's: it never grows to fill the stage.
-      final large = centredTile(
-        layout.large,
-        focused.session == null ? focusedAspect : wideAspect,
+      final area = const EdgeInsets.all(focusPadding).deflateSize(stage);
+      final activity = focused.session != null;
+      // Fullscreen, the picture has the whole screen and the controls and the
+      // others lie over it, coming when the pointer is at the bottom edge.
+      final overlay = fullscreen;
+      final layout = focusLayout(
+        area,
+        stripHidden || overlay ? 0 : others.length,
       );
+      final strip = focusLayout(area, others.length);
+      final stripRect = overlay
+          ? Rect.fromLTWH(
+              0,
+              aboveDock(area, focusPadding).height - strip.strip.height,
+              area.width,
+              strip.strip.height,
+            )
+          : layout.strip;
+      // The button for the others lies at the top middle of their row, over
+      // it, and with them gone, just above the dock: it keeps no room of its
+      // own.
+      final toggleTop = stripHidden
+          ? layout.large.bottom -
+                VoiceDock.height / 2 -
+                tileGap -
+                StripToggle.height
+          : strip.strip.top + tileGap;
+      // A person or a screen goes down to there and the controls lie over it.
+      // An activity's page is a native view, which would hide them (the
+      // controls cover it while they show), and ends above the row, or, the
+      // others hidden, a gap above the button that lies over the dock.
+      var room = layout.large;
+      if (activity && !overlay && stripHidden) {
+        room = Rect.fromLTRB(
+          room.left,
+          room.top,
+          room.right,
+          math.max(
+            room.top,
+            math.min(
+              aboveDock(area, focusPadding).height,
+              // A gap above the button, which lies just over the dock.
+              toggleTop - tileGap,
+            ),
+          ),
+        );
+      }
+      // A person or a screen keeps its shape. An activity's window has a
+      // screen's height and the whole width ("full by 9"): it never grows
+      // taller than a screen would.
+      final screen = centredTile(room, activity ? wideAspect : focusedAspect);
+      final large = !activity
+          ? screen
+          : overlay
+          ? room
+          : Rect.fromCenter(
+              center: screen.center,
+              width: room.width,
+              height: screen.height,
+            );
       return _group(const Offset(focusPadding, focusPadding) & area, [
         Positioned.fromRect(rect: large, child: tile(focused, large.size)),
         // Along the page's whole bottom, past the stage's edges, and under
@@ -468,29 +527,40 @@ class _StageState extends ConsumerState<_Stage> {
           right: -focusPadding,
           bottom: -(VoiceDock.bottomGap + VoiceDock.height / 2),
           height: DockShade.height,
-          child: DockShade(shown: stripHidden),
+          // The dock lies over a person's or a screen's picture, not an
+          // activity's page, which ends above it.
+          child: DockShade(shown: overlay || (stripHidden && !activity)),
         ),
-        if (others.isNotEmpty && !stripHidden)
+        if (others.isNotEmpty && (overlay || !stripHidden))
           Positioned.fromRect(
             key: const ValueKey('strip'),
-            rect: layout.strip,
-            child: _Strip(
+            rect: stripRect,
+            child: _stripOf(
+              overlay: overlay,
               children: [
                 for (final id in others)
                   SizedBox.fromSize(
                     key: ValueKey(id),
-                    size: layout.stripTile,
-                    child: tile(id, layout.stripTile, small: true),
+                    size: id.session != null
+                        ? stripActivityTile(strip.stripTile)
+                        : strip.stripTile,
+                    child: tile(
+                      id,
+                      id.session != null
+                          ? stripActivityTile(strip.stripTile)
+                          : strip.stripTile,
+                      small: true,
+                    ),
                   ),
               ],
             ),
           ),
-        if (others.isNotEmpty)
+        if (others.isNotEmpty && !overlay)
           Positioned(
             key: const ValueKey('strip-toggle'),
             left: 0,
             right: 0,
-            top: toggleBottom - StripToggle.height,
+            top: toggleTop,
             height: StripToggle.height,
             child: StripToggle(
               hidden: stripHidden,
@@ -511,6 +581,12 @@ class _StageState extends ConsumerState<_Stage> {
           child: tile(id, layout.tiles[index].size),
         ),
     ]);
+  }
+
+  /// The others' row; in fullscreen over an activity it comes with the dock.
+  Widget _stripOf({required bool overlay, required List<Widget> children}) {
+    final strip = _Strip(children: children);
+    return overlay ? DockOverlay(child: strip) : strip;
   }
 
   /// A tile on its way may be painted outside the group.

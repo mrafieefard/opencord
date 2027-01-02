@@ -93,6 +93,27 @@ Future<MockApp> _onVoice(
   return (server: voice.serverKey!, channel: voice.channelId!);
 }
 
+/// The button under the chosen activity: Start, or Open while it runs.
+Finder _primary() => find.descendant(
+  of: find.byType(ActivityPicker),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is OcButton &&
+        (widget.label == 'Start' || widget.label == 'Open'),
+  ),
+);
+
+/// Chooses [name] in the list, then presses its button.
+Future<void> _choose(WidgetTester tester, String name) async {
+  await tester.tap(_row(name));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _pressPrimary(WidgetTester tester) async {
+  await tester.tap(_primary());
+  await tester.pumpAndSettle();
+}
+
 Future<void> _openPicker(WidgetTester tester) async {
   await tester.tap(_activitiesButton());
   await tester.pumpAndSettle();
@@ -147,7 +168,7 @@ void main() {
   // Road: dock → picker → MockRepository.startActivity → the started event →
   // activitySessionsProvider. Two activities, so a row that starts the other
   // one's key fails.
-  testWidgets('pressing a row starts it in the call\'s channel', (
+  testWidgets('choosing one and pressing Start starts it in the call', (
     tester,
   ) async {
     final app = await _onVoice(
@@ -160,20 +181,17 @@ void main() {
     // Under its plugin's name, by plugin name: Cards before Paint.
     expect(find.text('CARDS'), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('Poker night')).dy,
+      tester.getTopLeft(find.text('Poker night').first).dy,
       lessThan(tester.getTopLeft(find.text('Paint together')).dy),
     );
-    expect(
-      find.descendant(
-        of: _row('Paint together'),
-        matching: find.text('A shared whiteboard'),
-      ),
-      findsOneWidget,
-    );
 
-    // One press starts it: no choosing first, no button to press after.
-    await tester.tap(find.text('Poker night'));
-    await tester.pumpAndSettle();
+    // The first one is chosen; choosing another shows what it is.
+    await _choose(tester, 'Paint together');
+    expect(find.text('A shared whiteboard'), findsOneWidget);
+    expect(tester.widget<OcButton>(_primary()).label, 'Start');
+    expect(find.byType(ActivityPicker), findsOneWidget);
+
+    await _pressPrimary(tester);
 
     expect(find.byType(ActivityPicker), findsNothing);
     final sessions = app
@@ -182,8 +200,8 @@ void main() {
         .toList();
     expect(sessions, hasLength(1));
     expect(sessions.single.channelId, call.channel);
-    expect(sessions.single.pluginId, 'cards');
-    expect(sessions.single.activityKey, 'poker');
+    expect(sessions.single.pluginId, 'paint');
+    expect(sessions.single.activityKey, 'paint');
     await app.dispose(tester);
   });
 
@@ -206,28 +224,17 @@ void main() {
     await tester.pump();
     await _openPicker(tester);
 
-    expect(
-      find.descendant(
-        of: _row('Paint together'),
-        matching: find.text('Running'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: _row('Poker night'), matching: find.text('Running')),
-      findsNothing,
-    );
-
+    await _choose(tester, 'Paint together');
+    expect(find.text('Running, no one has it open'), findsOneWidget);
     // It offers Open, and pressing it lands on the running session: still
     // one.
-    expect(
-      find.descendant(of: _row('Paint together'), matching: find.text('Open')),
-      findsOneWidget,
-    );
-    await tester.tap(_row('Paint together'));
-    await tester.pumpAndSettle();
+    expect(tester.widget<OcButton>(_primary()).label, 'Open');
+    await _pressPrimary(tester);
     expect(find.byType(ActivityPicker), findsNothing);
     expect(app.read(activitySessionsProvider(call.server)), hasLength(1));
+
+    // Not the one that doesn't run.
+    await tester.pump(const Duration(seconds: 3));
     await app.dispose(tester);
   });
 
@@ -263,24 +270,16 @@ void main() {
     await tester.pump();
     await _openPicker(tester);
 
+    // What runs can be opened; the rest can't be started.
+    await _choose(tester, 'Game 1');
+    expect(find.text('This call already has 4 activities.'), findsNothing);
+    expect(tester.widget<OcButton>(_primary()).onPressed, isNotNull);
+    await _choose(tester, 'Paint together');
     expect(find.text('This call already has 4 activities.'), findsOneWidget);
-    // The grid builds only the rows in view: bring the last one in.
-    await tester.scrollUntilVisible(
-      find.descendant(
-        of: find.byType(ActivityPicker),
-        matching: find.text('Paint together'),
-      ),
-      100,
-      scrollable: find.descendant(
-        of: find.byType(ActivityPicker),
-        matching: find.byType(Scrollable),
-      ),
-    );
-    expect(tester.widget<Hoverable>(_row('Paint together')).onTap, isNull);
-    expect(tester.widget<Hoverable>(_row('Game 1')).onTap, isNotNull);
+    expect(tester.widget<OcButton>(_primary()).onPressed, isNull);
 
-    // The disabled row starts nothing and keeps the picker open.
-    await tester.tap(_row('Paint together'));
+    // Pressing it starts nothing and keeps the picker open.
+    await tester.tap(_primary(), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(find.byType(ActivityPicker), findsOneWidget);
     expect(app.read(activitySessionsProvider(call.server)), hasLength(4));
@@ -331,7 +330,7 @@ void main() {
       await _openPicker(tester);
       refuse(app.repository.mockServer(_serverKey));
 
-      await tester.tap(find.text('Paint together'));
+      await tester.tap(_primary());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
@@ -373,54 +372,57 @@ void main() {
     await app.dispose(tester);
   });
 
-  // Road: the picker's design → ActivityChoices → a press → the pick →
-  // MockRepository.startActivity → activitySessionsProvider. The same
-  // activity starts whichever design shows it.
-  group('every design starts what is pressed', () {
-    setUp(() => activityPickerDesign.value = 0);
-    tearDown(() => activityPickerDesign.value = 0);
+  // Road: a plugin's tags → the tag bar → ActivityChoices.matching → the
+  // list. Fails if a tag doesn't cut the list, or pressing it again doesn't
+  // bring the rest back.
+  testWidgets('a tag cuts the list and the chosen one shows its tags', (
+    tester,
+  ) async {
+    final app = await _onVoice(
+      tester,
+      world: (server) => server.pluginActivities.addAll([
+        const PluginActivity(
+          pluginId: 'cards',
+          activityKey: 'poker',
+          name: 'Poker night',
+          description: '',
+          pluginName: 'Cards',
+          tags: ['Cards', 'Game'],
+        ),
+        const PluginActivity(
+          pluginId: 'cards',
+          activityKey: 'solitaire',
+          name: 'Solitaire',
+          description: '',
+          pluginName: 'Cards',
+          tags: ['Cards'],
+        ),
+      ]),
+    );
+    await _openPicker(tester);
+    expect(find.text('Paint together'), findsWidgets);
+    expect(find.text('Poker night'), findsWidgets);
+    // The chosen one (Poker night) shows its tags beside the filter's.
+    expect(find.text('Game'), findsNWidgets(2));
 
-    for (final (design, name) in [
-      (0, 'Rows'),
-      (1, 'Cinema'),
-      (2, 'Spotlight'),
-    ]) {
-      testWidgets(name, (tester) async {
-        activityPickerDesign.value = design;
-        final app = await _onVoice(
-          tester,
-          world: (server) => server.pluginActivities.add(_poker),
-        );
-        final call = _call(app);
-        await _openPicker(tester);
+    await tester.tap(find.bySemanticsLabel('Tag Game'));
+    await tester.pumpAndSettle();
+    expect(find.text('Poker night'), findsWidgets);
+    expect(find.text('Solitaire'), findsNothing);
+    expect(find.text('Paint together'), findsNothing);
 
-        await tester.tap(find.text('Paint together'));
-        await tester.pumpAndSettle();
-        // Spotlight shows it first, starts it with its own button.
-        if (design == 2) {
-          expect(find.byType(ActivityPicker), findsOneWidget);
-          await tester.tap(find.widgetWithText(OcButton, 'Start'));
-          await tester.pumpAndSettle();
-        }
-
-        expect(find.byType(ActivityPicker), findsNothing);
-        final sessions = app
-            .read(activitySessionsProvider(call.server))
-            .values
-            .toList();
-        expect(sessions.map((s) => s.activityKey), ['paint']);
-        await app.dispose(tester);
-      });
-    }
+    await tester.tap(find.bySemanticsLabel('Tag Game, on'));
+    await tester.pumpAndSettle();
+    expect(find.text('Solitaire'), findsWidgets);
+    expect(find.text('Paint together'), findsWidgets);
+    await app.dispose(tester);
   });
 
-  // Road: the search field → ActivityChoices.matching → the list. Shown
-  // from six activities up (Rows); Enter starts the first match.
+  // Road: the search field → ActivityChoices.matching → the list; Enter
+  // starts the chosen one, the first match.
   testWidgets('a long list has a search, and Enter starts the first match', (
     tester,
   ) async {
-    activityPickerDesign.value = 0;
-    addTearDown(() => activityPickerDesign.value = 0);
     final extra = [
       for (final name in ['Uno', 'Chess', 'Poker', 'Go', 'Darts'])
         PluginActivity(
@@ -442,7 +444,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'chess');
     await tester.pumpAndSettle();
-    expect(find.text('Chess'), findsOneWidget);
+    expect(find.text('Chess'), findsWidgets);
     expect(find.text('Darts'), findsNothing);
     expect(find.text('Paint together'), findsNothing);
 

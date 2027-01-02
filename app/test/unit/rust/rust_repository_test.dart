@@ -747,6 +747,7 @@ void main() {
         description: 'A shared whiteboard',
         icon: '',
         pluginName: 'Paint',
+        tags: [],
       );
 
       for (final payload in [
