@@ -561,10 +561,10 @@ impl Links {
     }
 
     /// Whether [`Self::check_network`] asks the system for its route to the
-    /// node, which binds a socket: only while UDP is open or being opened
-    /// (with the switch off, no UDP socket at all).
+    /// node, which binds a UDP socket: for an old node, and with the switch
+    /// on, UDP path or not (with the switch off, no UDP socket at all).
     fn probes_route(&self) -> bool {
-        self.paths.is_none() || self.udp.is_some() || self.looking_up.is_some()
+        self.paths.as_ref().is_none_or(Paths::high_quality_on)
     }
 
     fn route_to(&self, remote: SocketAddr) -> Option<IpAddr> {
@@ -1103,6 +1103,18 @@ mod tests {
 
         assert!(links.udp.is_none());
         assert_eq!(links.route_probes.get(), 0, "routes asked for");
+        // With the switch on it asks, UDP path or not (on TCP between
+        // tries of UDP): a new route is a network change.
+        let (mut rtc, mut on) = start_links(true, true, "ws://127.0.0.1:9/voice").await;
+        on.settle(&mut rtc, Instant::now(), &events);
+        on.udp = None;
+        on.looking_up = None;
+        on.check_network(&mut rtc, Instant::now());
+        assert_eq!(
+            on.route_probes.get(),
+            1,
+            "routes asked for with the switch on"
+        );
         // An old node asks, as it always did.
         let (mut rtc, mut old) = start_links(false, true, "ws://127.0.0.1:9/voice").await;
         old.check_network(&mut rtc, Instant::now());

@@ -604,6 +604,11 @@ impl Paths {
         }
     }
 
+    /// Whether the switch is on.
+    pub(super) fn high_quality_on(&self) -> bool {
+        self.high_quality
+    }
+
     fn high_quality(&mut self, now: Instant, on: bool, actions: &mut Vec<PathAction>) {
         self.high_quality = on;
         if !on {
