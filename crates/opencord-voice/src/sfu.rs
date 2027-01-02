@@ -192,9 +192,8 @@ struct Peer {
     /// or heavy loss reported), and when a probe was last asked for.
     congested: Option<Instant>,
     probed: Option<Instant>,
-    /// When it was last given room for the lowest layers while it was
-    /// sent no video.
-    starved_tried: Option<Instant>,
+    /// Its tries of the lowest layers while it is sent no video.
+    starved: video::StarvedTries,
     /// The worst video loss it reported since layers were last chosen, and
     /// its reports smoothed (half the last report, half before).
     reported_loss: Option<f32>,
@@ -358,7 +357,7 @@ impl Sfu {
                 estimate: video::INITIAL_ESTIMATE,
                 congested: None,
                 probed: None,
-                starved_tried: None,
+                starved: video::StarvedTries::default(),
                 reported_loss: None,
                 smoothed_loss: 0.0,
                 loss_cap: None,
@@ -705,6 +704,7 @@ impl Sfu {
                             )
                         });
                     if let Some(loss) = loss {
+                        peer.starved.reported(loss);
                         // One report covers a second of packets at most;
                         // alone it is noisy.
                         peer.smoothed_loss = (peer.smoothed_loss + loss) / 2.0;

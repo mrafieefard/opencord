@@ -974,12 +974,14 @@ fn a_viewer_who_leaves_its_media_socket_gets_its_picture_back() {
 }
 
 #[test]
-fn a_viewer_sent_no_video_is_tried_again_now_and_then() {
+fn a_viewer_nothing_fits_is_tried_less_often_and_keeps_its_sound() {
     // Bob's estimate sank below the lowest layer, so he is sent nothing
     // but Alice's voice. The estimate then follows what the voice carries,
     // and probes from there may never lift it, even on a downlink that is
     // fine (a slow sender's bursts sink it on a good one): the node gives
-    // him room for the lowest layer again now and then, not all the time.
+    // him room for the lowest layer again now and then. On a downlink that
+    // really can't carry it, each try ends at the first congestion, and
+    // they come further apart, so his sound stays fresh.
     let mut net = Net::new();
     let (alice, bob, _) = three(&mut net);
     let track = camera("cam-a", 5000);
@@ -992,22 +994,144 @@ fn a_viewer_sent_no_video_is_tried_again_now_and_then() {
         Some(NetemConfig::new().link(Bitrate::kbps(80), DataSize::bytes(5_000))),
     );
     talk_for(&mut net, alice, Duration::from_secs(10));
-    let starved = net.now;
 
-    // Tried again, one second at a time.
-    let mut tried = 0;
+    // Tries, one second at a time, and the sound meanwhile.
+    let mut sound = Sound::new(&net, bob, alice);
+    let mut tries = Vec::new();
+    let mut seconds_sent = 0;
     let mut was_sent = false;
-    for _ in 0..40 {
-        let second = net.now;
-        talk_for(&mut net, alice, Duration::from_secs(1));
-        let sent = !net.clients[bob].video_on(track.ssrc, second).is_empty();
-        tried += usize::from(sent && !was_sent);
+    for second in 0..240 {
+        let from = net.now;
+        sound.talk(&mut net, Duration::from_secs(1));
+        let sent = !net.clients[bob].video_on(track.ssrc, from).is_empty();
+        if sent && !was_sent {
+            tries.push(second);
+        }
+        seconds_sent += usize::from(sent);
         was_sent = sent;
     }
 
-    eprintln!("tried {tried} times in 40 s from {:?}", net.now - starved);
-    assert!(tried >= 2, "tried {tried} times in 40 s");
-    assert!(tried <= 4, "tried {tried} times in 40 s");
+    let gaps: Vec<i32> = tries.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    eprintln!(
+        "tries at {tries:?} (gaps {gaps:?}), {seconds_sent} s with video; sound: {}",
+        sound.summary()
+    );
+    assert!(tries.len() >= 3, "tried {} times in 240 s", tries.len());
+    assert!(tries.len() <= 6, "tried {} times in 240 s", tries.len());
+    assert!(
+        gaps.windows(2).all(|pair| pair[1] + 2 >= pair[0]),
+        "gaps {gaps:?}"
+    );
+    assert!(gaps.last().is_some_and(|&gap| gap >= 55), "gaps {gaps:?}");
+    // Each failed try costs a moment of late sound (the downlink's queue
+    // holds 500 ms). Tried every 15 s for 2 s each, one packet in six came
+    // over 200 ms late and more than 1% was lost.
+    assert!(sound.heard * 100 >= sound.sent * 99, "{}", sound.summary());
+    assert!(sound.late * 12 <= sound.sent, "{}", sound.summary());
+}
+
+#[test]
+fn a_viewer_whose_downlink_clears_gets_video_back_soon() {
+    // Bob was sent nothing but sound on a slow downlink long enough for
+    // his tries to come seldom; then it clears, and video comes back soon
+    // all the same, and stays.
+    let mut net = Net::new();
+    let (alice, bob, _) = three(&mut net);
+    let track = camera("cam-a", 5000);
+    net.publish(alice, track.clone());
+    net.want(bob, &[("cam-a", 180)]);
+    talk_for(&mut net, alice, Duration::from_secs(3));
+    net.limit_downlink(
+        bob,
+        Some(NetemConfig::new().link(Bitrate::kbps(80), DataSize::bytes(5_000))),
+    );
+    talk_for(&mut net, alice, Duration::from_secs(100));
+    net.limit_downlink(bob, None);
+    let cleared = net.now;
+
+    let mut back = None;
+    while back.is_none() && net.now - cleared < Duration::from_secs(30) {
+        let from = net.now;
+        talk_for(&mut net, alice, Duration::from_secs(1));
+        if net.clients[bob].video_on(track.ssrc, from).len() > 20 {
+            back = Some(net.now - cleared);
+        }
+    }
+    eprintln!("video back after {back:?}");
+    assert!(
+        back.is_some_and(|after| after <= Duration::from_secs(16)),
+        "video back after {back:?}"
+    );
+    let from = net.now;
+    talk_for(&mut net, alice, Duration::from_secs(10));
+    assert!(
+        net.clients[bob]
+            .video_on(track.ssrc, from + Duration::from_secs(8))
+            .len()
+            > 20,
+        "video didn't stay"
+    );
+}
+
+/// One person's voice as another hears it: how much arrives, and how late.
+struct Sound {
+    listener: usize,
+    talker: usize,
+    base: Instant,
+    heard_before: usize,
+    sent: usize,
+    heard: usize,
+    oldest: Duration,
+    /// Packets that came over 200 ms late.
+    late: usize,
+}
+
+impl Sound {
+    fn new(net: &Net, listener: usize, talker: usize) -> Self {
+        let heard_before = net.clients[listener]
+            .payloads_from(net.clients[talker].ssrc)
+            .len();
+        Self {
+            listener,
+            talker,
+            base: net.now,
+            heard_before,
+            sent: 0,
+            heard: 0,
+            oldest: Duration::ZERO,
+            late: 0,
+        }
+    }
+
+    /// The talker talks, 80 bytes every 20 ms, for `duration`; each packet
+    /// carries when it was sent.
+    fn talk(&mut self, net: &mut Net, duration: Duration) {
+        let end = net.now + duration;
+        while net.now < end {
+            let now = net.now;
+            let mut payload = [0x55; 80];
+            let sent_at = u64::try_from((now - self.base).as_millis()).unwrap();
+            payload[..8].copy_from_slice(&sent_at.to_be_bytes());
+            net.clients[self.talker].send_audio(now, &payload);
+            self.sent += 1;
+            net.run(Duration::from_millis(20));
+            let heard = net.clients[self.listener].payloads_from(net.clients[self.talker].ssrc);
+            for payload in &heard[self.heard_before + self.heard..] {
+                let sent_at = u64::from_be_bytes(payload[..8].try_into().unwrap());
+                let age = (net.now - self.base).saturating_sub(Duration::from_millis(sent_at));
+                self.oldest = self.oldest.max(age);
+                self.late += usize::from(age > Duration::from_millis(200));
+            }
+            self.heard = heard.len() - self.heard_before;
+        }
+    }
+
+    fn summary(&self) -> String {
+        format!(
+            "heard {} of {}, {} over 200 ms late, oldest {:?}",
+            self.heard, self.sent, self.late, self.oldest
+        )
+    }
 }
 
 /// `index` talks, 80 bytes every 20 ms, for `duration`.
