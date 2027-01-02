@@ -20,8 +20,8 @@ use opencord_core::identity::Identity;
 use opencord_core::voice::VoiceServer;
 use opencord_media::audio::jitter::JitterBuffer;
 use opencord_media::transport::{
-    AudioFrame, Layer, RemoteTrack, SinkWant, TrackKind, TrackRequest, VoiceConnection, VoiceEvent,
-    VoiceTarget,
+    AudioFrame, ConnectOptions, Layer, MediaPath, RemoteTrack, SinkWant, TrackKind, TrackRequest,
+    VoiceConnection, VoiceEvent, VoiceTarget,
 };
 use opencord_media::video::codec::decoder::Decoder;
 use opencord_media::video::pattern::{TestPattern, check};
@@ -155,10 +155,20 @@ impl Voicebot {
     /// Joins the voice channel and connects media; follows the server when
     /// it sends this bot to another node.
     pub async fn join(&self, channel_id: i64) -> anyhow::Result<VoiceSession> {
+        self.join_with(channel_id, true).await
+    }
+
+    /// As [`Voicebot::join`]; with `high_quality` off, media goes over TCP
+    /// only, as with the app's "High quality voice connection" switched off.
+    pub async fn join_with(
+        &self,
+        channel_id: i64,
+        high_quality: bool,
+    ) -> anyhow::Result<VoiceSession> {
         let mut voice_servers = self.client.voice_servers();
         retrying(|| self.client.voice_join(&self.server_key, channel_id)).await?;
         let server = next_voice_server(&mut voice_servers, &self.server_key).await?;
-        VoiceSession::start(server, voice_servers).await
+        VoiceSession::start(server, voice_servers, high_quality).await
     }
 
     /// Plays a soundboard sound in `channel_id` for everyone there; waits
@@ -343,6 +353,76 @@ pub fn spans(arrivals: &[Instant], gap: Duration) -> Vec<(Instant, Instant, usiz
     spans
 }
 
+/// The name of a path in reports.
+pub fn path_name(path: MediaPath) -> &'static str {
+    match path {
+        MediaPath::Udp => "UDP",
+        MediaPath::Tcp => "TCP",
+    }
+}
+
+/// "path: UDP 12.3 s, then TCP 47.1 s": how long media went over each path
+/// until `end`, in order; the last change is the path it ends on.
+pub fn path_summary(changes: &[(Instant, MediaPath)], end: Instant) -> String {
+    if changes.is_empty() {
+        return "path: none reported".to_owned();
+    }
+    let parts: Vec<String> = changes
+        .iter()
+        .enumerate()
+        .map(|(n, (at, path))| {
+            let until = changes.get(n + 1).map_or(end, |next| next.0);
+            format!(
+                "{} {:.1} s",
+                path_name(*path),
+                until.saturating_duration_since(*at).as_secs_f64()
+            )
+        })
+        .collect();
+    format!("path: {}", parts.join(", then "))
+}
+
+/// One line for each change, `unix_ms` turning a moment into Unix
+/// milliseconds: "path TCP at 1767225600000 ms".
+pub fn path_timeline(
+    changes: &[(Instant, MediaPath)],
+    unix_ms: impl Fn(Instant) -> u128,
+) -> Vec<String> {
+    changes
+        .iter()
+        .map(|(at, path)| format!("path {} at {} ms", path_name(*path), unix_ms(*at)))
+        .collect()
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn a_call_that_changes_path_names_each_with_its_time() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let changes = [(at(0), MediaPath::Udp), (at(12_300), MediaPath::Tcp)];
+
+        assert_eq!(
+            path_summary(&changes, at(60_000)),
+            "path: UDP 12.3 s, then TCP 47.7 s"
+        );
+        assert_eq!(
+            path_timeline(&changes, |moment| 1000
+                + moment.duration_since(start).as_millis()),
+            vec!["path UDP at 1000 ms", "path TCP at 13300 ms"]
+        );
+        assert_eq!(path_summary(&[], at(1)), "path: none reported");
+    }
+
+    #[test]
+    fn off_means_tcp_only() {
+        assert!(!connect_options(false).high_quality);
+        assert!(connect_options(true).high_quality);
+    }
+}
+
 #[cfg(test)]
 mod span_tests {
     use super::*;
@@ -402,6 +482,8 @@ struct Shared {
     music_playout: Option<PlayoutMeter>,
     connection: Option<Arc<VoiceConnection>>,
     media_connected: bool,
+    /// Each path media went over, and when it began, oldest first.
+    paths: Vec<(Instant, MediaPath)>,
     connections: u32,
     closed: Option<Option<u16>>,
     /// The voice gateway of the current connection.
@@ -481,10 +563,17 @@ impl VoiceSession {
     async fn start(
         server: VoiceServer,
         voice_servers: broadcast::Receiver<VoiceServer>,
+        high_quality: bool,
     ) -> anyhow::Result<Self> {
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let events = connect(&shared, &server).await?;
-        tokio::spawn(follow(Arc::clone(&shared), server, events, voice_servers));
+        let events = connect(&shared, &server, high_quality).await?;
+        tokio::spawn(follow(
+            Arc::clone(&shared),
+            server,
+            events,
+            voice_servers,
+            high_quality,
+        ));
         let session = Self {
             shared,
             started: Instant::now(),
@@ -615,6 +704,11 @@ impl VoiceSession {
             .as_ref()
             .map(|pings| pings.echoes.clone())
             .unwrap_or_default()
+    }
+
+    /// Each path media went over and when it began, oldest first.
+    pub fn paths(&self) -> Vec<(Instant, MediaPath)> {
+        lock(&self.shared).paths.clone()
     }
 
     /// What has been heard so far, by user id.
@@ -884,13 +978,22 @@ pub struct SessionView<'a> {
     pub closed: Option<Option<u16>>,
 }
 
+/// What the bot connects with: UDP when it works, or TCP only.
+fn connect_options(high_quality: bool) -> ConnectOptions {
+    ConnectOptions {
+        high_quality,
+        ..ConnectOptions::default()
+    }
+}
+
 async fn connect(
     shared: &Arc<Mutex<Shared>>,
     server: &VoiceServer,
+    high_quality: bool,
 ) -> anyhow::Result<mpsc::UnboundedReceiver<VoiceEvent>> {
     let fingerprint: Option<[u8; 32]> = server.certificate_fingerprint.as_slice().try_into().ok();
     let gateway_url = server.gateway_url();
-    let (connection, events) = VoiceConnection::connect(VoiceTarget {
+    let target = VoiceTarget {
         gateway_url: gateway_url.clone(),
         certificate_fingerprint: fingerprint,
         authority: None,
@@ -898,11 +1001,13 @@ async fn connect(
         user_id: server.user_id,
         session_id: server.session_id.clone(),
         channel_id: server.channel_id,
-    })
-    .await?;
+    };
+    let (connection, events) =
+        VoiceConnection::connect_with(target, connect_options(high_quality)).await?;
     let mut shared = lock(shared);
     shared.connection = Some(Arc::new(connection));
     shared.media_connected = false;
+    shared.paths.clear();
     shared.connections += 1;
     shared.closed = None;
     shared.gateway_url = gateway_url;
@@ -1067,6 +1172,7 @@ async fn follow(
     mut server: VoiceServer,
     mut events: mpsc::UnboundedReceiver<VoiceEvent>,
     mut voice_servers: broadcast::Receiver<VoiceServer>,
+    high_quality: bool,
 ) {
     let mut decoders: HashMap<i64, opus::Decoder> = HashMap::new();
     let mut stream_decoders: HashMap<i64, opus::Decoder> = HashMap::new();
@@ -1091,6 +1197,9 @@ async fn follow(
                     republish(&shared);
                 }
                 Some(VoiceEvent::MediaDisconnected) => lock(&shared).media_connected = false,
+                Some(VoiceEvent::PathChanged(path)) => {
+                    lock(&shared).paths.push((Instant::now(), path));
+                }
                 Some(VoiceEvent::Audio(audio)) => {
                     let decoder = decoders.entry(audio.user_id).or_insert_with(|| {
                         opus::Decoder::new(SAMPLE_RATE, opus::Channels::Mono)
@@ -1156,7 +1265,7 @@ async fn follow(
                     if let Some(old) = lock(&shared).connection.take() {
                         old.close();
                     }
-                    match connect(&shared, &next).await {
+                    match connect(&shared, &next, high_quality).await {
                         Ok(new_events) => {
                             events = new_events;
                             server = next;
