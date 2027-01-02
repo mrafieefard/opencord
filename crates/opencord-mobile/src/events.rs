@@ -759,6 +759,7 @@ mod tests {
                 description: "Draw with everyone in the call".to_owned(),
                 icon: "assets/icon.png".to_owned(),
                 plugin_name: "Shared Paint".to_owned(),
+                tags: Vec::new(),
             },
         ]));
         assert_eq!(

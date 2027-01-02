@@ -324,6 +324,7 @@ void main() {
       description: 'A shared whiteboard',
       icon: 'icons/paint.png',
       pluginName: 'Paint',
+      tags: ['draw', 'creative'],
     );
     final coreSession = core.ActivitySession(
       id: 901,
@@ -348,6 +349,7 @@ void main() {
           description: 'A shared whiteboard',
           icon: 'icons/paint.png',
           pluginName: 'Paint',
+          tags: ['draw', 'creative'],
         ),
       );
     });

@@ -114,6 +114,9 @@ class VoiceTileView extends StatelessWidget {
 
   static const double _avatar = 72, _smallAvatar = 36, _liveInset = 10;
 
+  /// A tall tile, in the grid with no one picked, gets a bigger picture.
+  static const double _avatarMax = 176, _avatarOfTallHeight = 0.38;
+
   /// The prototype's 72 stands on its shortest tile, 119.7 inside its border
   /// at 1280; only a tile shorter than that gets a smaller one.
   static const double _avatarOfHeight = 0.61;
@@ -229,8 +232,14 @@ class VoiceTileView extends StatelessWidget {
                         size: small
                             ? _smallAvatar
                             : math.min(
-                                _avatar,
-                                constraints.maxHeight * _avatarOfHeight,
+                                _avatarMax,
+                                math.max(
+                                  math.min(
+                                    _avatar,
+                                    constraints.maxHeight * _avatarOfHeight,
+                                  ),
+                                  constraints.maxHeight * _avatarOfTallHeight,
+                                ),
                               ),
                       ),
                     ),

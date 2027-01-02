@@ -408,6 +408,9 @@ message PluginActivity {
   // A path under the plugin's assets/, or empty.
   string icon = 5;
   string plugin_name = 6;
+  // Short labels the plugin gives it ("game", "cards"): at most 5, each 1 to
+  // 24 characters, each once. The picker shows them and filters by them.
+  repeated string tags = 7;
 }
 
 // One activity running in one call (§15.2).

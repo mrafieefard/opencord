@@ -141,8 +141,13 @@ class WebAreaCover extends StatefulWidget {
     super.key,
     this.inflate = 0,
     this.onlyShows = false,
+    this.enabled = true,
     required this.child,
   });
+
+  /// Off, nothing is covered: a control that is there but out of sight (the
+  /// voice dock hidden) leaves the page under it alone.
+  final bool enabled;
 
   /// How far past [child] it covers: a shadow's reach.
   final double inflate;
@@ -174,7 +179,11 @@ class _WebAreaCoverState extends State<WebAreaCover> {
       if (box is RenderBox && box.hasSize && box.attached) {
         _covers?.setCover(
           this,
-          (box.localToGlobal(Offset.zero) & box.size).inflate(widget.inflate),
+          widget.enabled
+              ? (box.localToGlobal(Offset.zero) & box.size).inflate(
+                  widget.inflate,
+                )
+              : null,
           onlyShows: widget.onlyShows,
         );
       }

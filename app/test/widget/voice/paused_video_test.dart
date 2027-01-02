@@ -7,6 +7,7 @@ import 'package:opencord/features/shell/navigation.dart';
 import 'package:opencord/features/tabs/voice_tabs.dart';
 import 'package:opencord/features/voice/voice_tile.dart';
 import 'package:opencord/ui/theme/oc_colors.dart';
+import 'package:opencord/ui/widgets/avatar.dart';
 import 'package:opencord/ui/widgets/badges.dart';
 
 import '../../support/app.dart';
@@ -59,7 +60,32 @@ Future<(MockApp, SceneDriver)> _pausedInGeneral(WidgetTester tester) async {
 Finder _livePill(String text) =>
     find.descendant(of: find.byType(LivePill), matching: find.text(text));
 
+Future<double> _avatarIn(WidgetTester tester, Size tile) async {
+  await pumpThemed(
+    tester,
+    surface: const Size(1000, 800),
+    Center(
+      child: SizedBox(
+        width: tile.width,
+        height: tile.height,
+        child: const VoiceTileView(userId: 1, name: 'Mira'),
+      ),
+    ),
+  );
+  return tester.getSize(find.byType(OcAvatar)).width;
+}
+
 void main() {
+  // Fails if people in a big tile stay as small as in the smallest.
+  testWidgets("a tile's picture grows with a tall tile, up to a limit", (
+    tester,
+  ) async {
+    expect(await _avatarIn(tester, const Size(192, 120)), closeTo(72, 0.5));
+    expect(await _avatarIn(tester, const Size(320, 200)), closeTo(75.24, 0.1));
+    expect(await _avatarIn(tester, const Size(480, 300)), closeTo(113.24, 0.1));
+    expect(await _avatarIn(tester, const Size(960, 600)), 176);
+  });
+
   testWidgets('a paused camera tile shows Camera paused over a dimmed frame', (
     tester,
   ) async {

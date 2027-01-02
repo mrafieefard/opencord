@@ -254,6 +254,8 @@ pub struct PluginActivity {
     /// A path under the plugin's `assets/`, or empty.
     pub icon: String,
     pub plugin_name: String,
+    /// Short labels the plugin gave it, each once.
+    pub tags: Vec<String>,
 }
 
 /// One activity running in one call (§15.2).

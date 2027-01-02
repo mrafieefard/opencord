@@ -38,13 +38,14 @@ class ShellMetrics extends InheritedWidget {
     required double window,
     required double left,
     required double side,
+    bool rail = true,
   }) {
     double part(double width) => width > 0 ? width + OcFloats.gap : 0;
     return math.max(
       _mainInnerMin,
       window -
           2 * OcFloats.gap -
-          part(OcFloats.rail) -
+          (rail ? part(OcFloats.rail) : 0) -
           part(left) -
           part(side) -
           2,

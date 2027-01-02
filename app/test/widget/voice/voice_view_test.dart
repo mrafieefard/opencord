@@ -296,7 +296,7 @@ void main() {
 
     expect(tester.getSize(_tileOf(_priya)).width, greaterThan(gridWidth));
     // The strip's tiles: 8 apart, in the width the focused one has.
-    expect(tester.getSize(_tileOf(_mira)).width, moreOrLessEquals(121.6));
+    expect(tester.getSize(_tileOf(_mira)).width, moreOrLessEquals(172.8));
     expect(tester.widget<VoiceTileView>(_tileOf(_priya)).focused, isTrue);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);

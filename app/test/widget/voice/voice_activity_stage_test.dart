@@ -7,8 +7,10 @@ import 'package:opencord/core/settings/voice_view_prefs.dart';
 import 'package:opencord/features/plugins/activity_tile.dart';
 import 'package:opencord/features/plugins/plugin_area.dart';
 import 'package:opencord/features/shell/shell_keys.dart';
+import 'package:opencord/features/voice/strip_toggle.dart';
+import 'package:opencord/features/voice/voice_dock.dart';
+import 'package:opencord/features/voice/voice_fullscreen.dart';
 import 'package:opencord/features/voice/voice_focus.dart';
-import 'package:opencord/features/voice/voice_layout.dart';
 import 'package:opencord/features/voice/voice_tile.dart';
 import 'package:opencord/ui/theme/oc_metrics.dart';
 import 'package:opencord/ui/widgets/oc_menu.dart';
@@ -109,7 +111,12 @@ void main() {
     expect(app.read(openActivitiesProvider), {session.id});
     expect(_page(session.id), findsOneWidget);
     expect(tester.widget<ActivityTile>(_activity(session.id)).focused, isTrue);
-    expect(tester.getSize(_activity(session.id)).height, greaterThan(500));
+    // "Full by 9": a screen's height, and the whole width, not its shape.
+    final size = tester.getSize(_activity(session.id));
+    final focusArea = tester.getSize(find.byKey(ShellKeys.tiles).first);
+    expect(size.width, closeTo(focusArea.width, 1));
+    expect(size.height, greaterThan(400));
+    expect(size.height, lessThanOrEqualTo(size.width * 9 / 16 + 0.5));
     for (final element in find.byType(VoiceTileView).evaluate()) {
       expect((element.widget as VoiceTileView).small, isTrue);
     }
@@ -128,85 +135,320 @@ void main() {
     await app.dispose(tester);
   });
 
-  // Road: the header's Back to grid → the stage's grid layout with the opened
-  // tile in a row of its own → PluginArea with `large` off →
+  // Road: the header's Back to grid → the stage's grid layout, the opened
+  // tile one of the tiles → PluginArea with `large` off →
   // setFrame(interactive: false); a press on it → voiceFocusProvider.
-  testWidgets('in the grid it is wide, and a press only makes it large', (
+  testWidgets(
+    'in the grid it is a tile like the others, a press makes it large',
+    (tester) async {
+      final app = await _onStage(tester);
+      final session = await startPaint(tester, app);
+      await _settle(tester);
+      final area = await _open(tester, app, session);
+      final call = callOf(app);
+      final focus = voiceFocusProvider((
+        server: call.server,
+        channel: call.channel,
+      ));
+
+      await _backToGrid(tester);
+
+      expect(app.read(focus), isNull);
+      // A person's 16:10 tile, not a row across the stage.
+      final tile = tester.getSize(_activity(session.id));
+      expect(tile.width / tile.height, closeTo(16 / 10, 0.02));
+      expect(tile, tester.getSize(find.byType(VoiceTileView).first));
+      // The native view would hide the call's controls: it ends above them.
+      expect(
+        tester.getRect(_activity(session.id)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byKey(ShellKeys.dock)).top),
+      );
+      // No button to make it large: the whole tile does it.
+      expect(_inActivity(session.id, find.text('Make large')), findsNothing);
+      expect(
+        _inActivity(session.id, find.byTooltip('Make large')),
+        findsNothing,
+      );
+      expect(_inActivity(session.id, find.text('Close')), findsNothing);
+      expect(find.byTooltip('Back to grid'), findsNothing);
+      expect(find.byTooltip('Close activity'), findsNothing);
+      expect(
+        tester.getRect(_page(session.id)),
+        tester.getRect(_activity(session.id)).deflate(1),
+      );
+      // The page runs and shows, and takes no press.
+      expect(app.webAreas.areas[area]!.visible, isTrue);
+      expect(app.webAreas.areas[area]!.interactive, isFalse);
+
+      await tester.tapAt(
+        tester.getRect(_page(session.id)).topCenter + const Offset(0, 20),
+      );
+      await _settle(tester);
+
+      expect(app.read(focus), (userId: 0, screen: false, session: session.id));
+      expect(app.webAreas.areas[area]!.interactive, isTrue);
+      expect(app.webAreas.areas.keys, [area]);
+      expect(app.repository.closedViews, isEmpty);
+      await app.dispose(tester);
+    },
+  );
+
+  // Road: the pointer enters the opened activity → DockQuietZone →
+  // VoiceDockActivityNotifier.setPointerInQuietZone → the dock hides, and
+  // the pointer's moves over the activity no longer show it; anywhere else,
+  // the strip under the activity included, they do.
+  testWidgets('the controls stay away while the pointer is on the activity', (
     tester,
   ) async {
     final app = await _onStage(tester);
     final session = await startPaint(tester, app);
     await _settle(tester);
-    final area = await _open(tester, app, session);
-    final call = callOf(app);
-    final focus = voiceFocusProvider((
-      server: call.server,
-      channel: call.channel,
-    ));
-    final stage = tester.getSize(find.byKey(ShellKeys.stage)).width;
+    await _open(tester, app, session);
+    double dockOpacity() => tester
+        .widget<Opacity>(
+          find
+              .ancestor(
+                of: find.byKey(ShellKeys.dock),
+                matching: find.byType(Opacity),
+              )
+              .first,
+        )
+        .opacity;
+    final activity = tester.getRect(_activity(session.id));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
 
-    await _backToGrid(tester);
-
-    expect(app.read(focus), isNull);
-    // The stage's whole width, not a person's 16:10 tile.
-    final tile = tester.getSize(_activity(session.id));
-    expect(tile.width, closeTo(stage - 2 * gridPadding, 0.5));
-    expect(tile.width, greaterThan(600));
-    // And most of its height, over the five people above it.
-    expect(
-      tile.height,
-      greaterThan(tester.getSize(find.byKey(ShellKeys.stage)).height / 2),
-    );
-    // The native view would hide the call's controls: it ends above them.
-    expect(
-      tester.getRect(_activity(session.id)).bottom,
-      lessThanOrEqualTo(tester.getRect(find.byKey(ShellKeys.dock)).top),
-    );
-    // No button to make it large: the whole tile does it.
-    expect(_inActivity(session.id, find.text('Make large')), findsNothing);
-    expect(_inActivity(session.id, find.byTooltip('Make large')), findsNothing);
-    expect(_inActivity(session.id, find.text('Close')), findsNothing);
-    expect(find.byTooltip('Back to grid'), findsNothing);
-    expect(find.byTooltip('Close activity'), findsNothing);
-    expect(
-      tester.getRect(_page(session.id)),
-      tester.getRect(_activity(session.id)).deflate(1),
-    );
-    // The page runs and shows, and takes no press.
-    expect(app.webAreas.areas[area]!.visible, isTrue);
-    expect(app.webAreas.areas[area]!.interactive, isFalse);
-
-    await tester.tapAt(
-      tester.getRect(_page(session.id)).topCenter + const Offset(0, 20),
-    );
+    // Somewhere else, the dock shows.
+    await mouse.addPointer(location: const Offset(700, 10));
+    await mouse.moveTo(const Offset(705, 12));
     await _settle(tester);
+    expect(dockOpacity(), 1.0);
 
-    expect(app.read(focus), (userId: 0, screen: false, session: session.id));
-    expect(app.webAreas.areas[area]!.interactive, isTrue);
-    expect(app.webAreas.areas.keys, [area]);
-    expect(app.repository.closedViews, isEmpty);
+    // On the activity it goes at once, and moving there keeps it away.
+    await mouse.moveTo(activity.center);
+    await _settle(tester);
+    expect(dockOpacity(), 0.0);
+    await mouse.moveTo(activity.center + const Offset(20, 10));
+    await _settle(tester);
+    expect(dockOpacity(), 0.0);
+
+    // Under the activity it comes back.
+    await mouse.moveTo(Offset(activity.center.dx, activity.bottom + 6));
+    await _settle(tester);
+    expect(dockOpacity(), 1.0);
     await app.dispose(tester);
   });
 
-  // The narrowest window leaves the tiles above the activity too short for
-  // a person's full tile (its picture was cut off, and Watch lay under the
-  // LIVE badge), so they take the strip's look.
-  testWidgets('short tiles above it are drawn small', (tester) async {
-    final app = await MockApp.pump(tester, size: const Size(940, 560));
+  // Road: a stage wider than 16:9 → the large activity keeps the height a
+  // 16:9 window would have there and takes the whole width.
+  testWidgets('on a wide stage the activity is taller than wide by less', (
+    tester,
+  ) async {
+    final app = await MockApp.pump(tester, size: const Size(1800, 760));
     await openVoicePage(SceneDriver(tester));
     final session = await startPaint(tester, app);
     await _settle(tester);
-    Iterable<VoiceTileView> people() => find
-        .byType(VoiceTileView)
-        .evaluate()
-        .map((element) => element.widget as VoiceTileView);
-    expect(people().every((tile) => !tile.small), isTrue);
+    await _open(tester, app, session);
+
+    final size = tester.getSize(_activity(session.id));
+    expect(size.width / size.height, greaterThan(16 / 9 + 0.3));
+    expect(
+      size.width,
+      closeTo(tester.getSize(find.byKey(ShellKeys.tiles).first).width, 1),
+    );
+    await app.dispose(tester);
+  });
+
+  // Fails if the members button keeps a band of its own between the activity
+  // and the others, or is drawn over the activity's page, or a black shade lies
+  // behind it with the others hidden.
+  testWidgets('the members button is in the middle of the others, no shade', (
+    tester,
+  ) async {
+    final app = await _onStage(tester);
+    final session = await startPaint(tester, app);
+    await _settle(tester);
+    await _open(tester, app, session);
+
+    // Shown, the button lies at the top middle of the others' row: nothing is
+    // kept for it.
+    final row = tester.getRect(find.byKey(const ValueKey('strip')));
+    final inRow = tester.getRect(find.byTooltip('Hide members'));
+    expect(inRow.center.dx, moreOrLessEquals(row.center.dx, epsilon: 1));
+    expect(inRow.top, moreOrLessEquals(row.top + 8, epsilon: 1));
+
+    for (final tooltip in ['Hide members', 'Show members']) {
+      final activity = tester.getRect(_activity(session.id));
+      final button = tester.getRect(find.byTooltip(tooltip));
+      expect(
+        button.top,
+        greaterThanOrEqualTo(activity.bottom),
+        reason: tooltip,
+      );
+      final shade = tester.widget<AnimatedOpacity>(
+        find.descendant(
+          of: find.byType(DockShade),
+          matching: find.byType(AnimatedOpacity),
+        ),
+      );
+      expect(shade.opacity, 0.0, reason: tooltip);
+      await tester.tap(find.byTooltip(tooltip));
+      await _settle(tester);
+    }
+    await app.dispose(tester);
+  });
+
+  // Fails if the members button moves with the activity's edge: it stays
+  // where a camera's or a screen's is.
+  testWidgets('with the members hidden the button is where media has it', (
+    tester,
+  ) async {
+    final app = await _onStage(tester);
+    final session = await startPaint(tester, app);
+    await _settle(tester);
+
+    // A person large, the others hidden.
+    final person = find.byType(VoiceTileView).first;
+    await tester.tapAt(tester.getRect(person).topCenter + const Offset(0, 3));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Hide members'));
+    await _settle(tester);
+    final mediaButton = tester.getRect(find.byTooltip('Show members'));
+    await tester.tap(find.byTooltip('Show members'));
+    await _settle(tester);
+    // Pressing the large person again goes back to the grid.
+    await tester.tapAt(tester.getRect(person).center);
+    await _settle(tester);
 
     await _open(tester, app, session);
-    await _backToGrid(tester);
+    await tester.tap(find.byTooltip('Hide members'));
+    await _settle(tester);
 
-    expect(tester.takeException(), isNull);
-    expect(people().every((tile) => tile.small), isTrue);
+    final button = tester.getRect(find.byTooltip('Show members'));
+    final page = tester.getRect(_activity(session.id));
+    expect(button.top, moreOrLessEquals(mediaButton.top, epsilon: 1));
+    expect(page.bottom, lessThanOrEqualTo(button.top));
+    await app.dispose(tester);
+  });
+
+  // Road: fullscreen → an opened activity's stage runs down to the window's
+  // bottom, under the dock and the others → the pointer on it keeps them
+  // away → at its bottom they come back over it.
+  testWidgets('fullscreen an activity runs under the controls, which come at '
+      'the window\'s bottom edge', (tester) async {
+    final app = await _onStage(tester);
+    final session = await startPaint(tester, app);
+    await _settle(tester);
+    await _open(tester, app, session);
+    final normal = tester.getRect(_activity(session.id));
+
+    app.container.read(voiceFullscreenProvider.notifier).enter();
+    await _settle(tester);
+    final full = tester.getRect(_activity(session.id));
+    final main = tester.getRect(find.byKey(ShellKeys.main));
+    // Down to the page's bottom, where the dock and the others are.
+    expect(full.bottom, greaterThan(normal.bottom + 60));
+    expect(full.bottom, greaterThan(main.bottom - 16));
+    expect(full.width, greaterThan(normal.width));
+
+    bool dockIgnored() => tester
+        .widget<IgnorePointer>(
+          find
+              .ancestor(
+                of: find.byKey(ShellKeys.dock),
+                matching: find.byType(IgnorePointer),
+              )
+              .first,
+        )
+        .ignoring;
+    double othersOpacity() => tester
+        .widget<AnimatedOpacity>(
+          find
+              .descendant(
+                of: find.byType(DockOverlay),
+                matching: find.byType(AnimatedOpacity),
+              )
+              .first,
+        )
+        .opacity;
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: full.center);
+    // Over the page, even at its bottom, the controls stay away.
+    await mouse.moveTo(full.center + const Offset(4, 4));
+    await _settle(tester);
+    expect(dockIgnored(), isTrue);
+    expect(othersOpacity(), 0.0);
+    await mouse.moveTo(Offset(full.center.dx, full.bottom - 6));
+    await _settle(tester);
+    expect(dockIgnored(), isTrue);
+
+    // On the window's bottom edge, in the frame outside the page, they come.
+    final edge = Offset(full.center.dx, 900 - 3);
+    await mouse.moveTo(edge);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(dockIgnored(), isFalse);
+    expect(othersOpacity(), 1.0);
+
+    // Off the edge but still in reach of the controls, they wait for the
+    // pointer to get to them...
+    final inReach = Offset(full.left + 20, 900 - 50);
+    await mouse.moveTo(inReach);
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(dockIgnored(), isFalse);
+    // ...and go when it doesn't.
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(dockIgnored(), isTrue);
+
+    // Up on the dock they stay (it is held); back on the page, far from them,
+    // they go at once.
+    await mouse.moveTo(edge);
+    await tester.pump(const Duration(milliseconds: 400));
+    await mouse.moveTo(tester.getCenter(find.byKey(ShellKeys.dock)));
+    await tester.pump(const Duration(milliseconds: 2500));
+    expect(dockIgnored(), isFalse);
+    await mouse.moveTo(full.center);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(dockIgnored(), isTrue);
+    await app.dispose(tester);
+  });
+
+  // Road: the pointer on the opened activity hides the dock and the strip's
+  // toggle → the toggle's own hit area, above the activity, takes the pointer
+  // off it → the dock and the toggle come back under it → a press hides the
+  // others.
+  testWidgets('the members toggle can be reached from the activity', (
+    tester,
+  ) async {
+    final app = await _onStage(tester);
+    final session = await startPaint(tester, app);
+    await _settle(tester);
+    await _open(tester, app, session);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    final activity = tester.getRect(_activity(session.id));
+    await mouse.addPointer(location: activity.center);
+    await mouse.moveTo(activity.center + const Offset(5, 5));
+    await _settle(tester);
+    final toggle = find.byKey(const ValueKey('strip-toggle'));
+    double toggleOpacity() => tester
+        .widget<AnimatedOpacity>(
+          find.descendant(of: toggle, matching: find.byType(AnimatedOpacity)),
+        )
+        .opacity;
+    expect(toggleOpacity(), 0.0);
+
+    // Under the activity: it is there to press.
+    final button = tester.getCenter(find.byTooltip('Hide members'));
+    await mouse.moveTo(button);
+    await _settle(tester);
+    expect(toggleOpacity(), 1.0);
+
+    await tester.tapAt(button);
+    await _settle(tester);
+    expect(find.byTooltip('Show members'), findsOneWidget);
     await app.dispose(tester);
   });
 
@@ -313,11 +555,9 @@ void main() {
   });
 
   // Road: a person's tile focused → the activity's tile goes to the strip
-  // with `small` → no PluginArea, while openActivitiesProvider keeps the
-  // view and its page; focused again, the same page is drawn.
-  testWidgets('in the strip an opened activity is only its name', (
-    tester,
-  ) async {
+  // with `small`, a 16:9 screen → its page is drawn there, live but taking no
+  // press; a press focuses it and the same page takes the input.
+  testWidgets('in the strip an opened activity shows its page', (tester) async {
     final app = await _onStage(tester);
     final session = await startPaint(tester, app);
     await _settle(tester);
@@ -330,11 +570,11 @@ void main() {
 
     final tile = tester.widget<ActivityTile>(_activity(session.id));
     expect(tile.small, isTrue);
-    expect(
-      _inActivity(session.id, find.text('Paint together')),
-      findsOneWidget,
-    );
-    expect(_inActivity(session.id, find.byType(PluginArea)), findsNothing);
+    // The shape of a screen, and the same page as before.
+    final preview = tester.getSize(_activity(session.id));
+    expect(preview.width / preview.height, closeTo(16 / 9, 0.02));
+    expect(_inActivity(session.id, find.byType(PluginArea)), findsOneWidget);
+    expect(app.webAreas.areas.keys, [area]);
     expect(_inActivity(session.id, find.text('Open')), findsNothing);
     expect(_inActivity(session.id, find.text('Close')), findsNothing);
     // Someone else is large: the header has nothing of the activity's.
@@ -342,10 +582,14 @@ void main() {
     expect(find.byTooltip('Close activity'), findsNothing);
     expect(app.webAreas.areas[area]!.disposed, isFalse);
 
-    // Pressing it in the strip focuses it, drawn again and running. Near
+    // Pressing it in the strip focuses it, and it takes the input. Near
     // its top: the control bar lies over the bottom of the stage.
+    // The row scrolls when the others don't all fit.
+    await tester.ensureVisible(_activity(session.id));
+    await _settle(tester);
+    // Not at the middle, where the members button lies.
     await tester.tapAt(
-      tester.getRect(_activity(session.id)).topCenter + const Offset(0, 3),
+      tester.getRect(_activity(session.id)).topLeft + const Offset(12, 40),
     );
     await _settle(tester);
     expect(tester.widget<ActivityTile>(_activity(session.id)).focused, isTrue);

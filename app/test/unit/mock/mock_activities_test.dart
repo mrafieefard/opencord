@@ -113,6 +113,7 @@ void main() {
           name: 'Paint together',
           description: 'A shared whiteboard',
           pluginName: 'Paint',
+          tags: ['Creative'],
         ),
       ]);
       expect(world.repo.capabilities.activities, isTrue);

@@ -452,6 +452,7 @@ fn activities_round_trip() {
         description: "Shared drawing board".into(),
         icon: "assets/icon.png".into(),
         plugin_name: "Paint".into(),
+        tags: vec!["draw".into(), "creative".into()],
     };
     let activity_encoded = activity.encode_to_vec();
     let activity_decoded = PluginActivity::decode(&activity_encoded[..]).unwrap();

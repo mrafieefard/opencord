@@ -3652,6 +3652,9 @@ class PluginActivity {
   final String icon;
   final String pluginName;
 
+  /// Short labels the plugin gave it, each once.
+  final List<String> tags;
+
   const PluginActivity({
     required this.pluginId,
     required this.activityKey,
@@ -3659,6 +3662,7 @@ class PluginActivity {
     required this.description,
     required this.icon,
     required this.pluginName,
+    required this.tags,
   });
 
   @override
@@ -3668,7 +3672,8 @@ class PluginActivity {
       name.hashCode ^
       description.hashCode ^
       icon.hashCode ^
-      pluginName.hashCode;
+      pluginName.hashCode ^
+      tags.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -3680,7 +3685,8 @@ class PluginActivity {
           name == other.name &&
           description == other.description &&
           icon == other.icon &&
-          pluginName == other.pluginName;
+          pluginName == other.pluginName &&
+          tags == other.tags;
 }
 
 /// Whether a plugin channel can be opened now.

@@ -115,7 +115,7 @@ Future<void> _toggleNonVideo(WidgetTester tester) async {
 }
 
 void main() {
-  group('grid_is_16_by_10_in_at_most_1040', () {
+  group('grid_is_16_by_10', () {
     // The prototype's 6 tiles, 32 px higher now the dock floats over the
     // stage and takes 64 px less of it than the old control bar.
     const widths = <(Size, List<double>)>[
@@ -139,15 +139,19 @@ void main() {
       });
     }
 
-    testWidgets('2 tiles are at most 520 wide in all', (tester) async {
+    // Fails if a few people are still held to a small group in the middle
+    // of a big stage, as they were before.
+    testWidgets('2 tiles grow to fill the stage', (tester) async {
       final app = await _onStage(tester, size: const Size(1440, 900));
       await _toggleNonVideo(tester);
       await _settle(tester);
 
       expect(find.byType(VoiceTileView), findsNWidgets(2));
       final group = tester.getSize(find.byKey(ShellKeys.tiles));
-      expect(group.width, moreOrLessEquals(520, epsilon: 0.01));
-      expect(tester.getSize(_tile(_priya)), const Size(256, 160));
+      expect(group.width, greaterThan(520));
+      final tile = tester.getSize(_tile(_priya));
+      expect(tile.width, greaterThan(256));
+      expect(tile.width / tile.height, closeTo(1.6, 0.001));
       await app.dispose(tester);
     });
   });
@@ -356,14 +360,14 @@ void main() {
       expect(
         tester.getRect(_tile(_priya)),
         rectMoreOrLessEquals(
-          // 16:9, with no video, in the middle of the 534 above the strip.
-          Rect.fromLTWH(group.left, group.top + 96, group.width, 342),
+          // 16:9, with no video, in the middle of the 502 above the strip.
+          Rect.fromLTWH(group.left, group.top + 80, group.width, 342),
         ),
       );
       final strip = tester.getRect(_tile(_mira));
       expect(strip.bottom, group.bottom);
-      expect(strip.height, 76);
-      expect(strip.width, moreOrLessEquals(121.6));
+      expect(strip.height, 108);
+      expect(strip.width, moreOrLessEquals(172.8));
       expect(strip.left, moreOrLessEquals(group.left));
 
       // In the strip: no prompt, no LIVE, a 36 avatar, a pill at 4, 4.
@@ -416,8 +420,8 @@ void main() {
       await tester.tap(_tile(_priya));
       await _settle(tester);
 
-      // Six others in 580: 6 × 121.6 + 5 × 8 = 769.6.
-      expect(tester.getSize(_tile(_mira)).width, moreOrLessEquals(121.6));
+      // Six others in 580: 6 × 172.8 + 5 × 8 = 1076.8.
+      expect(tester.getSize(_tile(_mira)).width, moreOrLessEquals(172.8));
       final strip = tester.state<ScrollableState>(
         find.descendant(
           of: find.byKey(ShellKeys.tiles),
@@ -425,7 +429,7 @@ void main() {
         ),
       );
       expect(strip.position.axisDirection, AxisDirection.right);
-      expect(strip.position.maxScrollExtent, moreOrLessEquals(189.6));
+      expect(strip.position.maxScrollExtent, moreOrLessEquals(496.8));
       await app.dispose(tester);
     });
   });
