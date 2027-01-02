@@ -324,9 +324,12 @@ void _followCameraBackground(Ref ref, OpencordRepository repository) {
       );
     } on RepoException catch (error) {
       appLog('The camera background was not set: $error', name: 'voice');
+      // Only this says that the file is at fault; the core hides the room
+      // either way.
+      if (error.kind != RepoErrorKind.invalidArgument) return;
+      if (prefs.background != CameraBackground.picture) return;
       // Something else was chosen meanwhile.
       if (!ref.mounted || ref.read(cameraBackgroundProvider) != prefs) return;
-      if (prefs.background != CameraBackground.picture) return;
       ref.read(cameraBackgroundProvider.notifier).pictureLost();
       ref
           .read(audioNoticeProvider.notifier)
@@ -1369,6 +1372,16 @@ class AudioNoticeNotifier extends Notifier<AudioNotice?> {
           : 'Microphone unavailable. Using $microphone. '
                 'Speaker unavailable. Using $speaker.',
     );
+  }
+
+  AudioNotice? _taken;
+
+  /// Whether [notice] is still to be shown: once for each. One may come
+  /// before there is a window to show it in.
+  bool take(AudioNotice notice) {
+    if (identical(_taken, notice)) return false;
+    _taken = notice;
+    return true;
   }
 
   void show(String message, {String? actionLabel, VoidCallback? onAction}) =>

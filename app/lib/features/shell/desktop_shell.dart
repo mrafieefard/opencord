@@ -159,23 +159,28 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
       _sidebarDrawerKey.currentState?.close();
       _membersDrawerKey.currentState?.close();
     });
-    ref.listenManual(audioNoticeProvider, (_, notice) {
-      if (notice != null && mounted) {
-        showOcToast(
-          context,
-          notice.message,
-          actions: [
-            if (notice.actionLabel case final label?)
-              ToastAction(
-                // Unmute is the only action a voice notice offers.
-                icon: OcIcons.mic,
-                label: label,
-                onPressed: notice.onAction ?? () {},
-              ),
-          ],
-        );
-      }
-    });
+    ref.listenManual(audioNoticeProvider, (_, _) => _showNotice());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showNotice());
+  }
+
+  void _showNotice() {
+    if (!mounted) return;
+    final notice = ref.read(audioNoticeProvider);
+    if (notice == null) return;
+    if (!ref.read(audioNoticeProvider.notifier).take(notice)) return;
+    showOcToast(
+      context,
+      notice.message,
+      actions: [
+        if (notice.actionLabel case final label?)
+          ToastAction(
+            // Unmute is the only action a voice notice offers.
+            icon: OcIcons.mic,
+            label: label,
+            onPressed: notice.onAction ?? () {},
+          ),
+      ],
+    );
   }
 
   /// Opens the `opencord://` links waiting in the inbox (§15), after the

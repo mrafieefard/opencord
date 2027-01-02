@@ -19,8 +19,7 @@ void main() {
     );
   });
 
-  // The picture's formats are decoded by the core, so a build without one
-  // of them fails here.
+  // The picture goes through the real core: read, shrunk, kept and opened.
   test("the camera's background picture is kept and opened", () async {
     final dir = Directory.systemTemp.createTempSync('camera-background-');
     addTearDown(() => dir.deleteSync(recursive: true));

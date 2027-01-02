@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencord/core/model/video.dart';
-import 'package:opencord/core/providers/providers.dart';
 import 'package:opencord/core/repository/repository.dart';
 import 'package:opencord/core/settings/camera_background.dart';
 import 'package:opencord/core/settings/key_value_store.dart';
@@ -97,19 +96,34 @@ void main() {
     await app.dispose(tester);
   });
 
-  testWidgets('a picture that is gone blurs the room and says so', (
-    tester,
-  ) async {
-    final app = await MockApp.pump(tester);
-    app.repository.cameraBackgroundError = _unreadable;
-    app.read(cameraBackgroundProvider.notifier).usePicture('/data/deleted.jpg');
-    await tester.pump();
+  // It went while the app was closed, so the core says so before there is
+  // a window to say it in.
+  testWidgets('a picture that is gone at the start blurs the room and says '
+      'so once', (tester) async {
+    final app = await MockApp.pump(
+      tester,
+      store: _stored(pictured),
+      cameraBackgroundError: _unreadable,
+    );
+    await _pumpFor(tester, 500);
 
     expect(app.read(cameraBackgroundProvider), blurred);
-    expect(
-      app.read(audioNoticeProvider)?.message,
-      contains('Your room is blurred instead'),
+    expect(find.textContaining('Your room is blurred instead'), findsOneWidget);
+    await _pumpFor(tester, 6000);
+    await app.dispose(tester);
+  });
+
+  // Fails if an error that isn't about the file forgets the user's picture.
+  testWidgets('another error keeps the chosen picture', (tester) async {
+    final app = await MockApp.pump(
+      tester,
+      store: _stored(pictured),
+      cameraBackgroundError: const RepoException(RepoErrorKind.other, 'busy'),
     );
+    await _pumpFor(tester, 500);
+
+    expect(app.read(cameraBackgroundProvider), pictured);
+    expect(find.textContaining('blurred instead'), findsNothing);
     await app.dispose(tester);
   });
 
