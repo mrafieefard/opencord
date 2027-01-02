@@ -5,14 +5,15 @@
 //! (Decision 10): local `198.51.100.1:<n>`, remote `203.0.113.1:443`.
 //!
 //! What goes out waits in a [`SharedQueue`], which drops sound and video
-//! that waited too long, and the kernel holds little of it
-//! ([`limit_unsent`]).
+//! that waited too long, and the kernel holds little of it: about what
+//! the uplink sends in a short while ([`low_delay::follow_uplink`]).
+
+use opencord_common::low_delay;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use opencord_common::low_delay::{SEND_BUFFER, limit_unsent};
 use opencord_common::media_queue::{SharedQueue, VIDEO_PAUSE_AGE};
 use opencord_common::voice::{MAX_MEDIA_PACKET, MEDIA_PATH};
 use opencord_proto::voice::v1 as voice;
@@ -48,10 +49,7 @@ pub(super) struct MediaSocket {
     /// Each packet as it was read, and when. Ends when the socket closed.
     pub incoming: Incoming,
     task: JoinHandle<()>,
-    /// The socket itself, for its send buffer (not on Linux and Android,
-    /// where `TCP_NOTSENT_LOWAT` keeps what it holds small whatever the
-    /// buffer).
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    /// The socket itself, to follow the uplink with.
     tuning: Option<socket2::Socket>,
 }
 
@@ -64,18 +62,14 @@ impl Drop for MediaSocket {
 }
 
 impl MediaSocket {
-    /// Sets the send buffer to `bytes`, where the buffer is what holds
-    /// unsent data (not on Linux and Android).
-    #[cfg_attr(
-        any(target_os = "linux", target_os = "android"),
-        allow(unused_variables, clippy::unused_self)
-    )]
-    pub fn set_send_buffer(&self, bytes: usize) {
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    /// Lets the kernel hold what an uplink of `estimate` bits a second
+    /// sends in a short while.
+    pub fn follow_uplink(&self, estimate: u64, round_trip: Duration) {
         if let Some(socket) = &self.tuning
-            && let Err(error) = socket.set_send_buffer_size(bytes)
+            && let Err(error) =
+                low_delay::follow_uplink(socket2::SockRef::from(socket), estimate, round_trip)
         {
-            tracing::debug!(%error, bytes, "the media socket's send buffer stays as it was");
+            tracing::debug!(%error, estimate, "the media socket holds what it held");
         }
     }
 }
@@ -93,24 +87,19 @@ pub(super) async fn open(
         path: format!("{}{MEDIA_PATH}", url.path),
         ..url.clone()
     };
-    #[cfg_attr(
-        any(target_os = "linux", target_os = "android"),
-        allow(unused_mut, unused_variables)
-    )]
     let mut tuning: Option<socket2::Socket> = None;
     let mut socket = gateway::open_with(&media, fingerprint, authority, MAX_MEDIA_PACKET, |tcp| {
         if let Err(error) = tcp.set_nodelay(true) {
             tracing::warn!(%error, "the media socket keeps Nagle's delay");
         }
         let socket = socket2::SockRef::from(tcp);
-        if let Err(error) = limit_unsent(socket, SEND_BUFFER.least) {
+        if let Err(error) = low_delay::limit_unsent(socket, low_delay::SEND_BUFFER.least) {
             tracing::warn!(%error, "the media socket may hold old packets");
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         match socket2::SockRef::from(tcp).try_clone() {
             Ok(copy) => tuning = Some(copy),
             Err(error) => {
-                tracing::warn!(%error, "the media socket's send buffer can't follow the uplink");
+                tracing::warn!(%error, "the media socket can't follow the uplink");
             }
         }
     })
@@ -130,7 +119,6 @@ pub(super) async fn open(
         queue,
         incoming,
         task,
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         tuning,
     })
 }
@@ -182,8 +170,9 @@ async fn carry(socket: Socket, queue: SharedQueue, incoming: mpsc::Sender<(Vec<u
     }
 }
 
-/// Whether the send buffer should follow an uplink estimate that is now
-/// `estimate`, last followed at `last`: on a change by a quarter or more.
+/// Whether what the media socket holds should follow an uplink estimate
+/// that is now `estimate`, last followed at `last`: on a change by a
+/// quarter or more.
 pub(super) fn follows_estimate(last: Option<u64>, estimate: u64) -> bool {
     last.is_none_or(|last| estimate.abs_diff(last) as f64 >= last as f64 * 0.25)
 }
@@ -254,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn the_send_buffer_follows_changes_of_a_quarter() {
+    fn the_socket_follows_changes_of_a_quarter() {
         assert!(follows_estimate(None, 1));
         assert!(!follows_estimate(Some(1_000_000), 1_200_000));
         assert!(!follows_estimate(Some(1_000_000), 800_001));

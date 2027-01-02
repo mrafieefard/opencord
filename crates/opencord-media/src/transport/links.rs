@@ -165,7 +165,7 @@ pub(super) struct Links {
     /// A UDP send failed since the socket was bound.
     send_failed: bool,
     rebound: Option<Instant>,
-    /// The media socket's send buffer last followed this estimate.
+    /// What the media socket holds last followed this estimate.
     followed: Option<u64>,
     estimate: u64,
     round_trip: Duration,
@@ -487,8 +487,8 @@ impl Links {
         }
     }
 
-    /// The uplink estimate changed; the media socket's send buffer
-    /// follows it on a change by a quarter or more.
+    /// The uplink estimate changed; what the media socket lets the kernel
+    /// hold follows it on a change by a quarter or more.
     pub fn uplink(&mut self, estimate: u64) {
         self.estimate = estimate;
         self.follow_uplink();
@@ -504,10 +504,7 @@ impl Links {
         };
         if tcp::follows_estimate(self.followed, self.estimate) {
             self.followed = Some(self.estimate);
-            socket.set_send_buffer(opencord_common::low_delay::send_buffer_for(
-                self.estimate,
-                self.round_trip,
-            ));
+            socket.follow_uplink(self.estimate, self.round_trip);
         }
     }
 
