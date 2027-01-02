@@ -26,7 +26,7 @@ use super::h264::packetize;
 #[cfg(any(test, feature = "testing"))]
 use super::links::Routed;
 use super::links::{Links, PathOptions, TcpTarget};
-use super::paths::PathId;
+use super::paths::{MediaPath, PathId};
 use super::tcp::VideoGate;
 use super::transform::FrameTransform;
 use super::{
@@ -654,6 +654,20 @@ impl Media {
     /// has been calm: a fresh estimator from the current estimate probes
     /// at 3x and 6x of it.
     fn probe_if_limited(&mut self, now: Instant) {
+        // Over the media socket a probe's padding and the layers a jump in
+        // the estimate turns on wait in line in front of the sound, and
+        // what a probe measures there is the queue: it probes only to get
+        // video back once none goes, from the estimate as it is.
+        let on_tcp = self.links.sending_on() == Some(MediaPath::Tcp);
+        let video_goes = self.outgoing.iter().any(|track| {
+            track
+                .plan
+                .as_ref()
+                .is_some_and(|plan| plan.active.iter().any(|on| *on))
+        });
+        if on_tcp && video_goes {
+            return;
+        }
         let uplink = &self.uplink;
         let limited = uplink.desired > uplink.estimate;
         let calm = uplink
@@ -667,6 +681,7 @@ impl Media {
             .iter()
             .any(|track| track.kind == TrackKind::Screen);
         let trusted = sharing
+            && !on_tcp
             && uplink
                 .congested
                 .is_none_or(|at| now.saturating_duration_since(at) >= TRUST_AFTER);
@@ -680,7 +695,11 @@ impl Media {
                 return;
             }
             // From half the target at least: one probe passes it.
-            let start = self.uplink.estimate.max(self.uplink.desired / 2);
+            let start = if on_tcp {
+                self.uplink.estimate
+            } else {
+                self.uplink.estimate.max(self.uplink.desired / 2)
+            };
             self.rtc.bwe().reset(Bitrate::bps(start));
         }
     }

@@ -267,6 +267,11 @@ impl Links {
         lookup(host, port).await
     }
 
+    /// The kind of path media last went out on.
+    pub fn sending_on(&self) -> Option<MediaPath> {
+        self.sending_on
+    }
+
     /// How old the oldest video waiting in the media socket is, while
     /// media goes over it.
     pub fn tcp_video_age(&self, now: Instant) -> Option<Duration> {
